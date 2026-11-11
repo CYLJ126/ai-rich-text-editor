@@ -217,8 +217,8 @@ flowchart LR
 ```text
 com.arte.article
   api/                 文章、草稿、目录、集合、评论、附件、检索、采纳等公开服务
-  domain/              内容、版本、锚点、提案、发布与保留规则
-  application/         命令／查询编排、事务、当前授权、批量任务
+  pojo/                内容、版本、锚点、提案和发布等数据模型与值对象
+  application/         命令／查询编排、事务、当前授权、领域规则和批量任务
   contract/            显式请求／结果、错误码、受权视图
   spi/                 文章持久化、索引、文件字节、身份桥接、通知等端口
   infrastructure/      新 SQL／Mapper、ES、本地／七牛、Outbox Worker 等适配
@@ -230,7 +230,8 @@ com.arte.article
 新文章专用 Controller、Mapper、PO、Repository、文件关系与索引策略均可在新模块实现；它们不能导入 `com.arte.app.*`。这与“通用环境适配由
 app 提供”分开：app 只新增启动装配、可信登录转换及必要的公共适配，旧文章实现不变。
 
-`domain` 不依赖 AI 类型、HTTP、MyBatis、ES、Redis、七牛或 Tiptap 前端对象；`application` 使用文章端口与 core 公共授权；
+`pojo` 与 `application/access` 不依赖 AI 类型、HTTP、MyBatis、ES、Redis、七牛或 Tiptap 前端对象；`application` 使用文章端口与
+core 公共授权；
 `integration/ai` 才使用 `com.arte.ainew` 的公开 API／SPI。业务公开 API 不继承 `IService`，不接收 PO、`QueryWrapper` 或可执行回调。
 
 ### 4.2 装配规则
@@ -1295,7 +1296,9 @@ PENDING；不得把二者混为同一状态机。
 AI 状态、事件、停止、候选和费用尽量复用现有 AI API；需要组合端点时仅做受权路由，不另定义费用修改接口。版本／评论通知路径单独使用
 `/arte/article/events`，客户端游标与 AI 执行游标各自解释，不混为一条全局序列。
 
-普通接口必须登录并经过文章应用授权；公开路由仅可读取 Publication。新上传、写入、搜索管理和 MCP 不使用 `@AnonymousAccess`。在
+普通接口必须登录并经过文章应用授权。公开发布入口校验当前 Publication
+快照，免登录链接入口单独校验会话交换、受限正文和附件权限。匿名授权按具体方法及路径登记。新上传、写入、搜索管理和 MCP 不使用
+`@AnonymousAccess`。在
 app 当前“无显式授权注解则拒绝”的配置下，为新 HTTP 注册明确的登录／公开规则并测试路由，不依赖偶然扫描结果。
 
 ### 14.4 错误、分页与限额

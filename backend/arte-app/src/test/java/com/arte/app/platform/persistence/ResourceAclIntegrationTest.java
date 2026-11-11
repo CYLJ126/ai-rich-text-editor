@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
+import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -12,6 +13,7 @@ import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
@@ -40,7 +42,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
-import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -93,7 +95,7 @@ class ResourceAclIntegrationTest {
     };
     final ResourceDescriptorProvider descriptor = new ResourceDescriptorProvider() {
         public boolean supports(ResourceType type) {
-            return type.equals(MODEL);
+            return Set.of(MODEL, ARTICLE, ARTICLE_FOLDER, ARTICLE_ATTACHMENT).contains(type);
         }
 
         public Optional<ResourceDescriptor> find(ResourceRef ref) {
@@ -107,10 +109,11 @@ class ResourceAclIntegrationTest {
     };
     final DomainAccessConditionProvider condition = new DomainAccessConditionProvider() {
         public boolean supports(ResourceType type, Action action) {
-            return type.equals(MODEL);
+            return descriptor.supports(type);
         }
 
         public AccessReasonEnum evaluate(TrustedActor actor, AccessRequest r, ResourceDescriptor d, VerifiedScope s) {
+            if (!r.resource().type().equals(MODEL)) return ArticleResourceStates.restrict(d, r.action());
             return r.action().equals(MODEL_USE) && !d.domainState().equals("ACTIVE") ? AccessReasonEnum.DOMAIN_DENIED : AccessReasonEnum.ALLOWED;
         }
 
@@ -183,7 +186,7 @@ class ResourceAclIntegrationTest {
     }
 
     Optional<ResourceDescriptor> readDescriptor(ResourceRef ref, boolean current) {
-        if (!ref.type().equals(MODEL)) return Optional.empty();
+        if (!descriptor.supports(ref.type())) return Optional.empty();
         return jdbc.query("SELECT * FROM test_model WHERE id=? AND tenant_id=?" + (current ? " FOR UPDATE" : ""),
                 (row, n) -> new ResourceDescriptor(ref, new ResourceOwnership(row.getString("workspace_id") == null ? ResourceOwnershipTypeEnum.TENANT : ResourceOwnershipTypeEnum.WORKSPACE, row.getString("tenant_id"), row.getString("workspace_id")),
                         row.getString("state"), row.getLong("version"), row.getString("created_by")), ref.resourceId(), ref.tenantId()).stream().findFirst();
@@ -244,6 +247,79 @@ class ResourceAclIntegrationTest {
         assertEquals(0L, decision.versions().aclVersion());
         assertEquals(0L, decision.versions().resourceVersion());
         assertEquals(8, services.resources().listGrants(alice, scope, resource, new PageQuery(1, 100)).total());
+    }
+
+    @Test
+    void articleFolderAndAttachmentCreationRequireExplicitPolicyAtBothLevels() {
+        resource = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, "folder-1");
+        assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class, this::register).getCode());
+        assertEquals(0, count("test_model"));
+        var tenant = services.policies().getTenantPolicyView(alice, scope.tenantId());
+        var original = tenant.policy().rules();
+        var types = new HashSet<>(original.allowedCreationTypes());
+        types.addAll(Set.of(ARTICLE_FOLDER, ARTICLE_ATTACHMENT));
+        var rules = new PolicyRules(types, original.extraCreationRoles(), original.guestAiAllowed(),
+                original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(),
+                original.allowedDestinations(), original.exportTypes(), original.egressTypes(), original.shareTargetKinds());
+        var updated = services.policies().updateTenantPolicy(alice, new TenantCommands.UpdateTenantPolicy(meta("ac0-tenant-policy"),
+                scope.tenantId(), tenant.tenantVersion(), tenant.policy().version(), rules, tenant.policy().membersMayCreateWorkspace())).value();
+        assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class, this::register).getCode());
+        var workspace = services.policies().getWorkspacePolicyView(alice, scope);
+        services.policies().updateWorkspacePolicy(alice, new WorkspaceCommands.UpdateWorkspacePolicy(meta("ac0-workspace-policy"),
+                scope, workspace.workspaceVersion(), workspace.policy().version(), rules, updated.version()));
+
+        register();
+        assertEquals(ResourceVisibilityEnum.EXPLICIT, root().visibility());
+        assertTrue(allowed(alice, ARTICLE_FOLDER_READ));
+        assertFalse(allowed(carol, ARTICLE_FOLDER_READ));
+        assertFalse(allowed(alice, ARTICLE_FOLDER_RESTORE));
+        jdbc.update("UPDATE test_model SET state='TRASHED' WHERE id=?", resource.resourceId());
+        assertTrue(allowed(alice, ARTICLE_FOLDER_RESTORE));
+        assertFalse(allowed(alice, ARTICLE_FOLDER_READ));
+
+        resource = new ResourceRef(scope.tenantId(), ARTICLE_ATTACHMENT, "attachment-1");
+        tx.required(() -> {
+            jdbc.update("INSERT INTO test_model VALUES(?,?,?,'UPLOADING',0,'alice')", resource.resourceId(), scope.tenantId(), scope.workspaceId());
+            return services.resources().registerCreated(alice, descriptor.findCurrent(resource).orElseThrow(), meta("register-attachment"));
+        });
+        assertFalse(allowed(alice, ARTICLE_ATTACHMENT_READ));
+        assertTrue(allowed(alice, ARTICLE_ATTACHMENT_DELETE));
+        jdbc.update("UPDATE test_model SET state='READY' WHERE id=?", resource.resourceId());
+        assertTrue(allowed(alice, ARTICLE_ATTACHMENT_ATTACH));
+        assertFalse(allowed(carol, ARTICLE_ATTACHMENT_READ));
+    }
+
+    @Test
+    void archivedArticlePermitsExplicitWithdrawalButBlocksWriteRestoreAndNewPublication() {
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, "article-1");
+        register();
+        assertTrue(allowed(alice, ARTICLE_PUBLISH)); // 公共动作资格；实际发布仍须独立交付政策
+        assertFalse(allowed(carol, ARTICLE_WITHDRAW));
+        assertTrue(allowed(alice, ARTICLE_LINK_CREATE));
+        assertFalse(allowed(carol, ARTICLE_LINK_REVOKE));
+        var registry = com.arte.core.application.access.DefaultActionRegistry.standard();
+        assertFalse(registry.find(ARTICLE_LINK_CREATE).orElseThrow().shareDelegable());
+        assertFalse(registry.find(ARTICLE_LINK_REVOKE).orElseThrow().shareDelegable());
+        var grant = give("article-read", "bob", Set.of(ARTICLE_READ)).value().grants().getFirst();
+        tx.required(() -> {
+            new WorkspaceGovernanceLocks(tx, stores.tenants(), stores.workspaces(), stores.tenantMembers(),
+                    stores.workspaceMembers(), stores.preferences()).scopes("alice", List.of(scope));
+            var current = stores.workspaces().lock(scope).orElseThrow();
+            assertTrue(stores.workspaces().replace(new Workspace(scope, current.name(), current.description(),
+                    WorkspaceStateEnum.ARCHIVED, current.createdBy(), current.version() + 1, current.authEpoch() + 1,
+                    current.createdAt(), current.updatedAt()), current.version()));
+            return null;
+        });
+        assertTrue(allowed(alice, ARTICLE_WITHDRAW));
+        assertTrue(allowed(alice, ARTICLE_LINK_REVOKE));
+        assertFalse(allowed(alice, ARTICLE_LINK_CREATE));
+        assertTrue(allowed(bob, ARTICLE_READ));
+        assertFalse(allowed(alice, ARTICLE_PUBLISH));
+        assertFalse(allowed(alice, ARTICLE_EDIT));
+        assertFalse(allowed(alice, ARTICLE_RESTORE));
+        assertFalse(allowed(alice, ARTICLE_EGRESS));
+        revoke(grant, "revoke-after-archive");
+        assertFalse(allowed(bob, ARTICLE_READ));
     }
 
     @Test

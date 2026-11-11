@@ -215,8 +215,11 @@ final class ResourceAclSupport {
      * @return 公共限制满足时返回 ALLOWED，否则返回相应的生命周期或政策拒绝原因。
      */
     private AccessReasonEnum policy(Action action, WorkspaceAccessSupport.WorkspaceSnapshot snapshot) {
+        boolean archivedReduction = snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED
+                && (action.equals(ARTICLE_WITHDRAW) || action.equals(ARTICLE_LINK_REVOKE));
         if ((snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED || snapshot.workspace().state() == WorkspaceStateEnum.CLOSING)
-                && !action.value().endsWith(":read") && !action.equals(BUDGET_ACCOUNT_RECONCILE)) {
+                && !action.value().endsWith(":read") && !action.equals(BUDGET_ACCOUNT_RECONCILE)
+                && !archivedReduction) {
             return AccessReasonEnum.LIFECYCLE_DENIED;
         }
         PolicyRules tenant = snapshot.tenant().policy().rules();

@@ -664,6 +664,8 @@ public final class DefaultResourceAccessService implements ResourceAccessService
         if (type.equals(ARTICLE)) {
             return ARTICLE_CREATE;
         }
+        if (type.equals(ARTICLE_FOLDER)) return ARTICLE_FOLDER_CREATE;
+        if (type.equals(ARTICLE_ATTACHMENT)) return ARTICLE_ATTACHMENT_CREATE;
         if (type.equals(COLLECTION)) {
             return COLLECTION_CREATE;
         }
@@ -686,6 +688,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
         if (type.equals(ARTICLE)) {
             return ARTICLE_SHARE;
         }
+        if (type.equals(ARTICLE_FOLDER)) return ARTICLE_FOLDER_SHARE;
         if (type.equals(COLLECTION)) {
             return COLLECTION_SHARE;
         }
@@ -707,10 +710,20 @@ public final class DefaultResourceAccessService implements ResourceAccessService
             return Set.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_SHARE, MODEL_USE, RESOURCE_ACCESS_MANAGE);
         }
         if (type.equals(ARTICLE)) {
-            return Set.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_COMMENT, ARTICLE_SHARE, ARTICLE_DELETE, RESOURCE_ACCESS_MANAGE);
+            return Set.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_COMMENT, ARTICLE_SHARE, ARTICLE_DELETE,
+                    ARTICLE_RESTORE, ARTICLE_PUBLISH, ARTICLE_WITHDRAW, ARTICLE_LINK_CREATE, ARTICLE_LINK_REVOKE,
+                    RESOURCE_ACCESS_MANAGE);
+        }
+        if (type.equals(ARTICLE_FOLDER)) {
+            return Set.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT, ARTICLE_FOLDER_SHARE, ARTICLE_FOLDER_DELETE,
+                    ARTICLE_FOLDER_RESTORE, RESOURCE_ACCESS_MANAGE);
+        }
+        if (type.equals(ARTICLE_ATTACHMENT)) {
+            return Set.of(ARTICLE_ATTACHMENT_READ, ARTICLE_ATTACHMENT_ATTACH, ARTICLE_ATTACHMENT_DELETE, RESOURCE_ACCESS_MANAGE);
         }
         if (type.equals(COLLECTION)) {
-            return Set.of(COLLECTION_READ, COLLECTION_EDIT, COLLECTION_SHARE, COLLECTION_DELETE, COLLECTION_AI_USE, RESOURCE_ACCESS_MANAGE);
+            return Set.of(COLLECTION_READ, COLLECTION_EDIT, COLLECTION_SHARE, COLLECTION_DELETE, COLLECTION_RESTORE,
+                    COLLECTION_AI_USE, RESOURCE_ACCESS_MANAGE);
         }
         if (type.equals(ASSISTANT)) {
             return Set.of(ASSISTANT_READ, ASSISTANT_EDIT, ASSISTANT_PUBLISH, ASSISTANT_DISABLE, ASSISTANT_SHARE, ASSISTANT_USE, RESOURCE_ACCESS_MANAGE);

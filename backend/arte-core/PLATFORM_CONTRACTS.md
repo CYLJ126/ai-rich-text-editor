@@ -53,6 +53,22 @@
 组织不可变返回对象。原设计中的伪代码类型按上述嵌套类型落地。多动作 grant 返回 `GrantResult`，含逐项记录及 ACL
 版本；授权管理列表明确传入当前 scope。
 
+## 通用资源集合
+
+`com.arte.core.pojo.collection` 声明 `ResourceCollection` 和 `CollectionMemberChange`，`com.arte.core.api.collection` 声明
+`ResourceCollectionService`。集合使用已有 `COLLECTION` 资源类型，按 `Scope` 归属工作空间，每个集合声明一种成员资源类型。成员以
+`ResourceRef` 引用原资源。核心模型分别记录集合版本和成员版本。
+
+查询先验证集合读取资格。成员分页基于当前可见成员计算总数和结果。写入在实际事务内验证集合编辑、成员真实范围和业务资格，然后用
+`validateAgainst` 检查当前集合与预期成员版本。`membersToChange`
+用本次目标中已存在的关系计算实际追加、移除或排序，未选成员保留位置。实际写入通过条件更新推进成员版本，成功回执和领域写入一起提交。成员变更最多
+99 项，集合自身占同一批写门控的一项。
+
+领域模块实现服务和持久化，并通过 `ResourceDescriptorProvider`
+及现有资源登记接口提供可信归属和状态。当前由文章集合设计接入，物理表和文章规则见[文章集合实现](../../ARTE%20ARTICLE%20需求及设计.md#741-core-集合契约与文章实现)
+。core 授权要求每种资源类型只有一个描述提供者。后续若多个模块共用 `collection`
+类型，应由一个提供者按服务端登记的集合归属分派给相应实现，并保证集合标识在租户内全局唯一。
+
 ## access 管理关系与接口覆盖
 
 `com.arte.core.spi.access`

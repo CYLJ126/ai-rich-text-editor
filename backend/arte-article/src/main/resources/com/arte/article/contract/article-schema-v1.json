@@ -1,0 +1,866 @@
+{
+  "schemaVersion": "article-tiptap-v1",
+  "digestVersion": "article-json-sha256-v1",
+  "converterVersion": "article-text-v1",
+  "limits": {
+    "maxUtf8Bytes": 2097152,
+    "maxNodes": 50000,
+    "maxDepth": 64
+  },
+  "nodeIdTypes": [
+    "paragraph",
+    "heading",
+    "blockquote",
+    "bulletList",
+    "orderedList",
+    "listItem",
+    "taskList",
+    "taskItem",
+    "table",
+    "tableRow",
+    "tableCell",
+    "tableHeader",
+    "codeBlock",
+    "image",
+    "audio",
+    "video",
+    "youtube",
+    "blockMath",
+    "mermaid",
+    "canvasBlock",
+    "horizontalRule",
+    "details",
+    "detailsSummary",
+    "detailsContent",
+    "nestedReactContentNode"
+  ],
+  "attachmentTypes": [
+    "image",
+    "audio",
+    "video",
+    "link"
+  ],
+  "nodes": {
+    "paragraph": {
+      "content": "inline*",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "textAlign": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "mermaid": {
+      "content": "(text | hardBreak)*",
+      "group": "block",
+      "marks": "",
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "data-content-type": {
+          "default": "mermaid",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "blockquote": {
+      "content": "block+",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "bulletList": {
+      "content": "listItem+",
+      "group": "block list",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "doc": {
+      "content": "block+",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {}
+    },
+    "hardBreak": {
+      "content": "",
+      "group": "inline",
+      "marks": null,
+      "inline": true,
+      "attrs": {}
+    },
+    "horizontalRule": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "listItem": {
+      "content": "paragraph block*",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "orderedList": {
+      "content": "listItem+",
+      "group": "block list",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "start": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "type": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "text": {
+      "content": "",
+      "group": "inline",
+      "marks": null,
+      "inline": true,
+      "attrs": {}
+    },
+    "heading": {
+      "content": "inline*",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "textAlign": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "level": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        }
+      }
+    },
+    "table": {
+      "content": "tableRow+",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "striped": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "headerColored": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "borderStyle": {
+          "default": "all",
+          "valueType": "string",
+          "nullable": false
+        },
+        "density": {
+          "default": "standard",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "tableHeader": {
+      "content": "block+",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "colspan": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "rowspan": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "colwidth": {
+          "default": null,
+          "valueType": "positiveInteger[]",
+          "nullable": true
+        },
+        "align": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "backgroundColor": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "details": {
+      "content": "detailsSummary detailsContent",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "detailsSummary": {
+      "content": "text*",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "detailsContent": {
+      "content": "block+",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "taskItem": {
+      "content": "paragraph block*",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "checked": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        }
+      }
+    },
+    "taskList": {
+      "content": "taskItem+",
+      "group": "block list",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "tableRow": {
+      "content": "(tableCell | tableHeader)*",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        }
+      }
+    },
+    "tableCell": {
+      "content": "block+",
+      "group": "",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "colspan": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "rowspan": {
+          "default": 1,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "colwidth": {
+          "default": null,
+          "valueType": "positiveInteger[]",
+          "nullable": true
+        },
+        "align": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "verticalAlign": {
+          "default": "top",
+          "valueType": "string",
+          "nullable": false
+        },
+        "backgroundColor": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "image": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "attachmentId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "src": {
+          "default": null,
+          "valueType": "mediaUrl",
+          "nullable": true
+        },
+        "alt": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "title": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "width": {
+          "default": null,
+          "valueType": "positiveInteger",
+          "nullable": true
+        },
+        "height": {
+          "default": null,
+          "valueType": "positiveInteger",
+          "nullable": true
+        }
+      }
+    },
+    "blockMath": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "latex": {
+          "default": "",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "inlineMath": {
+      "content": "",
+      "group": "inline",
+      "marks": null,
+      "inline": true,
+      "attrs": {
+        "latex": {
+          "default": "",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "codeBlock": {
+      "content": "text*",
+      "group": "block",
+      "marks": "",
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "language": {
+          "default": "plaintext",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "canvasBlock": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "canvasType": {
+          "default": "drawio",
+          "valueType": "string",
+          "nullable": false
+        },
+        "title": {
+          "default": "",
+          "valueType": "string",
+          "nullable": false
+        },
+        "sourceUrl": {
+          "default": "",
+          "valueType": "mediaUrl",
+          "nullable": false
+        },
+        "data": {
+          "default": "",
+          "valueType": "canvasData",
+          "nullable": false
+        },
+        "preview": {
+          "default": "",
+          "valueType": "canvasPreview",
+          "nullable": false
+        },
+        "schemaVersion": {
+          "default": 4,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "aiConversationId": {
+          "default": "",
+          "valueType": "string",
+          "nullable": false,
+          "defaultOnly": true
+        },
+        "aiModelId": {
+          "default": 0,
+          "valueType": "integer",
+          "nullable": false,
+          "defaultOnly": true
+        },
+        "aiModelName": {
+          "default": "",
+          "valueType": "string",
+          "nullable": false,
+          "defaultOnly": true
+        }
+      }
+    },
+    "nestedReactContentNode": {
+      "content": "block+",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "content": {
+          "default": "Content - This is a custom React node view!",
+          "valueType": "string",
+          "nullable": false
+        },
+        "title": {
+          "default": "Title - Nested React Content Node",
+          "valueType": "string",
+          "nullable": false
+        }
+      }
+    },
+    "youtube": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "src": {
+          "default": null,
+          "valueType": "mediaUrl",
+          "nullable": true
+        },
+        "start": {
+          "default": 0,
+          "valueType": "integer",
+          "nullable": false
+        },
+        "width": {
+          "default": 640,
+          "valueType": "positiveInteger",
+          "nullable": false
+        },
+        "height": {
+          "default": 480,
+          "valueType": "positiveInteger",
+          "nullable": false
+        }
+      }
+    },
+    "audio": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "attachmentId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "src": {
+          "default": null,
+          "valueType": "mediaUrl",
+          "nullable": true
+        },
+        "controls": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "autoplay": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "loop": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "muted": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "preload": {
+          "default": "metadata",
+          "valueType": "string",
+          "nullable": false
+        },
+        "controlslist": {
+          "valueType": "string",
+          "nullable": true
+        },
+        "crossorigin": {
+          "valueType": "string",
+          "nullable": true
+        },
+        "disableremoteplayback": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        }
+      }
+    },
+    "video": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "attachmentId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "src": {
+          "default": "",
+          "valueType": "mediaUrl",
+          "nullable": false
+        },
+        "title": {
+          "default": "视频播放器",
+          "valueType": "string",
+          "nullable": false
+        },
+        "poster": {
+          "default": "",
+          "valueType": "mediaUrl",
+          "nullable": false
+        },
+        "controls": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "autoplay": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "loop": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "muted": {
+          "default": false,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "playsInline": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "preload": {
+          "default": "metadata",
+          "valueType": "string",
+          "nullable": false
+        },
+        "aspectRatio": {
+          "default": "16 / 9",
+          "valueType": "string",
+          "nullable": false
+        },
+        "widthPercent": {
+          "default": 100,
+          "valueType": "decimal",
+          "nullable": false
+        },
+        "bilibiliDanmaku": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        },
+        "bilibiliPage": {
+          "default": null,
+          "valueType": "positiveInteger",
+          "nullable": true
+        },
+        "bilibiliStartTime": {
+          "default": null,
+          "valueType": "nonnegativeInteger",
+          "nullable": true
+        },
+        "bilibiliShowPoster": {
+          "default": true,
+          "valueType": "boolean",
+          "nullable": false
+        }
+      }
+    }
+  },
+  "marks": {
+    "link": {
+      "excludes": null,
+      "attrs": {
+        "attachmentId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "href": {
+          "default": null,
+          "valueType": "linkUrl",
+          "nullable": true
+        },
+        "target": {
+          "default": "_blank",
+          "valueType": "string",
+          "nullable": false
+        },
+        "rel": {
+          "default": "noopener noreferrer nofollow",
+          "valueType": "string",
+          "nullable": false
+        },
+        "class": {
+          "default": "my-link text-foreground! underline underline-offset-[3px] transition-colors cursor-pointer",
+          "valueType": "string",
+          "nullable": false,
+          "defaultOnly": true
+        },
+        "title": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "textStyle": {
+      "excludes": null,
+      "attrs": {
+        "fontSize": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "fontFamily": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "color": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "lineHeight": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        },
+        "backgroundColor": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "bold": {
+      "excludes": null,
+      "attrs": {}
+    },
+    "code": {
+      "excludes": "_",
+      "attrs": {}
+    },
+    "italic": {
+      "excludes": null,
+      "attrs": {}
+    },
+    "strike": {
+      "excludes": null,
+      "attrs": {}
+    },
+    "underline": {
+      "excludes": null,
+      "attrs": {}
+    },
+    "highlight": {
+      "excludes": null,
+      "attrs": {
+        "color": {
+          "default": null,
+          "valueType": "string",
+          "nullable": true
+        }
+      }
+    },
+    "subscript": {
+      "excludes": null,
+      "attrs": {}
+    },
+    "superscript": {
+      "excludes": null,
+      "attrs": {}
+    }
+  }
+}

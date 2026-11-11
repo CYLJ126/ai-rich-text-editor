@@ -77,7 +77,7 @@ public final class DefaultRolePermissions {
             if (!tenant.allowedCreationTypes().contains(creationType)
                     || !workspace.allowedCreationTypes().contains(creationType)) return AccessReasonEnum.POLICY_DENIED;
             boolean standard = role == WorkspaceRoleEnum.OWNER || role == WorkspaceRoleEnum.ADMIN
-                    || (role == WorkspaceRoleEnum.MEMBER && Set.of(ARTICLE, COLLECTION).contains(creationType));
+                    || (role == WorkspaceRoleEnum.MEMBER && Set.of(ARTICLE, COLLECTION, ARTICLE_FOLDER, ARTICLE_ATTACHMENT).contains(creationType));
             boolean extra = tenant.extraCreationRoles().getOrDefault(creationType, Set.of()).contains(role)
                     && workspace.extraCreationRoles().getOrDefault(creationType, Set.of()).contains(role);
             return decision(standard || extra);
@@ -87,6 +87,8 @@ public final class DefaultRolePermissions {
 
     private static ResourceType creationType(Action action) {
         if (action.equals(ARTICLE_CREATE)) return ARTICLE;
+        if (action.equals(ARTICLE_FOLDER_CREATE)) return ARTICLE_FOLDER;
+        if (action.equals(ARTICLE_ATTACHMENT_CREATE)) return ARTICLE_ATTACHMENT;
         if (action.equals(COLLECTION_CREATE)) return COLLECTION;
         if (action.equals(MODEL_CREATE)) return MODEL;
         if (action.equals(ASSISTANT_CREATE)) return ASSISTANT;

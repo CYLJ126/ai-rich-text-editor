@@ -1,6 +1,7 @@
 **
 !frontend/
 !frontend/**
+!backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json
 !deploy/
 !deploy/frontend/
 !deploy/frontend/**

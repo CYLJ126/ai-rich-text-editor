@@ -13,6 +13,7 @@
         <module>arte-core</module>
         <module>arte-app</module>
         <module>arte-ai</module>
+        <module>arte-article</module>
     </modules>
     <licenses>
         <license>

@@ -1,0 +1,88 @@
+import {getSchema} from '@tiptap/core';
+import {describe, expect, it, vi} from 'vitest';
+import {ARTICLE_SCHEMA, articleRecoveryKey, supportsArticleSchema} from '@/services/arte-article/contract';
+import {articleV1Extensions} from './articleV1Extensions';
+
+// 只替换 IO／NodeView，不替换提供 Schema 的真实编辑器扩展。
+vi.mock('@/services/upload', () => ({uploadImage: vi.fn(), uploadFile: vi.fn()}));
+vi.mock('@/components/AI/MarkdownRenderer', () => ({default: () => null}));
+vi.mock('./canvas/canvas-block-view', () => ({CanvasBlockView: () => null}));
+vi.mock('./image/image-view', () => ({ImageView: () => null}));
+vi.mock('./audio/audio-view', () => ({AudioView: () => null}));
+vi.mock('./video/video-view', () => ({VideoView: () => null}));
+vi.mock('./mermaid/mermaid-view', () => ({MermaidView: () => null}));
+vi.mock('./CodeBlock/CodeBlockView', () => ({default: () => null}));
+
+type AttributeMap = Record<string, object>;
+
+function defaults(attrs: AttributeMap = {}) {
+  return Object.fromEntries(Object.entries(attrs).map(([name, spec]) => [
+    name, 'default' in spec && spec.default !== undefined ? {default: spec.default} : {},
+  ]));
+}
+
+describe('BasicWriting 新文章 Schema', () => {
+  it('agrees with real node and mark definitions and excludes legacy IO extensions', () => {
+    const extensions = articleV1Extensions();
+    const {nodes, marks} = getSchema(extensions);
+    expect(Object.keys(nodes).sort()).toEqual(Object.keys(ARTICLE_SCHEMA.nodes).sort());
+    expect(Object.keys(marks).sort()).toEqual(Object.keys(ARTICLE_SCHEMA.marks).sort());
+    for (const [name, item] of Object.entries(ARTICLE_SCHEMA.nodes)) {
+      const spec = nodes[name].spec;
+      expect({
+        content: spec.content ?? '', group: spec.group ?? '', marks: spec.marks ?? null,
+        inline: spec.inline ?? name === 'text', attrs: defaults(spec.attrs),
+      }).toEqual({...item, attrs: defaults(item.attrs)});
+    }
+    for (const [name, item] of Object.entries(ARTICLE_SCHEMA.marks)) {
+      const spec = marks[name].spec;
+      expect({excludes: spec.excludes ?? null, attrs: defaults(spec.attrs)})
+        .toEqual({...item, attrs: defaults(item.attrs)});
+    }
+    expect(Object.values(nodes).filter(node => node.spec.attrs?.nodeId).map(node => node.name).sort())
+      .toEqual([...ARTICLE_SCHEMA.nodeIdTypes].sort());
+    expect(extensions.map(ext => ext.name)).not.toContain('fileHandler');
+    expect(extensions.map(ext => ext.name)).not.toContain('insecureImagePasteHandler');
+    expect(nodes.aiWriter).toBeUndefined();
+  });
+
+  it('preserves selected block identities, rich text and attachment references through JSON', () => {
+    const schema = getSchema(articleV1Extensions());
+    const input = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: {nodeId: 'p-1'},
+          content: [{type: 'text', text: '中文与 emoji 🌿', marks: [{type: 'bold'}]}],
+        },
+        {type: 'image', attrs: {nodeId: 'img-1', attachmentId: 'asset-1'}},
+        {
+          type: 'table', attrs: {nodeId: 't-1'},
+          content: [{
+            type: 'tableRow', attrs: {nodeId: 'r-1'},
+            content: [{
+              type: 'tableCell', attrs: {nodeId: 'c-1'},
+              content: [{type: 'paragraph', attrs: {nodeId: 'p-2'}}],
+            }],
+          }],
+        },
+      ],
+    };
+    const doc = schema.nodeFromJSON(input);
+    doc.check();
+    expect(doc.toJSON()).toMatchObject(input);
+    expect(schema.nodeFromJSON(doc.toJSON()).eq(doc)).toBe(true);
+    expect(() => schema.nodeFromJSON({type: 'doc', content: [{type: 'tableRow'}]}).check()).toThrow();
+  });
+
+  it('keeps new recovery scoped and does not open unknown schema versions for editing', () => {
+    const scope = {tenantId: 'tenant', workspaceId: 'one'};
+    expect(articleRecoveryKey('alice', scope, 'doc-1', 'tab-1'))
+      .not.toBe(articleRecoveryKey('alice', {...scope, workspaceId: 'two'}, 'doc-1', 'tab-1'));
+    expect(articleRecoveryKey('alice', scope, 'doc-1', 'tab-1'))
+      .not.toBe(articleRecoveryKey('bob', scope, 'doc-1', 'tab-1'));
+    expect(supportsArticleSchema(ARTICLE_SCHEMA.schemaVersion)).toBe(true);
+    expect(supportsArticleSchema('article-tiptap-v99')).toBe(false);
+  });
+});

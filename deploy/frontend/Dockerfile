@@ -16,6 +16,7 @@ RUN --mount=type=cache,id=arte-frontend-yarn-${TARGETARCH},target=/usr/local/sha
     yarn install --frozen-lockfile --ignore-scripts
 
 COPY frontend/ ./
+COPY backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json /workspace/backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json
 ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 

@@ -49,6 +49,29 @@ public final class PlatformActions {
     public static final Action ARTICLE_DELETE = new Action("article:delete");
     public static final Action ARTICLE_EXPORT = new Action("article:export");
     public static final Action ARTICLE_EGRESS = new Action("article:egress");
+    public static final Action ARTICLE_RESTORE = new Action("article:restore");
+    public static final Action ARTICLE_PUBLISH = new Action("article:publish");
+    public static final Action ARTICLE_WITHDRAW = new Action("article:withdraw");
+    public static final Action ARTICLE_LINK_CREATE = new Action("article:link:create");
+    public static final Action ARTICLE_LINK_REVOKE = new Action("article:link:revoke");
+
+    /**
+     * 目录只组织位置，不向子资源传递授权。
+     */
+    public static final Action ARTICLE_FOLDER_CREATE = new Action("article-folder:create");
+    public static final Action ARTICLE_FOLDER_READ = new Action("article-folder:read");
+    public static final Action ARTICLE_FOLDER_EDIT = new Action("article-folder:edit");
+    public static final Action ARTICLE_FOLDER_SHARE = new Action("article-folder:share");
+    public static final Action ARTICLE_FOLDER_DELETE = new Action("article-folder:delete");
+    public static final Action ARTICLE_FOLDER_RESTORE = new Action("article-folder:restore");
+
+    /**
+     * 附件独立授权；附着后的字节交付还须核对正文关系。
+     */
+    public static final Action ARTICLE_ATTACHMENT_CREATE = new Action("article-attachment:create");
+    public static final Action ARTICLE_ATTACHMENT_READ = new Action("article-attachment:read");
+    public static final Action ARTICLE_ATTACHMENT_ATTACH = new Action("article-attachment:attach");
+    public static final Action ARTICLE_ATTACHMENT_DELETE = new Action("article-attachment:delete");
 
     /** ================================ 集合动作 ================================ */
     public static final Action COLLECTION_CREATE = new Action("collection:create");
@@ -57,6 +80,7 @@ public final class PlatformActions {
     public static final Action COLLECTION_SHARE = new Action("collection:share");
     public static final Action COLLECTION_DELETE = new Action("collection:delete");
     public static final Action COLLECTION_AI_USE = new Action("collection:ai:use");
+    public static final Action COLLECTION_RESTORE = new Action("collection:restore");
 
     /** ================================ 模型动作 ================================ */
     public static final Action MODEL_CREATE = new Action("model:create");

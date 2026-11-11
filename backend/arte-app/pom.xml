@@ -14,12 +14,7 @@
     <dependencies>
         <dependency>
             <groupId>com.arte</groupId>
-            <artifactId>arte-core</artifactId>
-            <version>${project.parent.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.arte</groupId>
-            <artifactId>arte-ai</artifactId>
+            <artifactId>arte-article</artifactId>
             <version>${project.parent.version}</version>
         </dependency>
         <!-- Spring Security -->
@@ -130,6 +125,7 @@
                                 <testInclude>**/platform/persistence/*.java</testInclude>
                                 <testInclude>**/platform/workspace/*.java</testInclude>
                                 <testInclude>**/platform/identity/*.java</testInclude>
+                                <testInclude>**/platform/article/*.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
