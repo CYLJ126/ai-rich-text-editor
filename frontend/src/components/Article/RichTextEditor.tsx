@@ -54,6 +54,7 @@ import type {
 } from '@/types/rt.type';
 import {exportFile, exportPdf} from '@/utils/fileUtil';
 import styles from './RichTextEditor.less';
+import {ArticleWritingEditor, type ArticleWritingEditorProps} from './ArticleWritingEditor';
 
 export interface RichTextEditorRef {
   toggleShowMetaInfo?: () => void;
@@ -62,6 +63,7 @@ export interface RichTextEditorRef {
 
 // ─── 富文本编辑器属性 ───
 export interface RichTextEditorProps {
+  writing?: ArticleWritingEditorProps;
   onBackHome?: () => void;
   editorHeight?: number; // 编辑器高度
   onSaved?: (success: boolean) => void; // 保存完成回调
@@ -1073,6 +1075,7 @@ const EditorLayout = forwardRef<RichTextEditorRef, RichTextEditorProps>(
 
 const RichTextEditor = forwardRef<RichTextEditorRef, RichTextEditorProps>(
   (props, ref) => {
+    if (props.writing) return <ArticleWritingEditor {...props.writing}/>;
     return (
       <RichTextProvider>
         <EditorLayout {...props} ref={ref} />

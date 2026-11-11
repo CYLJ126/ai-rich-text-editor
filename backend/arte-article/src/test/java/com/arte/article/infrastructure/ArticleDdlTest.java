@@ -29,15 +29,15 @@ class ArticleDdlTest {
         String schema = ddl.replaceAll("(?im)^--.*$", "");
         var statements = schema.split(";");
         for (String statement : statements) {
-            if (!statement.isBlank()) assertTrue(statement.stripLeading().startsWith(
+            if (!statement.isBlank()) assertTrue(statement.stripLeading().replaceAll("\\s+", " ").startsWith(
                     "CREATE TABLE IF NOT EXISTS arte_article_"), statement);
         }
         assertFalse(schema.toUpperCase(java.util.Locale.ROOT).contains("ON DELETE CASCADE"));
         assertFalse(schema.contains("REFERENCES arte_rt_"));
 
         String h2Ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                .replaceAll(" ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='[^']*'", "")
-                .replace("JSON_VALID(canonical_json)", "canonical_json IS JSON");
+                .replaceAll(" ENGINE=InnoDB ROW_FORMAT=\\s*DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE\\s*=\\s*utf8mb4_bin COMMENT='[^']*'", "")
+                .replaceAll("JSON_VALID\\s*\\(\\s*canonical_json\\s*\\)", "canonical_json IS JSON");
         try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID()
                 + ";MODE=MySQL", "sa", "", true)) {
             verifyConstraints(h2Ddl, source);

@@ -125,7 +125,8 @@ public final class ArticleContracts {
     /**
      * 正文修订与资源 CAS 分别返回；回执只保存摘要及引用，不复制正文。
      */
-    public record SaveReceipt(String articleId, long articleVersion, long revisionNo, String contentDigest) {
+    public record SaveReceipt(String articleId, long articleVersion, long revisionNo, String contentDigest,
+                              boolean noChange) {
         public SaveReceipt {
             resourceId(articleId);
             version(articleVersion);

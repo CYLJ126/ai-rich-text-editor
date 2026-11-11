@@ -13,15 +13,18 @@ import {
   ArticleSkeleton
 } from "@/components/Article/components";
 
+import {ArticleWritingHome} from './ArticleWritingHome';
+
 const {Title} = Typography;
 
 const PAGE_SIZE = 10;
 
 interface ArticleHomeProps {
+  writingHome?: React.ComponentProps<typeof ArticleWritingHome>;
   onArticleSelect?: (activeJumpInfo: ActiveSelectedInfo) => void | Promise<void>;
 }
 
-const ArticleHome: React.FC<ArticleHomeProps> = ({onArticleSelect}) => {
+const LegacyArticleHome: React.FC<ArticleHomeProps> = ({onArticleSelect}) => {
   // 文章列表
   const [articles, setArticles] = useState<ArticleCardProps[]>([]);
   // 加载状态
@@ -243,4 +246,6 @@ const ArticleHome: React.FC<ArticleHomeProps> = ({onArticleSelect}) => {
   );
 };
 
-export default ArticleHome;
+export default function ArticleHome(props: ArticleHomeProps) {
+  return props.writingHome ? <ArticleWritingHome {...props.writingHome}/> : <LegacyArticleHome {...props}/>;
+}

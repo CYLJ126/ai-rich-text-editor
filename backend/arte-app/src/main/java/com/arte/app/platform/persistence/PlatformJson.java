@@ -2,6 +2,8 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
+import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleWriting;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -33,6 +35,9 @@ public final class PlatformJson {
 
     private static final Map<String, Class<?>> RESULTS =
             Map.ofEntries(
+                    Map.entry(ArticleWriting.SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class),
+                    Map.entry(ArticleWriting.DRAFT_RESULT_SCHEMA, ArticleWriting.DraftReceipt.class),
+                    Map.entry(ArticleWriting.CHECKPOINT_RESULT_SCHEMA, ArticleWriting.Checkpoint.class),
                     Map.entry("personal:view:v1", WorkspaceViews.PersonalWorkspaceView.class),
                     Map.entry("workspace:view:v1", WorkspaceViews.WorkspaceView.class),
                     Map.entry("workspace:closure:v1", com.arte.core.pojo.workspace.ClosureView.class),

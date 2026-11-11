@@ -9,30 +9,16 @@ import {
   MessageOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
-import { Button, Modal, Splitter } from 'antd';
+import {Alert, Button, Modal, Spin, Splitter} from 'antd';
+import {useModel} from '@umijs/max';
 import dayjs from 'dayjs';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { RightSidebar, type SidePanel } from '@/components';
-import { type AIChatHandleRef, ChattingSider } from '@/components/AI';
-import {
-  ChatProvider,
-  type ChatRequestContext,
-  useChatData,
-} from '@/components/AI/ChatContext';
-import type { MessageOperationProps } from '@/components/AI/MessageList';
-import {
-  ArticleHome,
-  RichTextEditor,
-  useArticleInfoStore,
-  useEditorStore,
-} from '@/components/Article';
+import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
+import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
+import {RightSidebar, type SidePanel} from '@/components';
+import {type AIChatHandleRef, ChattingSider} from '@/components/AI';
+import {ChatProvider, type ChatRequestContext, useChatData,} from '@/components/AI/ChatContext';
+import type {MessageOperationProps} from '@/components/AI/MessageList';
+import {ArticleHome, RichTextEditor, useArticleInfoStore, useEditorStore,} from '@/components/Article';
 import {
   ArticleHistoryCompare,
   ArticleHistoryPanel,
@@ -44,16 +30,14 @@ import {
   TableOfContents,
   WritingManager,
 } from '@/components/Article/components';
-import { COMMENT_THREAD_CLICK_EVENT } from '@/components/Article/extension/comments/commentsExtension';
-import type { RichTextEditorRef } from '@/components/Article/RichTextEditor';
-import type {
-  ActiveSelectedInfo,
-  ArticleHistoryVersion,
-  ArticlePanelType,
-  PageShowType,
-} from '@/types/rt.type';
-import { useComponentHeight } from '@/utils/useDynamicHeight';
+import {COMMENT_THREAD_CLICK_EVENT} from '@/components/Article/extension/comments/commentsExtension';
+import type {RichTextEditorRef} from '@/components/Article/RichTextEditor';
+import type {ActiveSelectedInfo, ArticleHistoryVersion, ArticlePanelType, PageShowType,} from '@/types/rt.type';
+import {useComponentHeight} from '@/utils/useDynamicHeight';
 import styles from './index.less';
+import ArticleWritingPage from './ArticleWritingPage';
+import {currentAiCredential} from '@/services/arte-ai/request';
+import {getWritingCapabilities, getWritingSession} from '@/services/arte-article/writing';
 
 const BasicWriting: React.FC = () => {
   const setActiveJumpInfo = useArticleInfoStore(
@@ -619,7 +603,7 @@ const BasicWriting: React.FC = () => {
   );
 };
 
-export default function BasicWritingLayout() {
+function LegacyBasicWritingLayout() {
   const articleInfo = useArticleInfoStore((state) => state.articleInfo);
   const editor = useEditorStore((state) => state.editor);
   const buildRequest = useCallback(
@@ -680,4 +664,49 @@ export default function BasicWritingLayout() {
       <BasicWriting />
     </ChatProvider>
   );
+}
+
+export default function BasicWritingLayout() {
+  const {initialState} = useModel('@@initialState');
+  const credential = currentAiCredential();
+  const identity = initialState?.currentUser?.id;
+  const [entry, setEntry] = useState<{
+    credential: string | null;
+    writing: boolean;
+    subjectId?: string;
+    failed?: boolean
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setEntry(undefined);
+    const load = async () => {
+      try {
+        const capabilities = await getWritingCapabilities(controller.signal);
+        if (controller.signal.aborted || currentAiCredential() !== credential) return;
+        if (!capabilities.success || typeof capabilities.data?.capabilities?.writing !== 'boolean') throw new Error();
+        if (!capabilities.data.capabilities.writing) {
+          setEntry({credential, writing: false});
+          return;
+        }
+        const session = await getWritingSession(controller.signal);
+        if (!session.success || !session.data?.subjectId) throw new Error();
+        if (!controller.signal.aborted && currentAiCredential() === credential)
+          setEntry({credential, writing: true, subjectId: session.data.subjectId});
+      } catch {
+        if (!controller.signal.aborted && currentAiCredential() === credential)
+          setEntry({credential, writing: false, failed: true});
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [credential, identity, attempt]);
+  if (!entry || entry.credential !== credential) return <div className="p-5"><Spin/></div>;
+  if (entry.failed) return <div className="space-y-3 p-5">
+    <Alert type="error" title="无法读取文章工作台状态" showIcon/>
+    <Button onClick={() => setAttempt(value => value + 1)}>重试</Button>
+  </div>;
+  return entry.writing && entry.subjectId
+    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId}/>
+    : <LegacyBasicWritingLayout/>;
 }

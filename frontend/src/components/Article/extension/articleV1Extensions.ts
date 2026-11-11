@@ -1,5 +1,8 @@
 import {Extension} from '@tiptap/core';
 import UniqueID from '@tiptap/extension-unique-id';
+import {ReactNodeViewRenderer} from '@tiptap/react';
+import ArticleCanvasNodeView from './ArticleCanvasNodeView';
+import {CanvasBlock} from './canvas/canvas';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {TiptapAudio} from './audio/audio';
 import {defaultExtensions} from './defaultExtensions';
@@ -17,10 +20,16 @@ const ArticleAttachmentRef = Extension.create({
   },
 });
 
-/** 供同一个 BasicWriting 编辑器采用的新内容配置；AC0 不切换页面数据或执行旧 AI。 */
+const ArticleCanvasBlock = CanvasBlock.extend({
+  addNodeView: () => ReactNodeViewRenderer(ArticleCanvasNodeView),
+});
+
+/** 新文章编辑器使用的共享节点配置。 */
 export function articleV1Extensions() {
   return [
-    ...defaultExtensions.filter(({name}) => name !== 'fileHandler' && name !== 'insecureImagePasteHandler'),
+    ...defaultExtensions
+      .filter(({name}) => name !== 'fileHandler' && name !== 'insecureImagePasteHandler')
+      .map(extension => extension.name === 'canvasBlock' ? ArticleCanvasBlock : extension),
     TiptapYoutube,
     TiptapAudio,
     TiptapVideo,

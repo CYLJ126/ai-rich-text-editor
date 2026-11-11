@@ -1,0 +1,287 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.pojo.ArticleContentLimits;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+import java.util.regex.Pattern;
+
+import static com.arte.article.contract.ArticleErrorCode.*;
+
+/**
+ * 文章文档编解码器
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/11 20:44 ✾
+ *
+ */
+public final class ArticleDocumentCodec {
+
+    public record Document(String json, String digest, String plainText) {
+    }
+
+    public static final String DIGEST_VERSION = "article-json-sha256-v1";
+    public static final String CONVERTER_VERSION = "article-text-v1";
+    private static final Pattern CONTENT_TERM = Pattern.compile("(\\([^)]*\\)|[a-zA-Z]+)([+*]?)");
+    private static final Pattern STABLE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
+    private static final Set<String> NODE_KEYS = Set.of("type", "attrs", "content", "text", "marks");
+    private static final Set<String> MARK_KEYS = Set.of("type", "attrs");
+    private final ArticleContentLimits limits;
+    private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                    .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(256).maxNumberLength(128).build())
+                    .build())
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .build();
+    private final JsonNode schema;
+
+    public ArticleDocumentCodec(ArticleContentLimits limits) {
+        this.limits = limits;
+        try (var stream = getClass().getResourceAsStream("/com/arte/article/contract/article-schema-v1.json")) {
+            if (stream == null) throw new IllegalStateException("Missing article schema");
+            schema = json.readTree(stream);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot load article schema", e);
+        }
+    }
+
+    public Document validate(DocumentInput input) {
+        byte[] supplied = input.canonicalJson().getBytes(StandardCharsets.UTF_8);
+        if (supplied.length > limits.maxUtf8Bytes()) throw new ArticleFailure(LIMIT_EXCEEDED);
+        JsonNode root;
+        try {
+            root = json.readTree(input.canonicalJson());
+        } catch (tools.jackson.core.JacksonException e) {
+            throw invalid();
+        }
+        if (root == null || !"doc".equals(root.path("type").asString())) throw invalid();
+        var validation = new Validation();
+        validation.node(root, 1, false);
+        var output = new StringBuilder();
+        canonical(root, output);
+        String canonicalJson = output.toString();
+        byte[] bytes = canonicalJson.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > limits.maxUtf8Bytes()) throw new ArticleFailure(LIMIT_EXCEEDED);
+        try {
+            return new Document(canonicalJson, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
+                    validation.plain.toString().stripTrailing());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private final class Validation {
+        final Set<String> ids = new HashSet<>();
+        final StringBuilder plain = new StringBuilder();
+        int count;
+
+        void node(JsonNode input, int depth, boolean allowMarks) {
+            if (++count > limits.maxNodes() || depth > limits.maxDepth()) throw new ArticleFailure(LIMIT_EXCEEDED);
+            fields(input, NODE_KEYS);
+            var node = (ObjectNode) input;
+            String type = string(node.path("type"));
+            var spec = schema.path("nodes").path(type);
+            if (spec.isMissingNode() || ("doc".equals(type) && depth != 1)) throw invalid();
+            attrs(node, spec);
+            if ("text".equals(type)) {
+                String text = string(node.path("text"));
+                if (text.isEmpty()) throw invalid();
+                plain.append(text);
+            } else if (node.has("text")) {
+                throw invalid();
+            }
+            if (node.has("marks")) {
+                if (!node.path("marks").isArray()) throw invalid();
+                var names = new HashSet<String>();
+                for (JsonNode mark : node.path("marks")) {
+                    fields(mark, MARK_KEYS);
+                    String name = string(mark.path("type"));
+                    var markSpec = schema.path("marks").path(name);
+                    if (!allowMarks || !spec.path("inline").asBoolean(false)
+                            || markSpec.isMissingNode() || !names.add(name)) throw invalid();
+                    attrs((ObjectNode) mark, markSpec);
+                }
+                if (names.contains("code") && names.size() > 1) throw invalid();
+                if (names.isEmpty()) node.remove("marks");
+            }
+            if (node.has("content") && !node.path("content").isArray()) throw invalid();
+            var children = node.has("content") ? (ArrayNode) node.path("content") : json.createArrayNode();
+            checkChildren(children, spec.path("content").asString(""));
+            if (children.isEmpty()) node.remove("content");
+            boolean childMarks = !"".equals(spec.path("marks").asString(null))
+                    && spec.path("content").asString("").equals("inline*");
+            for (JsonNode child : children) node(child, depth + 1, childMarks);
+            if ("hardBreak".equals(type) || Arrays.asList(spec.path("group").asString("").split(" ")).contains("block"))
+                plain.append('\n');
+        }
+
+        void attrs(ObjectNode item, JsonNode spec) {
+            var definitions = spec.path("attrs");
+            if (item.has("attrs") && !item.path("attrs").isObject()) throw invalid();
+            var attrs = item.has("attrs") ? (ObjectNode) item.path("attrs") : json.createObjectNode();
+            for (String key : attrs.propertyNames()) if (!definitions.has(key)) throw invalid();
+            for (var entry : definitions.properties()) {
+                var name = entry.getKey();
+                var rule = entry.getValue();
+                if (!attrs.has(name)) {
+                    if (!rule.has("default")) continue;
+                    attrs.set(name, rule.get("default"));
+                }
+                var value = attrs.get(name);
+                if ("nodeId".equals(name)) {
+                    if (value.isNull()) throw invalid();
+                    if (!ids.add(string(value))) throw invalid();
+                }
+                if (value.isNull() && rule.path("nullable").asBoolean(false)) continue;
+                if (rule.path("defaultOnly").asBoolean(false) && !value.equals(rule.get("default"))) throw invalid();
+                validateAttribute(name, value, rule.path("valueType").asString());
+            }
+            if (attrs.isEmpty()) item.remove("attrs");
+            else item.set("attrs", attrs);
+        }
+    }
+
+    private void checkChildren(ArrayNode children, String expression) {
+        var terms = CONTENT_TERM.matcher(expression);
+        int offset = 0;
+        while (terms.find()) {
+            var choices = terms.group(1).replace("(", "").replace(")", "").split("\\s*\\|\\s*");
+            String repeat = terms.group(2);
+            int start = offset;
+            while (offset < children.size() && matches(children.get(offset).path("type").asString(), choices)) {
+                offset++;
+                if (repeat.isEmpty()) break;
+            }
+            if (offset == start && !repeat.equals("*")) throw invalid();
+        }
+        if (offset != children.size()) throw invalid();
+    }
+
+    private boolean matches(String type, String[] choices) {
+        String groups = schema.path("nodes").path(type).path("group").asString("");
+        return Arrays.stream(choices).anyMatch(choice -> choice.equals(type)
+                || Arrays.asList(groups.split(" ")).contains(choice));
+    }
+
+    private static void validateAttribute(String name, JsonNode value, String type) {
+        switch (type) {
+            case "boolean" -> {
+                if (!value.isBoolean()) throw invalid();
+            }
+            case "integer", "positiveInteger", "nonnegativeInteger" -> {
+                if (!value.isIntegralNumber() || !value.canConvertToInt()) throw invalid();
+                int number = value.asInt();
+                if ((type.equals("positiveInteger") && number <= 0) || (type.equals("nonnegativeInteger") && number < 0)
+                        || (name.equals("level") && (number < 1 || number > 6))
+                        || ((name.equals("colspan") || name.equals("rowspan")) && (number < 1 || number > 1000)))
+                    throw invalid();
+            }
+            case "positiveInteger[]" -> {
+                if (!value.isArray() || value.size() > 1000) throw invalid();
+                for (JsonNode cell : value) validateAttribute(name, cell, "positiveInteger");
+            }
+            case "decimal" -> {
+                if (!value.isNumber() || value.asDouble() < 0 || value.asDouble() > 100
+                        || Math.abs((long) value.decimalValue().scale()) > 128) throw invalid();
+            }
+            case "stableId" -> {
+                if (!STABLE_ID.matcher(string(value)).matches()) throw invalid();
+                // AC3 owns attachment lookup. AC1 cannot trust client-provided attachment IDs.
+                if (name.equals("attachmentId")) throw new ArticleFailure(CAPABILITY_NOT_READY);
+            }
+            case "linkUrl", "mediaUrl" -> checkUrl(string(value), type.equals("linkUrl"));
+            case "canvasData", "canvasPreview" -> {
+                String data = string(value);
+                // Canvas data may be saved before rendering. Active markup and embedded URLs are excluded.
+                if (data.indexOf('<') >= 0 || data.indexOf('>') >= 0 || type.equals("canvasPreview") && !data.isEmpty())
+                    throw invalid();
+            }
+            case "string" -> {
+                String text = string(value);
+                if (Set.of("fontFamily", "fontSize", "color", "backgroundColor", "lineHeight", "textAlign",
+                        "align", "verticalAlign", "aspectRatio").contains(name)
+                        && !text.matches("[\\p{L}\\p{N} _.,#%()/'\"+-]{0,160}")) throw invalid();
+                if (name.equals("target") && !Set.of("_blank", "_self").contains(text)) throw invalid();
+                if (name.equals("rel") && !text.equals("noopener noreferrer nofollow")) throw invalid();
+            }
+            default -> throw new IllegalStateException("Unknown article attribute type");
+        }
+    }
+
+    private static void checkUrl(String value, boolean link) {
+        if (value.isEmpty()) return;
+        if (!value.equals(value.strip()) || value.indexOf('\\') >= 0
+                || value.chars().anyMatch(Character::isISOControl)) throw invalid();
+        try {
+            URI uri = URI.create(value);
+            if (link && !uri.isAbsolute() && !value.startsWith("//")
+                    && (value.startsWith("#") || value.startsWith("/") && !value.startsWith("/arte/"))) return;
+            if (uri.getHost() != null && uri.getUserInfo() == null
+                    && ("https".equalsIgnoreCase(uri.getScheme()) || link && "http".equalsIgnoreCase(uri.getScheme())))
+                return;
+        } catch (IllegalArgumentException e) {
+            throw invalid();
+        }
+        throw invalid();
+    }
+
+    private void canonical(JsonNode value, StringBuilder out) {
+        if (value.isObject()) {
+            var sorted = new TreeMap<String, JsonNode>();
+            value.properties().forEach(e -> sorted.put(e.getKey(), e.getValue()));
+            out.append('{');
+            boolean first = true;
+            for (var entry : sorted.entrySet()) {
+                if (!first) out.append(',');
+                first = false;
+                out.append(json.writeValueAsString(entry.getKey())).append(':');
+                canonical(entry.getValue(), out);
+            }
+            out.append('}');
+        } else if (value.isArray()) {
+            out.append('[');
+            boolean first = true;
+            for (var item : value) {
+                if (!first) out.append(',');
+                first = false;
+                canonical(item, out);
+            }
+            out.append(']');
+        } else if (value.isNumber()) {
+            out.append(value.decimalValue().stripTrailingZeros().toPlainString());
+        } else {
+            out.append(json.writeValueAsString(value));
+        }
+    }
+
+    private static void fields(JsonNode value, Set<String> allowed) {
+        if (!value.isObject()) throw invalid();
+        for (String key : value.propertyNames()) if (!allowed.contains(key)) throw invalid();
+    }
+
+    private static String string(JsonNode value) {
+        if (!value.isString()) throw invalid();
+        String text = value.asString();
+        if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) throw invalid();
+        return text;
+    }
+
+    private static ArticleFailure invalid() {
+        return new ArticleFailure(INVALID_DOCUMENT);
+    }
+}

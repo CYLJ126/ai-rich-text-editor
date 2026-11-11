@@ -47,6 +47,7 @@ export function articleRecoveryKey(
   scope: ArticleScope,
   articleId: string,
   editorInstance: string,
+  draftId?: string,
 ): string {
-  return `arte-article:v1:${JSON.stringify([subjectId, scope.tenantId, scope.workspaceId, articleId, editorInstance])}`;
+  return `arte-article:v1:${JSON.stringify([subjectId, scope.tenantId, scope.workspaceId, articleId, editorInstance, draftId ?? null])}`;
 }

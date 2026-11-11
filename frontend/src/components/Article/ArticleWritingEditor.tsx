@@ -1,0 +1,588 @@
+import type {Editor, JSONContent} from '@tiptap/core';
+import {generateUniqueIds} from '@tiptap/extension-unique-id';
+import {EditorContent, useEditor} from '@tiptap/react';
+import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {ARTICLE_SCHEMA, supportsArticleSchema} from '@/services/arte-article/contract';
+import {
+  type ArticleDetail,
+  type ArticleRevision,
+  type DraftSummary,
+  getWritingArticle,
+  getWritingDraft,
+  getWritingDrafts,
+  getWritingHistory,
+  getWritingRevision,
+  type RevisionSummary,
+} from '@/services/arte-article/writing';
+import SearchReplaceBar from './components/editor/SearchReplaceBar';
+import {TableHandle} from './components/editor/menus/table-options-menu';
+import {articleV1Extensions} from './extension/articleV1Extensions';
+import {MathFormulaView} from './extension/MathFormula';
+import {
+  articleRecoveryEntries,
+  documentEnvelope,
+  type RecoveryEntry,
+  useArticleWritingSession
+} from './useArticleWritingSession';
+import {replaceEditingBranch} from './articleEditingBranch';
+import editorStyles from './components/editor/RichTextArea.less';
+
+export interface ArticleWritingEditorProps {
+  detail: ArticleDetail;
+  subjectId: string;
+  onBackHome: () => void;
+  onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
+  headingId?: string;
+}
+
+export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
+  const {detail, subjectId} = props;
+  const [recovery, setRecovery] = useState<RecoveryEntry>();
+  const [decided, setDecided] = useState(false);
+  const entries = useMemo(() => articleRecoveryEntries(subjectId, detail.article), [subjectId, detail.article]);
+  if (!supportsArticleSchema(detail.document.schemaVersion)) return <div className="p-5">
+    <Button onClick={props.onBackHome}>返回文章主页</Button>
+    <Alert type="warning" title="此文章使用更新的正文格式，请升级编辑器后打开。"/>
+  </div>;
+  if (!decided && detail.editable && entries.length) return <div className="p-5">
+    <Alert type="info" title="发现本地写作记录" description="恢复时会先核对原操作和文章版本。"/>
+    <Space wrap className="mt-3">
+      {entries.map(({key, value}) => <Button key={key} onClick={() => {
+        setRecovery({key, value});
+        setDecided(true);
+      }}>恢复{value.draft ? '私有草稿' : '本地正文'} · 基准 v{value.articleVersion}</Button>)}
+      <Button onClick={() => setDecided(true)}>打开服务端版本</Button>
+      <Button onClick={props.onBackHome}>返回主页</Button>
+    </Space>
+  </div>;
+  return <EditorSession {...props} recovered={recovery}/>;
+}
+
+const labels = {
+  saved: '已保存', dirty: '本地有修改', saving: '保存中', offline: '离线，仅保留本地',
+  uncertain: '保存结果待确认', conflict: '版本冲突，本地修改已保留', failed: '保存失败',
+} as const;
+
+function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, recovered}:
+                         ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
+  const [confirm, modalContext] = Modal.useModal();
+  const editorRef = useRef<Editor | null>(null);
+  const [derivedMarkdown, setMarkdown] = useState('');
+  const writing = useArticleWritingSession(subjectId, detail, recovered, json => {
+    const instance = editorRef.current;
+    if (instance) {
+      replaceEditingBranch(instance, json);
+      setMarkdown(instance.getMarkdown());
+    }
+  });
+  const {model, status} = writing;
+  const target = {scope: detail.article.scope, articleId: detail.article.articleId};
+  const editable = detail.editable && !writing.blocked;
+  const [editing, setEditing] = useState(detail.editable);
+  const [format, setFormat] = useState<'rich' | 'markdown' | 'split'>(recovered?.value.markdown ? 'split' : 'rich');
+  const markdown = model.markdown?.text ?? derivedMarkdown;
+  const markdownDirty = !!model.markdown;
+  const [history, setHistory] = useState<RevisionSummary[]>();
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [drafts, setDrafts] = useState<DraftSummary[]>();
+  const [checkpointName, setCheckpointName] = useState<string>();
+  const [media, setMedia] = useState<{ type: 'image' | 'audio' | 'video' | 'link'; url: string }>();
+  const [compare, setCompare] = useState<{ title: string; revision?: ArticleRevision; document: JSONContent }>();
+  const [compareFormat, setCompareFormat] = useState<'text' | 'structure'>('text');
+  const [uiError, setUiError] = useState('');
+  const [outline, setOutline] = useState(false);
+  const [metadata, setMetadata] = useState<ArticleDetail['metadata']>();
+  const [fullscreen, setFullscreen] = useState(false);
+  const saveRef = useRef(writing.save);
+  saveRef.current = writing.save;
+  const extensions = useMemo(articleV1Extensions, []);
+  const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
+    target.scope.workspaceId, target.articleId])}`;
+  const editor = useEditor({
+    extensions,
+    content: model.json,
+    editable: editable && editing && !markdownDirty,
+    immediatelyRender: false,
+    shouldRerenderOnTransaction: false,
+    onUpdate({editor}) {
+      writing.edit(editor.getJSON());
+      if (!markdownDirty && format !== 'rich') setMarkdown(editor.getMarkdown());
+    },
+    onSelectionUpdate({editor}) {
+      try {
+        sessionStorage.setItem(positionKey, String(editor.state.selection.anchor));
+      } catch { /* optional */
+      }
+    },
+    editorProps: {
+      handleDOMEvents: {
+        compositionstart: () => {
+          writing.startComposition();
+          return false;
+        },
+        compositionend: () => {
+          writing.endComposition();
+          return false;
+        },
+      },
+      handleKeyDown: (_view, event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          event.preventDefault();
+          if (!markdownDirty) void saveRef.current();
+          return true;
+        }
+        return false;
+      },
+    },
+  });
+  editorRef.current = editor;
+  useEffect(() => {
+    editor?.setEditable(editable && editing && !markdownDirty);
+  }, [editor, editable, editing, markdownDirty]);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    let selected: number | undefined;
+    if (headingId) editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading' && node.attrs.nodeId === headingId) selected = pos + 1;
+    });
+    else {
+      try {
+        const saved = sessionStorage.getItem(positionKey);
+        if (saved) selected = Number(saved);
+      } catch { /* optional */
+      }
+    }
+    if (selected !== undefined && Number.isInteger(selected) && selected > 0
+      && selected <= editor.state.doc.content.size)
+      editor.chain().setTextSelection(selected).scrollIntoView().run();
+  }, [editor, headingId, positionKey]);
+
+  const selectFormat = (value: typeof format) => {
+    if (!editor) return;
+    if (value === 'rich' && markdownDirty) {
+      setUiError('请先应用或撤销 Markdown 修改。');
+      return;
+    }
+    if (value !== 'rich' && !markdownDirty) {
+      setMarkdown(editor.getMarkdown());
+    }
+    setFormat(value);
+    setUiError('');
+  };
+
+  const applyMarkdown = () => {
+    if (!editor?.markdown || !editable || !editing || !model.markdown) return;
+    if (JSON.stringify(editor.getJSON()) !== model.markdown.base) {
+      setUiError('富文本在编辑 Markdown 期间已变化。请复制 Markdown 修改后重新对比。');
+      return;
+    }
+    try {
+      const parsed = editor.markdown.parse(markdown);
+      if (!parsed.content?.length) parsed.content = [{type: 'paragraph'}];
+      const current = editor.getJSON();
+      const before = editor.markdown.parse(editor.getMarkdown());
+      const next = withStableIds(current, editor.schema.nodeFromJSON(parsed).toJSON(), extensions);
+      editor.schema.nodeFromJSON(next).check();
+      const apply = () => {
+        editor.commands.setContent(next, {emitUpdate: true, errorOnInvalidContent: true});
+        writing.setMarkdownRecovery(undefined);
+        setMarkdown(editor.getMarkdown());
+        setUiError('');
+      };
+      const baseline = removeIds(current);
+      const roundTrip = removeIds(editor.schema.nodeFromJSON(before.content?.length ? before
+        : {type: 'doc', content: [{type: 'paragraph'}]}).toJSON());
+      if (JSON.stringify(baseline) !== JSON.stringify(roundTrip))
+        confirm.confirm({
+          title: '确认使用 Markdown 修改',
+          content: <div className="space-y-2">
+            <p>原文含 Markdown 无法完整保留的节点或样式。旧修订仍可在历史中查看。</p>
+            <p>转换后的正文预览：</p>
+            <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words">{text(next)}</pre>
+          </div>,
+          onOk: apply,
+        });
+      else apply();
+    } catch {
+      setUiError('Markdown 无法转换为当前文章格式，正文未修改。');
+    }
+  };
+
+  const showHistory = async (before?: number) => {
+    setHistoryBusy(true);
+    try {
+      const page = await getWritingHistory(target, before);
+      setHistory(previous => before === undefined ? page : [...(previous ?? []), ...page]);
+    } catch {
+      setUiError('无法读取版本历史');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const compareRevision = async (rev: RevisionSummary) => {
+    try {
+      const item = await getWritingRevision(target, rev.revisionNo);
+      if (!supportsArticleSchema(item.document.schemaVersion)) throw new Error();
+      setCompare({title: `修订 ${rev.revisionNo}`, revision: item, document: JSON.parse(item.document.canonicalJson)});
+    } catch {
+      setUiError('无法读取所选修订');
+    }
+  };
+
+  const compareRemote = async () => {
+    try {
+      const latest = await getWritingArticle(target);
+      setCompare({
+        title: `服务端修订 ${latest.article.revisionNo}`,
+        document: JSON.parse(latest.document.canonicalJson)
+      });
+    } catch {
+      setUiError('无法读取远端版本，本地内容已保留');
+    }
+  };
+
+  const compareBase = async () => {
+    try {
+      const revision = await getWritingRevision(target, model.draft?.baseRevision ?? model.revisionNo);
+      if (!supportsArticleSchema(revision.document.schemaVersion)) throw new Error();
+      setCompare({
+        title: `编辑基准 · 修订 ${revision.summary.revisionNo}`,
+        document: JSON.parse(revision.document.canonicalJson)
+      });
+    } catch {
+      setUiError('无法读取编辑基准，本地内容已保留');
+    }
+  };
+
+  const showDrafts = async () => {
+    try {
+      setDrafts(await getWritingDrafts(target));
+    } catch {
+      setUiError('无法读取私有草稿列表');
+    }
+  };
+
+  const openDraft = async (draftId: string) => {
+    try {
+      const draft = await getWritingDraft(target, draftId);
+      if (!supportsArticleSchema(draft.document.schemaVersion)) {
+        setUiError('草稿使用更新的正文格式，请升级编辑器后打开。');
+      } else if (writing.openDraft(draft)) {
+        setDrafts(undefined);
+        if (editor) setMarkdown(editor.getMarkdown());
+      } else {
+        setUiError('请先处理当前修改，或重新打开文章恢复此草稿的本地记录。');
+      }
+    } catch {
+      setUiError('无法打开所选私有草稿');
+    }
+  };
+
+  const backup = () => {
+    const blob = new Blob([JSON.stringify({
+      document: documentEnvelope(model.json), title: model.title,
+      pending: model.pending, markdown: markdownDirty ? markdown : undefined
+    }, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'article-recovery.json';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const leave = () => {
+    if (model.dirty || model.pending || markdownDirty) confirm.confirm({
+      title: '返回文章主页',
+      content: writing.storageFailure ? '浏览器无法记录修改，请先导出恢复副本。' : '未完成的修改已记录在本地，可重新打开文章恢复。',
+      onOk: onBackHome,
+    });
+    else onBackHome();
+  };
+
+  const clean = !model.dirty && !model.pending && !markdownDirty;
+  const canWrite = editable && editing && !markdownDirty;
+  const showRecovery = ['conflict', 'failed', 'offline', 'uncertain'].includes(status);
+  const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
+  const insertMenu = editor ? [
+    {key: 'ordered', label: '有序列表', onClick: () => editor.chain().focus().toggleOrderedList().run()},
+    {key: 'task', label: '任务列表', onClick: () => editor.chain().focus().toggleTaskList().run()},
+    {key: 'quote', label: '引用', onClick: () => editor.chain().focus().toggleBlockquote().run()},
+    {key: 'code', label: '代码块', onClick: () => editor.chain().focus().toggleCodeBlock().run()},
+    {key: 'rule', label: '分隔线', onClick: () => editor.chain().focus().setHorizontalRule().run()},
+    {
+      key: 'formula', label: '数学公式', onClick: () => editor.chain().focus()
+        .insertContent({type: 'blockMath', attrs: {latex: 'x^2'}}).run()
+    },
+    {
+      key: 'mermaid', label: 'Mermaid 图', onClick: () => editor.chain().focus()
+        .setMermaid({code: 'flowchart TD\n  A --> B'}).run()
+    },
+    {
+      key: 'canvas',
+      label: '画布数据',
+      onClick: () => editor.chain().focus().insertCanvasBlock({canvasType: 'drawio'}).run()
+    },
+    ...(['image', 'audio', 'video', 'link'] as const).map((type, index) =>
+      ({
+        key: type,
+        label: ['图片链接', '音频链接', '视频链接', '文字链接'][index],
+        onClick: () => setMedia({type, url: ''})
+      })),
+  ] : [];
+
+  return <div
+    className={`flex h-full min-h-0 w-full flex-col gap-3 bg-white p-4 dark:bg-[#141414] ${fullscreen ? 'fixed inset-0 z-50' : ''}`}
+    onKeyDown={event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented) {
+        event.preventDefault();
+        if (canWrite) void writing.save();
+      }
+    }}>
+    {modalContext}
+    <Space wrap>
+      <Button onClick={leave}>返回主页</Button>
+      <Button onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</Button>
+      <Button onClick={() => setOutline(value => !value)}>大纲</Button>
+      <Button onClick={() => void showHistory()} loading={historyBusy}>历史版本</Button>
+      {detail.editable &&
+        <Button disabled={writing.blocked || markdownDirty} onClick={() => setEditing(value => !value)}>
+          {editing ? '阅读模式' : '编辑模式'}
+        </Button>}
+      {detail.editable &&
+        <Button type="primary" loading={status === 'saving'} disabled={markdownDirty || status === 'conflict'}
+                onClick={() => void writing.save()}>立即保存</Button>}
+    </Space>
+    <Input value={model.title} aria-label="文章标题" placeholder="未命名文章" maxLength={500}
+           readOnly={!canWrite || !!model.draft} onChange={event => writing.edit(model.json, event.target.value)}/>
+    <Space wrap>
+      <Tag>{model.draft ? '私有草稿 · 仅本人可见' : `正式修订 ${model.revisionNo}`}</Tag>
+      <span role="status">{markdownDirty ? 'Markdown 修改待应用' : labels[status]}</span>
+      <span className="text-xs text-gray-500">最近修改人 {writing.remoteDetail.current.article.updatedBy}</span>
+      <Button size="small"
+              onClick={() => setMetadata(writing.remoteDetail.current.metadata)}>{detail.editable ? '文章属性' : '查看属性'}</Button>
+      {detail.editable && !model.draft && <Button size="small" disabled={!clean}
+                                                  onClick={() => void writing.createDraft()}>创建私有草稿</Button>}
+      {detail.editable && !model.draft && <Button size="small" disabled={!clean}
+                                                  onClick={() => void showDrafts()}>我的私有草稿</Button>}
+      {model.draft && <>
+        <Button size="small" disabled={!clean} onClick={() => confirm.confirm({
+          title: '将私有草稿提交为正式正文', content: '基准版本匹配时，现有授权读者可以看到新正文。',
+          onOk: () => writing.finishDraft(true),
+        })}>提交为正式正文</Button>
+        <Button size="small" disabled={!!model.pending || markdownDirty} onClick={() => confirm.confirm({
+          title: '丢弃私有草稿？', onOk: () => writing.finishDraft(false),
+        })}>丢弃分支</Button>
+      </>}
+    </Space>
+    {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
+    {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
+    {(showRecovery || writing.storageFailure) && <Space wrap>
+      {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
+      <Button onClick={() => void compareRemote()}>对比服务端版本</Button>
+      <Button onClick={() => void compareBase()}>对比编辑基准</Button>
+      {status === 'conflict' && <Button
+        onClick={() => void onOpenCopy(model.title, model.json).catch(() => setUiError('另存失败，本地内容已保留'))}>另存为新文章</Button>}
+      <Button onClick={backup}>导出恢复副本</Button>
+    </Space>}
+    <Space wrap>
+      <Segmented value={format} options={[{value: 'rich', label: '富文本'},
+        {value: 'markdown', label: 'Markdown'}, {value: 'split', label: '分屏'}]}
+                 onChange={selectFormat}/>
+      {canWrite && editor && format !== 'markdown' && <>
+        <Button size="small" onClick={() => editor.chain().focus().toggleBold().run()}>粗体</Button>
+        <Button size="small" onClick={() => editor.chain().focus().toggleHeading({level: 2}).run()}>标题</Button>
+        <Button size="small" onClick={() => editor.chain().focus().toggleBulletList().run()}>列表</Button>
+        <Button size="small" onClick={() => editor.chain().focus().insertTable({rows: 2, cols: 2}).run()}>表格</Button>
+        <Dropdown menu={{items: insertMenu}} trigger={['click']}><Button size="small">插入</Button></Dropdown>
+        <Button size="small" onClick={() => editor.chain().focus().undo().run()}>撤销</Button>
+        <Button size="small" onClick={() => editor.chain().focus().redo().run()}>重做</Button>
+      </>}
+      {markdownDirty && <>
+        <Button onClick={applyMarkdown} disabled={!editable || !editing}>应用 Markdown</Button>
+        <Button onClick={() => {
+          if (!editor) return;
+          setMarkdown(editor.getMarkdown());
+          writing.setMarkdownRecovery(undefined);
+        }}>撤销 Markdown 修改</Button>
+        <Button onClick={backup}>导出恢复副本</Button>
+      </>}
+    </Space>
+    <div className={`flex min-h-0 flex-1 gap-4 overflow-hidden ${format === 'split' ? 'flex-col md:flex-row' : ''}`}>
+      {outline && <nav className="max-h-32 w-48 shrink-0 overflow-y-auto md:max-h-none" aria-label="文章大纲">
+        {headings.map(node => <Button key={node.attrs?.nodeId} type="link" onClick={() => {
+          editor?.state.doc.descendants((item, pos) => {
+            if (item.attrs.nodeId === node.attrs?.nodeId) editor.chain().setTextSelection(pos + 1).scrollIntoView().run();
+          });
+        }}>{text(node) || '未命名章节'}</Button>)}
+      </nav>}
+      <div className={`min-w-0 flex-1 overflow-y-auto ${editorStyles.richTextArea}`}
+           style={{display: format === 'markdown' ? 'none' : undefined}}>
+        <div className="tiptap-editor-content">
+          <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+          {editor && <SearchReplaceBar editor={editor} enabled={format !== 'markdown'} canReplace={canWrite}/>}
+          {canWrite && editor && <TableHandle editor={editor}/>}
+          <MathFormulaView/>
+        </div>
+      </div>
+      {format !== 'rich' && <Input.TextArea value={markdown} aria-label="Markdown 正文"
+                                            readOnly={!editable || !editing}
+                                            className="min-h-0 min-w-0 flex-1 font-mono"
+                                            onChange={event => {
+                                              if (!editor) return;
+                                              writing.setMarkdownRecovery({
+                                                text: event.target.value,
+                                                base: model.markdown?.base ?? JSON.stringify(editor.getJSON())
+                                              });
+                                            }}/>}
+    </div>
+    <Drawer open={!!history} title="历史版本" onClose={() => setHistory(undefined)}>
+      {detail.editable && !model.draft && <Button className="mb-3" disabled={!clean}
+                                                  onClick={() => setCheckpointName('')}>命名当前修订</Button>}
+      {history?.map(revision => <div key={revision.revisionNo} className="mb-3">
+        <Button type="link" onClick={() => void compareRevision(revision)}>
+          修订 {revision.revisionNo} · {revision.title || '未命名文章'}
+        </Button>
+        {revision.checkpointNames.map((name, index) => <Tag key={`${index}:${name}`}>{name}</Tag>)}
+        <div
+          className="text-xs">{revision.createdBy} · {revision.origin} · {new Date(revision.createdAt).toLocaleString()}</div>
+      </div>)}
+      {history && history.length >= 50 && history.length % 50 === 0 &&
+        <Button loading={historyBusy}
+                onClick={() => void showHistory(history.at(-1)?.revisionNo)}>加载更早版本</Button>}
+    </Drawer>
+    <Modal open={!!drafts} title="我的私有草稿" footer={null} onCancel={() => setDrafts(undefined)}>
+      {!drafts?.length && <Typography.Text>没有已同步的私有草稿。</Typography.Text>}
+      {drafts?.map(item => <div key={item.draft.draftId}>
+        <Button type="link" disabled={!clean || !!model.draft} onClick={() => void openDraft(item.draft.draftId)}>
+          草稿修订 {item.draft.draftRevision} ·
+          基准修订 {item.draft.baseRevision} · {new Date(item.updatedAt).toLocaleString()}
+        </Button>
+      </div>)}
+    </Modal>
+    <Modal open={checkpointName !== undefined} title="命名当前修订"
+           onCancel={() => setCheckpointName(undefined)} okButtonProps={{disabled: !checkpointName?.trim() || !clean}}
+           onOk={async () => {
+             if (!checkpointName?.trim()) return;
+             setCheckpointName(undefined);
+             await writing.checkpoint(checkpointName.trim());
+             void showHistory();
+           }}>
+      <Input aria-label="修订名称" maxLength={255} value={checkpointName}
+             onChange={event => setCheckpointName(event.target.value)}/>
+    </Modal>
+    <Modal open={!!media} title="插入链接" onCancel={() => setMedia(undefined)}
+           okButtonProps={{disabled: !media?.url.trim() || !canWrite}}
+           onOk={() => {
+             if (!media || !editor || !canWrite) return;
+             const value = media.url.trim();
+             try {
+               const url = new URL(value);
+               if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
+               if (media.type === 'link') {
+                 if (editor.state.selection.empty) {
+                   editor.chain().focus().insertContent({
+                     type: 'text', text: value,
+                     marks: [{type: 'link', attrs: {href: value}}]
+                   }).run();
+                 } else editor.chain().focus().setLink({href: value}).run();
+               } else editor.chain().focus().insertContent({type: media.type, attrs: {src: value}}).run();
+               setMedia(undefined);
+               setUiError('');
+             } catch {
+               setUiError('请输入有效的 HTTPS 地址。');
+             }
+           }}>
+      <Input aria-label="HTTPS 地址" maxLength={2048} value={media?.url}
+             onChange={event => setMedia(current => current && {...current, url: event.target.value})}/>
+    </Modal>
+    <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
+           footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
+                                                                  onClick={() => {
+                                                                    const rev = compare.revision?.summary.revisionNo;
+                                                                    if (!rev) return;
+                                                                    confirm.confirm({
+                                                                      title: '将历史内容恢复为新修订？',
+                                                                      onOk: async () => {
+                                                                        await writing.restore(rev);
+                                                                        setCompare(undefined);
+                                                                        void showHistory();
+                                                                      }
+                                                                    });
+                                                                  }}>恢复为新修订</Button> : null}>
+      <Segmented value={compareFormat} onChange={setCompareFormat}
+                 options={[{label: '文字', value: 'text'}, {label: '正文结构', value: 'structure'}]}/>
+      <div className="mt-3 grid max-h-[55vh] grid-cols-2 gap-3 overflow-auto">
+        <div><Typography.Text strong>当前编辑内容 · {model.title || '未命名文章'}</Typography.Text>
+          <pre className="whitespace-pre-wrap break-words">{comparisonText(model.json, compareFormat)}</pre>
+        </div>
+        <div><Typography.Text strong>对比版本 {compare?.revision?.summary.title}</Typography.Text>
+          <pre
+            className="whitespace-pre-wrap break-words">{compare ? comparisonText(compare.document, compareFormat) : ''}</pre>
+        </div>
+      </div>
+    </Modal>
+    <Modal open={!!metadata} title="文章属性" onCancel={() => setMetadata(undefined)}
+           okButtonProps={{disabled: !clean || !detail.editable || !!model.draft}}
+           onOk={() => {
+             if (!metadata) return;
+             void writing.updateMetadata(metadata);
+             setMetadata(undefined);
+           }}>
+      <Space orientation="vertical" style={{width: '100%'}}>
+        <Typography.Text>作者 {detail.article.author}</Typography.Text>
+        <Input.TextArea aria-label="摘要" placeholder="摘要" maxLength={1000} value={metadata?.summary}
+                        readOnly={!detail.editable}
+                        onChange={event => setMetadata(value => value && {...value, summary: event.target.value})}/>
+        <Input aria-label="封面地址" placeholder="HTTPS 封面地址，留空使用默认封面" value={metadata?.cover ?? ''}
+               readOnly={!detail.editable}
+               onChange={event => setMetadata(value => value && {...value, cover: event.target.value || null})}/>
+        <Select aria-label="文章类型" value={metadata?.articleType} disabled={!detail.editable} style={{width: '100%'}}
+                onChange={articleType => setMetadata(value => value && {...value, articleType})}
+                options={[{value: 'generic', label: '通用'}, {value: 'note', label: '笔记'}, {
+                  value: 'blog',
+                  label: '博客'
+                },
+                  {value: 'novel', label: '小说'}, {value: 'essay', label: '散文'}]}/>
+        <Typography.Text>字数 {Array.from(text(model.json).replace(/\s/g, '')).length}</Typography.Text>
+      </Space>
+    </Modal>
+  </div>;
+}
+
+function text(node: JSONContent): string {
+  return node.text ?? (node.content ?? []).map(text).join(node.type === 'doc' ? '\n\n' : '');
+}
+
+function comparisonText(node: JSONContent, format: 'text' | 'structure'): string {
+  if (format === 'text') return text(node);
+  return JSON.stringify(node, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value, 2);
+}
+
+function removeIds(node: JSONContent): JSONContent {
+  const {nodeId: _id, ...attrs} = node.attrs ?? {};
+  return {...node, attrs: Object.keys(attrs).length ? attrs : undefined, content: node.content?.map(removeIds)};
+}
+
+function withStableIds(prior: JSONContent, next: JSONContent, extensions: ReturnType<typeof articleV1Extensions>): JSONContent {
+  const ids = new Map<string, string[]>();
+  const collect = (node: JSONContent) => {
+    if (node.attrs?.nodeId) {
+      const key = JSON.stringify(removeIds(node));
+      ids.set(key, [...(ids.get(key) ?? []), node.attrs.nodeId]);
+    }
+    node.content?.forEach(collect);
+  };
+  collect(prior);
+  const apply = (node: JSONContent): JSONContent => {
+    const key = JSON.stringify(removeIds(node));
+    const existing = ids.get(key)?.shift();
+    const attrs = {...node.attrs};
+    if (ARTICLE_SCHEMA.nodeIdTypes.includes(node.type ?? '')) attrs.nodeId = existing ?? null;
+    return {...node, attrs: Object.keys(attrs).length ? attrs : undefined, content: node.content?.map(apply)};
+  };
+  return generateUniqueIds(apply(next), extensions);
+}

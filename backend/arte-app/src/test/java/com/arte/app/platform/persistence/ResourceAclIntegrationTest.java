@@ -1,7 +1,20 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
+import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleResourceAccess;
+import com.arte.article.application.ArticleWritingService;
 import com.arte.article.application.access.ArticleResourceStates;
+import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.pojo.ArticleContentLimits;
+import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.transport.ArticleWritingController;
+import com.arte.article.transport.ArticleWritingErrors;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -26,10 +39,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +59,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 真正的 Mapper/DDL/事务：领域适配仅用于测试，不注册生产模型或修改现有 AI 来源。
@@ -54,6 +72,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ResourceAclIntegrationTest {
 
     JdbcTemplate jdbc;
+    java.sql.Connection articleSchemaSession;
     DriverManagerDataSource source;
     String database;
     final String mysql = System.getProperty("platform.acl.test.mysql");
@@ -174,6 +193,13 @@ class ResourceAclIntegrationTest {
 
     @AfterEach
     void cleanup() {
+        if (articleSchemaSession != null) {
+            try {
+                articleSchemaSession.close();
+            } catch (java.sql.SQLException e) {
+                throw new AssertionError("Cannot close article schema session", e);
+            }
+        }
         if (mysql != null && database != null)
             new JdbcTemplate(new DriverManagerDataSource(mysql, "root", "platform-test")).execute("DROP DATABASE " + database);
     }
@@ -233,6 +259,170 @@ class ResourceAclIntegrationTest {
 
     void revoke(ResourceAccessViews.GrantView grant, String key) {
         services.resources().revoke(alice, new ResourceAccessCommands.RevokeGrant(meta(key), scope, resource, grant.id(), root().aclVersion(), grant.version()));
+    }
+
+    private ArticleWritingService writingService() throws Exception {
+        String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql"));
+        if (mysql == null) ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
+                .replaceAll(" ENGINE=InnoDB ROW_FORMAT=\\s*DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE\\s*=\\s*utf8mb4_bin COMMENT='[^']*'", "")
+                .replaceAll("JSON_VALID\\s*\\(\\s*canonical_json\\s*\\)", "canonical_json IS JSON");
+        // H2 2.4 的 IN CHECK 保留创建会话。保持其打开，同时使用独立连接验证事务竞争。
+        articleSchemaSession = source.getConnection();
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var store = new ArticleJdbcStore(new ArticlePersistenceContext(source, tx));
+        store.verifySchema();
+        var access = new ArticleResourceAccess(store, tx);
+        services = graph(stores.audit(), List.of(access), List.of(access));
+        return new ArticleWritingService(store, new ArticleDocumentCodec(ArticleContentLimits.defaults()), access,
+                services.authorization(), services.writeGuard(), services.resources(), tx, identity, stores.receipts(),
+                stores.outbox(), stores.audit(), () -> UUID.randomUUID().toString(), clock);
+    }
+
+    @Test
+    void articleCreateSaveReplayDraftIsolationAndRestoreAreAtomic() throws Exception {
+        var writing = writingService();
+        var create = new ArticleContracts.Create(meta("article-new"), scope, null, "", articleDocument(""));
+        var original = writing.create(alice, create);
+        var target = new ArticleWriting.Target(scope, original.value().articleId());
+        assertEquals(original.operationId(), writing.create(alice, create).operationId());
+        assertEquals(1, count("arte_article_document"));
+        assertEquals(1, count("arte_article_revision"));
+        assertThrows(ArticleFailure.class, () -> writing.get(carol, target));
+        assertEquals(List.of(target.articleId()), writing.list(alice, ArticleContracts.HomeQuery.allAccessible())
+                .items().stream().map(ArticleWriting.Summary::articleId).toList());
+        assertTrue(writing.list(carol, ArticleContracts.HomeQuery.allAccessible()).items().isEmpty());
+
+        long version = original.value().articleVersion();
+        var command = new ArticleContracts.Save(meta("save-once"), scope, target.articleId(), version,
+                ArticleContracts.SaveReason.AUTO_SAVE, "短文", articleDocument("甲"));
+        long events = count("arte_platform_outbox");
+        var saved = writing.save(alice, command);
+        assertEquals(saved.operationId(), writing.save(alice, command).operationId());
+        assertEquals(saved.operationId(), writing.receipt(alice, scope, "article:save", "save-once").operationId());
+        assertEquals(events + 1, count("arte_platform_outbox"));
+        assertEquals(2, count("arte_article_revision"));
+        assertThrows(ArticleFailure.class, () -> writing.save(alice, new ArticleContracts.Save(meta("stale"), scope,
+                target.articleId(), version, ArticleContracts.SaveReason.AUTO_SAVE, "冲突", articleDocument("乙"))));
+        var noChange = writing.save(alice, new ArticleContracts.Save(meta("same-content"), scope, target.articleId(),
+                saved.value().articleVersion(), ArticleContracts.SaveReason.MANUAL_SAVE, "短文", articleDocument("甲")));
+        assertTrue(noChange.value().noChange());
+        assertEquals(events + 1, count("arte_platform_outbox"));
+
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, target.articleId());
+        give("article-reader", "bob", Set.of(ARTICLE_READ));
+        assertTrue(writing.get(bob, target).document().canonicalJson().contains("甲"));
+        var checkpoint = writing.checkpoint(alice, meta("checkpoint"), target, saved.value().revisionNo(), "初稿");
+        assertEquals(checkpoint.operationId(), writing.checkpoint(alice, meta("checkpoint"), target,
+                saved.value().revisionNo(), "初稿").operationId());
+        assertEquals(List.of("初稿"), writing.history(bob, target, null).getFirst().checkpointNames());
+        assertEquals(saved.value().articleVersion(), writing.get(bob, target).article().articleVersion());
+        assertEquals(events + 2, count("arte_platform_outbox"));
+        var draft = writing.createDraft(alice, meta("draft-new"), target, "editor-1", saved.value().articleVersion(),
+                saved.value().revisionNo(), articleDocument("私有")).value();
+        assertThrows(ArticleFailure.class, () -> writing.draft(bob, target, draft.draftId()));
+        assertTrue(writing.drafts(bob, target).isEmpty());
+        assertEquals(draft.draftId(), writing.drafts(alice, target).getFirst().draft().draftId());
+        assertFalse(writing.get(bob, target).document().canonicalJson().contains("私有"));
+        var synced = writing.syncDraft(alice, new ArticleContracts.SyncDraft(meta("draft-sync"), scope,
+                target.articleId(), draft.draftId(), "editor-1", draft.draftRevision(), draft.baseArticleVersion(),
+                draft.baseRevision(), articleDocument("已同步"))).value();
+        assertEquals(2, count("arte_article_revision"));
+        assertEquals(events + 2, count("arte_platform_outbox"));
+        var committed = writing.commitDraft(alice, meta("draft-commit"), target, draft.draftId(),
+                synced.draftRevision(), synced.baseArticleVersion()).value();
+        assertTrue(writing.get(bob, target).document().canonicalJson().contains("已同步"));
+        var restored = writing.restore(alice, meta("restore-first"), target, committed.articleVersion(), 1).value();
+        assertEquals(4, restored.revisionNo());
+        assertEquals(List.of(4L, 3L, 2L, 1L), writing.history(bob, target, null).stream()
+                .map(ArticleWriting.RevisionSummary::revisionNo).toList());
+        assertFalse(writing.get(bob, target).document().canonicalJson().contains("已同步"));
+        var metadata = new ArticleWriting.Metadata("摘要", "https://example.test/cover.jpg", "note");
+        writing.updateMetadata(alice, meta("article-metadata"), target, restored.articleVersion(), "", metadata);
+        assertEquals(metadata, writing.get(bob, target).metadata());
+        assertEquals(metadata.cover(), writing.list(bob, ArticleContracts.HomeQuery.allAccessible())
+                .items().getFirst().cover());
+        assertTrue(writing.revision(bob, target, 3).document().canonicalJson().contains("已同步"));
+    }
+
+    @Test
+    void concurrentArticleSavesCannotBothCommitTheSameBase() throws Exception {
+        var writing = writingService();
+        var created = writing.create(alice, new ArticleContracts.Create(meta("article-new"), scope, null,
+                "", articleDocument(""))).value();
+        var ready = new CountDownLatch(2);
+        var begin = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var attempts = new ArrayList<Future<Boolean>>();
+            for (String value : List.of("第一份", "第二份")) {
+                attempts.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!begin.await(5, TimeUnit.SECONDS)) throw new AssertionError("start timed out");
+                    try {
+                        writing.save(alice, new ArticleContracts.Save(meta(value), scope, created.articleId(),
+                                created.articleVersion(), ArticleContracts.SaveReason.AUTO_SAVE, "", articleDocument(value)));
+                        return true;
+                    } catch (ArticleFailure failure) {
+                        assertEquals(ArticleErrorCode.VERSION_CONFLICT, failure.code());
+                        return false;
+                    }
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            begin.countDown();
+            assertNotEquals(attempts.get(0).get(15, TimeUnit.SECONDS), attempts.get(1).get(15, TimeUnit.SECONDS));
+            assertEquals(2, count("arte_article_revision"));
+        } finally {
+            begin.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static ArticleContracts.DocumentInput articleDocument(String text) {
+        String paragraph = text.isEmpty() ? "" : ",\"content\":[{\"type\":\"text\",\"text\":\"" + text + "\"}]";
+        return new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION,
+                "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p1\"}" + paragraph + "}]}");
+    }
+
+    @Test
+    void articleHttpCreatesAndReadsTheScopedDocumentAndRejectsInvalidTrees() throws Exception {
+        var writing = writingService();
+        ArticleActorResolver actors = new ArticleActorResolver() {
+            public TrustedActor currentActor() {
+                return alice;
+            }
+
+            public TrustedActor currentActorInTransaction() {
+                tx.requireWritable();
+                return alice;
+            }
+        };
+        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, tx))
+                .setControllerAdvice(new ArticleWritingErrors()).build();
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        String scopeJson = json.writeValueAsString(scope);
+        String input = """
+                {"scope":%s,"title":"", "document":{"schemaVersion":"%s","json":%s}}
+                """.formatted(scopeJson, ArticleContracts.SCHEMA_VERSION, articleDocument("").canonicalJson());
+        String output = mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
+                        .header("Idempotency-Key", "http-create").contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.revisionNo").value(1))
+                .andReturn().getResponse().getContentAsString();
+        String id = json.readTree(output).path("data").path("value").path("articleId").asString();
+        mvc.perform(post("/arte/article/articles/get").contextPath("/arte")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"scope":%s,"articleId":"%s"}
+                                """.formatted(scopeJson, id)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.article.articleId").value(id))
+                .andExpect(jsonPath("$.data.document.schemaVersion").value(ArticleContracts.SCHEMA_VERSION));
+        mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
+                        .header("Idempotency-Key", "http-invalid").contentType(MediaType.APPLICATION_JSON)
+                        .content(input.replace("\"paragraph\"", "\"unknownNode\"")))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("INVALID_DOCUMENT"));
+        mvc.perform(post("/arte/article/folders/creationOptions").contextPath("/arte")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"scope\":" + scopeJson + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        assertEquals(1, count("arte_article_document"));
     }
 
     @Test

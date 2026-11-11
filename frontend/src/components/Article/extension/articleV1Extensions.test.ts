@@ -1,6 +1,7 @@
-import {getSchema} from '@tiptap/core';
+import {Editor, getSchema} from '@tiptap/core';
 import {describe, expect, it, vi} from 'vitest';
 import {ARTICLE_SCHEMA, articleRecoveryKey, supportsArticleSchema} from '@/services/arte-article/contract';
+import {replaceEditingBranch} from '../articleEditingBranch';
 import {articleV1Extensions} from './articleV1Extensions';
 
 // 只替换 IO／NodeView，不替换提供 Schema 的真实编辑器扩展。
@@ -84,5 +85,25 @@ describe('BasicWriting 新文章 Schema', () => {
       .not.toBe(articleRecoveryKey('bob', scope, 'doc-1', 'tab-1'));
     expect(supportsArticleSchema(ARTICLE_SCHEMA.schemaVersion)).toBe(true);
     expect(supportsArticleSchema('article-tiptap-v99')).toBe(false);
+  });
+
+  it('cannot undo private draft edits into the formal branch after switching back', () => {
+    const editor = new Editor({
+      extensions: articleV1Extensions(),
+      content: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: 'draft'}}]}
+    });
+    try {
+      editor.commands.insertContent('私有草稿');
+      expect(editor.can().undo()).toBe(true);
+      replaceEditingBranch(editor, {
+        type: 'doc', content: [{
+          type: 'paragraph', attrs: {nodeId: 'formal'}, content: [{type: 'text', text: '正式正文'}],
+        }]
+      });
+      expect(editor.getText()).toBe('正式正文');
+      expect(editor.can().undo()).toBe(false);
+    } finally {
+      editor.destroy();
+    }
   });
 });
