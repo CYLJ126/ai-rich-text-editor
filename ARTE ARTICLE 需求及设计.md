@@ -1195,6 +1195,11 @@ WHERE tenant_id = :tenant AND workspace_id = :workspace
 私有索引命名 `arte-article-private-{schema}-{generation}`，公开索引命名 `arte-article-public-{schema}-{generation}`；chunk
 索引另含分块与向量空间版本。文档必须带完整 scope、资源状态、sourceVersion、revision、generation；不将 ES 命中直接序列化给客户端。
 
+| 字段         | 什么时候变化                                                                         |
+|--------------|--------------------------------------------------------------------------------------|
+| `schema`     | 索引字段、字段类型、分词器或投影结构发生需要版本化的变化时。                         |
+| `generation` | 每次创建新的物理索引时。即使结构一样，重建也会创建新代次，验证完成后再把查询切过去。 |
+
 对象路径使用环境／租户／对象随机身份，不依赖用户名和原始文件名。数据库保存对象摘要与逻辑引用，Provider
 保存字节；对象写成功但数据库登记失败时由孤儿清理任务在宽限期后回收。任何清理先核验当前引用，不仅依据对象年龄。
 
