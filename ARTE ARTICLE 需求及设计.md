@@ -1,6 +1,6 @@
 # ARTE ARTICLE 需求及设计
 
-版本 V2.2 · 2026-11-11 · 增补一键更新公开版本与单篇文章跟随发布；AC0 基线见 [实施记录](backend/arte-article/AC0.md)
+版本 V2.3 · 2026-11-11 · 增补目录／集合分享排除与文章级访问限制；AC0 基线见 [实施记录](backend/arte-article/AC0.md)
 ，业务功能及生产放行待后续批次
 
 本文定义全新 `arte-article` 模块的产品需求、领域规则、模块依赖、数据模型、API／SPI、AI 集成、实施顺序与验收标准。以现有文章功能作为覆盖清单，以当前
@@ -133,32 +133,32 @@ AI 提问、改写和生成内容，理解实际发送的资料及费用，并�
 
 ### 3.1 基础功能
 
-| 编号 | 功能               | 目标行为                                                                                                                         | 级别 |
-|------|--------------------|----------------------------------------------------------------------------------------------------------------------------------|------|
-| AT01 | 统一文章入口与归属 | 主页默认跨所有有权空间聚合可读文章，空间为可选过滤条件；详情、创建、草稿与 AI 使用明确实际 scope；列表切换不移动内容             | P0   |
-| AT02 | 文章创建           | 可在根目录或有权目录创建空文章，默认私有；标题、正文可后续编辑，短文和空正文允许保存                                             | P0   |
-| AT03 | 阅读与定位         | 元信息、正文、目录、阅读位置、节点定位；显示当前正式版本与最近修改人                                                             | P0   |
-| AT04 | 编辑格式           | 富文本与 Markdown 编辑，支持预览、分屏、查找替换、撤销重做、快捷键及全屏                                                         | P0   |
-| AT05 | 节点与媒体         | 标题、列表、任务、表格、代码、引用、链接、图片、音视频、数学公式、Mermaid、分隔线及画布／图形节点；有明确导出降级                | P0   |
-| AT06 | 自动保存与私有分支 | 默认自动保存当前文章工作正文，另可显式进入私有草稿分支；本地恢复、服务端持久化和公开发布分别显示                                 | P0   |
-| AT07 | 正式保存           | 自动与手动保存共用权限、expectedVersion、固定内容及幂等检查；成功返回新版本；保存中继续输入仍标记待保存                          | P0   |
-| AT08 | 历史与恢复         | 完整正文快照、版本比较、修改来源；恢复历史生成新的正式版本，保留旧历史                                                           | P0   |
-| AT09 | 元信息             | 标题、摘要、封面、作者展示、标签、类型、字数；封面可选默认资源；阅读次数不推进内容版本                                           | P0   |
-| AT10 | 目录               | 树形组织、排序、重命名、同空间移动、复制及批量操作；防环、检查全部目标权限                                                       | P0   |
-| AT11 | 内容视图           | 我的创建、与我共享、最近阅读、收藏、回收站、已发布；默认跨授权空间聚合，可叠加空间过滤；各视图仍核验具体资源资格                 | P0   |
-| AT12 | 文章共享           | 对主体／受支持空间角色／空间显式授权、有效期、撤销和退出某次共享；管理身份不自动可读私有正文                                     | P0   |
-| AT13 | 目录批量共享       | 选择固定子资源清单，预览权限影响，逐项授权与回执；新子项不隐式继承，撤销仅针对本次产生的授权                                     | P0   |
-| AT14 | 公开发布           | 默认固定选中的正式版本，同一公开链接支持一键更新和撤回。单篇文章可显式选择「始终锚定最新内容」，自动更新到通过发布检查的正式版本 | P0   |
-| AT15 | 评论批注           | 锚定版本／节点／选区的线程、回复、编辑本人评论、删除、解决与重开；失效锚点可处理                                                 | P0   |
-| AT16 | 检索               | 默认跨授权空间搜索，空间／标题／正文／标签／时间／目录均可筛选，支持关键词匹配定位；结果及片段按每篇文章实际范围和当前权限返回   | P0   |
-| AT17 | 语义检索           | 显式启用向量能力，标注索引状态和覆盖范围；无兼容能力时仍可关键词搜索                                                             | P1   |
-| AT18 | 文件附件           | 本地／七牛适配、图片／文件上传、受控远程图片导入、预览、下载、封面及引用保留                                                     | P0   |
-| AT19 | 导入导出           | Markdown、文本和带附件清单的文章包；安全处理 HTML 粘贴；转换损失预览；异步导出可恢复                                             | P0   |
-| AT20 | 删除与恢复         | 单项／批量移入回收站，恢复时核验当前权限、版本及目录；集合删除不删除文章                                                         | P0   |
-| AT21 | 变更通知           | 多标签和多实例版本提示、评论通知；通知只唤醒受权回读，不能作为保存成功依据                                                       | P0   |
-| AT22 | 运维与可观测       | 受权索引重建、任务状态、失败重试、审计和指标；不提供匿名管理入口                                                                 | P0   |
-| AT23 | 章节摘要           | 章节摘要关联固定正文版本与节点，手工维护／AI 提案，原文变化后标记待更新                                                          | P1   |
-| AT24 | 空间生命周期       | 归档限制写入，关闭停止普通访问，领域任务参与关闭检查，保留正文／版本／来源与审计                                                 | P0   |
+| 编号 | 功能               | 目标行为                                                                                                                           | 级别 |
+|------|--------------------|------------------------------------------------------------------------------------------------------------------------------------|------|
+| AT01 | 统一文章入口与归属 | 主页默认跨所有有权空间聚合可读文章，空间为可选过滤条件；详情、创建、草稿与 AI 使用明确实际 scope；列表切换不移动内容               | P0   |
+| AT02 | 文章创建           | 可在根目录或有权目录创建空文章，默认私有；标题、正文可后续编辑，短文和空正文允许保存                                               | P0   |
+| AT03 | 阅读与定位         | 元信息、正文、目录、阅读位置、节点定位；显示当前正式版本与最近修改人                                                               | P0   |
+| AT04 | 编辑格式           | 富文本与 Markdown 编辑，支持预览、分屏、查找替换、撤销重做、快捷键及全屏                                                           | P0   |
+| AT05 | 节点与媒体         | 标题、列表、任务、表格、代码、引用、链接、图片、音视频、数学公式、Mermaid、分隔线及画布／图形节点；有明确导出降级                  | P0   |
+| AT06 | 自动保存与私有分支 | 默认自动保存当前文章工作正文，另可显式进入私有草稿分支；本地恢复、服务端持久化和公开发布分别显示                                   | P0   |
+| AT07 | 正式保存           | 自动与手动保存共用权限、expectedVersion、固定内容及幂等检查；成功返回新版本；保存中继续输入仍标记待保存                            | P0   |
+| AT08 | 历史与恢复         | 完整正文快照、版本比较、修改来源；恢复历史生成新的正式版本，保留旧历史                                                             | P0   |
+| AT09 | 元信息             | 标题、摘要、封面、作者展示、标签、类型、字数；封面可选默认资源；阅读次数不推进内容版本                                             | P0   |
+| AT10 | 目录               | 树形组织、排序、重命名、同空间移动、复制及批量操作；防环、检查全部目标权限                                                         | P0   |
+| AT11 | 内容视图           | 我的创建、与我共享、最近阅读、收藏、回收站、已发布；默认跨授权空间聚合，可叠加空间过滤；各视图仍核验具体资源资格                   | P0   |
+| AT12 | 文章共享           | 对主体／受支持空间角色／空间显式授权、有效期、撤销和退出某次共享；支持限制指定成员或仅保留指定成员访问，管理身份不自动可读私有正文 | P0   |
+| AT13 | 目录／集合批量共享 | 选择固定子资源清单，允许排除本次不分享的项，预览现有访问与新增影响，逐项授权与回执；新子项不隐式继承，撤销仅针对本次产生的授权     | P0   |
+| AT14 | 公开发布           | 默认固定选中的正式版本，同一公开链接支持一键更新和撤回。单篇文章可显式选择「始终锚定最新内容」，自动更新到通过发布检查的正式版本   | P0   |
+| AT15 | 评论批注           | 锚定版本／节点／选区的线程、回复、编辑本人评论、删除、解决与重开；失效锚点可处理                                                   | P0   |
+| AT16 | 检索               | 默认跨授权空间搜索，空间／标题／正文／标签／时间／目录均可筛选，支持关键词匹配定位；结果及片段按每篇文章实际范围和当前权限返回     | P0   |
+| AT17 | 语义检索           | 显式启用向量能力，标注索引状态和覆盖范围；无兼容能力时仍可关键词搜索                                                               | P1   |
+| AT18 | 文件附件           | 本地／七牛适配、图片／文件上传、受控远程图片导入、预览、下载、封面及引用保留                                                       | P0   |
+| AT19 | 导入导出           | Markdown、文本和带附件清单的文章包；安全处理 HTML 粘贴；转换损失预览；异步导出可恢复                                               | P0   |
+| AT20 | 删除与恢复         | 单项／批量移入回收站，恢复时核验当前权限、版本及目录；集合删除不删除文章                                                           | P0   |
+| AT21 | 变更通知           | 多标签和多实例版本提示、评论通知；通知只唤醒受权回读，不能作为保存成功依据                                                         | P0   |
+| AT22 | 运维与可观测       | 受权索引重建、任务状态、失败重试、审计和指标；不提供匿名管理入口                                                                   | P0   |
+| AT23 | 章节摘要           | 章节摘要关联固定正文版本与节点，手工维护／AI 提案，原文变化后标记待更新                                                            | P1   |
+| AT24 | 空间生命周期       | 归档限制写入，关闭停止普通访问，领域任务参与关闭检查，保留正文／版本／来源与审计                                                   | P0   |
 
 ### 3.2 集合与 AI 功能
 
@@ -579,6 +579,26 @@ total 泄露。
 
 集合问答固定实际选中的成员与文章版本，显示“基于本次选入的资料”，不承诺回答覆盖隐藏、失权、被裁剪或尚未索引的文章。后续新加入的文章不改变原调用快照。
 
+### 7.5 分享例外与文章级访问限制
+
+| 操作           | 生效范围                                                                                                                                 |
+|----------------|------------------------------------------------------------------------------------------------------------------------------------------|
+| 本次不分享     | 目录／集合分享预览支持全选可分享的文章，再取消指定文章。可对显式选择的接收人分别排除文章。提交后只为保留的文章与接收目标创建本次授权。   |
+| 限制指定成员   | 在单篇文章「管理访问」中选定成员。限制对该成员的实际访问生效，覆盖直接分享、角色、空间、目录或集合等授权来源。其他成员沿用原授权。       |
+| 仅保留指定成员 | 单篇文章只允许保留名单内且具有现有读取权限的成员访问。可只保留本人，前提是本人已有读取和管理访问资格。空间当前及未来的其他成员均受限制。 |
+
+-
+「本次不分享」保留已有授权。预览提示被排除项中仍可通过其他来源访问的情况，并提供受权的「管理访问」入口。按角色或整空间分享时，若要使指定成员无法通过该共享范围访问某篇，使用该篇的「限制指定成员」。目录／集合、其成员关系及其他文章保持原样。
+- 只有当前拥有该文章 `resource:access:manage`
+  的主体可设置、调整或解除限制。设置保留名单时验证至少有一名当前可读且可管理访问的成员。变更预览显示受影响的访问来源，并提示解除限制后仍有效的既有授权可能重新生效。记录操作主体、影响对象与版本。
+- `arte-article` 将限制作为 `DomainAccessConditionProvider` 的收紧条件。按稳定主体及完整资源 scope 比对，公共 ACL
+  仍先判定。读取正文及衍生内容、编辑、评论、导出与 AI
+  取材均经过该条件。限制同时作用于直达链接、历史、附件及目录／集合列表、计数和搜索。拒绝后不泄露标题、摘要、附件链接或隐藏数量；已有会话及缓存按撤权机制复核。
+- 变更与授权检查在既有事务门控下按资源版本排序。限制更新推进描述符版本，已开始的分享、导出与 AI
+  后台任务在实际授权或交付前复核当前限制。限制解除只移除收紧条件，有效期、撤销及成员代次仍由原 ACL 判定。
+-
+匿名公开链接无法识别指定成员。启用文章级限制前，预览列出该篇的单独发布和包含它的公开目录／集合快照，须先撤回相关发布或更新公开清单移除该篇。更新清单时可保留其他条目的已发布版本。发布切换与限制写入按同一文章门控复核，限制生效后，单篇发布、跟随更新和公开清单都将该篇判为不可发布。仅取消本次成员分享勾选时，公开发布状态按原设置交付。
+
 ## 8. 评论、文件、公开发布与导入导出
 
 ### 8.1 评论批注
@@ -989,7 +1009,8 @@ article 纳入必需领域集合，不能仅以可选 List Bean 的偶然存在�
 
 | 表名（均以 arte_article_ 开头） | 关键字段                                                                                                                                   | 约束与主要索引                                                                                                                                                        |
 |---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `document`                      | id、state、title、current_revision、version、author_display、created_by、updated_by、deleted_at                                            | PK id；UNIQUE(scope,id)；INDEX(scope,state,updated_at,id)；版本非负                                                                                                   |
+| `document`                      | id、state、title、current_revision、version、author_display、created_by、updated_by、deleted_at、access_restriction_mode                   | PK id；UNIQUE(scope,id)；INDEX(scope,state,updated_at,id)；版本非负                                                                                                   |
+| `access_restriction_subject`    | article_id、subject_id                                                                                                                     | 按完整文章 scope 与稳定主体唯一。成员名单与限制模式同事务写入并推进文章版本，关联文章与主体须属同租户。                                                               |
 | `revision`                      | article_id、revision_no、document_schema、canonical_json、markdown、plain_text、content_digest、metadata_snapshot、origin_kind、created_by | UNIQUE(scope,article_id,revision_no)；不可变；正文摘要及 Schema 校验                                                                                                  |
 | `draft`                         | id、article_id、subject_id、editor_instance、base_revision、base_article_version、draft_revision、canonical_json、digest、state            | UNIQUE(scope,id)；INDEX(scope,subject_id,state,updated_at,id)；同草稿 CAS                                                                                             |
 | `folder`                        | id、parent_id、name、rank、state、version                                                                                                  | UNIQUE(scope,id)；INDEX(scope,parent_id,state,rank,id)；父节点同 scope；应用层防环                                                                                    |
@@ -1003,7 +1024,7 @@ article 纳入必需领域集合，不能仅以可选 List Bean 的偶然存在�
 | `attachment_link`               | attachment_id、article_id、reference_kind、reference_id、reference_version、node_id                                                        | 引用来源封闭枚举；UNIQUE(完整引用键)；INDEX(scope,attachment_id)；不可跨 scope                                                                                        |
 | `publication`                   | id、source_kind、source_id、public_id、state、mode、mode_epoch、current_snapshot_id、version、follow_enabled_by、follow_enabled_at         | public_id 全局唯一并在更新中保持稳定；当前快照限定同一发布记录；INDEX(scope,source_kind,source_id,state,id)                                                           |
 | `publication_snapshot`          | id、publication_id、generation、发布清单摘要、决策审计引用                                                                                 | UNIQUE(scope,publication_id,generation)，快照不可变                                                                                                                   |
-| `publication_item`              | snapshot_id、article_id、revision_no、order_no、public_attachment_manifest                                                                 | 每个快照固定文章 revision 和附件清单；UNIQUE(scope,snapshot_id,article_id)；集合成员按发布时选定清单读取                                                              |
+| `publication_item`              | snapshot_id、article_id、revision_no、order_no、public_attachment_manifest                                                                 | 每个快照固定文章 revision 和附件清单；UNIQUE(scope,snapshot_id,article_id)；INDEX(scope,article_id,snapshot_id)；集合成员按发布时选定清单读取                         |
 | `citation`                      | id、article_id、target_revision、source_ref、excerpt_digest、visibility_policy、state                                                      | INDEX(scope,article_id,target_revision)；引用不直接保存可公开的私有全文                                                                                               |
 | `derived_source`                | target_article_id、target_revision、source_type、source_id、source_version、propagation_policy                                             | 固定来源依赖；INDEX(scope,source_id,target_article_id)；防止无限循环依赖                                                                                              |
 | `ai_operation`                  | id、subject_id、kind、request_digest、input_refs、planned_execution_id、invocation_ref、binding_state、version                             | UNIQUE(scope,subject_id,operation_key)；INDEX(scope,subject_id,created_at,id)；不保存余额或执行终态权威                                                               |
@@ -1114,35 +1135,36 @@ operationId、结果版本及领域结果。
 同步命令返回 200／201；可靠任务／AI 受理返回 202，表示命令已登记而非处理完成。core 回执的 APPLIED 表示受理命令已应用，异步任务状态在结果对象内为
 PENDING；不得把二者混为同一状态机。
 
-| 接口族及建议操作名                                                                                                             | 必需输入／返回要点                                                                                                            |
-|--------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
-| `articles/list`、`articles/recent`、`articles/favorites`                                                                       | 可选 workspaceFilters、其他 filter、统一排序、cursor／limit；默认跨全部授权空间；每项返回经授权的实际 scope，无必填“当前空间” |
-| `articles/create`、`articles/get`、`articles/locate`、`articles/capabilities`                                                  | 创建／详情／资格采用明确 scope；locate 以全局唯一 ID 经受权解析归属；创建目标不从聚合列表隐式推断                             |
-| `articles/save`、`articles/updateMetadata`                                                                                     | articleId、expectedVersion、固定 draftRevision 或规范内容、reason；返回正式版本与 revision                                    |
-| `articles/copy`、`articles/copyPublication`、`articles/move`、`articles/reorder`                                               | 源固定版本或合法公开快照、明确目标、预期位置／资源版本；禁止任意 DTO 更新                                                     |
-| `articles/trash`、`articles/restore`、`articles/batchTrash`                                                                    | 固定 ID／版本清单、目标目录、影响确认；批量有逐项结果                                                                         |
-| `revisions/list`、`revisions/get`、`revisions/compare`、`revisions/restore`                                                    | 固定版本、受权比较范围；restore 创建新 revision                                                                               |
-| `drafts/create`、`drafts/get`、`drafts/save`、`drafts/compare`、`drafts/commit`、`drafts/discard`                              | 私有草稿、预期草稿修订、文章基准、编辑实例；commit 返回正式保存回执                                                           |
-| `folders/*`                                                                                                                    | create／get／list／rename／move／reorder／copy／trash／restore；固定父／目标与版本，拒绝环及跨空间                            |
-| `collections/*`                                                                                                                | create／get／list／update／items／addItems／removeItems／reorder／copy／trash／restore                                        |
-| `sharing/preview`、`sharing/grant`、`sharing/revoke`、`sharing/list`、`sharing/leave`、`sharing/batch`                         | 资源、目标、动作、期限、ACL／grant 版本；leave 只撤销本人可退出的具体来源，角色授予按 core 规则处理                           |
-| `comments/*`                                                                                                                   | listThreads／createThread／reply／edit／delete／resolve／reopen／reanchor；固定文章与线程版本及锚点                           |
-| `attachments/createUpload`、`attachments/completeUpload`、`attachments/read`、`attachments/retire`、`attachments/importRemote` | 票据、对象身份、摘要、用途／引用上下文；read 返回受控流或短期凭据                                                             |
-| `publication/preview`、`publication/publish`、`publication/withdraw`                                                           | 固定正式 revision 或发布清单、发布模式、来源政策、预期发布版本；匿名读取另走 article-public                                   |
-| `publication/update`、`publication/setMode`、`publication/status`                                                              | 更新绑定目标 revision、expectedVersion 和幂等键。设置模式使用 expectedVersion。状态返回当前公开版本、候选与待处理原因。       |
-| `search/query`                                                                                                                 | 可选 workspaceFilters、查询、筛选、全局游标及模式；默认跨授权空间，结果按实际 scope 授权                                      |
-| `search/status`、`search/rebuild`                                                                                              | 明确投影／任务 scope；重建独立管理权限与任务回执，不因主页聚合自动重建所有空间                                                |
-| `imports/preview`、`imports/commit`、`exports/create`、`exports/download`                                                      | 固定格式、内容／版本、附件清单、转换损失、任务身份；下载再次校验                                                              |
-| `reading/update`、`favorites/set`、`tags/*`                                                                                    | 本人阅读／收藏和当前受权资源；标签维护不更改文章授权                                                                          |
-| `ai/preflight`、`ai/execute`、`ai/operation`、`ai/continue`                                                                    | 任务版本、固定资料、模型／助手／预算、原操作键；返回 AI 引用，不接收 owner／execution scopes                                  |
-| `ai/conversations/list`、`ai/conversations/link`、`ai/conversations/unlink`                                                    | 文章实际 scope、articleId、本人会话身份、预期关联版本；列出受权关联，不删除／转交 AI 会话或复制其消息                         |
-| `proposals/create`、`proposals/get`、`proposals/preview`、`proposals/applyToDraft`、`proposals/commit`、`capture/saveAs`       | 完整结果引用与摘要、基准、项清单、固定目标、当前版本及原键                                                                    |
-| `edits/prepare`、`edits/preview`、`edits/apply`                                                                                | 类型化 ArticleEditPlan；已有 AI 结果／明确输入、Tiptap Schema 版本、锚点和基准；apply 返回草稿或正式提交的不同回执            |
-| `edits/revertPreview`、`edits/revert`、`edits/redo`                                                                            | 原采纳／编辑身份、当前版本与固定反向计划；有冲突时不整篇覆盖；重试不再调用模型                                                |
-| `templates/*`、`references/*`、`maintenance/*`                                                                                 | 固定模板／来源版本、目标和用途、当前维护版本；引用／反链受权过滤，提醒不产生付费执行                                          |
-| `reviews/create`、`reviews/get`、`reviews/decide`、`reviews/cancel`、`notifications/*`、`accessRequests/*`                     | 固定 revision、明确审阅人、表态／通知版本及原键；申请不自动授予资源权限                                                       |
-| `writingProfiles/*`、`ai/feedback`                                                                                             | 本人偏好／术语与版本、任务身份、评价类别；附带内容须另有受限样本授权                                                          |
-| `operations/receipt`、`tasks/get`、`tasks/retry`                                                                               | 原操作／任务身份；当前可见资格；retry 固定原目标，不能扩大范围                                                                |
+| 接口族及建议操作名                                                                                                             | 必需输入／返回要点                                                                                                                                      |
+|--------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `articles/list`、`articles/recent`、`articles/favorites`                                                                       | 可选 workspaceFilters、其他 filter、统一排序、cursor／limit；默认跨全部授权空间；每项返回经授权的实际 scope，无必填“当前空间”                           |
+| `articles/create`、`articles/get`、`articles/locate`、`articles/capabilities`                                                  | 创建／详情／资格采用明确 scope；locate 以全局唯一 ID 经受权解析归属；创建目标不从聚合列表隐式推断                                                       |
+| `articles/save`、`articles/updateMetadata`                                                                                     | articleId、expectedVersion、固定 draftRevision 或规范内容、reason；返回正式版本与 revision                                                              |
+| `articles/copy`、`articles/copyPublication`、`articles/move`、`articles/reorder`                                               | 源固定版本或合法公开快照、明确目标、预期位置／资源版本；禁止任意 DTO 更新                                                                               |
+| `articles/trash`、`articles/restore`、`articles/batchTrash`                                                                    | 固定 ID／版本清单、目标目录、影响确认；批量有逐项结果                                                                                                   |
+| `revisions/list`、`revisions/get`、`revisions/compare`、`revisions/restore`                                                    | 固定版本、受权比较范围；restore 创建新 revision                                                                                                         |
+| `drafts/create`、`drafts/get`、`drafts/save`、`drafts/compare`、`drafts/commit`、`drafts/discard`                              | 私有草稿、预期草稿修订、文章基准、编辑实例；commit 返回正式保存回执                                                                                     |
+| `folders/*`                                                                                                                    | create／get／list／rename／move／reorder／copy／trash／restore；固定父／目标与版本，拒绝环及跨空间                                                      |
+| `collections/*`                                                                                                                | create／get／list／update／items／addItems／removeItems／reorder／copy／trash／restore                                                                  |
+| `sharing/preview`、`sharing/grant`、`sharing/revoke`、`sharing/list`、`sharing/leave`、`sharing/batch`                         | 资源、目标、动作、期限、ACL／grant 版本；leave 只撤销本人可退出的具体来源，角色授予按 core 规则处理。批量固定文章与接收目标清单，预览排除后仍有效的授权 |
+| `sharing/restrictions/preview`、`sharing/restrictions/update`                                                                  | 文章、限制模式、固定主体清单、预期文章／ACL 版本。预览有效授权来源、解除影响及相关公开发布。                                                            |
+| `comments/*`                                                                                                                   | listThreads／createThread／reply／edit／delete／resolve／reopen／reanchor；固定文章与线程版本及锚点                                                     |
+| `attachments/createUpload`、`attachments/completeUpload`、`attachments/read`、`attachments/retire`、`attachments/importRemote` | 票据、对象身份、摘要、用途／引用上下文；read 返回受控流或短期凭据                                                                                       |
+| `publication/preview`、`publication/publish`、`publication/withdraw`                                                           | 固定正式 revision 或发布清单、发布模式、来源政策、预期发布版本；匿名读取另走 article-public                                                             |
+| `publication/update`、`publication/setMode`、`publication/status`                                                              | 更新绑定目标 revision 或公开清单、expectedVersion 和幂等键。设置模式使用 expectedVersion。状态返回当前公开版本、候选与待处理原因。                      |
+| `search/query`                                                                                                                 | 可选 workspaceFilters、查询、筛选、全局游标及模式；默认跨授权空间，结果按实际 scope 授权                                                                |
+| `search/status`、`search/rebuild`                                                                                              | 明确投影／任务 scope；重建独立管理权限与任务回执，不因主页聚合自动重建所有空间                                                                          |
+| `imports/preview`、`imports/commit`、`exports/create`、`exports/download`                                                      | 固定格式、内容／版本、附件清单、转换损失、任务身份；下载再次校验                                                                                        |
+| `reading/update`、`favorites/set`、`tags/*`                                                                                    | 本人阅读／收藏和当前受权资源；标签维护不更改文章授权                                                                                                    |
+| `ai/preflight`、`ai/execute`、`ai/operation`、`ai/continue`                                                                    | 任务版本、固定资料、模型／助手／预算、原操作键；返回 AI 引用，不接收 owner／execution scopes                                                            |
+| `ai/conversations/list`、`ai/conversations/link`、`ai/conversations/unlink`                                                    | 文章实际 scope、articleId、本人会话身份、预期关联版本；列出受权关联，不删除／转交 AI 会话或复制其消息                                                   |
+| `proposals/create`、`proposals/get`、`proposals/preview`、`proposals/applyToDraft`、`proposals/commit`、`capture/saveAs`       | 完整结果引用与摘要、基准、项清单、固定目标、当前版本及原键                                                                                              |
+| `edits/prepare`、`edits/preview`、`edits/apply`                                                                                | 类型化 ArticleEditPlan；已有 AI 结果／明确输入、Tiptap Schema 版本、锚点和基准；apply 返回草稿或正式提交的不同回执                                      |
+| `edits/revertPreview`、`edits/revert`、`edits/redo`                                                                            | 原采纳／编辑身份、当前版本与固定反向计划；有冲突时不整篇覆盖；重试不再调用模型                                                                          |
+| `templates/*`、`references/*`、`maintenance/*`                                                                                 | 固定模板／来源版本、目标和用途、当前维护版本；引用／反链受权过滤，提醒不产生付费执行                                                                    |
+| `reviews/create`、`reviews/get`、`reviews/decide`、`reviews/cancel`、`notifications/*`、`accessRequests/*`                     | 固定 revision、明确审阅人、表态／通知版本及原键；申请不自动授予资源权限                                                                                 |
+| `writingProfiles/*`、`ai/feedback`                                                                                             | 本人偏好／术语与版本、任务身份、评价类别；附带内容须另有受限样本授权                                                                                    |
+| `operations/receipt`、`tasks/get`、`tasks/retry`                                                                               | 原操作／任务身份；当前可见资格；retry 固定原目标，不能扩大范围                                                                                          |
 
 AI 状态、事件、停止、候选和费用尽量复用现有 AI API；需要组合端点时仅做受权路由，不另定义费用修改接口。版本／评论通知路径单独使用
 `/arte/article/events`，客户端游标与 AI 执行游标各自解释，不混为一条全局序列。
@@ -1199,7 +1221,7 @@ AC0 的实际模块装配、首批 DDL、Schema、发布清单、门控原型及
 |--------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | AC0 契约与模块基线             | 新后端模块／包／路径、Tiptap Schema、权限矩阵、表设计、core 新动作与高频保存门控原型、app 新装配、BasicWriting 复用、容量目标及依赖测试 | Maven 无反向依赖；DDL 隔离；Schema 契约明确；单租户热点、锁模式／撤权线性化及写放大有可验证方案                                     |
 | AC1 写作与版本                 | AT01～09：创建、规范正文、草稿、CAS 保存、完整版本、恢复、元信息，以及现有 ArticleHome／RichTextEditor 接入                             | 两个并发保存最多一个成功；断网／响应丢失不丢草稿；成熟主页和编辑交互回归；禁用 AI／ES 仍可读写                                      |
-| AC2 组织与共享                 | 跨授权空间主页／最近／收藏及可选空间过滤、目录、标签、ACL、显式批量共享、集合基础与成员关系                                             | 主页覆盖全部授权空间且不泄露私有文章；全局分页正确；目录／集合不隐式授予原文；非法跨 scope 关联／写入拒绝                           |
+| AC2 组织与共享                 | 跨授权空间主页／最近／收藏及可选空间过滤、目录、标签、ACL、显式批量共享与排除、文章级访问限制、集合基础与成员关系                       | 主页覆盖全部授权空间且不泄露私有文章；全局分页正确；目录／集合不隐式授予原文；非法跨 scope 关联／写入拒绝                           |
 | AC3 协作与文件                 | 评论锚点、附件、导入导出、回收站、公开快照和发布政策                                                                                    | 批注权限、附件派生、撤回／恢复／文件保留及权限竞争正确。覆盖固定版本、一键更新与单篇跟随模式。                                      |
 | AC4 检索与生命周期             | SQL 关键词、ES 可靠投影、重建、通知、关闭检查器                                                                                         | 索引落后不泄密；乱序不复活删除；缺少文章检查器禁止关闭；保留型软删除不清正文                                                        |
 | AC5 AI 公共扩展                | 本文 10.4 的上下文／来源校验／动作／结果契约；复用 ainew 模型、助手、预算与恢复；确定新文章面板的共享能力边界                           | 资料在受理、派发、回放重查；现有 ainew 无资料聊天与助手回归通过；未知费用不被文章处理                                               |
@@ -1296,6 +1318,8 @@ BasicWriting 的数据接入切换到新模块；旧后端 API 退役另行决�
 | AV58 | 保存高峰中 ES／向量／AI 故障或积压                     | 保存短事务不等待外部处理；关键词／向量水位与费用各自可见；恢复后投影不重复改正文或重复调用付费模型                                                                     | AT16、17、51、55                       |
 | AV59 | 启用单篇跟随、连续保存、私有草稿与 AI 提案             | 后台合并候选并发布通过检查的正式版本，原链接持续有效。草稿、未采纳提案及尚未确认的无发布资格编辑不会公开。                                                             | AT06、14、39、55                       |
 | AV60 | 跟随发布遇到审阅、失权、派生失败、乱序、切回固定或撤回 | 受限候选显示原因并保留仍可交付的上一快照。过期任务不得覆盖新快照、突破固定模式或恢复已撤回链接。正文、附件和公开搜索按同一有效代次交付。                               | AT14、20、24、49、55                   |
+| AV61 | 从目录／集合批量分享中排除文章或指定接收人的文章       | 只有选定的文章与接收目标创建授权。预览说明已有访问来源，排除项仍遵守既有授权。                                                                                         | AT12、13、26                           |
+| AV62 | 对空间已共享的文章限制某人或仅保留本人                 | 限制覆盖既有和后续授权。直链、附件、搜索、集合及 AI 无法绕过。解除后按当前 ACL 判断，有关公开发布需先处理并在受限时禁止重新发布。                                      | AT12、14、18、26、52                   |
 
 验证层次包含：领域规则单测、core 契约、真实 Spring 装配、隔离 MySQL
 事务／并发、ES／对象适配、前端交互、浏览器多标签／窄屏、独立实例恢复和实际模型／费用联验。模型语义质量、目标数据库兼容和真实用户体验需独立证据，模拟接口或静态构建不能替代。
@@ -1501,7 +1525,7 @@ Skill：一个提供初始文档结构，一个提供执行任务的方法。
 ### 23.2 共享的用户表达
 
 界面提供“可阅读、可评论、可编辑、管理访问”等经过服务端验证的权限组合，并展示实际会增加的动作；内部细粒度 ACL 不要求普通用户逐个勾选。允许
-AI 处理、导出及公开发布单列说明，不随“可编辑”默认扩大。分享预览回答“谁现在能看见、操作后哪些人新增访问、以后加入空间的人是否也可见”。
+AI 处理、导出及公开发布单列说明，不随“可编辑”默认扩大。分享预览说明谁现在能看见、操作后哪些人新增或失去访问，以及以后加入空间的人是否可见。目录／集合分享使用「本次不分享」，单篇「管理访问」提供「限制指定成员」和「仅保留指定成员」。
 
 “仅本人、指定成员、空间共享、公开快照”是不同受众选择；公开快照单独预览和发布，不能把开关放在普通权限列表里让用户误触。权限申请、分享邀请、内容审阅及
 AI 工具审批使用不同状态与措辞，避免用户把其中一个通过误认为全部授权完成。
