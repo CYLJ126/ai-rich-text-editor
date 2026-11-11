@@ -3,14 +3,16 @@ import {Alert, Button, Spin, Splitter} from 'antd';
 import {useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
 import ArticleHome from '@/components/Article/ArticleHome';
+import type {ArticleFeedBookmark} from '@/components/Article/ArticleWritingHome';
 import RichTextEditor from '@/components/Article/RichTextEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
 import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import styles from './index.less';
 
-export default function ArticleWritingPage({subjectId}: { subjectId: string }) {
+export default function ArticleWritingPage({subjectId, organization}: { subjectId: string; organization: boolean }) {
   const [params, setParams] = useSearchParams();
   const articleId = params.get('articleId');
   const location = useLocation();
@@ -19,18 +21,28 @@ export default function ArticleWritingPage({subjectId}: { subjectId: string }) {
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [filter, setFilter] = useState<ArticleScope>();
+  const [view, setView] = useState<FeedView>('ALL');
+  const [tag, setTag] = useState<string>();
+  const [bookmark, setBookmark] = useState<ArticleFeedBookmark>();
 
   useEffect(() => {
     const controller = new AbortController();
     setDetail(undefined);
     setError('');
     if (articleId) locateWritingArticle(articleId, controller.signal).then(article => {
-      if (!controller.signal.aborted) setDetail(article);
+      if (!controller.signal.aborted) {
+        setDetail(article);
+        if (organization) {
+          void organizationWrite('reading/update', {
+            scope: article.article.scope, articleId: article.article.articleId,
+          }).catch(() => undefined);
+        }
+      }
     }).catch(error => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '文章不可用');
     });
     return () => controller.abort();
-  }, [articleId, subjectId, retry]);
+  }, [articleId, subjectId, retry, organization]);
 
   const open = (id: string) => {
     const next = new URLSearchParams(params);
@@ -51,9 +63,12 @@ export default function ArticleWritingPage({subjectId}: { subjectId: string }) {
   return <div style={{height, overflow: 'hidden'}}>
     <Splitter className={styles.customSplitter}>
       <Splitter.Panel>
-        {!articleId ? <ArticleHome writingHome={{onOpen: open, subjectId, filter, onFilter: setFilter}}/>
+        {!articleId ? <ArticleHome writingHome={{
+            onOpen: open, subjectId, filter, onFilter: setFilter,
+            organization, view, onView: setView, tag, onTag: setTag, bookmark, onBookmark: setBookmark
+          }}/>
           : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
-              detail, subjectId, headingId, onBackHome: close,
+              detail, subjectId, headingId, onBackHome: close, organization, onOpenArticle: open,
               onOpenCopy: async (title, document) => {
                 const copied = await createWritingArticle(detail.article.scope, title, {
                   schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),

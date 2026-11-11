@@ -74,7 +74,8 @@ public class ArticleWritingController {
     @PostMapping("/articles/create")
     public ResultContext<?> create(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
         var body = read(raw, CreateInput.class);
-        var command = new Create(meta(key), body.scope(), body.folderId(), body.title(), document(body.document()));
+        var command = new Create(meta(key), body.scope(), body.folderId(), body.title(), document(body.document()),
+                body.sharingConfirmation());
         return mutate(actor -> service.create(actor, command));
     }
 
@@ -204,7 +205,8 @@ public class ArticleWritingController {
     public record LocateInput(String articleId) {
     }
 
-    public record CreateInput(Scope scope, String folderId, String title, DocumentBody document) {
+    public record CreateInput(Scope scope, String folderId, String title, DocumentBody document,
+                              String sharingConfirmation) {
     }
 
     public record SaveInput(Scope scope, String articleId, Long expectedVersion, SaveReason reason, String title,

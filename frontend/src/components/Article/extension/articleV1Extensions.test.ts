@@ -2,6 +2,8 @@ import {Editor, getSchema} from '@tiptap/core';
 import {describe, expect, it, vi} from 'vitest';
 import {ARTICLE_SCHEMA, articleRecoveryKey, supportsArticleSchema} from '@/services/arte-article/contract';
 import {replaceEditingBranch} from '../articleEditingBranch';
+import backendSchema
+  from '../../../../../backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json';
 import {articleV1Extensions} from './articleV1Extensions';
 
 // 只替换 IO／NodeView，不替换提供 Schema 的真实编辑器扩展。
@@ -23,6 +25,10 @@ function defaults(attrs: AttributeMap = {}) {
 }
 
 describe('BasicWriting 新文章 Schema', () => {
+  it('bundles exactly the backend article schema', () => {
+    expect(ARTICLE_SCHEMA).toEqual(backendSchema);
+  });
+
   it('agrees with real node and mark definitions and excludes legacy IO extensions', () => {
     const extensions = articleV1Extensions();
     const {nodes, marks} = getSchema(extensions);

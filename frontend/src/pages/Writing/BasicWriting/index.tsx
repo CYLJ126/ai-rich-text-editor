@@ -673,6 +673,7 @@ export default function BasicWritingLayout() {
   const [entry, setEntry] = useState<{
     credential: string | null;
     writing: boolean;
+    organization?: boolean;
     subjectId?: string;
     failed?: boolean
   }>();
@@ -692,7 +693,12 @@ export default function BasicWritingLayout() {
         const session = await getWritingSession(controller.signal);
         if (!session.success || !session.data?.subjectId) throw new Error();
         if (!controller.signal.aborted && currentAiCredential() === credential)
-          setEntry({credential, writing: true, subjectId: session.data.subjectId});
+          setEntry({
+            credential,
+            writing: true,
+            organization: capabilities.data.capabilities.organization,
+            subjectId: session.data.subjectId
+          });
       } catch {
         if (!controller.signal.aborted && currentAiCredential() === credential)
           setEntry({credential, writing: false, failed: true});
@@ -707,6 +713,6 @@ export default function BasicWritingLayout() {
     <Button onClick={() => setAttempt(value => value + 1)}>重试</Button>
   </div>;
   return entry.writing && entry.subjectId
-    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId}/>
+    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId} organization={!!entry.organization}/>
     : <LegacyBasicWritingLayout/>;
 }

@@ -2,8 +2,11 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
+import com.arte.article.application.ArticleCollectionService;
 import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleOrganization;
 import com.arte.article.contract.ArticleWriting;
+import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -38,6 +41,15 @@ public final class PlatformJson {
                     Map.entry(ArticleWriting.SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class),
                     Map.entry(ArticleWriting.DRAFT_RESULT_SCHEMA, ArticleWriting.DraftReceipt.class),
                     Map.entry(ArticleWriting.CHECKPOINT_RESULT_SCHEMA, ArticleWriting.Checkpoint.class),
+                    Map.entry(ArticleOrganization.COLLECTION_RESULT, ResourceCollection.class),
+                    Map.entry(ArticleCollectionService.COLLECTION_VIEW_RESULT, ArticleOrganization.CollectionView.class),
+                    Map.entry(ArticleOrganization.FOLDER_RESULT, ArticleOrganization.Folder.class),
+                    Map.entry(ArticleOrganization.POSITION_RESULT, ArticleOrganization.Position.class),
+                    Map.entry(ArticleOrganization.POSITIONS_RESULT, ArticleOrganization.Positions.class),
+                    Map.entry(ArticleOrganization.TAGS_RESULT, ArticleOrganization.Tags.class),
+                    Map.entry(ArticleOrganization.PERSONAL_RESULT, ArticleOrganization.Personal.class),
+                    Map.entry(ArticleOrganization.RESTRICTION_RESULT, ArticleOrganization.Restriction.class),
+                    Map.entry(ArticleOrganization.RULE_RESULT, ArticleOrganization.RuleResult.class),
                     Map.entry("personal:view:v1", WorkspaceViews.PersonalWorkspaceView.class),
                     Map.entry("workspace:view:v1", WorkspaceViews.WorkspaceView.class),
                     Map.entry("workspace:closure:v1", com.arte.core.pojo.workspace.ClosureView.class),

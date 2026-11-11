@@ -139,12 +139,18 @@ final class ResourceAclSupport {
      */
     AccessDecision check(TrustedActor actor, AccessRequest request, WorkspaceAccessSupport.WorkspaceSnapshot snapshot,
                          boolean current) {
+        return check(actor, request, snapshot, current, false);
+    }
+
+    AccessDecision check(TrustedActor actor, AccessRequest request, WorkspaceAccessSupport.WorkspaceSnapshot snapshot,
+                         boolean current, boolean archivedReduction) {
         ResourceDescriptor descriptor = descriptor(request.resource(), current);
         ResourceAccess access = access(descriptor, request.scope().requireWorkspace(), current);
-        AccessReasonEnum reason = policy(request.action(), snapshot);
+        AccessReasonEnum reason = policy(request.action(), snapshot, archivedReduction);
         if (reason == AccessReasonEnum.ALLOWED) {
             boolean allowed = grants(request.resource(), current).stream()
-                    .anyMatch(g -> g.action().equals(request.action()) && matches(g, access, snapshot));
+                    .anyMatch(g -> g.action().equals(request.action()) && matches(g, access, snapshot)
+                            && sourceAllows(request, g, snapshot, current));
             reason = allowed ? domain(actor, request, descriptor, snapshot, current) : AccessReasonEnum.ACTION_NOT_GRANTED;
         }
         AuthorizationVersions v = snapshot.verified().versions();
@@ -152,6 +158,20 @@ final class ResourceAclSupport {
                 reason == AccessReasonEnum.ALLOWED ? new AuthorizationVersions(v.tenantEpoch(), v.workspaceEpoch(),
                         v.tenantMembershipGeneration(), v.tenantMembershipVersion(), v.workspaceMembershipGeneration(),
                         v.workspaceMembershipVersion(), access.aclVersion(), descriptor.version()) : null, clock.instant());
+    }
+
+    private boolean sourceAllows(AccessRequest request, ResourceGrant grant,
+                                 WorkspaceAccessSupport.WorkspaceSnapshot snapshot, boolean current) {
+        if (grant.source() != com.arte.core.enums.access.GrantSourceEnum.COLLECTION) {
+            return true;
+        }
+        if (!snapshot.policy().rules().shareTargetKinds().contains(grant.target().kind())
+                || !snapshot.tenant().policy().rules().shareTargetKinds().contains(grant.target().kind())) {
+            return false;
+        }
+        List<DomainAccessConditionProvider> providers = conditions.stream()
+                .filter(provider -> provider.supports(request.resource().type(), request.action())).toList();
+        return providers.size() == 1 && providers.getFirst().allowsContainerGrant(request, grant, snapshot.verified(), current);
     }
 
     /**
@@ -214,9 +234,9 @@ final class ResourceAclSupport {
      * @param snapshot 当前空间状态、成员角色及两级政策事实。
      * @return 公共限制满足时返回 ALLOWED，否则返回相应的生命周期或政策拒绝原因。
      */
-    private AccessReasonEnum policy(Action action, WorkspaceAccessSupport.WorkspaceSnapshot snapshot) {
+    private AccessReasonEnum policy(Action action, WorkspaceAccessSupport.WorkspaceSnapshot snapshot, boolean reducing) {
         boolean archivedReduction = snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED
-                && (action.equals(ARTICLE_WITHDRAW) || action.equals(ARTICLE_LINK_REVOKE));
+                && (reducing || action.equals(ARTICLE_WITHDRAW) || action.equals(ARTICLE_LINK_REVOKE));
         if ((snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED || snapshot.workspace().state() == WorkspaceStateEnum.CLOSING)
                 && !action.value().endsWith(":read") && !action.equals(BUDGET_ACCOUNT_RECONCILE)
                 && !archivedReduction) {

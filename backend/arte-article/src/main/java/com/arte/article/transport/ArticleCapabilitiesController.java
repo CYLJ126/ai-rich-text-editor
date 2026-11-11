@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.api.ArticleCommandService;
+import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,16 +27,20 @@ public class ArticleCapabilitiesController {
     }
 
     private final ObjectProvider<ArticleCommandService> commands;
+    private final ObjectProvider<ArticleOrganizationService> organization;
 
-    public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands) {
+    public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
+                                         ObjectProvider<ArticleOrganizationService> organization) {
         this.commands = commands;
+        this.organization = organization;
     }
 
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
     public ResultContext<Capabilities> capabilities() {
         boolean writing = commands.getIfAvailable() != null;
-        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, writing ? "AC1" : "AC0", Map.of(
-                "foundation", true, "writing", writing, "keywordSearch", false, "esProjection", false,
+        boolean organized = organization.getIfAvailable() != null;
+        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
+                "foundation", true, "writing", writing, "organization", organized, "keywordSearch", false, "esProjection", false,
                 "semanticSearch", false, "aiWriting", false, "publication", false)));
     }
 }

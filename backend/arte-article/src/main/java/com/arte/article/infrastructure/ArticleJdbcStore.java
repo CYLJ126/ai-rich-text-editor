@@ -2,6 +2,7 @@ package com.arte.article.infrastructure;
 
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -44,6 +45,9 @@ public final class ArticleJdbcStore {
     public record Cursor(Instant updatedAt, String articleId) {
     }
 
+    public record FeedRow(Head head, Instant orderTime) {
+    }
+
     public void verifySchema() {
         jdbc.query("SELECT access_restriction_mode FROM arte_article_document WHERE 1=0", (r, n) -> r.getString(1));
         jdbc.query("SELECT canonical_json FROM arte_article_revision WHERE 1=0", (r, n) -> r.getString(1));
@@ -79,28 +83,60 @@ public final class ArticleJdbcStore {
     }
 
     public List<Head> candidates(List<Scope> filters, Cursor cursor, int limit) {
-        var sql = new StringBuilder("SELECT " + HEAD + " FROM arte_article_document WHERE state='ACTIVE'");
-        var args = new ArrayList<>();
+        return candidates(filters, cursor, limit, FeedView.ALL, "", null).stream().map(FeedRow::head).toList();
+    }
+
+    public List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag) {
+        String timeColumn = switch (view) {
+            case RECENT -> "p.read_at";
+            case FAVORITES -> "p.favorite_at";
+            default -> "d.updated_at";
+        };
+        String columns = "d." + String.join(",d.", HEAD.split(","));
+        StringBuilder sql = new StringBuilder("SELECT " + columns + "," + timeColumn + " AS feed_time FROM arte_article_document d");
+        List<Object> args = new ArrayList<>();
+        if (view == FeedView.RECENT || view == FeedView.FAVORITES) {
+            sql.append(" JOIN arte_article_personal p ON p.tenant_id=d.tenant_id AND p.workspace_id=d.workspace_id")
+                    .append(" AND p.article_id=d.id AND p.subject_id=? AND ").append(timeColumn).append(" IS NOT NULL");
+            args.add(subject);
+        }
+        sql.append(" WHERE d.state='ACTIVE'");
+        if (view == FeedView.CREATED || view == FeedView.SHARED) {
+            sql.append(view == FeedView.CREATED ? " AND d.created_by=?" : " AND d.created_by<>?");
+            args.add(subject);
+        }
+        if (tag != null) {
+            sql.append("""
+                     AND EXISTS (SELECT 1 FROM arte_article_document_tag dt JOIN arte_article_tag t
+                     ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
+                     WHERE dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt.article_id=d.id
+                     AND t.normalized_name=?)
+                    """);
+            args.add(tag);
+        }
         if (!filters.isEmpty()) {
             sql.append(" AND (");
             for (int i = 0; i < filters.size(); i++) {
-                if (i > 0) sql.append(" OR ");
-                sql.append("(tenant_id=? AND workspace_id=?)");
+                if (i > 0) {
+                    sql.append(" OR ");
+                }
+                sql.append("(d.tenant_id=? AND d.workspace_id=?)");
                 args.add(filters.get(i).tenantId());
                 args.add(filters.get(i).workspaceId());
             }
             sql.append(")");
         }
         if (cursor != null) {
-            sql.append(" AND (updated_at<? OR (updated_at=? AND id<?))");
-            var time = Timestamp.from(cursor.updatedAt());
+            sql.append(" AND (").append(timeColumn).append("<? OR (").append(timeColumn).append("=? AND d.id<?))");
+            Timestamp time = Timestamp.from(cursor.updatedAt());
             args.add(time);
             args.add(time);
             args.add(cursor.articleId());
         }
-        sql.append(" ORDER BY updated_at DESC,id DESC LIMIT ?");
+        sql.append(" ORDER BY ").append(timeColumn).append(" DESC,d.id DESC LIMIT ?");
         args.add(limit);
-        return jdbc.query(sql.toString(), HEAD_MAPPER, args.toArray());
+        return jdbc.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.mapRow(row, index),
+                row.getTimestamp("feed_time").toInstant()), args.toArray());
     }
 
     /**
@@ -153,6 +189,18 @@ public final class ArticleJdbcStore {
 
     public void addRevision(Target target, long revision, String title, Metadata metadata, String actor,
                             String origin, Long sourceRevision, ArticleDocumentCodec.Document content, Instant now) {
+        insertRevision(target, revision, title, metadata, actor, origin,
+                sourceRevision == null ? null : json.writeValueAsString(Map.of("revisionNo", sourceRevision)), content, now);
+    }
+
+    public void addCopiedRevision(Target target, Target source, long sourceRevision, String title, Metadata metadata,
+                                  String actor, ArticleDocumentCodec.Document content, Instant now) {
+        insertRevision(target, 1, title, metadata, actor, "COPY",
+                json.writeValueAsString(Map.of("articleId", source.articleId(), "revisionNo", sourceRevision)), content, now);
+    }
+
+    private void insertRevision(Target target, long revision, String title, Metadata metadata, String actor,
+                                String origin, String source, ArticleDocumentCodec.Document content, Instant now) {
         jdbc.update("""
                         INSERT INTO arte_article_revision
                         (tenant_id,workspace_id,article_id,revision_no,document_schema,digest_version,converter_version,
@@ -161,8 +209,7 @@ public final class ArticleJdbcStore {
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision,
                 SCHEMA_VERSION, ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
                 content.json(), content.plainText(), content.digest(), json.writeValueAsString(new MetadataSnapshot(title, metadata)),
-                origin, sourceRevision == null ? null : json.writeValueAsString(java.util.Map.of("revisionNo", sourceRevision)),
-                actor, Timestamp.from(now));
+                origin, source, actor, Timestamp.from(now));
     }
 
     public Optional<RevisionData> revision(Target target, long revision) {

@@ -95,7 +95,10 @@ export interface PendingArticleWrite {
 }
 
 export const getWritingCapabilities = (signal?: AbortSignal) =>
-  request<{ success: boolean; data: { capabilities: { writing: boolean } } }>(`${ARTICLE_API}/capabilities`,
+  request<{
+    success: boolean;
+    data: { capabilities: { writing: boolean; organization?: boolean } }
+  }>(`${ARTICLE_API}/capabilities`,
     {method: 'GET', skipErrorHandler: true, signal});
 
 export const getWritingSession = (signal?: AbortSignal) =>
@@ -126,8 +129,15 @@ export const getWritingDrafts = (target: ArticleTarget, signal?: AbortSignal) =>
   articlePost<DraftSummary[]>('drafts/list', target, signal);
 export const getWritingDraft = (target: ArticleTarget, draftId: string, signal?: AbortSignal) =>
   articlePost<ArticleDraft>('drafts/get', {target, draftId}, signal);
-export const createWritingArticle = (scope: ArticleScope, title: string, document: ArticleDocumentEnvelope, key: string, folderId?: string) =>
-  articlePost<CommandReceipt<SaveReceipt>>('articles/create', {scope, title, document, folderId}, undefined, key);
+export const createWritingArticle = (scope: ArticleScope, title: string, document: ArticleDocumentEnvelope,
+                                     key: string, folderId?: string, sharingConfirmation?: string) =>
+  articlePost<CommandReceipt<SaveReceipt>>('articles/create', {
+    scope,
+    title,
+    document,
+    folderId,
+    sharingConfirmation
+  }, undefined, key);
 export const submitArticleWrite = <T>(pending: PendingArticleWrite) =>
   articlePost<CommandReceipt<T>>(pending.path, pending.body, undefined, pending.key);
 export const getArticleWriteReceipt = <T>(scope: ArticleScope, pending: PendingArticleWrite) =>

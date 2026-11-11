@@ -85,6 +85,30 @@ public final class ArticleDocumentCodec {
         }
     }
 
+    /**
+     * 为同空间副本创建独立的块标识，保留原正文结构。
+     */
+    public Document copy(DocumentInput input) {
+        Document original = validate(input);
+        JsonNode root = json.readTree(original.json());
+        renewNodeIds(root);
+        return validate(new DocumentInput(input.schemaVersion(), root.toString()));
+    }
+
+    /**
+     * 递归为节点创建独立的块标识 UUID。
+     *
+     * @param node 节点
+     */
+    private void renewNodeIds(JsonNode node) {
+        if (node.path("attrs") instanceof ObjectNode attrs && attrs.has("nodeId")) {
+            attrs.put("nodeId", UUID.randomUUID().toString());
+        }
+        for (JsonNode child : node.path("content")) {
+            renewNodeIds(child);
+        }
+    }
+
     private final class Validation {
         final Set<String> ids = new HashSet<>();
         final StringBuilder plain = new StringBuilder();

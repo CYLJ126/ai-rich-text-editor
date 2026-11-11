@@ -4,6 +4,7 @@ import com.arte.article.api.ArticleCommandService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -47,6 +48,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
+    private final ArticleSharingService sharing;
     private final ArticleFeedCursor cursors = new ArticleFeedCursor();
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
@@ -55,6 +57,14 @@ public final class ArticleWritingService implements ArticleCommandService {
                                  ResourceRegistrationService registration, PublicTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+        this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox, audit, ids, clock, null);
+    }
+
+    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+                                 AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing) {
         this.store = store;
         this.codec = codec;
         this.resources = resources;
@@ -67,6 +77,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         this.audit = audit;
         this.ids = ids;
         this.clock = clock;
+        this.sharing = sharing;
         this.commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, clock);
     }
 
@@ -84,16 +95,23 @@ public final class ArticleWritingService implements ArticleCommandService {
         }
         return tx.required(() -> guard.inCurrentTransaction(actor, gates, () -> commands.execute(actor, input.meta(),
                 scope(scope), "article:create", SAVE_RESULT_SCHEMA, SaveReceipt.class,
-                java.util.Arrays.asList(input.folderId(), input.title(), content.digest()), () -> {
+                input.sharingConfirmation() == null ? java.util.Arrays.asList(input.folderId(), input.title(), content.digest())
+                        : java.util.Arrays.asList(input.folderId(), input.title(), content.digest(), input.sharingConfirmation()), () -> {
                 },
                 value -> requireCurrentRead(actor, new Target(scope, value.articleId())),
                 operation -> {
+                    if (sharing != null && input.folderId() != null) {
+                        sharing.verifyJoin(actor, input.scope(), ARTICLE_FOLDER, input.folderId(), input.sharingConfirmation());
+                    }
                     Target target = new Target(scope, ids.nextId());
                     Instant now = PlatformTimes.businessNow(clock);
                     store.create(target, input.title(), subject(actor), input.folderId(), now);
                     store.addRevision(target, 1, input.title(), new Metadata("", null), subject(actor), "CREATE", null, content, now);
                     registration.registerCreated(actor, resources.findCurrent(ref(target)).orElseThrow(),
                             new CommandMeta(operation, input.meta().traceId()));
+                    if (sharing != null) {
+                        sharing.articleCreated(actor, target, input.folderId());
+                    }
                     event(actor, target, 1, 1, operation, "article:create", now);
                     return result(new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1);
                 })));
@@ -242,37 +260,47 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     public Feed list(TrustedActor actor, HomeQuery query) {
+        return list(actor, query, FeedView.ALL, null);
+    }
+
+    public Feed list(TrustedActor actor, HomeQuery query, FeedView view, String tag) {
         return tx.readOnly(() -> {
-            var cursor = cursors.decode(query.cursor(), subject(actor), query.workspaceFilters());
+            String cursorSubject = DefaultCommandExecutor.digest(List.of(subject(actor), view.name(), Objects.toString(tag, "")));
+            var cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
             var items = new ArrayList<Summary>();
             for (int batch = 0; batch < 10; batch++) {
-                var rows = store.candidates(query.workspaceFilters(), cursor, 100);
+                var rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag);
                 var decisions = authorization.batchCheck(actor, rows.stream()
-                        .map(row -> request(new Target(row.view().scope(), row.view().articleId()), ARTICLE_READ)).toList());
+                        .map(row -> request(new Target(row.head().view().scope(), row.head().view().articleId()), ARTICLE_READ)).toList());
                 for (int i = 0; i < rows.size(); i++) {
-                    var view = rows.get(i).view();
-                    cursor = new ArticleJdbcStore.Cursor(view.updatedAt(), view.articleId());
-                    if (decisions.get(i).allowed()) items.add(view);
+                    var summary = rows.get(i).head().view();
+                    cursor = new ArticleJdbcStore.Cursor(rows.get(i).orderTime(), summary.articleId());
+                    if (decisions.get(i).allowed()) items.add(summary);
                     if (items.size() == query.limit()) {
                         String next = i + 1 < rows.size() || rows.size() == 100
-                                ? cursors.encode(cursor, subject(actor), query.workspaceFilters()) : null;
+                                ? cursors.encode(cursor, cursorSubject, query.workspaceFilters()) : null;
                         return new Feed(store.withCovers(items), next);
                     }
                 }
                 if (rows.size() < 100) return new Feed(store.withCovers(items), null);
             }
-            return new Feed(store.withCovers(items), cursors.encode(cursor, subject(actor), query.workspaceFilters()));
+            return new Feed(store.withCovers(items), cursors.encode(cursor, cursorSubject, query.workspaceFilters()));
         });
     }
 
     public FolderOptions creationFolders(TrustedActor actor, Scope scope, String next) {
+        return destinationFolders(actor, scope, next, true);
+    }
+
+    public FolderOptions destinationFolders(TrustedActor actor, Scope scope, String next, boolean creating) {
         Objects.requireNonNull(scope);
         return tx.readOnly(() -> {
             if (!authorization.check(actor, new AccessRequest(scope,
-                            new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId()), ARTICLE_CREATE, "article-create"))
+                            new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId()),
+                            creating ? ARTICLE_CREATE : WORKSPACE_READ, "article-destination"))
                     .allowed()) throw new ArticleFailure(ACCESS_DENIED);
             List<Scope> filters = List.of(scope);
-            String subject = subject(actor);
+            String subject = (creating ? "create:" : "move:") + subject(actor);
             var cursor = folderCursors.decode(next, subject, filters);
             String after = cursor == null ? "" : cursor.articleId();
             var items = new ArrayList<FolderOption>();

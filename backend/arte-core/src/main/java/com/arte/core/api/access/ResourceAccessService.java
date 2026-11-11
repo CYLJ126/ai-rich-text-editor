@@ -56,6 +56,23 @@ public interface ResourceAccessService {
     CommandReceipt<Void> revoke(TrustedActor actor, ResourceAccessCommands.RevokeGrant command);
 
     /**
+     * 当前接收主体退出授予自己的具体来源，按 ACL 与授权记录版本提交。
+     */
+    CommandReceipt<Void> leave(TrustedActor actor, ResourceAccessCommands.RevokeGrant command);
+
+    /**
+     * 列出仍绑定当前主体成员代次、可由本人退出的直接来源。
+     */
+    ResourceAccessViews.GrantResult ownGrants(TrustedActor actor, Scope scope, ResourceRef resource);
+
+    /**
+     * 供普通分享者读取 ACL 版本和本人授予的记录。
+     */
+    ResourceAccessViews.AccessView getShareAccess(TrustedActor actor, Scope scope, ResourceRef resource);
+
+    PageResult<ResourceAccessViews.GrantView> listIssuedGrants(TrustedActor actor, Scope scope, ResourceRef resource, PageQuery query);
+
+    /**
      * 更新资源访问模式，共享时需明确指定允许动作。
      *
      * @param actor   经可信认证适配确认的当前操作者

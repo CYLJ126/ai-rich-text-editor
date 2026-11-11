@@ -1,5 +1,5 @@
 import {ReadOutlined} from '@ant-design/icons';
-import {Alert, Button, Card, Empty, Input, Select, Space, Spin, Typography} from 'antd';
+import {Alert, Button, Card, Empty, Input, Modal, Segmented, Select, Space, Spin, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
@@ -12,6 +12,9 @@ import {
   type SaveReceipt,
 } from '@/services/arte-article/writing';
 import {browseAccessibleWorkspaces, type WorkspaceSummary} from '@/services/platform/workspace';
+import {type FeedView, getJoinPreview, listOrganizedArticles, resource} from '@/services/arte-article/organization';
+import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
+import {describeRecipient} from './ArticleSharingPanel';
 import {renderCover} from './components/article/ArticleCard';
 
 interface Creation {
@@ -20,6 +23,13 @@ interface Creation {
   title: string;
   nodeId: string;
   folderId?: string;
+  sharingConfirmation?: string;
+}
+
+export interface ArticleFeedBookmark {
+  queryKey: string;
+  pages: number;
+  scrollTop: number;
 }
 
 const scopeKey = (scope: ArticleScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);
@@ -35,12 +45,32 @@ function recoverCreation(key: string): Creation | undefined {
   return undefined;
 }
 
-export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
+export function ArticleWritingHome({
+                                     onOpen,
+                                     subjectId,
+                                     filter,
+                                     onFilter,
+                                     organization,
+                                     view,
+                                     onView,
+                                     tag,
+                                     onTag,
+                                     bookmark,
+                                     onBookmark
+                                   }: {
   onOpen: (articleId: string) => void;
   subjectId: string;
   filter?: ArticleScope;
   onFilter: (scope?: ArticleScope) => void;
+  organization: boolean;
+  view: FeedView;
+  onView: (view: FeedView) => void;
+  tag?: string;
+  onTag: (tag?: string) => void;
+  bookmark?: ArticleFeedBookmark;
+  onBookmark: (value: ArticleFeedBookmark) => void;
 }) {
+  const [modal, modalContext] = Modal.useModal();
   const createKey = `arte-article-create:v1:${JSON.stringify(subjectId)}`;
   const [recovered] = useState(() => recoverCreation(createKey));
   const pendingCreate = useRef(recovered);
@@ -59,10 +89,18 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const [tagInput, setTagInput] = useState(tag ?? '');
+  const [organizeScope, setOrganizeScope] = useState<ArticleScope>();
+  const [selectOrganization, setSelectOrganization] = useState(false);
   const createInFlight = useRef(false);
   const work = useRef<AbortController | undefined>(undefined);
   const folderWork = useRef<AbortController | undefined>(undefined);
   const alive = useRef(true);
+  const pages = useRef(0);
+  const scroll = useRef<HTMLDivElement | null>(null);
+  const queryKey = JSON.stringify([filter, view, tag]);
+  const restore = useRef(bookmark);
+  const restoreTop = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     alive.current = true;
@@ -90,19 +128,47 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
     work.current = controller;
     setLoading(true);
     setError('');
-    listWritingArticles({
-      ...allAccessibleArticles(),
-      workspaceFilters: filter ? [filter] : [],
-      cursor: next,
-    }, controller.signal).then(result => {
+    const position = !next && restore.current?.queryKey === queryKey ? restore.current : undefined;
+    const read = (cursor?: string) => {
+      const query = {...allAccessibleArticles(), workspaceFilters: filter ? [filter] : [], cursor};
+      return organization ? listOrganizedArticles(query, view, tag, controller.signal) : listWritingArticles(query, controller.signal);
+    };
+    const collect = async () => {
+      const records: ArticleSummary[] = [];
+      let cursor: string | null = next ?? null;
+      let count = 0;
+      do {
+        const result = await read(cursor ?? undefined);
+        records.push(...result.items);
+        cursor = result.nextCursor;
+        count++;
+      } while (cursor && position && count < position.pages && !controller.signal.aborted);
+      return {records, cursor, count};
+    };
+    collect().then(result => {
       if (controller.signal.aborted) return;
-      setItems(current => next ? [...current, ...result.items] : result.items);
-      setCursor(result.nextCursor);
+      if (!next) restore.current = undefined;
+      pages.current = next ? pages.current + result.count : result.count;
+      restoreTop.current = position?.scrollTop;
+      setItems(current => next ? [...current, ...result.records] : result.records);
+      setCursor(result.cursor);
     }).catch(error => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '文章加载失败');
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
+  };
+
+  useEffect(() => {
+    if (scroll.current && restoreTop.current !== undefined) {
+      scroll.current.scrollTop = restoreTop.current;
+      restoreTop.current = undefined;
+    }
+  }, [items]);
+
+  const openArticle = (id: string) => {
+    onBookmark({queryKey, pages: pages.current, scrollTop: scroll.current?.scrollTop ?? 0});
+    onOpen(id);
   };
 
   useEffect(() => {
@@ -112,7 +178,7 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
     return () => work.current?.abort();
     // The selected scope is identified by its stable key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter]);
+  }, [filter, organization, view, tag]);
 
   const loadFolders = (scope: ArticleScope, next?: string) => {
     folderWork.current?.abort();
@@ -144,10 +210,33 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
     if (createInFlight.current || credential.current !== currentAiCredential()) return;
     const workspace = workspaces.find(item => scopeKey(item.scope) === createScope);
     const retrying = !!pendingCreate.current;
-    const pending = pendingCreate.current ?? (workspace && {
+    const pending: Creation | undefined = pendingCreate.current ?? (workspace && {
       scope: workspace.scope, title, folderId, key: crypto.randomUUID(), nodeId: crypto.randomUUID(),
     });
     if (!pending) return;
+    if (!retrying && organization && pending.folderId) {
+      createInFlight.current = true;
+      setCreating(true);
+      try {
+        const impact = await getJoinPreview(resource(pending.scope, 'article-folder', pending.folderId));
+        if (impact.recipients.length) {
+          const approved = await modal.confirm({
+            title: '确认可能新增的读者',
+            content: impact.recipients.map(describeRecipient).join('、'),
+            okText: '确认新建',
+          });
+          if (!approved) return;
+          pending.sharingConfirmation = impact.confirmation;
+        }
+      } catch (failure) {
+        if (alive.current) setError(failure instanceof Error ? failure.message : '无法确认目录共享规则');
+        return;
+      } finally {
+        createInFlight.current = false;
+        if (alive.current) setCreating(false);
+      }
+      if (!alive.current || credential.current !== currentAiCredential()) return;
+    }
     pendingCreate.current = pending;
     try {
       localStorage.setItem(createKey, JSON.stringify(pending));
@@ -170,13 +259,13 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
       result ??= await createWritingArticle(pending.scope, pending.title, {
         schemaVersion: ARTICLE_SCHEMA.schemaVersion,
         json: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: pending.nodeId}}]},
-      }, pending.key, pending.folderId);
+      }, pending.key, pending.folderId, pending.sharingConfirmation);
       pendingCreate.current = undefined;
       try {
         localStorage.removeItem(createKey);
       } catch { /* Storage was unavailable. */
       }
-      if (alive.current && credential.current === currentAiCredential()) onOpen(result.value.articleId);
+      if (alive.current && credential.current === currentAiCredential()) openArticle(result.value.articleId);
     } catch (error) {
       const rejected = error instanceof AiApiError && error.httpStatus >= 400 && error.httpStatus < 500
         && error.httpStatus !== 429;
@@ -199,6 +288,7 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
     label: [item.identity?.tenantName, item.name].filter(Boolean).join(' / '), disabled: false
   }));
   return <div className="flex h-full min-h-0 w-full flex-col gap-4 p-5">
+    {modalContext}
     <Typography.Title level={2}><ReadOutlined className="mr-2"/>文章主页</Typography.Title>
     {error && <Alert type="error" title={error} showIcon/>}
     <Space wrap>
@@ -208,6 +298,8 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
                 ? [...options, {label: filter.workspaceId, value: scopeKey(filter), disabled: false}] : options}
               style={{minWidth: 200}}/>
       <Button onClick={() => load()} disabled={loading}>刷新</Button>
+      {organization &&
+        <Button onClick={() => filter ? setOrganizeScope(filter) : setSelectOrganization(true)}>目录与集合</Button>}
       {workspaceCursor && <Button onClick={async () => {
         const current = workspaceCursor;
         setWorkspaceCursor(null);
@@ -225,6 +317,16 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
         }
       }}>更多工作空间</Button>}
     </Space>
+    {organization && <Space wrap>
+      <Segmented value={view} onChange={onView}
+                 options={[{value: 'ALL', label: '全部'}, {value: 'CREATED', label: '我的创建'},
+                   {value: 'SHARED', label: '与我共享'}, {value: 'RECENT', label: '最近阅读'},
+                   {value: 'FAVORITES', label: '收藏'}]}/>
+      <Input.Search placeholder="按标签筛选" allowClear value={tagInput} onChange={event => {
+        setTagInput(event.target.value);
+        if (!event.target.value) onTag(undefined);
+      }} onSearch={value => onTag(value.trim() || undefined)} maxLength={100}/>
+    </Space>}
     <Space wrap>
       <Select placeholder="选择新文章的工作空间" value={createScope} onChange={selectDestination}
               disabled={creating || !!pendingCreate.current} style={{minWidth: 200}}
@@ -244,19 +346,31 @@ export function ArticleWritingHome({onOpen, subjectId, filter, onFilter}: {
               onClick={() => void create()}>{pendingCreate.current ? '用原请求重试' : '新建文章'}</Button>
     </Space>
     {folderError && <Alert type="warning" title={folderError} showIcon/>}
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto">
       <div className="flex flex-wrap gap-4">
         {items.map(article => <Card key={article.articleId} hoverable style={{width: 240}}
                                     cover={renderCover(article.cover ?? undefined, article.title)}>
-          <Button type="link" onClick={() => onOpen(article.articleId)}>{article.title || '未命名文章'}</Button>
+          <Button type="link" onClick={() => openArticle(article.articleId)}>{article.title || '未命名文章'}</Button>
           <div className="text-xs text-gray-500">
             {options.find(option => option.value === scopeKey(article.scope))?.label ?? article.scope.workspaceId}
           </div>
         </Card>)}
       </div>
-      {!loading && items.length === 0 && <Empty description="本页没有可读文章"/>}
+      {!loading && items.length === 0 && !cursor && <Empty description="没有可读文章"/>}
       {loading && <Spin/>}
       {cursor && <Button disabled={loading} onClick={() => load(cursor)}>加载更多</Button>}
     </div>
+    <Modal open={selectOrganization} title="选择要管理的工作空间" footer={null}
+           onCancel={() => setSelectOrganization(false)}>
+      <Select aria-label="选择工作空间" options={options} className="w-full" onChange={key => {
+        const workspace = workspaces.find(item => scopeKey(item.scope) === key);
+        if (workspace) {
+          setOrganizeScope(workspace.scope);
+          setSelectOrganization(false);
+        }
+      }}/>
+    </Modal>
+    {organizeScope && <ArticleOrganizationPanel scope={organizeScope} onOpen={openArticle}
+                                                onClose={() => setOrganizeScope(undefined)}/>}
   </div>;
 }

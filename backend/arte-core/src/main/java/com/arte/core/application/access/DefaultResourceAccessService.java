@@ -18,10 +18,7 @@ import com.arte.core.pojo.workspace.Tenant;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.spi.access.ActionRegistry;
-import com.arte.core.spi.access.DomainAccessConditionProvider;
-import com.arte.core.spi.access.ResourceDescriptorProvider;
-import com.arte.core.spi.access.ResourceGrantStore;
+import com.arte.core.spi.access.*;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -46,7 +43,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 17:50 ✾
  */
-public final class DefaultResourceAccessService implements ResourceAccessService, ResourceRegistrationService {
+public final class DefaultResourceAccessService implements ResourceAccessService, ResourceRegistrationService, ContainerGrantService {
 
     private final ResourceGrantStore store;
     private final ResourceAclSupport acl;
@@ -86,6 +83,222 @@ public final class DefaultResourceAccessService implements ResourceAccessService
     }
 
     @Override
+    public void prepareSubjects(TrustedActor actor, Collection<String> recipients) {
+        tx.requireWritable();
+        SortedSet<String> subjects = new TreeSet<>(recipients);
+        subjects.add(actor.principal().subjectId());
+        subjects.forEach(locks::subject);
+    }
+
+    @Override
+    public void validateRecipient(TrustedActor actor, Scope scope, ResourceRef container, GrantRecipient recipient, Instant expiresAt) {
+        tx.requireWritable();
+        lock(actor, scope, recipient);
+        ResourceAccess root = current(scope, container);
+        GrantTarget target = recipient(scope, root, recipient);
+        requireSharePolicy(actor, scope, target);
+        expiry(expiresAt);
+    }
+
+    @Override
+    public ResourceAccessViews.GrantView grantRead(TrustedActor actor, Scope scope, ResourceRef article,
+                                                   GrantRecipient recipient, Instant expiresAt,
+                                                   String sourceId, long expectedAclVersion) {
+        tx.requireWritable();
+        if (!ARTICLE.equals(article.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        ReadGrant plan = planReadGrant(actor, scope, article, recipient, expiresAt);
+        ResourceAccess old = plan.access();
+        check(old.aclVersion() == expectedAclVersion);
+        ResourceGrant grant = insert(article, plan.target(), ARTICLE_READ, expiresAt, GrantSourceEnum.COLLECTION, sourceId, actor);
+        ResourceAccess next = advance(old, old.visibility());
+        check(store.replaceAccess(next, old.aclVersion()));
+        bump(actor, scope, next, "resource:granted", sourceId);
+        return view(grant);
+    }
+
+    @Override
+    public Boolean previewRead(TrustedActor actor, Scope scope, ResourceRef article, GrantRecipient recipient, Instant expiresAt) {
+        ReadGrant plan = planReadGrant(actor, scope, article, recipient, expiresAt);
+        if (!(plan.target() instanceof GrantTarget.Subject subject)) {
+            return null;
+        }
+        Principal principal = identities.findCurrentBySubjectId(subject.subjectId())
+                .orElseThrow(() -> error(PlatformErrorCodeEnum.NOT_FOUND));
+        TrustedActor reader = new TrustedActor(principal, actor.authenticatedAt());
+        return authorization.checkCurrent(reader, new AccessRequest(scope, article, ARTICLE_READ, "share-preview")).allowed();
+    }
+
+    private ReadGrant planReadGrant(TrustedActor actor, Scope scope, ResourceRef article, GrantRecipient recipient, Instant expiry) {
+        tx.requireWritable();
+        if (!ARTICLE.equals(article.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        lock(actor, scope, recipient);
+        requireManagerOrShare(actor, scope, article, Set.of(ARTICLE_READ));
+        ResourceAccess old = current(scope, article);
+        GrantTarget target = recipient(scope, old, recipient);
+        requireSharePolicy(actor, scope, target);
+        expiry(expiry);
+        if (!(target instanceof GrantTarget.Subject) && old.visibility() != ResourceVisibilityEnum.SPACE_SHARED) {
+            throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+        }
+        return new ReadGrant(old, target);
+    }
+
+    private record ReadGrant(ResourceAccess access, GrantTarget target) {
+    }
+
+    @Override
+    public void sourceChanged(TrustedActor actor, Scope scope, ResourceRef resource, String operationId) {
+        tx.requireWritable();
+        if (!Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(resource.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        lock(actor, scope, null);
+        ResourceAccess old = current(scope, resource);
+        ResourceAccess next = advance(old, old.visibility());
+        check(store.replaceAccess(next, old.aclVersion()));
+        bump(actor, scope, next, "resource:source-changed", operationId);
+    }
+
+    @Override
+    public void requireShareReduction(TrustedActor actor, Scope scope, ResourceRef container) {
+        if (!Set.of(ARTICLE_FOLDER, COLLECTION).contains(container.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        lock(actor, scope, null);
+        if (!reductionAllowed(actor, scope, container, RESOURCE_ACCESS_MANAGE)
+                && !reductionAllowed(actor, scope, container, share(container.type()))) {
+            throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+        }
+    }
+
+    @Override
+    public boolean canReadAndManageArticle(Scope scope, ResourceRef article, String subjectId) {
+        tx.requireWritable();
+        if (!ARTICLE.equals(article.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        return identities.findCurrentBySubjectId(subjectId).filter(principal -> principal.subjectId().equals(subjectId))
+                .map(principal -> {
+                    TrustedActor candidate = new TrustedActor(principal, clock.instant());
+                    return authorization.checkCurrent(candidate, new AccessRequest(scope, article, ARTICLE_READ, "restriction-preview")).allowed()
+                            && authorization.checkCurrent(candidate,
+                            new AccessRequest(scope, article, RESOURCE_ACCESS_MANAGE, "restriction-preview")).allowed();
+                }).orElse(false);
+    }
+
+    private boolean reductionAllowed(TrustedActor actor, Scope scope, ResourceRef resource, Action action) {
+        WorkspaceAccessSupport.WorkspaceSnapshot snapshot = access.snapshotCurrent(actor, scope);
+        return acl.check(actor, new AccessRequest(scope, resource, action, "resource-reduction"), snapshot, true, true).allowed();
+    }
+
+    private static boolean articleResource(ResourceRef ref) {
+        return Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(ref.type());
+    }
+
+    @Override
+    public CommandReceipt<Void> leave(TrustedActor actor, ResourceAccessCommands.RevokeGrant command) {
+        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
+        fields.add(command.grantId());
+        fields.add(Long.toString(command.expectedGrantVersion()));
+        return commands.execute(actor, command.meta(), commandScope(command.scope()), "resource:leave", "resource:void:v1",
+                Void.class, fields, () -> lock(actor, command.scope(), null), ignored -> requireOwnGrant(actor, command),
+                operation -> {
+                    ResourceGrant grant = requireOwnGrant(actor, command);
+                    ResourceAccess old = current(command.scope(), command.resource());
+                    check(old.aclVersion() == command.expectedAclVersion()
+                            && grant.version() == command.expectedGrantVersion() && grant.state() == GrantStateEnum.ACTIVE);
+                    revokeRecord(grant);
+                    ResourceAccess next = advance(old, old.visibility());
+                    check(store.replaceAccess(next, old.aclVersion()));
+                    bump(actor, command.scope(), next, "resource:revoked", operation);
+                    return new DefaultCommandExecutor.Result<Void>(null, next.aclVersion());
+                });
+    }
+
+    @Override
+    public ResourceAccessViews.GrantResult ownGrants(TrustedActor actor, Scope scope, ResourceRef resource) {
+        if (!Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(resource.type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        return tx.required(() -> {
+            lock(actor, scope, null);
+            WorkspaceAccessSupport.WorkspaceSnapshot snapshot = access.snapshotCurrent(actor, scope);
+            ResourceAccess root = current(scope, resource);
+            List<ResourceAccessViews.GrantView> own = acl.grants(resource, true).stream()
+                    .filter(grant -> grant.state() == GrantStateEnum.ACTIVE
+                            && ownedBy(grant, scope, actor.principal().subjectId(), snapshot.member().generation()))
+                    .map(DefaultResourceAccessService::view).toList();
+            if (own.isEmpty()) {
+                throw error(PlatformErrorCodeEnum.NOT_FOUND);
+            }
+            return new ResourceAccessViews.GrantResult(own, root.aclVersion());
+        });
+    }
+
+    private ResourceGrant requireOwnGrant(TrustedActor actor, ResourceAccessCommands.RevokeGrant command) {
+        if (!Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(command.resource().type())) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        }
+        current(command.scope(), command.resource());
+        WorkspaceAccessSupport.WorkspaceSnapshot snapshot = access.snapshotCurrent(actor, command.scope());
+        ResourceGrant grant = store.findCurrentGrant(command.resource(), command.grantId())
+                .orElseThrow(() -> error(PlatformErrorCodeEnum.NOT_FOUND));
+        if (!ownedBy(grant, command.scope(), actor.principal().subjectId(), snapshot.member().generation())) {
+            throw error(PlatformErrorCodeEnum.NOT_FOUND);
+        }
+        return grant;
+    }
+
+    private static boolean ownedBy(ResourceGrant grant, Scope scope, String subjectId, long generation) {
+        return grant.target() instanceof GrantTarget.Subject target && grant.source() != GrantSourceEnum.CREATION
+                && target.subjectId().equals(subjectId) && target.scope().equals(commandScope(scope))
+                && target.membershipGeneration() == generation;
+    }
+
+    @Override
+    public ResourceAccessViews.AccessView getShareAccess(TrustedActor actor, Scope scope, ResourceRef resource) {
+        return tx.required(() -> {
+            lock(actor, scope, null);
+            if (articleResource(resource)) {
+                if (!reductionAllowed(actor, scope, resource, RESOURCE_ACCESS_MANAGE)
+                        && !reductionAllowed(actor, scope, resource, share(resource.type()))) {
+                    throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+                }
+            } else if (!authorization.checkCurrent(actor, new AccessRequest(scope, resource, RESOURCE_ACCESS_MANAGE, "resource-acl")).allowed()) {
+                require(actor, scope, resource, share(resource.type()));
+            }
+            return view(current(scope, resource));
+        });
+    }
+
+    @Override
+    public PageResult<ResourceAccessViews.GrantView> listIssuedGrants(TrustedActor actor, Scope scope, ResourceRef resource,
+                                                                      PageQuery query) {
+        return tx.required(() -> {
+            lock(actor, scope, null);
+            if (articleResource(resource)) {
+                if (!reductionAllowed(actor, scope, resource, share(resource.type()))) {
+                    throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+                }
+            } else {
+                require(actor, scope, resource, share(resource.type()));
+            }
+            current(scope, resource);
+            List<ResourceGrant> issued = acl.grants(resource, true).stream()
+                    .filter(grant -> grant.source() == GrantSourceEnum.SHARE
+                            && grant.issuedBy().equals(actor.principal().subjectId())
+                            && !grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE)).toList();
+            List<ResourceAccessViews.GrantView> records = issued.stream().skip((query.current() - 1) * query.size())
+                    .limit(query.size()).map(DefaultResourceAccessService::view).toList();
+            return new PageResult<>(query.current(), query.size(), issued.size(), records);
+        });
+    }
+
+    @Override
     public ResourceAccessViews.AccessView getAccess(TrustedActor actor, Scope scope, ResourceRef ref) {
         return tx.required(() -> {
             lock(actor, scope, null);
@@ -98,7 +311,13 @@ public final class DefaultResourceAccessService implements ResourceAccessService
     public PageResult<ResourceAccessViews.GrantView> listGrants(TrustedActor actor, Scope scope, ResourceRef ref, PageQuery query) {
         return tx.required(() -> {
             lock(actor, scope, null);
-            require(actor, scope, ref, ref.type().equals(BUDGET_ACCOUNT) ? BUDGET_ACCOUNT_ASSIGN_RECONCILER : RESOURCE_ACCESS_MANAGE);
+            if (articleResource(ref)) {
+                if (!reductionAllowed(actor, scope, ref, RESOURCE_ACCESS_MANAGE)) {
+                    throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+                }
+            } else {
+                require(actor, scope, ref, ref.type().equals(BUDGET_ACCOUNT) ? BUDGET_ACCOUNT_ASSIGN_RECONCILER : RESOURCE_ACCESS_MANAGE);
+            }
             current(scope, ref);
             PageResult<ResourceGrant> page = store.findCurrentGrants(ref, query);
             if (page.records().stream().anyMatch(g -> !g.resource().equals(ref))) {
@@ -407,7 +626,9 @@ public final class DefaultResourceAccessService implements ResourceAccessService
             require(actor, command.scope(), command.resource(), BUDGET_ACCOUNT_ASSIGN_RECONCILER);
             return;
         }
-        if (authorization.checkCurrent(actor, new AccessRequest(command.scope(), command.resource(), RESOURCE_ACCESS_MANAGE, "resource-acl")).allowed()) {
+        boolean article = articleResource(command.resource());
+        if (article ? reductionAllowed(actor, command.scope(), command.resource(), RESOURCE_ACCESS_MANAGE)
+                : authorization.checkCurrent(actor, new AccessRequest(command.scope(), command.resource(), RESOURCE_ACCESS_MANAGE, "resource-acl")).allowed()) {
             return;
         }
         // 空间治理者可撤销异常授权，但此资格不能用于读取内容、列出私有 ACL 或给自己补授权。
@@ -415,7 +636,13 @@ public final class DefaultResourceAccessService implements ResourceAccessService
         if (root.ownership().workspaceId() != null && authorization.checkCurrent(actor, DefaultAuthorizationService.workspaceRequest(command.scope(), WORKSPACE_RESOURCE_GOVERN, "resource-revoke")).allowed()) {
             return;
         }
-        require(actor, command.scope(), command.resource(), share(command.resource().type()));
+        if (article) {
+            if (!reductionAllowed(actor, command.scope(), command.resource(), share(command.resource().type()))) {
+                throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+            }
+        } else {
+            require(actor, command.scope(), command.resource(), share(command.resource().type()));
+        }
         ResourceGrant grant = store.findCurrentGrant(command.resource(), command.grantId()).orElseThrow(() -> error(PlatformErrorCodeEnum.NOT_FOUND));
         if (grant.source() != GrantSourceEnum.SHARE || !grant.issuedBy().equals(actor.principal().subjectId()) || grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE)) {
             throw error(PlatformErrorCodeEnum.ACCESS_DENIED);

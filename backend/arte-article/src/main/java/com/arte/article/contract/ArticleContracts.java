@@ -58,7 +58,12 @@ public final class ArticleContracts {
     /**
      * 默认私有；父目录为空表示根目录，不能借目录继承权限。
      */
-    public record Create(CommandMeta meta, Scope scope, String folderId, String title, DocumentInput document) {
+    public record Create(CommandMeta meta, Scope scope, String folderId, String title, DocumentInput document,
+                         String sharingConfirmation) {
+        public Create(CommandMeta meta, Scope scope, String folderId, String title, DocumentInput document) {
+            this(meta, scope, folderId, title, document, null);
+        }
+
         public Create {
             Objects.requireNonNull(meta);
             Objects.requireNonNull(scope);

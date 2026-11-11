@@ -10,7 +10,9 @@ import java.util.Objects;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
- * 工作空间内的有序资源集合。成员类型由领域模块选择，成员关系和集合元信息分别提供版本。
+ * 工作空间内的有序资源集合
+ * <p>
+ * 成员类型由领域模块选择，成员关系和集合元信息分别提供版本。
  * 资源归属及访问资格由领域的资源描述与公共授权服务核验。
  *
  * @author CYLJ126 ≧◔◡◔≦

@@ -1,10 +1,7 @@
 package com.arte.core.spi.access;
 
 import com.arte.core.enums.access.AccessReasonEnum;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.ResourceDescriptor;
-import com.arte.core.pojo.access.ResourceType;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.VerifiedScope;
 
@@ -35,4 +32,13 @@ public interface DomainAccessConditionProvider {
      */
     AccessReasonEnum evaluateCurrent(TrustedActor actor, AccessRequest request,
                                      ResourceDescriptor descriptor, VerifiedScope scope);
+
+    /**
+     * 单条容器来源授权已匹配接收人后，复核其领域关系。缺少权威来源时默认拒绝。
+     * current 为 true 时须使用调用方原事务的当前读取。
+     */
+    default boolean allowsContainerGrant(AccessRequest request, ResourceGrant grant,
+                                         VerifiedScope scope, boolean current) {
+        return false;
+    }
 }

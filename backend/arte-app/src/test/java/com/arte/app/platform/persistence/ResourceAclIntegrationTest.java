@@ -1,24 +1,32 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
-import com.arte.article.application.ArticleDocumentCodec;
-import com.arte.article.application.ArticleResourceAccess;
-import com.arte.article.application.ArticleWritingService;
+import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
+import com.arte.article.configuration.ArticleModuleConfiguration;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.transport.ArticleCapabilitiesController;
+import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.article.transport.ArticleWritingController;
 import com.arte.article.transport.ArticleWritingErrors;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.collection.ResourceCollectionService;
+import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.enums.access.*;
+import com.arte.core.enums.collection.CollectionMemberOperation;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
@@ -29,15 +37,21 @@ import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.*;
+import com.arte.core.pojo.collection.CollectionMemberChange;
+import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -59,6 +73,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -276,6 +291,318 @@ class ResourceAclIntegrationTest {
         return new ArticleWritingService(store, new ArticleDocumentCodec(ArticleContentLimits.defaults()), access,
                 services.authorization(), services.writeGuard(), services.resources(), tx, identity, stores.receipts(),
                 stores.outbox(), stores.audit(), () -> UUID.randomUUID().toString(), clock);
+    }
+
+    private record OrganizationFixture(ArticleWritingService writing, ArticleCollectionService collections,
+                                       ArticleOrganizationService organization, ArticleSharingService sharing,
+                                       ArticleOrganizationStore store) {
+    }
+
+    private OrganizationFixture organizationFixture() throws Exception {
+        writingService();
+        String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac2-ddl-mysql.sql"));
+        if (mysql == null) {
+            ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
+                    .replaceAll(" ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin", "");
+        }
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ArticlePersistenceContext context = new ArticlePersistenceContext(source, tx);
+        ArticleJdbcStore articles = new ArticleJdbcStore(context);
+        ArticleOrganizationStore org = new ArticleOrganizationStore(context);
+        org.verifySchema();
+        ArticleSharingStore shareStore = new ArticleSharingStore(context);
+        ArticleResourceAccess access = new ArticleResourceAccess(articles, tx, org, shareStore, clock);
+        services = graph(stores.audit(), List.of(access), List.of(access));
+        ArticleOrganizationCommands commands = new ArticleOrganizationCommands(services.authorization(),
+                services.writeGuard(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(),
+                () -> UUID.randomUUID().toString(), clock);
+        ArticleSharingService sharing = new ArticleSharingService(org, shareStore, articles, services.authorization(),
+                services.resources(), identity, commands, tx);
+        ArticleDocumentCodec codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
+        ArticleWritingService writing = new ArticleWritingService(articles, codec, access, services.authorization(),
+                services.writeGuard(), services.resources(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(),
+                () -> UUID.randomUUID().toString(), clock, sharing);
+        return new OrganizationFixture(writing, new ArticleCollectionService(org, services.authorization(),
+                services.resources(), access, commands, tx, sharing),
+                new ArticleOrganizationService(org, articles, access, services.authorization(), services.resources(),
+                        services.resources(), services.resources(), stores.workspaceMembers(), sharing, commands, tx, codec, stores.outbox()),
+                sharing, org);
+    }
+
+    @Test
+    void articleCollectionAppliesCoreMemberContractAndVisibleTotals() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        ResourceCollection collection = fixture.collections().create(alice, scope, meta("create-collection"), "资料", "", null)
+                .value().collection();
+        ResourceRef one = createArticle(fixture, "一");
+        ResourceRef two = createArticle(fixture, "二");
+        ResourceRef three = createArticle(fixture, "三");
+        List<ResourceRef> all = List.of(one, two, three);
+        CollectionMemberChange append = memberChange(collection, "append", 0, CollectionMemberOperation.ADD, all);
+        CommandReceipt<ResourceCollection> added = fixture.collections().changeMembers(alice, append);
+        assertEquals(1, added.resultVersion());
+        assertEquals(added.operationId(), fixture.collections().changeMembers(alice, append).operationId());
+        assertEquals(1, fixture.collections().changeMembers(alice,
+                memberChange(collection, "empty", 1, CollectionMemberOperation.ADD, List.of())).resultVersion());
+        assertEquals(1, fixture.collections().changeMembers(alice,
+                memberChange(collection, "duplicate", 1, CollectionMemberOperation.ADD, List.of(two))).resultVersion());
+        resource = collection.resource();
+        give("collection-reader", "bob", Set.of(COLLECTION_READ));
+        assertEquals(0, fixture.collections().listMembers(bob, scope, resource, new PageQuery(1, 30)).members().total());
+        for (ResourceRef article : List.of(one, three)) {
+            resource = article;
+            give("read-" + article.resourceId(), "bob", Set.of(ARTICLE_READ));
+        }
+        assertEquals(2, fixture.collections().listMembers(bob, scope, collection.resource(), new PageQuery(1, 1)).members().total());
+        fixture.collections().changeMembers(alice,
+                memberChange(collection, "sort", 1, CollectionMemberOperation.REORDER, List.of(three, one)));
+        assertEquals(List.of(three, two, one), fixture.collections().listMembers(alice, scope, collection.resource(),
+                new PageQuery(1, 30)).members().records());
+        assertEquals(List.of(three, one), fixture.collections().listMembers(bob, scope, collection.resource(),
+                new PageQuery(1, 30)).members().records());
+        assertThrows(PlatformException.class, () -> fixture.collections().changeMembers(alice,
+                memberChange(collection, "stale", 1, CollectionMemberOperation.REMOVE, List.of(two))));
+        fixture.collections().changeMembers(alice, memberChange(collection, "remove", 2, CollectionMemberOperation.REMOVE, List.of(two)));
+        fixture.collections().changeMembers(alice, memberChange(collection, "restore", 3, CollectionMemberOperation.ADD, List.of(two)));
+        assertEquals(2, fixture.store().members(scope, collection.resource().resourceId(), List.of(two.resourceId()), false, 1, 0)
+                .getFirst().generation());
+        Scope other = services.workspaces().create(alice, new WorkspaceCommands.CreateWorkspace(meta("article-other"),
+                scope.tenantId(), "其他空间", "")).value().scope();
+        String outsider = fixture.writing().create(alice, new ArticleContracts.Create(meta("article-outsider"), other,
+                null, "其他空间的文章", articleDocument("跨空间"))).value().articleId();
+        assertThrows(PlatformException.class, () -> fixture.collections().changeMembers(alice,
+                memberChange(collection, "cross-scope", 4, CollectionMemberOperation.ADD,
+                        List.of(new ResourceRef(scope.tenantId(), ARTICLE, outsider)))));
+        ResourceRef four = createArticle(fixture, "四");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Boolean>> outcomes = pool.invokeAll(List.of(
+                    () -> changeWins(fixture, memberChange(collection, "race-add", 4, CollectionMemberOperation.ADD, List.of(four))),
+                    () -> changeWins(fixture, memberChange(collection, "race-remove", 4, CollectionMemberOperation.REMOVE, List.of(one)))));
+            assertNotEquals(outcomes.get(0).get(10, TimeUnit.SECONDS), outcomes.get(1).get(10, TimeUnit.SECONDS));
+            assertEquals(5, fixture.collections().get(alice, scope, collection.resource()).membershipVersion());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void automaticSharingRechecksRulesAndRelationshipsWithoutRevokingIndependentSources() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        ResourceCollection collection = fixture.collections().create(alice, scope, meta("create-share-collection"), "共享", "", null)
+                .value().collection();
+        Container container = new Container(scope, collection.resource());
+        ShareRule rule = fixture.sharing().create(alice, meta("auto-share"), container, new Recipient(RecipientKind.SUBJECT, "bob"),
+                ShareMode.AUTOMATIC, null, 0, List.of(), List.of()).value().rule();
+        ResourceRef first = createArticle(fixture, "甲");
+        ResourceRef second = createArticle(fixture, "乙");
+        String confirmation = fixture.sharing().joinPreview(alice, container).confirmation();
+        fixture.collections().changeMembers(alice, memberChange(collection, "share-join", 0, CollectionMemberOperation.ADD,
+                List.of(first, second)), confirmation);
+        fixture.sharing().processPending();
+        ArticleWriting.Target firstTarget = new ArticleWriting.Target(scope, first.resourceId());
+        ArticleWriting.Target secondTarget = new ArticleWriting.Target(scope, second.resourceId());
+        assertEquals(first.resourceId(), fixture.writing().get(bob, firstTarget).article().articleId());
+        assertEquals(second.resourceId(), fixture.writing().get(bob, secondTarget).article().articleId());
+        resource = first;
+        give("independent-read", "bob", Set.of(ARTICLE_READ));
+        fixture.collections().changeMembers(alice, memberChange(collection, "unjoin", 1, CollectionMemberOperation.REMOVE,
+                List.of(first, second)));
+        assertNotNull(fixture.writing().get(bob, firstTarget));
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, secondTarget));
+        fixture.collections().changeMembers(alice, memberChange(collection, "rejoin", 2, CollectionMemberOperation.ADD,
+                List.of(second)), confirmation);
+        fixture.sharing().update(alice, meta("revoke-rule"), container, rule.id(), rule.version(), ShareMode.REVOKED, null);
+        fixture.sharing().processPending();
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, secondTarget));
+        assertNotNull(fixture.writing().get(bob, firstTarget));
+
+        ShareItem item = fixture.sharing().preview(alice, container, 1).items().getFirst();
+        assertFalse(fixture.sharing().preview(alice, container, 1,
+                new Recipient(RecipientKind.SUBJECT, "bob"), null).items().getFirst().alreadyReadable());
+        ShareRule secondRule = fixture.sharing().create(alice, meta("another-rule"), container,
+                new Recipient(RecipientKind.SUBJECT, "bob"), ShareMode.AUTOMATIC, null, 3,
+                List.of(new ArticleSharingService.Selection(item.articleId(), item.generation(), item.articleVersion(),
+                        item.aclVersion())), List.of()).value().rule();
+        fixture.sharing().update(alice, meta("freeze"), container, secondRule.id(), 0, ShareMode.FIXED, null);
+        assertTrue(fixture.sharing().preview(alice, container, 1,
+                new Recipient(RecipientKind.SUBJECT, "bob"), null).items().getFirst().alreadyReadable());
+        fixture.collections().changeMembers(alice, memberChange(collection, "remove-fixed", 3,
+                CollectionMemberOperation.REMOVE, List.of(second)));
+        assertNotNull(fixture.writing().get(bob, secondTarget));
+        tx.required(() -> {
+            WorkspaceGovernanceLocks locks = new WorkspaceGovernanceLocks(tx, stores.tenants(), stores.workspaces(),
+                    stores.tenantMembers(), stores.workspaceMembers(), stores.preferences());
+            locks.scopes(alice.principal().subjectId(), List.of(scope));
+            Workspace active = stores.workspaces().lock(scope).orElseThrow();
+            assertTrue(stores.workspaces().replace(new Workspace(scope, active.name(), active.description(),
+                    WorkspaceStateEnum.ARCHIVED, active.createdBy(), active.version() + 1, active.authEpoch() + 1,
+                    active.createdAt(), active.updatedAt()), active.version()));
+            return null;
+        });
+        assertThrows(PlatformException.class, () -> fixture.sharing().create(alice, meta("archive-denies-share"), container,
+                new Recipient(RecipientKind.SUBJECT, "bob"), ShareMode.AUTOMATIC, null, 4, List.of(), List.of()));
+        fixture.sharing().update(alice, meta("revoke-fixed"), container, secondRule.id(), 1, ShareMode.REVOKED, null);
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, secondTarget));
+    }
+
+    @Test
+    void folderMovesAreScopedRejectCyclesAndCopyCreatesNewPrivateIdentity() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        allowFolderCreation();
+        Folder parent = fixture.organization().createFolder(alice, scope, meta("parent"), "父目录", null, 0).value();
+        Folder child = fixture.organization().createFolder(alice, scope, meta("child"), "子目录", parent.id(), 0).value();
+        assertThrows(IllegalArgumentException.class, () -> fixture.organization().changeFolder(alice, scope, meta("cycle"),
+                parent.id(), parent.version(), "move", null, child.id(), null));
+        ResourceRef one = createArticle(fixture, "批量一");
+        ResourceRef two = createArticle(fixture, "批量二");
+        ArticleWriting.Target first = new ArticleWriting.Target(scope, one.resourceId());
+        ArticleWriting.Target second = new ArticleWriting.Target(scope, two.resourceId());
+        assertThrows(ArticleFailure.class, () -> fixture.organization().moveBatch(alice, scope, meta("stale-batch"),
+                List.of(new ArticleOrganizationService.MoveItem(one.resourceId(), 1, 0),
+                        new ArticleOrganizationService.MoveItem(two.resourceId(), 2, 0)), child.id(), null));
+        assertNull(fixture.organization().position(alice, first).folderId());
+        CommandMeta key = meta("move-batch");
+        List<ArticleOrganizationService.MoveItem> items = List.of(new ArticleOrganizationService.MoveItem(one.resourceId(), 1, 0),
+                new ArticleOrganizationService.MoveItem(two.resourceId(), 1, 0));
+        CommandReceipt<Positions> moved = fixture.organization().moveBatch(alice, scope, key, items, child.id(), null);
+        assertEquals(moved.operationId(), fixture.organization().moveBatch(alice, scope, key, items, child.id(), null).operationId());
+        assertEquals(child.id(), fixture.organization().position(alice, second).folderId());
+        resource = one;
+        give("read-in-hidden-folder", "bob", Set.of(ARTICLE_READ));
+        assertNull(fixture.organization().position(bob, first).folderId());
+        assertNotNull(fixture.writing().get(bob, first));
+        ArticleContracts.SaveReceipt copied = fixture.organization().copy(alice, first, meta("copy-article"),
+                1, null, "副本", null).value();
+        ArticleWriting.Target copy = new ArticleWriting.Target(scope, copied.articleId());
+        assertNotEquals(one.resourceId(), copy.articleId());
+        assertNotEquals(fixture.writing().get(alice, first).document().canonicalJson(),
+                fixture.writing().get(alice, copy).document().canonicalJson());
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, copy));
+        Folder currentChild = fixture.organization().folder(alice, scope, child.id());
+        Folder copiedFolder = fixture.organization().copyFolder(alice, scope, meta("copy-folder"), child.id(),
+                        currentChild.version(), null, "目录副本", List.of(new ArticleOrganizationService.CopyArticle(one.resourceId(), 1)))
+                .value();
+        assertEquals(1, fixture.organization().folderContents(alice, scope, copiedFolder.id(), new PageQuery(1, 30))
+                .articles().size());
+    }
+
+    @Test
+    void articleOrganizationCapabilityAssemblesAndUsesTheHttpMemberContract() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        ResourceRef member = createArticle(fixture, "接口文章");
+        ArticleActorResolver actors = new ArticleActorResolver() {
+            public TrustedActor currentActor() {
+                return alice;
+            }
+
+            public TrustedActor currentActorInTransaction() {
+                tx.requireWritable();
+                return alice;
+            }
+        };
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
+                    Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
+            context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+            context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
+            context.registerBean(DefaultResourceAccessService.class, services::resources);
+            context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
+            context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
+            context.registerBean(IdentityProvider.class, () -> identity);
+            context.registerBean(ArticleActorResolver.class, () -> actors);
+            context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
+            context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
+            context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
+            context.getBeanFactory().registerSingleton("auditSink", stores.audit());
+            context.register(ArticleModuleConfiguration.class);
+            context.refresh();
+            assertInstanceOf(ArticleCollectionService.class, context.getBean(ResourceCollectionService.class));
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class),
+                    context.getBean(ArticleCapabilitiesController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
+            mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC2"));
+            String scopeJson = new PlatformJson().write(scope);
+            String created = mvc.perform(post("/arte/article/collections/create").contextPath("/arte")
+                            .header("Idempotency-Key", "http-collection").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"scope\":" + scopeJson + ",\"name\":\"HTTP 集合\"}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            String id = tools.jackson.databind.json.JsonMapper.builder().build().readTree(created)
+                    .path("data").path("value").path("collection").path("resource").path("resourceId").asString();
+            String target = new PlatformJson().write(new Container(scope, new ResourceRef(scope.tenantId(), COLLECTION, id)));
+            mvc.perform(post("/arte/article/collections/addItems").contextPath("/arte")
+                            .header("Idempotency-Key", "http-members").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"target":%s,"expectedMembershipVersion":0,"articleIds":["%s"]}
+                                    """.formatted(target, member.resourceId())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.membershipVersion").value(1));
+        }
+    }
+
+    private void allowFolderCreation() {
+        WorkspacePolicyViews.TenantPolicyView tenant = services.policies().getTenantPolicyView(alice, scope.tenantId());
+        PolicyRules original = tenant.policy().rules();
+        Set<ResourceType> types = new HashSet<>(original.allowedCreationTypes());
+        types.add(ARTICLE_FOLDER);
+        PolicyRules rules = new PolicyRules(types, original.extraCreationRoles(), original.guestAiAllowed(),
+                original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(),
+                original.allowedDestinations(), original.exportTypes(), original.egressTypes(), original.shareTargetKinds());
+        TenantPolicy updated = services.policies().updateTenantPolicy(alice, new TenantCommands.UpdateTenantPolicy(meta("folder-tenant-policy"),
+                scope.tenantId(), tenant.tenantVersion(), tenant.policy().version(), rules, tenant.policy().membersMayCreateWorkspace())).value();
+        WorkspacePolicyViews.WorkspacePolicyView workspace = services.policies().getWorkspacePolicyView(alice, scope);
+        services.policies().updateWorkspacePolicy(alice, new WorkspaceCommands.UpdateWorkspacePolicy(meta("folder-workspace-policy"),
+                scope, workspace.workspaceVersion(), workspace.policy().version(), rules, updated.version()));
+    }
+
+    private boolean changeWins(OrganizationFixture fixture, CollectionMemberChange command) {
+        try {
+            fixture.collections().changeMembers(alice, command);
+            return true;
+        } catch (PlatformException conflict) {
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, conflict.getCode());
+            return false;
+        }
+    }
+
+    @Test
+    void personalListsTagsAndArticleRestrictionKeepContentAuthorization() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        resource = createArticle(fixture, "收藏");
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, resource.resourceId());
+        give("favorite-reader", "bob", Set.of(ARTICLE_READ));
+        fixture.organization().personal(bob, target, meta("read-article"), null);
+        fixture.organization().personal(bob, target, meta("favorite-article"), true);
+        assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.RECENT, null).items().size());
+        assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());
+        assertEquals(0, fixture.writing().list(alice, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());
+        assertEquals(List.of("ＡＲＴＥ"), fixture.organization().setTags(alice, target, meta("tags"), 1,
+                List.of("ＡＲＴＥ", "arte")).value().names());
+        assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.SHARED, "arte").items().size());
+        Restriction prior = fixture.organization().restriction(alice, target);
+        Restriction restricted = fixture.organization().restrict(alice, target, meta("restrict"), RestrictionMode.ALLOW_LIST,
+                List.of("alice"), prior.articleVersion(), prior.aclVersion()).value();
+        assertEquals(0, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.RECENT, null).items().size());
+        assertThrows(ArticleFailure.class, () -> fixture.organization().tags(bob, target));
+        fixture.organization().restrict(alice, target, meta("release-restriction"), RestrictionMode.UNRESTRICTED, List.of(),
+                restricted.articleVersion(), restricted.aclVersion());
+        assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());
+        give("handoff-manager", "bob", Set.of(RESOURCE_ACCESS_MANAGE));
+        Restriction open = fixture.organization().restriction(alice, target);
+        fixture.organization().restrict(alice, target, meta("keep-other-manager"), RestrictionMode.ALLOW_LIST,
+                List.of("bob"), open.articleVersion(), open.aclVersion());
+        assertNotNull(fixture.writing().get(bob, target));
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(alice, target));
+    }
+
+    private ResourceRef createArticle(OrganizationFixture fixture, String name) {
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("article-" + name), scope, null,
+                name, articleDocument(name))).value().articleId();
+        return new ResourceRef(scope.tenantId(), ARTICLE, id);
+    }
+
+    private CollectionMemberChange memberChange(ResourceCollection collection, String key, long version,
+                                                CollectionMemberOperation operation, List<ResourceRef> refs) {
+        return new CollectionMemberChange(meta(key), scope, collection.resource(), version, operation, refs);
     }
 
     @Test

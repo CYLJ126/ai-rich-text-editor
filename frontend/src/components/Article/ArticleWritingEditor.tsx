@@ -26,6 +26,7 @@ import {
   useArticleWritingSession
 } from './useArticleWritingSession';
 import {replaceEditingBranch} from './articleEditingBranch';
+import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import editorStyles from './components/editor/RichTextArea.less';
 
 export interface ArticleWritingEditorProps {
@@ -34,6 +35,8 @@ export interface ArticleWritingEditorProps {
   onBackHome: () => void;
   onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
   headingId?: string;
+  organization?: boolean;
+  onOpenArticle?: (articleId: string) => void;
 }
 
 export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
@@ -64,7 +67,7 @@ const labels = {
   uncertain: '保存结果待确认', conflict: '版本冲突，本地修改已保留', failed: '保存失败',
 } as const;
 
-function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, recovered}:
+function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, recovered, organization, onOpenArticle}:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
   const [confirm, modalContext] = Modal.useModal();
   const editorRef = useRef<Editor | null>(null);
@@ -377,6 +380,12 @@ function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, re
         })}>丢弃分支</Button>
       </>}
     </Space>
+    {organization && onOpenArticle && <ArticleOrganizationControls target={target} title={model.title}
+                                                                   version={model.articleVersion}
+                                                                   revision={model.revisionNo}
+                                                                   editable={detail.editable}
+                                                                   clean={clean && !model.draft} onOpen={onOpenArticle}
+                                                                   onChanged={writing.acceptOrganizationVersion}/>}
     {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>

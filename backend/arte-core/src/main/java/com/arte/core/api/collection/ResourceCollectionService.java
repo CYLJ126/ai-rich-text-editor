@@ -9,13 +9,14 @@ import com.arte.core.utils.platform.PlatformChecks;
 import java.util.Objects;
 
 /**
- * 领域模块实现的集合查询与成员管理接口。集合和成员各自经过统一授权。
+ * 领域模块实现的集合查询与成员管理接口
+ * <p>
+ * 集合和成员各自经过统一授权。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
  */
 public interface ResourceCollectionService {
-
 
     /**
      * 查询经集合读取授权的元信息。

@@ -34,7 +34,7 @@ public record CollectionMemberChange(CommandMeta meta, Scope scope,
         PlatformChecks.require(scope.tenantId().equals(collection.tenantId()), "collection tenant must match scope");
         PlatformChecks.version(expectedMembershipVersion, "expectedMembershipVersion");
         members = List.copyOf(members);
-        PlatformChecks.require(!members.isEmpty() && members.size() <= 99, "member count must be 1..99");
+        PlatformChecks.require(members.size() <= 99, "member count must not exceed 99");
         PlatformChecks.require(new HashSet<>(members).size() == members.size(), "duplicate member references");
         for (ResourceRef member : members) {
             PlatformChecks.require(scope.tenantId().equals(member.tenantId()), "member tenant must match scope");

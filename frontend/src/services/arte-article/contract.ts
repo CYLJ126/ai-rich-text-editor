@@ -1,6 +1,5 @@
 import type {JSONContent} from '@tiptap/core';
-import schema
-  from '../../../../backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json';
+import schema from './article-schema-v1.json';
 
 export const ARTICLE_API = '/arte/article';
 export const ARTICLE_PUBLIC_API = '/arte/article-public';

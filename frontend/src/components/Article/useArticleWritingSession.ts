@@ -373,9 +373,21 @@ export function useArticleWritingSession(
     else void save();
   };
 
+  const acceptOrganizationVersion = (previous: number, next: number) => {
+    if (next === previous) return;
+    if (state.pending || state.draft || state.articleVersion !== previous) {
+      setStatus('conflict');
+      setError('文章版本已变化，请比较远端版本或重新打开文章。');
+      return;
+    }
+    state.articleVersion = next;
+    remoteDetail.current = {...remoteDetail.current, article: {...remoteDetail.current.article, articleVersion: next}};
+    publish();
+  };
+
   return {
     model, status, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
     retry, createDraft, openDraft, finishDraft, restore, updateMetadata, checkpoint, setMarkdownRecovery,
-    remoteDetail, startComposition, endComposition
+    remoteDetail, startComposition, endComposition, acceptOrganizationVersion,
   };
 }

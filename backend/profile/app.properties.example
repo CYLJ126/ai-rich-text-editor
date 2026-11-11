@@ -124,6 +124,8 @@ arte.platform.persistence.outbox-enabled=false
 arte.platform.workspace.enabled=true
 # 安装文章表并启用平台身份、持久化与工作空间后，可启用新写作工作台。
 arte.article.writing.enabled=false
+# 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
+arte.article.organization.enabled=false
 # 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/PLATFORM_WORKSPACE_POLICY.md。
 # 已有政策通过受权的治理操作修改。
 

@@ -1,7 +1,12 @@
 package com.arte.article.application;
 
 import com.arte.article.application.access.ArticleResourceStates;
+import com.arte.article.contract.ArticleOrganization.ShareMode;
+import com.arte.article.contract.ArticleOrganization.ShareRule;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleOrganizationStore;
+import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.pojo.access.*;
@@ -12,24 +17,35 @@ import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 
+import java.time.Clock;
 import java.util.Optional;
 
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 public final class ArticleResourceAccess implements ResourceDescriptorProvider, DomainAccessConditionProvider {
 
     private final ArticleJdbcStore store;
     private final PublicTransactionRunner tx;
+    private final ArticleOrganizationStore organization;
+    private final ArticleSharingStore sharing;
+    private final Clock clock;
 
     public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx) {
+        this(store, tx, null, null, Clock.systemUTC());
+    }
+
+    public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx,
+                                 ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock) {
         this.store = store;
         this.tx = tx;
+        this.organization = organization;
+        this.sharing = sharing;
+        this.clock = clock;
     }
 
     @Override
     public boolean supports(ResourceType type) {
-        return ARTICLE.equals(type) || ARTICLE_FOLDER.equals(type);
+        return ARTICLE.equals(type) || ARTICLE_FOLDER.equals(type) || organization != null && COLLECTION.equals(type);
     }
 
     @Override
@@ -50,23 +66,61 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
 
     @Override
     public AccessReasonEnum evaluate(TrustedActor actor, AccessRequest request, ResourceDescriptor descriptor, VerifiedScope scope) {
-        return evaluate(request, descriptor, false);
+        return evaluate(actor, request, descriptor, false);
     }
 
     @Override
     public AccessReasonEnum evaluateCurrent(TrustedActor actor, AccessRequest request, ResourceDescriptor descriptor, VerifiedScope scope) {
         tx.requireWritable();
-        return evaluate(request, descriptor, true);
+        return evaluate(actor, request, descriptor, true);
     }
 
-    private AccessReasonEnum evaluate(AccessRequest request, ResourceDescriptor descriptor, boolean lock) {
+    private AccessReasonEnum evaluate(TrustedActor actor, AccessRequest request, ResourceDescriptor descriptor, boolean lock) {
         if (ARTICLE.equals(descriptor.resource().type())) {
-            // AC2 owns the allow/deny lists. An installed restrictive mode is never treated as unrestricted.
-            var head = store.head(descriptor.resource().tenantId(), descriptor.resource().resourceId(), lock);
-            if (head.isEmpty() || !"UNRESTRICTED".equals(head.get().restriction()))
+            Optional<ArticleJdbcStore.Head> head = store.head(descriptor.resource().tenantId(), descriptor.resource().resourceId(), lock);
+            if (head.isEmpty()) {
                 return AccessReasonEnum.DOMAIN_DENIED;
+            }
+            if (!"UNRESTRICTED".equals(head.get().restriction())) {
+                if (organization == null) {
+                    return AccessReasonEnum.DOMAIN_DENIED;
+                }
+                Target target = new Target(head.get().view().scope(), descriptor.resource().resourceId());
+                boolean listed = organization.restrictedSubject(target, actor.principal().subjectId(), lock);
+                boolean allowed = switch (head.get().restriction()) {
+                    case "ALLOW_LIST" -> listed;
+                    case "DENY_LIST" -> !listed;
+                    default -> false;
+                };
+                if (!allowed) {
+                    return AccessReasonEnum.DOMAIN_DENIED;
+                }
+            }
         }
         return ArticleResourceStates.restrict(descriptor, request.action());
+    }
+
+    @Override
+    public boolean allowsContainerGrant(AccessRequest request, ResourceGrant grant, VerifiedScope verified, boolean current) {
+        if (sharing == null || !ARTICLE.equals(grant.resource().type())) {
+            return false;
+        }
+        Scope scope = request.scope().requireWorkspace();
+        Optional<ShareRule> found = sharing.rule(scope, grant.sourceOperationId(), current);
+        if (found.isEmpty()) {
+            return false;
+        }
+        ShareRule rule = found.get();
+        String articleId = request.resource().resourceId();
+        if (rule.mode() == ShareMode.REVOKED || rule.expiresAt() != null && !clock.instant().isBefore(rule.expiresAt())
+                || ArticleSharingStore.excluded(rule, articleId, verified.principal().subjectId())) {
+            return false;
+        }
+        return sharing.source(scope, rule.id(), grant.id(), current)
+                .filter(source -> source.enabled() && source.articleId().equals(articleId))
+                .map(source -> rule.mode() == ShareMode.FIXED || ArticleSharingStore.relation(organization,
+                        rule.container(), articleId, current).filter(generation -> generation == source.generation()).isPresent())
+                .orElse(false);
     }
 
     private Optional<ResourceDescriptor> descriptor(ResourceRef ref, boolean lock) {
@@ -77,6 +131,10 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
         if (ARTICLE_FOLDER.equals(ref.type())) {
             return store.folder(ref.tenantId(), ref.resourceId(), lock)
                     .map(folder -> describe(ref, folder.scope(), folder.state(), folder.version(), folder.createdBy()));
+        }
+        if (organization != null && COLLECTION.equals(ref.type())) {
+            return organization.collection(ref.tenantId(), ref.resourceId(), lock)
+                    .map(row -> describe(ref, row.view().scope(), row.state(), row.view().version(), row.creator()));
         }
         return Optional.empty();
     }
