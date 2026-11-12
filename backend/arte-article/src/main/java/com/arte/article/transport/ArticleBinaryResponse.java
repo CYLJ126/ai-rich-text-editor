@@ -1,0 +1,58 @@
+package com.arte.article.transport;
+
+import com.arte.article.contract.ArticleCollaboration.Binary;
+import org.springframework.http.*;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * 文章字节响应
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 12:50 ✾
+ */
+final class ArticleBinaryResponse {
+
+    private ArticleBinaryResponse() {
+    }
+
+    static HttpHeaders privateHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setCacheControl("private, no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Referrer-Policy", "no-referrer");
+        headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+        return headers;
+    }
+
+    static ResponseEntity<byte[]> file(Binary binary, String range, boolean download) {
+        HttpHeaders headers = privateHeaders();
+        headers.setContentType(MediaType.parseMediaType(binary.mediaType()));
+        headers.setContentDisposition((download ? ContentDisposition.attachment() : ContentDisposition.inline())
+                .filename(binary.name(), StandardCharsets.UTF_8).build());
+        byte[] bytes = binary.bytes();
+        headers.set("Accept-Ranges", "bytes");
+        if (range != null) {
+            try {
+                List<HttpRange> ranges = HttpRange.parseRanges(range);
+                if (ranges.size() != 1 || bytes.length == 0) {
+                    throw new IllegalArgumentException("single range required");
+                }
+                long start = ranges.getFirst().getRangeStart(bytes.length);
+                long end = ranges.getFirst().getRangeEnd(bytes.length);
+                if (start < 0 || start > end || start >= bytes.length) {
+                    throw new IllegalArgumentException("range outside file");
+                }
+                headers.set("Content-Range", "bytes " + start + "-" + end + "/" + bytes.length);
+                return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).headers(headers)
+                        .body(Arrays.copyOfRange(bytes, (int) start, (int) end + 1));
+            } catch (IllegalArgumentException exception) {
+                headers.set("Content-Range", "bytes */" + bytes.length);
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).headers(headers).build();
+            }
+        }
+        return ResponseEntity.ok().headers(headers).body(bytes);
+    }
+}

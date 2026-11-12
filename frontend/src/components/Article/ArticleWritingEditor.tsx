@@ -2,7 +2,20 @@ import type {Editor, JSONContent} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  type Anchor,
+  collaborationWrite,
+  readAttachment,
+  readIndependentAttachment,
+  uploadAttachment
+} from '@/services/arte-article/collaboration';
+import {resource} from '@/services/arte-article/organization';
+import {ArticleDiscussionPanel, errorText, useArticleDiscussions} from './ArticleDiscussionPanel';
+import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
+import {ArticleExportPanel} from './ArticleExportPanel';
+import {ArticleAttachmentContext} from './extension/ArticleAttachmentView';
+import {selectedAnchor} from './extension/articleCommentAnchors';
 import {ARTICLE_SCHEMA, supportsArticleSchema} from '@/services/arte-article/contract';
 import {
   type ArticleDetail,
@@ -36,6 +49,7 @@ export interface ArticleWritingEditorProps {
   onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
   headingId?: string;
   organization?: boolean;
+  collaboration?: boolean;
   onOpenArticle?: (articleId: string) => void;
 }
 
@@ -67,7 +81,17 @@ const labels = {
   uncertain: '保存结果待确认', conflict: '版本冲突，本地修改已保留', failed: '保存失败',
 } as const;
 
-function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, recovered, organization, onOpenArticle}:
+function EditorSession({
+                         detail,
+                         subjectId,
+                         onBackHome,
+                         onOpenCopy,
+                         headingId,
+                         recovered,
+                         organization,
+                         collaboration,
+                         onOpenArticle
+                       }:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
   const [confirm, modalContext] = Modal.useModal();
   const editorRef = useRef<Editor | null>(null);
@@ -307,6 +331,78 @@ function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, re
 
   const clean = !model.dirty && !model.pending && !markdownDirty;
   const canWrite = editable && editing && !markdownDirty;
+  const [panel, setPanel] = useState<'discussion' | 'export' | 'publication' | 'sharing/links'>();
+  const [anchor, setAnchor] = useState<Anchor>();
+  const [uploading, setUploading] = useState(false);
+  const [remoteUrl, setRemoteUrl] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const localFiles = useRef(new Map<string, { file: Blob; revision: number; draftId?: string }>());
+  const {tenantId, workspaceId} = target.scope;
+  const articleId = target.articleId;
+  const readRevision = model.draft?.draftRevision ?? model.revisionNo;
+  const draftId = model.draft?.draftId;
+  const attachmentLoader = useCallback((id: string, signal: AbortSignal) => {
+    const local = localFiles.current.get(id);
+    if (local && local.revision === readRevision && local.draftId === draftId) return Promise.resolve(local.file);
+    if (local) localFiles.current.delete(id);
+    return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
+  }, [tenantId, workspaceId, articleId, readRevision, draftId]);
+  const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, clean && !model.draft);
+  const upload = async (file: File) => {
+    if (!editor || !canWrite) return;
+    setUploading(true);
+    try {
+      const attachment = await uploadAttachment(target.scope, file);
+      if (editor.isDestroyed || !editor.isEditable) return;
+      localFiles.current.set(attachment.id, {file, revision: readRevision, draftId});
+      const type = attachment.mediaType.split('/')[0];
+      editor.chain().focus().insertContent({
+        type, attrs: {
+          nodeId: crypto.randomUUID(), attachmentId: attachment.id,
+          ...(type === 'image' ? {alt: attachment.name} : {})
+        }
+      }).run();
+    } catch (failure) {
+      setUiError(errorText(failure));
+    } finally {
+      setUploading(false);
+    }
+  };
+  const importRemoteImage = async () => {
+    if (!editor || !canWrite || !remoteUrl?.trim()) return;
+    setUploading(true);
+    try {
+      const receipt = await collaborationWrite<{ id: string }>('attachments/importRemoteImage', {
+        scope: target.scope,
+        url: remoteUrl.trim()
+      });
+      if (editor.isDestroyed || !editor.isEditable) return;
+      const id = receipt.value.id;
+      const file = await readIndependentAttachment(target.scope, id);
+      if (editor.isDestroyed || !editor.isEditable) return;
+      localFiles.current.set(id, {file, revision: readRevision, draftId});
+      editor.chain().focus().insertContent({
+        type: 'image',
+        attrs: {nodeId: crypto.randomUUID(), attachmentId: id}
+      }).run();
+      setRemoteUrl(undefined);
+    } catch (failure) {
+      setUiError(errorText(failure));
+    } finally {
+      setUploading(false);
+    }
+  };
+  const openDiscussions = async () => {
+    setAnchor(undefined);
+    if (clean && !model.draft && editor && !editor.state.selection.empty) {
+      try {
+        setAnchor(await selectedAnchor(editor, model.revisionNo));
+      } catch (failure) {
+        setUiError(errorText(failure));
+      }
+    }
+    setPanel('discussion');
+  };
   const showRecovery = ['conflict', 'failed', 'offline', 'uncertain'].includes(status);
   const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
   const insertMenu = editor ? [
@@ -386,6 +482,54 @@ function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, re
                                                                    editable={detail.editable}
                                                                    clean={clean && !model.draft} onOpen={onOpenArticle}
                                                                    onChanged={writing.acceptOrganizationVersion}/>}
+    {collaboration && <>
+      <Space wrap>
+        <Button size="small" onMouseDown={event => event.preventDefault()}
+                onClick={() => void openDiscussions()}>批注</Button>
+        {canWrite &&
+          <Button size="small" loading={uploading} onClick={() => input.current?.click()}>上传私有附件</Button>}
+        {canWrite && <Button size="small" disabled={uploading} onClick={() => setRemoteUrl('')}>导入远程图片</Button>}
+        <Modal open={remoteUrl !== undefined} title="导入远程图片" onCancel={() => setRemoteUrl(undefined)}
+               onOk={() => void importRemoteImage()} confirmLoading={uploading}
+               okButtonProps={{disabled: !remoteUrl?.trim()}}>
+          <Input value={remoteUrl} onChange={event => setRemoteUrl(event.target.value)} maxLength={2048}
+                 placeholder="https://"/>
+        </Modal>
+        <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/gif,audio/wav,video/mp4"
+               onChange={event => {
+                 const file = event.target.files?.[0];
+                 event.target.value = '';
+                 if (file) void upload(file);
+               }}/>
+        <Button size="small" onClick={() => setPanel('export')}>导出</Button>
+        <Button size="small" disabled={!clean || !!model.draft}
+                onClick={() => setPanel('publication')}>公开发布</Button>
+        <Button size="small" disabled={!clean || !!model.draft}
+                onClick={() => setPanel('sharing/links')}>免登录链接</Button>
+        <Button size="small" danger disabled={!clean || !!model.draft} onClick={() => confirm.confirm({
+          title: '将文章移入回收站？', content: '公开发布和免登录链接会撤销。正文及历史修订会保留。',
+          onOk: async () => {
+            try {
+              await collaborationWrite('articles/trash', {
+                scope: target.scope,
+                items: [{articleId, expectedVersion: model.articleVersion}]
+              });
+              onBackHome();
+            } catch (failure) {
+              setUiError(errorText(failure));
+            }
+          },
+        })}>移入回收站</Button>
+      </Space>
+      <ArticleDiscussionPanel editor={editor} target={target} subjectId={subjectId} open={panel === 'discussion'}
+                              close={() => setPanel(undefined)} state={discussions} anchor={anchor}
+                              clean={clean && !model.draft}/>
+      <ArticleExportPanel target={target} revisionNo={model.revisionNo} open={panel === 'export'}
+                          close={() => setPanel(undefined)}/>
+      {(panel === 'publication' || panel === 'sharing/links') &&
+        <ArticleDeliveryPanel key={panel} source={resource(target.scope, 'article', target.articleId)} channel={panel}
+                              revisionNo={model.revisionNo} open close={() => setPanel(undefined)}/>}
+    </>}
     {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>
@@ -430,7 +574,9 @@ function EditorSession({detail, subjectId, onBackHome, onOpenCopy, headingId, re
       <div className={`min-w-0 flex-1 overflow-y-auto ${editorStyles.richTextArea}`}
            style={{display: format === 'markdown' ? 'none' : undefined}}>
         <div className="tiptap-editor-content">
-          <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+          <ArticleAttachmentContext.Provider value={collaboration ? attachmentLoader : null}>
+            <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+          </ArticleAttachmentContext.Provider>
           {editor && <SearchReplaceBar editor={editor} enabled={format !== 'markdown'} canReplace={canWrite}/>}
           {canWrite && editor && <TableHandle editor={editor}/>}
           <MathFormulaView/>

@@ -20,6 +20,8 @@ import {
   type ArticleTarget,
   listWritingArticles
 } from '@/services/arte-article/writing';
+import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
+import {type Channel, collaborationWrite} from '@/services/arte-article/collaboration';
 import {ArticleSharingPanel, describeRecipient} from './ArticleSharingPanel';
 import {useArticleOrganizationCommand} from './useArticleOrganizationCommand';
 
@@ -35,9 +37,10 @@ interface ContainerForm {
   collection?: CollectionView;
 }
 
-export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
+export function ArticleOrganizationPanel({scope, article, onOpen, onClose, collaboration}: {
   scope: ArticleScope;
   article?: ArticleTarget;
+  collaboration?: boolean;
   onOpen: (articleId: string) => void;
   onClose: () => void;
 }) {
@@ -67,6 +70,7 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
   const [selectedArticles, setSelectedArticles] = useState<string[]>([]);
   const [batchFolder, setBatchFolder] = useState<string>();
   const [folderOptionCursor, setFolderOptionCursor] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<{ source: Container; channel: Channel }>();
   const [sharing, setSharing] = useState<Container>();
   const [page, setPage] = useState(1);
   const [memberPage, setMemberPage] = useState(1);
@@ -378,6 +382,16 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
             })}>排序</Button>
             <Button size="small" disabled={blocked} onClick={() => void openFolderCopy(folder)}>复制目录</Button>
             <Button size="small" onClick={() => setSharing(resource(scope, 'article-folder', folder.id))}>共享</Button>
+            {collaboration && <>
+              <Button size="small" onClick={() => setDelivery({
+                source: resource(scope, 'article-folder', folder.id),
+                channel: 'publication'
+              })}>公开发布</Button>
+              <Button size="small" onClick={() => setDelivery({
+                source: resource(scope, 'article-folder', folder.id),
+                channel: 'sharing/links'
+              })}>免登录链接</Button>
+            </>}
             <Button size="small" danger disabled={blocked} onClick={() => modal.confirm({
               title: '移除此目录？', content: '只可移除空目录。',
               onOk: () => command.run('folders/trash', {
@@ -391,6 +405,22 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
       {folderArticles.length > 0 && <div className="mt-3">
         <Button disabled={blocked || !selectedArticles.length} onClick={() => void loadDestinations()
           .then(() => setBatchFolder('')).catch(report)}>移动所选文章</Button>
+        {collaboration && <Button danger disabled={blocked || !selectedArticles.length || selectedArticles.length > 50}
+                                  onClick={() => modal.confirm({
+                                    title: '将所选文章移入回收站？', content: '所选文章的公开发布和免登录链接会撤回。',
+                                    onOk: () => collaborationWrite('articles/batchTrash', {
+                                      scope, items: folderArticles
+                                        .filter(item => selectedArticles.includes(item.articleId))
+                                        .map(item => ({
+                                          articleId: item.articleId,
+                                          expectedVersion: item.articleVersion
+                                        }))
+                                    })
+                                      .then(() => {
+                                        setSelectedArticles([]);
+                                        refresh();
+                                      }).catch(report),
+                                  })}>所选文章移入回收站</Button>}
         <Checkbox.Group className="mt-2 flex flex-col gap-2" value={selectedArticles}
                         onChange={values => setSelectedArticles(values.map(String))}>
           {folderArticles.map(item => <div key={item.articleId} className="flex items-center">
@@ -439,6 +469,16 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
         {selected.collection.description && <p>{selected.collection.description}</p>}
         <Space wrap>
           <Button disabled={blocked} onClick={() => void openCandidates()}>选择文章加入</Button>
+          {collaboration && <>
+            <Button onClick={() => setDelivery({
+              source: resource(scope, 'collection', selected.collection.resource.resourceId),
+              channel: 'publication'
+            })}>公开发布</Button>
+            <Button onClick={() => setDelivery({
+              source: resource(scope, 'collection', selected.collection.resource.resourceId),
+              channel: 'sharing/links'
+            })}>免登录链接</Button>
+          </>}
           {article && <Button type="primary" disabled={blocked}
                               onClick={() => void changeMembers('addItems', [article.articleId])}>加入当前文章</Button>}
         </Space>
@@ -536,6 +576,8 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose}: {
       {candidateCursor &&
         <Button className="mt-2" onClick={() => void openCandidates(candidateCursor)}>加载更多文章</Button>}
     </Modal>
+    {delivery && <ArticleDeliveryPanel source={delivery.source} channel={delivery.channel} open
+                                       close={() => setDelivery(undefined)}/>}
     {sharing && <ArticleSharingPanel target={sharing} onClose={() => setSharing(undefined)}/>}
   </Drawer>;
 }

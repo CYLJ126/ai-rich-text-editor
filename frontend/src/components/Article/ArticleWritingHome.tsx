@@ -13,6 +13,7 @@ import {
 } from '@/services/arte-article/writing';
 import {browseAccessibleWorkspaces, type WorkspaceSummary} from '@/services/platform/workspace';
 import {type FeedView, getJoinPreview, listOrganizedArticles, resource} from '@/services/arte-article/organization';
+import {ArticleWorkspaceCollaboration, type WorkspaceArticlePanel} from './ArticleWorkspaceCollaboration';
 import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
 import {describeRecipient} from './ArticleSharingPanel';
 import {renderCover} from './components/article/ArticleCard';
@@ -51,6 +52,7 @@ export function ArticleWritingHome({
                                      filter,
                                      onFilter,
                                      organization,
+                                     collaboration,
                                      view,
                                      onView,
                                      tag,
@@ -63,6 +65,7 @@ export function ArticleWritingHome({
   filter?: ArticleScope;
   onFilter: (scope?: ArticleScope) => void;
   organization: boolean;
+  collaboration?: boolean;
   view: FeedView;
   onView: (view: FeedView) => void;
   tag?: string;
@@ -70,6 +73,8 @@ export function ArticleWritingHome({
   bookmark?: ArticleFeedBookmark;
   onBookmark: (value: ArticleFeedBookmark) => void;
 }) {
+  const [workspacePanel, setWorkspacePanel] = useState<WorkspaceArticlePanel>();
+  const [panelScope, setPanelScope] = useState<ArticleScope>();
   const [modal, modalContext] = Modal.useModal();
   const createKey = `arte-article-create:v1:${JSON.stringify(subjectId)}`;
   const [recovered] = useState(() => recoverCreation(createKey));
@@ -300,6 +305,20 @@ export function ArticleWritingHome({
       <Button onClick={() => load()} disabled={loading}>刷新</Button>
       {organization &&
         <Button onClick={() => filter ? setOrganizeScope(filter) : setSelectOrganization(true)}>目录与集合</Button>}
+      {collaboration && <>
+        <Button onClick={() => {
+          setPanelScope(filter);
+          setWorkspacePanel('import');
+        }}>导入</Button>
+        <Button onClick={() => {
+          setPanelScope(filter);
+          setWorkspacePanel('trash');
+        }}>文章回收站</Button>
+        <Button onClick={() => {
+          setPanelScope(filter);
+          setWorkspacePanel('policy');
+        }}>交付政策</Button>
+      </>}
       {workspaceCursor && <Button onClick={async () => {
         const current = workspaceCursor;
         setWorkspaceCursor(null);
@@ -371,6 +390,20 @@ export function ArticleWritingHome({
       }}/>
     </Modal>
     {organizeScope && <ArticleOrganizationPanel scope={organizeScope} onOpen={openArticle}
+                                                collaboration={collaboration}
                                                 onClose={() => setOrganizeScope(undefined)}/>}
+    {workspacePanel && !panelScope &&
+      <Modal open title="选择工作空间" footer={null} onCancel={() => setWorkspacePanel(undefined)}>
+        <Select aria-label="选择工作空间" options={options} className="w-full"
+                onChange={key => setPanelScope(workspaces.find(item => scopeKey(item.scope) === key)?.scope)}/>
+      </Modal>}
+    {workspacePanel && panelScope && <ArticleWorkspaceCollaboration kind={workspacePanel} scope={panelScope}
+                                                                    close={() => {
+                                                                      setWorkspacePanel(undefined);
+                                                                      if (workspacePanel === 'trash') load();
+                                                                    }} onOpen={id => {
+      setWorkspacePanel(undefined);
+      openArticle(id);
+    }}/>}
   </div>;
 }

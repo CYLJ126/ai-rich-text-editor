@@ -4,21 +4,18 @@ import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
 import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.configuration.ArticleModuleConfiguration;
+import com.arte.article.contract.ArticleCollaboration.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleOrganizationStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.article.infrastructure.ArticleSharingStore;
+import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
-import com.arte.article.transport.ArticleCapabilitiesController;
-import com.arte.article.transport.ArticleOrganizationController;
-import com.arte.article.transport.ArticleWritingController;
-import com.arte.article.transport.ArticleWritingErrors;
+import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticlePrivateObjectStore;
+import com.arte.article.transport.*;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.collection.ResourceCollectionService;
 import com.arte.core.application.access.DefaultResourceAccessService;
@@ -60,12 +57,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
+import java.security.MessageDigest;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -278,9 +274,7 @@ class ResourceAclIntegrationTest {
 
     private ArticleWritingService writingService() throws Exception {
         String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql"));
-        if (mysql == null) ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                .replaceAll(" ENGINE=InnoDB ROW_FORMAT=\\s*DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE\\s*=\\s*utf8mb4_bin COMMENT='[^']*'", "")
-                .replaceAll("JSON_VALID\\s*\\(\\s*canonical_json\\s*\\)", "canonical_json IS JSON");
+        ddl = articleDdlForTestDatabase(ddl);
         // H2 2.4 的 IN CHECK 保留创建会话。保持其打开，同时使用独立连接验证事务竞争。
         articleSchemaSession = source.getConnection();
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -301,10 +295,7 @@ class ResourceAclIntegrationTest {
     private OrganizationFixture organizationFixture() throws Exception {
         writingService();
         String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac2-ddl-mysql.sql"));
-        if (mysql == null) {
-            ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                    .replaceAll(" ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin", "");
-        }
+        ddl = articleDdlForTestDatabase(ddl);
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ArticlePersistenceContext context = new ArticlePersistenceContext(source, tx);
         ArticleJdbcStore articles = new ArticleJdbcStore(context);
@@ -327,6 +318,356 @@ class ResourceAclIntegrationTest {
                 new ArticleOrganizationService(org, articles, access, services.authorization(), services.resources(),
                         services.resources(), services.resources(), stores.workspaceMembers(), sharing, commands, tx, codec, stores.outbox()),
                 sharing, org);
+    }
+
+    private String articleDdlForTestDatabase(String ddl) {
+        if (mysql != null) {
+            return ddl;
+        }
+        return ddl.replace(" character set ascii collate ascii_bin", "")
+                .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
+                .replace("json_valid(canonical_json)", "canonical_json is json");
+    }
+
+    private record CollaborationFixture(ArticleWritingService writing, ArticleCollaborationService collaboration,
+                                        ArticleAttachmentService attachments, ArticleDeliveryService deliveries,
+                                        ArticleFileExchangeService files) {
+    }
+
+    private void collaborationSchema() throws Exception {
+        String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac3-ddl-mysql.sql"));
+        ddl = articleDdlForTestDatabase(ddl);
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private CollaborationFixture collaborationFixture() throws Exception {
+        return collaborationFixture(null);
+    }
+
+    private CollaborationFixture collaborationFixture(ArticlePrivateObjectStore objects) throws Exception {
+        organizationFixture();
+        collaborationSchema();
+        ArticlePersistenceContext context = new ArticlePersistenceContext(source, tx);
+        ArticleJdbcStore articles = new ArticleJdbcStore(context);
+        ArticleOrganizationStore organization = new ArticleOrganizationStore(context);
+        ArticleSharingStore shareStore = new ArticleSharingStore(context);
+        ArticleCollaborationStore collaboration = new ArticleCollaborationStore(context);
+        collaboration.verifySchema();
+        ArticleDeliveryStore deliveryStore = new ArticleDeliveryStore(context);
+        ArticleAttachmentStore attachmentStore = new ArticleAttachmentStore(context);
+        ArticleResourceAccess access = new ArticleResourceAccess(articles, tx, organization, shareStore, clock, attachmentStore);
+        services = graph(stores.audit(), List.of(access), List.of(access));
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        ArticleOrganizationCommands commands = new ArticleOrganizationCommands(services.authorization(), services.writeGuard(), tx,
+                identity, stores.receipts(), stores.outbox(), stores.audit(), ids, clock);
+        ArticleSharingService sharing = new ArticleSharingService(organization, shareStore, articles, services.authorization(),
+                services.resources(), identity, commands, tx);
+        ArticleDocumentCodec codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
+        ArticleAttachmentService attachments = new ArticleAttachmentService(attachmentStore, articles, commands, access, services.resources(), tx, objects);
+        ArticleDeliveryService deliveries = new ArticleDeliveryService(deliveryStore, articles, organization, attachments, commands,
+                tx, stores.workspaces(), stores.tenants(), services.writeGuard(), services.resources(), identity);
+        ArticleWritingService writing = new ArticleWritingService(articles, codec, access, services.authorization(), services.writeGuard(),
+                services.resources(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(), ids, clock, sharing, attachments, deliveryStore);
+        return new CollaborationFixture(writing, new ArticleCollaborationService(collaboration, articles, organization, deliveryStore,
+                commands, services.resources(), tx), attachments, deliveries, new ArticleFileExchangeService(new ArticleExportStore(context),
+                articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity));
+    }
+
+    private void allowArticleFiles() {
+        WorkspacePolicyViews.TenantPolicyView tenant = services.policies().getTenantPolicyView(alice, scope.tenantId());
+        PolicyRules original = tenant.policy().rules();
+        Set<ResourceType> types = new HashSet<>(original.allowedCreationTypes());
+        types.add(ARTICLE_ATTACHMENT);
+        Set<ResourceType> exports = new HashSet<>(original.exportTypes());
+        exports.add(ARTICLE);
+        PolicyRules rules = new PolicyRules(types, original.extraCreationRoles(), original.guestAiAllowed(),
+                original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(),
+                original.allowedDestinations(), exports, original.egressTypes(), original.shareTargetKinds());
+        TenantPolicy updated = services.policies().updateTenantPolicy(alice, new TenantCommands.UpdateTenantPolicy(meta("files-tenant-policy"),
+                scope.tenantId(), tenant.tenantVersion(), tenant.policy().version(), rules, tenant.policy().membersMayCreateWorkspace())).value();
+        WorkspacePolicyViews.WorkspacePolicyView workspace = services.policies().getWorkspacePolicyView(alice, scope);
+        services.policies().updateWorkspacePolicy(alice, new WorkspaceCommands.UpdateWorkspacePolicy(meta("files-workspace-policy"),
+                scope, workspace.workspaceVersion(), workspace.policy().version(), rules, updated.version()));
+    }
+
+    @Test
+    void articleCommentsUseExactUnicodeAnchorAndNeverGrantEdit() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("comment-document"), scope, null,
+                "批注", articleDocument("甲🌱乙"))).value().articleId();
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        give("comment-guest", "bob", Set.of(ARTICLE_READ, ARTICLE_COMMENT));
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        String canonical = fixture.writing().get(alice, target).document().canonicalJson();
+        String node = tools.jackson.databind.json.JsonMapper.builder().build().readTree(canonical)
+                .path("content").get(0).path("attrs").path("nodeId").asString();
+        Anchor anchor = new Anchor(1, node, 1, 3, sha("🌱".getBytes(StandardCharsets.UTF_8)));
+        var command = fixture.collaboration().create(bob, target, meta("anchor"), anchor, "选中的字");
+        assertEquals(command.operationId(), fixture.collaboration().create(bob, target, meta("anchor"), anchor, "选中的字").operationId());
+        assertEquals(1, count("arte_article_comment"));
+        assertThrows(PlatformException.class, () -> fixture.writing().save(bob, new ArticleContracts.Save(meta("comment-write"),
+                scope, id, 1, ArticleContracts.SaveReason.MANUAL_SAVE, "越权", articleDocument("不能改"))));
+        assertThrows(ArticleFailure.class, () -> fixture.collaboration().create(bob, target, meta("wrong-anchor"),
+                new Anchor(1, node, 1, 2, anchor.selectedTextDigest()), "越界"));
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("advance-anchor"), scope, id, 1,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "批注", articleDocument("甲乙")));
+        var discussion = fixture.collaboration().threads(bob, target, new PageQuery(1, 20)).getFirst();
+        assertTrue(discussion.thread().anchorNeedsConfirmation());
+        assertEquals("选中的字", discussion.comments().getFirst().body());
+    }
+
+    @Test
+    void articleFixedAndFollowingDeliveryUseIndependentGenerationsAndNeverReviveOnRestore() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        LinkRules links = new LinkRules(Duration.ofHours(2), false, true);
+        fixture.deliveries().changePolicy(alice, scope, meta("delivery-tenant"), true, 0, true, true, links, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("delivery-workspace"), false, 0, true, true, links, Set.of());
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("delivery-doc"), scope, null,
+                "第一版", articleDocument("正文一"))).value().articleId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        Container source = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
+        List<ItemSelection> first = List.of(new ItemSelection(id, 1, null));
+        var published = fixture.deliveries().create(alice, meta("fixed"), source, DeliveryKind.PUBLICATION,
+                DeliveryMode.FIXED, null, "", first).receipt().value();
+        Instant expires = now.get().plus(Duration.ofHours(1));
+        var linked = fixture.deliveries().create(alice, meta("follow"), source, DeliveryKind.LINK,
+                DeliveryMode.FOLLOW, expires, "", first);
+        String link = linked.receipt().value().id();
+        assertNotNull(linked.secret());
+        assertNull(fixture.deliveries().create(alice, meta("follow"), source, DeliveryKind.LINK,
+                DeliveryMode.FOLLOW, expires, "", first).secret());
+        String token = fixture.deliveries().exchange(link, linked.secret()).value();
+        assertThrows(ArticleFailure.class, () -> fixture.deliveries().content(DeliveryKind.LINK, link, null));
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("second"), scope, id, 1,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "第二版", articleDocument("正文二")));
+        fixture.deliveries().processCandidates();
+        assertEquals(2, fixture.deliveries().content(DeliveryKind.LINK, link, token).items().getFirst().revisionNo());
+        assertEquals(1, fixture.deliveries().content(DeliveryKind.PUBLICATION, published.id(), null).items().getFirst().revisionNo());
+        fixture.deliveries().change(alice, meta("publish-second"), source, DeliveryKind.PUBLICATION, published.id(),
+                published.version(), "update", null, List.of(new ItemSelection(id, 2, null)), null);
+        assertEquals(2, fixture.deliveries().content(DeliveryKind.PUBLICATION, published.id(), null).items().getFirst().revisionNo());
+        Delivery current = fixture.deliveries().list(alice, source, DeliveryKind.LINK).getFirst();
+        var rotated = fixture.deliveries().change(alice, meta("rotate"), source, DeliveryKind.LINK, link,
+                current.version(), "rotate", null, List.of(), null);
+        assertThrows(ArticleFailure.class, () -> fixture.deliveries().content(DeliveryKind.LINK, link, token));
+        assertThrows(ArticleFailure.class, () -> fixture.deliveries().exchange(link, linked.secret()));
+        String replacement = fixture.deliveries().exchange(link, rotated.secret()).value();
+        resource = source.resource();
+        give("editor-without-egress", "bob", Set.of(ARTICLE_READ, ARTICLE_EDIT));
+        fixture.writing().save(bob, new ArticleContracts.Save(meta("editor-third"), scope, id, 2,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "第三版", articleDocument("未经外链授权的编辑")));
+        fixture.deliveries().processCandidates();
+        assertEquals(2, fixture.deliveries().content(DeliveryKind.LINK, link, replacement).items().getFirst().revisionNo());
+        assertEquals("NEEDS_CONFIRMATION", fixture.deliveries().list(alice, source, DeliveryKind.LINK).getFirst().updateState());
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("owner-fourth"), scope, id, 3,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "第四版", articleDocument("作者继续编辑")));
+        fixture.deliveries().processCandidates();
+        assertEquals(2, fixture.deliveries().content(DeliveryKind.LINK, link, replacement).items().getFirst().revisionNo());
+        Delivery pending = fixture.deliveries().list(alice, source, DeliveryKind.LINK).getFirst();
+        fixture.deliveries().change(alice, meta("approve-fourth"), source, DeliveryKind.LINK, link, pending.version(),
+                "update", null, List.of(new ItemSelection(id, 4, null)), null);
+        assertEquals(4, fixture.deliveries().content(DeliveryKind.LINK, link, replacement).items().getFirst().revisionNo());
+        fixture.collaboration().trash(alice, scope, meta("trash-published"),
+                List.of(new ArticleCollaborationService.TrashItem(id, 4)));
+        fixture.collaboration().restore(alice, target, meta("restore-published"), 5, null);
+        assertEquals(4, fixture.writing().get(alice, target).article().revisionNo());
+        assertThrows(ArticleFailure.class, () -> fixture.deliveries().content(DeliveryKind.PUBLICATION, published.id(), null));
+        assertThrows(ArticleFailure.class, () -> fixture.deliveries().content(DeliveryKind.LINK, link, replacement));
+    }
+
+    @Test
+    void articleAttachmentReferencesAndZipRoundTripRecheckCurrentAccess() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        String attachment = fixture.attachments().ticket(alice, scope, meta("upload"), "tiny.png", "image/png", png.length, sha(png)).value().id();
+        fixture.attachments().complete(alice, scope, meta("complete"), attachment, png);
+        ArticleContracts.DocumentInput document = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p-image"}},
+                {"type":"image","attrs":{"nodeId":"media-image","attachmentId":"%s"}}]}
+                """.formatted(attachment));
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("image-doc"), scope, null, "有图片", document))
+                .value().articleId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        var read = give("image-reader", "bob", Set.of(ARTICLE_READ)).value().grants().getFirst();
+        assertArrayEquals(png, fixture.attachments().referenced(bob, target, attachment, 1, null).bytes());
+        assertThrows(ArticleFailure.class, () -> fixture.attachments().independent(bob, scope, attachment));
+        revoke(read, "remove-reader");
+        assertThrows(ArticleFailure.class, () -> fixture.attachments().referenced(bob, target, attachment, 1, null));
+        fixture.deliveries().changePolicy(alice, scope, meta("asset-tenant-delivery"), true, 0, true, false, null, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("asset-space-delivery"), false, 0, true, false, null, Set.of());
+        Container source = new Container(scope, resource);
+        Delivery published = fixture.deliveries().create(alice, meta("asset-publish"), source, DeliveryKind.PUBLICATION,
+                DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
+        String assetUrl = "/arte/article-public/publications/" + published.id() + "/attachments/1/" + id + "/" + attachment;
+        var mvc = MockMvcBuilders.standaloneSetup(new ArticlePublicController(fixture.deliveries())).build();
+        mvc.perform(get(assetUrl).contextPath("/arte").header("Range", "bytes=0-7"))
+                .andExpect(status().isPartialContent())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "private, no-store"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(Arrays.copyOf(png, 8)));
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("remove-from-head"), scope, id, 1,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "只保留历史图片", articleDocument("没有新图片")));
+        assertArrayEquals(png, fixture.attachments().referenced(alice, target, attachment, 1, null).bytes());
+        fixture.deliveries().change(alice, meta("asset-public-update"), source, DeliveryKind.PUBLICATION, published.id(),
+                published.version(), "update", null, List.of(new ItemSelection(id, 2, null)), null);
+        mvc.perform(get(assetUrl).contextPath("/arte")).andExpect(status().isConflict());
+        Export job = fixture.files().create(alice, target, meta("export-zip"), 1, ExportFormat.ZIP).value();
+        fixture.files().process();
+        assertEquals("READY", fixture.files().status(alice, scope, job.id()).state());
+        byte[] zip = fixture.files().download(alice, scope, job.id()).bytes();
+        var preview = fixture.files().preview(alice, scope, ExportFormat.ZIP, zip);
+        assertEquals(1, preview.attachmentCount());
+        String imported = fixture.files().commit(alice, scope, meta("import-zip"), ExportFormat.ZIP, zip, preview.digest(),
+                "重新导入", null, null).value().articleId();
+        assertFalse(fixture.writing().get(alice, new ArticleWriting.Target(scope, imported)).document().canonicalJson().contains(attachment));
+        assertEquals(2, count("arte_article_attachment_link"));
+        ResourceGrant exportGrant = grants.findGrants(resource, new PageQuery(1, 30)).records().stream()
+                .filter(grant -> grant.action().equals(ARTICLE_EXPORT)).findFirst().orElseThrow();
+        services.resources().revoke(alice, new ResourceAccessCommands.RevokeGrant(meta("revoke-archive-export"), scope, resource,
+                exportGrant.id(), root().aclVersion(), exportGrant.version()));
+        assertThrows(ArticleFailure.class, () -> fixture.files().download(alice, scope, job.id()));
+        try (var data = new java.io.ByteArrayOutputStream(); var bad = new java.util.zip.ZipOutputStream(data)) {
+            bad.putNextEntry(new java.util.zip.ZipEntry("../article.json"));
+            bad.write("{}".getBytes(StandardCharsets.UTF_8));
+            bad.finish();
+            assertThrows(ArticleFailure.class, () -> fixture.files().preview(alice, scope, ExportFormat.ZIP, data.toByteArray()));
+        }
+    }
+
+    @Test
+    void articleCollaborationAssemblesWithAnonymousCookieAndExpiry() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        LinkRules rules = new LinkRules(Duration.ofHours(2), false, true);
+        fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-delivery"), true, 0, true, true, rules, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("http-space-delivery"), false, 0, true, true, rules, Set.of());
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("http-ac3-article"), scope, null, "公开文章",
+                articleDocument("公开正文"))).value().articleId();
+        Container container = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
+        String scopeJson = new PlatformJson().write(scope);
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac3-fixture", Map.of(
+                    "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true")));
+            context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+            context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
+            context.registerBean(DefaultResourceAccessService.class, services::resources);
+            context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
+            context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
+            context.getBeanFactory().registerSingleton("workspaceStore", stores.workspaces());
+            context.getBeanFactory().registerSingleton("tenantStore", stores.tenants());
+            context.getBeanFactory().registerSingleton("policyStore", stores.policies());
+            context.registerBean(IdentityProvider.class, () -> identity);
+            context.registerBean(ArticleActorResolver.class, () -> new ArticleActorResolver() {
+                public TrustedActor currentActor() {
+                    return alice;
+                }
+
+                public TrustedActor currentActorInTransaction() {
+                    tx.requireWritable();
+                    return alice;
+                }
+            });
+            context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
+            context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
+            context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
+            context.getBeanFactory().registerSingleton("auditSink", stores.audit());
+            context.register(ArticleModuleConfiguration.class);
+            context.refresh();
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
+                            context.getBean(ArticleCapabilitiesController.class), new ArticlePublicController(fixture.deliveries()))
+                    .setControllerAdvice(new ArticleWritingErrors()).build();
+            mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC3"));
+            mvc.perform(post("/arte/article/delivery/policy/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content(scopeJson)).andExpect(status().isOk()).andExpect(jsonPath("$.data.effective.publicPublication").value(true));
+            var linked = fixture.deliveries().create(alice, meta("http-link"), container, DeliveryKind.LINK, DeliveryMode.FIXED,
+                    now.get().plus(Duration.ofMinutes(2)), "", List.of(new ItemSelection(id, 1, null)));
+            String path = "/arte/article-public/links/" + linked.receipt().value().id();
+            mvc.perform(get(path + "/content").contextPath("/arte")).andExpect(status().isNotFound());
+            var session = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"secret\":\"" + linked.secret() + "\"}"))
+                    .andExpect(status().isNoContent()).andReturn().getResponse();
+            String cookie = session.getHeader("Set-Cookie");
+            assertNotNull(cookie);
+            assertTrue(cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict")
+                    && cookie.contains("Path=" + path + "/"));
+            String token = cookie.substring(cookie.indexOf('=') + 1, cookie.indexOf(';'));
+            mvc.perform(get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
+            now.set(now.get().plus(Duration.ofMinutes(3)));
+            mvc.perform(get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token)))
+                    .andExpect(status().isNotFound());
+            mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andExpect(status().isNotFound());
+        }
+    }
+
+    @Test
+    void articlePrivateStorageVerifiesObjectBeforeReleasingLocalBytesAndCleansRetiredObjects() throws Exception {
+        Map<String, byte[]> data = new HashMap<>();
+        ArticlePrivateObjectStore objects = new ArticlePrivateObjectStore() {
+            public void write(String key, byte[] bytes) {
+                data.put(key, bytes.clone());
+            }
+
+            public byte[] read(String key, long expectedSize) {
+                return data.get(key);
+            }
+
+            public void delete(String key) {
+                data.remove(key);
+            }
+        };
+        CollaborationFixture fixture = collaborationFixture(objects);
+        allowArticleFiles();
+        byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        String id = fixture.attachments().ticket(alice, scope, meta("object-ticket"), "tiny.png", "image/png", png.length, sha(png)).value().id();
+        fixture.attachments().complete(alice, scope, meta("object-complete"), id, png);
+        assertArrayEquals(png, fixture.attachments().independent(alice, scope, id).bytes());
+        fixture.attachments().processStorage();
+        assertEquals(1, data.size());
+        assertNull(jdbc.queryForObject("SELECT payload FROM arte_article_attachment WHERE id=?", byte[].class, id));
+        assertArrayEquals(png, fixture.attachments().independent(alice, scope, id).bytes());
+        fixture.attachments().retire(alice, scope, meta("retire-object"), id, 1);
+        assertThrows(ArticleFailure.class, () -> fixture.attachments().independent(alice, scope, id));
+        now.set(now.get().plus(Duration.ofMinutes(3)));
+        fixture.attachments().processStorage();
+        assertTrue(data.isEmpty());
+    }
+
+    @Test
+    void articleExportGrantUpgradeIsIdempotentAndDoesNotReviveRevokedGrant() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(mysql != null);
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("pre-ac3-article"), scope, null,
+                "已有文章", articleDocument("正文"))).value().articleId();
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        String sql = Files.readString(Path.of("../arte-article/scripts/arte-article-ac3-existing-export-grants-mysql.sql"));
+        String key = jdbc.queryForObject("SELECT resource_key FROM arte_platform_resource_access WHERE resource_id=?", String.class, id);
+        assertEquals(1, jdbc.update("""
+                DELETE FROM arte_platform_resource_grant
+                WHERE resource_key=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.action'))='article:export'
+                """, key));
+        long before = root().aclVersion();
+        assertFalse(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
+        ByteArrayResource migration = new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8));
+        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
+        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
+        assertEquals(before + 1, root().aclVersion());
+        assertTrue(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
+        var export = grants.findGrants(resource, new PageQuery(1, 30)).records().stream().filter(grant -> grant.action().equals(ARTICLE_EXPORT)).findFirst().orElseThrow();
+        services.resources().revoke(alice, new ResourceAccessCommands.RevokeGrant(meta("revoke-export"), scope, resource,
+                export.id(), root().aclVersion(), export.version()));
+        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
+        assertEquals(before + 2, root().aclVersion());
+        assertFalse(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
+    }
+
+    private static String sha(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
     @Test

@@ -126,6 +126,12 @@ arte.platform.workspace.enabled=true
 arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false
+arte.article.collaboration.enabled=false
+arte.article.attachments.storage=local
+arte.article.attachments.qiniu.access-key=
+arte.article.attachments.qiniu.secret-key=
+arte.article.attachments.qiniu.bucket=
+arte.article.attachments.qiniu.domain=
 # 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/PLATFORM_WORKSPACE_POLICY.md。
 # 已有政策通过受权的治理操作修改。
 

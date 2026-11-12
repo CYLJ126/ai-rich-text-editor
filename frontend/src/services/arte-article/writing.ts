@@ -97,7 +97,7 @@ export interface PendingArticleWrite {
 export const getWritingCapabilities = (signal?: AbortSignal) =>
   request<{
     success: boolean;
-    data: { capabilities: { writing: boolean; organization?: boolean } }
+    data: { capabilities: { writing: boolean; organization?: boolean; collaboration?: boolean } }
   }>(`${ARTICLE_API}/capabilities`,
     {method: 'GET', skipErrorHandler: true, signal});
 

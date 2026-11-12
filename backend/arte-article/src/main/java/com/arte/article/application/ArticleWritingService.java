@@ -7,6 +7,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.*;
+import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
 import com.arte.core.api.access.AuthorizationService;
@@ -49,6 +50,8 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final PlatformIdGenerator ids;
     private final Clock clock;
     private final ArticleSharingService sharing;
+    private final ArticleAttachmentService attachments;
+    private final ArticleDeliveryStore deliveries;
     private final ArticleFeedCursor cursors = new ArticleFeedCursor();
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
@@ -65,6 +68,18 @@ public final class ArticleWritingService implements ArticleCommandService {
                                  ResourceRegistrationService registration, PublicTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing) {
+        this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
+                audit, ids, clock, sharing, null, null);
+    }
+
+    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+                                 AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
+                                 ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
+        this.attachments = attachments;
+        this.deliveries = deliveries;
         this.store = store;
         this.codec = codec;
         this.resources = resources;
@@ -112,6 +127,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                     if (sharing != null) {
                         sharing.articleCreated(actor, target, input.folderId());
                     }
+                    bind(actor, target, content, null, 1, 0, null, null);
                     event(actor, target, 1, 1, operation, "article:create", now);
                     return result(new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1);
                 })));
@@ -191,6 +207,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                     String id = ids.nextId();
                     store.createDraft(target, id, subject(actor), instance, baseVersion, baseRevision, content,
                             PlatformTimes.businessNow(clock));
+                    bind(actor, target, content, id, 0, baseRevision, null, null);
                     return result(new DraftReceipt(target.articleId(), id, 0, baseVersion, baseRevision, "EDITING"), 0);
                 });
     }
@@ -208,6 +225,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                             input.expectedDraftRevision(), content, PlatformTimes.businessNow(clock)))
                         throw new ArticleFailure(DRAFT_CONFLICT);
                     long next = increment(input.expectedDraftRevision());
+                    bind(actor, target, content, input.draftId(), next, draft.baseRevision(), input.draftId(), input.expectedDraftRevision());
                     return result(new DraftReceipt(target.articleId(), draft.draftId(), next, draft.baseArticleVersion(),
                             draft.baseRevision(), "EDITING"), next);
                 });
@@ -241,7 +259,8 @@ public final class ArticleWritingService implements ArticleCommandService {
                         throw new ArticleFailure(VERSION_CONFLICT);
                     var head = current(target).view();
                     var saved = saveRevision(actor, target, expectedArticleVersion, head.title(), null,
-                            codec.validate(draft.document()), "DRAFT_COMMIT", draft.draft().baseRevision(), false, operation);
+                            codec.validate(draft.document()), "DRAFT_COMMIT", draft.draft().baseRevision(), false, operation,
+                            draftId, expectedDraftRevision);
                     finishDraft(actor, target, draftId, expectedDraftRevision, "COMMITTED");
                     return saved;
                 });
@@ -411,6 +430,15 @@ public final class ArticleWritingService implements ArticleCommandService {
                                                                     String title, Metadata metadata,
                                                                     ArticleDocumentCodec.Document content, String origin,
                                                                     Long sourceRevision, boolean force, String operation) {
+        return saveRevision(actor, target, expected, title, metadata, content, origin, sourceRevision, force, operation,
+                null, null);
+    }
+
+    private DefaultCommandExecutor.Result<SaveReceipt> saveRevision(TrustedActor actor, Target target, long expected,
+                                                                    String title, Metadata metadata,
+                                                                    ArticleDocumentCodec.Document content, String origin,
+                                                                    Long sourceRevision, boolean force, String operation,
+                                                                    String draftId, Long draftVersion) {
         var head = current(target).view();
         if (head.articleVersion() != expected) throw new ArticleFailure(VERSION_CONFLICT);
         var previous = revisionData(target, head.revisionNo());
@@ -424,12 +452,24 @@ public final class ArticleWritingService implements ArticleCommandService {
         if (!store.advance(target, expected, revision, title, subject(actor), now))
             throw new ArticleFailure(VERSION_CONFLICT);
         store.addRevision(target, revision, title, metadata, subject(actor), origin, sourceRevision, content, now);
+        long inherited = "RESTORE".equals(origin) && sourceRevision != null ? sourceRevision : head.revisionNo();
+        bind(actor, target, content, null, revision, inherited, draftId, draftVersion);
         event(actor, target, version, revision, operation, "article:save", now);
         return result(new SaveReceipt(target.articleId(), version, revision, content.digest(), false), version);
     }
 
+    private void bind(TrustedActor actor, Target target, ArticleDocumentCodec.Document content, String draft,
+                      long version, long inheritedRevision, String inheritedDraft, Long inheritedDraftVersion) {
+        if (attachments != null) {
+            attachments.bind(actor, target, content, draft, version, inheritedRevision, inheritedDraft, inheritedDraftVersion);
+        }
+    }
+
     private void event(TrustedActor actor, Target target, long version, long revision, String operation,
                        String action, Instant now) {
+        if (deliveries != null) {
+            deliveries.enqueue(target, revision, now);
+        }
         outbox.append(new ArticleRevisionCommitted(target.scope(), target.articleId(), version, revision)
                 .toPublicEvent(ids.nextId(), now));
         audit.append(new AuditEntry(ids.nextId(), subject(actor), scope(target.scope()), action, operation, "", now));

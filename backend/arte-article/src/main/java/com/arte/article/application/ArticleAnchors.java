@@ -1,0 +1,75 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleCollaboration.Anchor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
+/**
+ *
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 12:50 ✾
+ */
+final class ArticleAnchors {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private ArticleAnchors() {
+    }
+
+    static boolean matches(Anchor anchor, String canonical) {
+        JsonNode node = find(JSON.readTree(canonical), anchor.nodeId());
+        if (node == null) {
+            return false;
+        }
+        StringBuilder text = new StringBuilder();
+        text(node, text);
+        return anchor.end() <= text.length() && boundary(text, anchor.start()) && boundary(text, anchor.end())
+                && digest(text.substring(anchor.start(), anchor.end()).getBytes(StandardCharsets.UTF_8))
+                .equals(anchor.selectedTextDigest());
+    }
+
+    static String digest(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static JsonNode find(JsonNode node, String id) {
+        if (id.equals(node.path("attrs").path("nodeId").asString(null))) {
+            return node;
+        }
+        for (JsonNode child : node.path("content")) {
+            JsonNode found = find(child, id);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static void text(JsonNode node, StringBuilder value) {
+        String type = node.path("type").asString("");
+        if (type.equals("text")) {
+            value.append(node.path("text").asString());
+        } else if (type.equals("hardBreak")) {
+            value.append('\n');
+        } else {
+            for (JsonNode child : node.path("content")) {
+                text(child, value);
+            }
+        }
+    }
+
+    private static boolean boundary(CharSequence text, int offset) {
+        return offset == 0 || offset == text.length()
+                || !(Character.isHighSurrogate(text.charAt(offset - 1)) && Character.isLowSurrogate(text.charAt(offset)));
+    }
+}

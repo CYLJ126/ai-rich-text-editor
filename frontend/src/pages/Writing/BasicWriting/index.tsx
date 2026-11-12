@@ -674,6 +674,7 @@ export default function BasicWritingLayout() {
     credential: string | null;
     writing: boolean;
     organization?: boolean;
+    collaboration?: boolean;
     subjectId?: string;
     failed?: boolean
   }>();
@@ -697,6 +698,7 @@ export default function BasicWritingLayout() {
             credential,
             writing: true,
             organization: capabilities.data.capabilities.organization,
+            collaboration: capabilities.data.capabilities.collaboration,
             subjectId: session.data.subjectId
           });
       } catch {
@@ -713,6 +715,7 @@ export default function BasicWritingLayout() {
     <Button onClick={() => setAttempt(value => value + 1)}>重试</Button>
   </div>;
   return entry.writing && entry.subjectId
-    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId} organization={!!entry.organization}/>
+    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId} organization={!!entry.organization}
+                          collaboration={!!entry.collaboration}/>
     : <LegacyBasicWritingLayout/>;
 }

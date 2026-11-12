@@ -5,6 +5,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.FolderRow;
@@ -60,12 +61,26 @@ public final class ArticleOrganizationService {
     private final PublicTransactionRunner transactions;
     private final ArticleDocumentCodec codec;
     private final PublicOutboxStore outbox;
+    private final ArticleAttachmentService attachments;
+    private final ArticleDeliveryStore deliveries;
 
     public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                       ArticleOrganizationCommands commands, PublicTransactionRunner transactions,
                                       ArticleDocumentCodec codec, PublicOutboxStore outbox) {
+        this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
+                transactions, codec, outbox, null, null);
+    }
+
+    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
+                                      AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
+                                      ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
+                                      ArticleOrganizationCommands commands, PublicTransactionRunner transactions,
+                                      ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                      ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
+        this.attachments = attachments;
+        this.deliveries = deliveries;
         this.store = store;
         this.articles = articles;
         this.descriptors = descriptors;
@@ -420,6 +435,10 @@ public final class ArticleOrganizationService {
                             actor.principal().subjectId(), content, now);
                     registration.registerCreated(actor, descriptors.findCurrent(article(scope, target.articleId())).orElseThrow(),
                             new CommandMeta(operation, meta.traceId()));
+                    if (attachments != null && !ArticleAttachmentService.references(content.json()).isEmpty()) {
+                        commands.requireCurrent(actor, scope, article(scope, source.articleId()), ARTICLE_EXPORT);
+                        attachments.bind(actor, target, content, null, 1, 0, null, null);
+                    }
                     // Explicit placement in a folder with automatic sharing is handled by the same join path as create.
                     sharing.articleCreated(actor, target, destination);
                     outbox.append(new ArticleRevisionCommitted(scope, target.articleId(), 1, 1).toPublicEvent(commands.id(), now));
@@ -530,6 +549,10 @@ public final class ArticleOrganizationService {
                     }, operation -> {
                         Restriction old = restriction(actor, target);
                         expect(old.articleVersion() == expected && old.aclVersion() == expectedAcl);
+                        if (deliveries != null && mode != RestrictionMode.UNRESTRICTED
+                                && deliveries.activeDelivery(target, commands.now())) {
+                            throw new ArticleFailure(VERSION_CONFLICT);
+                        }
                         String manager = actor.principal().subjectId();
                         if (mode == RestrictionMode.DENY_LIST && selected.contains(manager)) {
                             throw new ArticleFailure(ACCESS_DENIED);

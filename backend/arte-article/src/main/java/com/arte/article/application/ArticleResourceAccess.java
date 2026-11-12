@@ -4,6 +4,7 @@ import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAttachmentStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleSharingStore;
@@ -29,6 +30,7 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
     private final ArticleOrganizationStore organization;
     private final ArticleSharingStore sharing;
     private final Clock clock;
+    private final ArticleAttachmentStore attachments;
 
     public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx) {
         this(store, tx, null, null, Clock.systemUTC());
@@ -36,6 +38,13 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
 
     public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx,
                                  ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock) {
+        this(store, tx, organization, sharing, clock, null);
+    }
+
+    public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx,
+                                 ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock,
+                                 ArticleAttachmentStore attachments) {
+        this.attachments = attachments;
         this.store = store;
         this.tx = tx;
         this.organization = organization;
@@ -45,7 +54,8 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
 
     @Override
     public boolean supports(ResourceType type) {
-        return ARTICLE.equals(type) || ARTICLE_FOLDER.equals(type) || organization != null && COLLECTION.equals(type);
+        return ARTICLE.equals(type) || ARTICLE_FOLDER.equals(type) || organization != null && COLLECTION.equals(type)
+                || attachments != null && ARTICLE_ATTACHMENT.equals(type);
     }
 
     @Override
@@ -131,6 +141,10 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
         if (ARTICLE_FOLDER.equals(ref.type())) {
             return store.folder(ref.tenantId(), ref.resourceId(), lock)
                     .map(folder -> describe(ref, folder.scope(), folder.state(), folder.version(), folder.createdBy()));
+        }
+        if (attachments != null && ARTICLE_ATTACHMENT.equals(ref.type())) {
+            return attachments.get(ref.tenantId(), ref.resourceId(), lock)
+                    .map(row -> describe(ref, row.view().scope(), row.view().state(), row.view().version(), row.owner()));
         }
         if (organization != null && COLLECTION.equals(ref.type())) {
             return organization.collection(ref.tenantId(), ref.resourceId(), lock)

@@ -1,0 +1,116 @@
+package com.arte.article.transport;
+
+import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleDeliveryService.SessionToken;
+import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.core.annotations.AnonymousAccess;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+
+import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+
+/**
+ * 文章发布接口 Controller
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 12:50 ✾
+ */
+@RestController
+@RequestMapping(ArticlePublicController.PREFIX)
+public class ArticlePublicController {
+
+    static final String PREFIX = "/article-public";
+    private static final String COOKIE = "arte_article_read";
+    private final ArticleDeliveryService deliveries;
+    private final Map<String, Integer> attempts = new HashMap<>();
+    private long minute;
+
+    public ArticlePublicController(ArticleDeliveryService deliveries) {
+        this.deliveries = deliveries;
+    }
+
+    public record Secret(String secret) {
+    }
+
+    @AnonymousAccess
+    @PostMapping("/links/{id}/session")
+    public ResponseEntity<?> exchange(@PathVariable String id, @RequestBody Secret secret, HttpServletRequest request) {
+        if (!attempt(request.getRemoteAddr())) {
+            return ResponseEntity.status(429).headers(ArticleBinaryResponse.privateHeaders()).build();
+        }
+        try {
+            SessionToken token = deliveries.exchange(id, secret.secret());
+            ResponseCookie cookie = ResponseCookie.from(COOKIE, token.value()).httpOnly(true).secure(true).sameSite("Strict")
+                    .maxAge(token.age()).path(request.getContextPath() + PREFIX + "/links/" + id + "/").build();
+            return ResponseEntity.noContent().headers(ArticleBinaryResponse.privateHeaders()).header(HttpHeaders.SET_COOKIE, cookie.toString()).build();
+        } catch (ArticleFailure | IllegalArgumentException exception) {
+            return unavailable();
+        }
+    }
+
+    @AnonymousAccess
+    @GetMapping({"/{channel:links}/{id}/content", "/{channel:publications}/{id}/content"})
+    public ResponseEntity<?> content(@PathVariable String channel, @PathVariable String id,
+                                     @CookieValue(name = COOKIE, required = false) String token) {
+        try {
+            return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(deliveries.content(kind(channel), id, token));
+        } catch (ArticleFailure | IllegalArgumentException exception) {
+            return unavailable();
+        }
+    }
+
+    @AnonymousAccess
+    @GetMapping({"/{channel:links}/{id}/attachments/{generation}/{articleId}/{attachmentId}",
+            "/{channel:publications}/{id}/attachments/{generation}/{articleId}/{attachmentId}"})
+    public ResponseEntity<?> attachment(@PathVariable String channel, @PathVariable String id, @PathVariable long generation,
+                                        @PathVariable String articleId, @PathVariable String attachmentId,
+                                        @CookieValue(name = COOKIE, required = false) String token,
+                                        @RequestHeader(name = "Range", required = false) String range) {
+        try {
+            return ArticleBinaryResponse.file(deliveries.publicAttachment(kind(channel), id, token, generation, articleId, attachmentId),
+                    range, false);
+        } catch (ArticleFailure exception) {
+            if (exception.code() == VERSION_CONFLICT) {
+                return ResponseEntity.status(409).headers(ArticleBinaryResponse.privateHeaders()).build();
+            }
+            return unavailable();
+        } catch (IllegalArgumentException exception) {
+            return unavailable();
+        }
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, ServletRequestBindingException.class})
+    public ResponseEntity<Void> malformedRequest() {
+        return unavailable();
+    }
+
+    private synchronized boolean attempt(String address) {
+        long now = Clock.systemUTC().millis() / 60_000;
+        if (now != minute) {
+            attempts.clear();
+            minute = now;
+        }
+        if (!attempts.containsKey(address) && attempts.size() >= 4096) {
+            return false;
+        }
+        return attempts.merge(address, 1, Integer::sum) <= 30;
+    }
+
+    private static DeliveryKind kind(String channel) {
+        return channel.equals("links") ? DeliveryKind.LINK : DeliveryKind.PUBLICATION;
+    }
+
+    private static ResponseEntity<Void> unavailable() {
+        return ResponseEntity.notFound().headers(ArticleBinaryResponse.privateHeaders()).build();
+    }
+}

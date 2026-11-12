@@ -10,6 +10,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -29,15 +30,16 @@ class ArticleDdlTest {
         String schema = ddl.replaceAll("(?im)^--.*$", "");
         var statements = schema.split(";");
         for (String statement : statements) {
-            if (!statement.isBlank()) assertTrue(statement.stripLeading().replaceAll("\\s+", " ").startsWith(
-                    "CREATE TABLE IF NOT EXISTS arte_article_"), statement);
+            if (!statement.isBlank())
+                assertTrue(statement.stripLeading().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
+                        .startsWith("create table if not exists arte_article_"), statement);
         }
-        assertFalse(schema.toUpperCase(java.util.Locale.ROOT).contains("ON DELETE CASCADE"));
-        assertFalse(schema.contains("REFERENCES arte_rt_"));
+        assertFalse(schema.toLowerCase(Locale.ROOT).contains("on delete cascade"));
+        assertFalse(schema.toLowerCase(Locale.ROOT).contains("references arte_rt_"));
 
-        String h2Ddl = ddl.replaceAll(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                .replaceAll(" ENGINE=InnoDB ROW_FORMAT=\\s*DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE\\s*=\\s*utf8mb4_bin COMMENT='[^']*'", "")
-                .replaceAll("JSON_VALID\\s*\\(\\s*canonical_json\\s*\\)", "canonical_json IS JSON");
+        String h2Ddl = ddl.replace(" character set ascii collate ascii_bin", "")
+                .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
+                .replace("json_valid(canonical_json)", "canonical_json is json");
         try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID()
                 + ";MODE=MySQL", "sa", "", true)) {
             verifyConstraints(h2Ddl, source);
@@ -76,8 +78,8 @@ class ArticleDdlTest {
         jdbc.execute("ALTER TABLE arte_article_document DROP CONSTRAINT ck_article_document_restriction_mode");
         jdbc.execute("ALTER TABLE arte_article_document DROP COLUMN access_restriction_mode");
         String upgrade = Files.readString(Path.of("scripts/arte-article-ac0-v2.11-upgrade-mysql.sql"))
-                .replace(" CHARACTER SET ascii COLLATE ascii_bin", "")
-                .replaceFirst(",\\s+ADD CONSTRAINT", ";\nALTER TABLE arte_article_document ADD CONSTRAINT");
+                .replace(" character set ascii collate ascii_bin", "")
+                .replaceFirst("(?i),\\s+add constraint", ";\nALTER TABLE arte_article_document ADD CONSTRAINT");
         try (var connection = source.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new ByteArrayResource(upgrade.getBytes(StandardCharsets.UTF_8)));
         }

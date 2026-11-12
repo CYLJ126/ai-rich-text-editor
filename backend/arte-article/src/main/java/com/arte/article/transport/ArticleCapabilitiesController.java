@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.api.ArticleCommandService;
+import com.arte.article.application.ArticleCollaborationService;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
@@ -28,19 +29,23 @@ public class ArticleCapabilitiesController {
 
     private final ObjectProvider<ArticleCommandService> commands;
     private final ObjectProvider<ArticleOrganizationService> organization;
+    private final ObjectProvider<ArticleCollaborationService> collaboration;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
-                                         ObjectProvider<ArticleOrganizationService> organization) {
+                                         ObjectProvider<ArticleOrganizationService> organization,
+                                         ObjectProvider<ArticleCollaborationService> collaboration) {
         this.commands = commands;
         this.organization = organization;
+        this.collaboration = collaboration;
     }
 
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
     public ResultContext<Capabilities> capabilities() {
         boolean writing = commands.getIfAvailable() != null;
         boolean organized = organization.getIfAvailable() != null;
-        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
+        boolean collaborative = collaboration.getIfAvailable() != null;
+        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
                 "foundation", true, "writing", writing, "organization", organized, "keywordSearch", false, "esProjection", false,
-                "semanticSearch", false, "aiWriting", false, "publication", false)));
+                "semanticSearch", false, "aiWriting", false, "publication", collaborative, "collaboration", collaborative, "attachments", collaborative)));
     }
 }

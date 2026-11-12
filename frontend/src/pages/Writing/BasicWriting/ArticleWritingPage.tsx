@@ -12,7 +12,11 @@ import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import styles from './index.less';
 
-export default function ArticleWritingPage({subjectId, organization}: { subjectId: string; organization: boolean }) {
+export default function ArticleWritingPage({subjectId, organization, collaboration}: {
+  subjectId: string;
+  organization: boolean;
+  collaboration: boolean
+}) {
   const [params, setParams] = useSearchParams();
   const articleId = params.get('articleId');
   const location = useLocation();
@@ -65,10 +69,10 @@ export default function ArticleWritingPage({subjectId, organization}: { subjectI
       <Splitter.Panel>
         {!articleId ? <ArticleHome writingHome={{
             onOpen: open, subjectId, filter, onFilter: setFilter,
-            organization, view, onView: setView, tag, onTag: setTag, bookmark, onBookmark: setBookmark
+            organization, collaboration, view, onView: setView, tag, onTag: setTag, bookmark, onBookmark: setBookmark
           }}/>
           : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
-              detail, subjectId, headingId, onBackHome: close, organization, onOpenArticle: open,
+              detail, subjectId, headingId, onBackHome: close, organization, collaboration, onOpenArticle: open,
               onOpenCopy: async (title, document) => {
                 const copied = await createWritingArticle(detail.article.scope, title, {
                   schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),

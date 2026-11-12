@@ -1,6 +1,9 @@
 import {Extension} from '@tiptap/core';
 import UniqueID from '@tiptap/extension-unique-id';
 import {ReactNodeViewRenderer} from '@tiptap/react';
+import {ArticleAttachmentView} from './ArticleAttachmentView';
+import {ArticleCommentAnchors} from './articleCommentAnchors';
+import {TiptapImage} from './image';
 import ArticleCanvasNodeView from './ArticleCanvasNodeView';
 import {CanvasBlock} from './canvas/canvas';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
@@ -24,15 +27,25 @@ const ArticleCanvasBlock = CanvasBlock.extend({
   addNodeView: () => ReactNodeViewRenderer(ArticleCanvasNodeView),
 });
 
+const mediaView = () => ReactNodeViewRenderer(ArticleAttachmentView, {attrs: () => ({contentEditable: 'false'})});
+const ArticleImage = TiptapImage.extend({addNodeView: mediaView});
+const ArticleAudio = TiptapAudio.extend({addNodeView: mediaView});
+const ArticleVideo = TiptapVideo.extend({addNodeView: mediaView});
+
 /** 新文章编辑器使用的共享节点配置。 */
 export function articleV1Extensions() {
   return [
     ...defaultExtensions
       .filter(({name}) => name !== 'fileHandler' && name !== 'insecureImagePasteHandler')
-      .map(extension => extension.name === 'canvasBlock' ? ArticleCanvasBlock : extension),
+      .map(extension => {
+        if (extension.name === 'canvasBlock') return ArticleCanvasBlock;
+        if (extension.name === 'image') return ArticleImage;
+        return extension;
+      }),
     TiptapYoutube,
-    TiptapAudio,
-    TiptapVideo,
+    ArticleAudio,
+    ArticleVideo,
+    ArticleCommentAnchors,
     UniqueID.configure({types: ARTICLE_SCHEMA.nodeIdTypes, attributeName: 'nodeId'}),
     ArticleAttachmentRef,
   ];

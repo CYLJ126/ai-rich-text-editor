@@ -49,9 +49,15 @@ public final class ArticleDocumentCodec {
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .build();
     private final JsonNode schema;
+    private final boolean attachmentEnabled;
 
     public ArticleDocumentCodec(ArticleContentLimits limits) {
+        this(limits, false);
+    }
+
+    public ArticleDocumentCodec(ArticleContentLimits limits, boolean attachmentEnabled) {
         this.limits = limits;
+        this.attachmentEnabled = attachmentEnabled;
         try (var stream = getClass().getResourceAsStream("/com/arte/article/contract/article-schema-v1.json")) {
             if (stream == null) throw new IllegalStateException("Missing article schema");
             schema = json.readTree(stream);
@@ -202,7 +208,7 @@ public final class ArticleDocumentCodec {
                 || Arrays.asList(groups.split(" ")).contains(choice));
     }
 
-    private static void validateAttribute(String name, JsonNode value, String type) {
+    private void validateAttribute(String name, JsonNode value, String type) {
         switch (type) {
             case "boolean" -> {
                 if (!value.isBoolean()) throw invalid();
@@ -225,8 +231,9 @@ public final class ArticleDocumentCodec {
             }
             case "stableId" -> {
                 if (!STABLE_ID.matcher(string(value)).matches()) throw invalid();
-                // AC3 owns attachment lookup. AC1 cannot trust client-provided attachment IDs.
-                if (name.equals("attachmentId")) throw new ArticleFailure(CAPABILITY_NOT_READY);
+                if (name.equals("attachmentId") && !attachmentEnabled) {
+                    throw new ArticleFailure(CAPABILITY_NOT_READY);
+                }
             }
             case "linkUrl", "mediaUrl" -> checkUrl(string(value), type.equals("linkUrl"));
             case "canvasData", "canvasPreview" -> {

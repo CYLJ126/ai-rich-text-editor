@@ -1,10 +1,7 @@
 package com.arte.article.configuration;
 
 import com.arte.article.application.*;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleOrganizationStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.article.infrastructure.ArticleSharingStore;
+import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.core.api.access.AuthorizationService;
@@ -14,15 +11,18 @@ import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.organization", name = "enabled", havingValue = "true")
+@Import(ArticleCollaborationConfiguration.class)
 class ArticleOrganizationConfiguration {
 
     @Bean
@@ -71,9 +71,12 @@ class ArticleOrganizationConfiguration {
                                                           ResourceRegistrationService registration, ResourceAccessService acl,
                                                           ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                                           ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                          ArticleDocumentCodec codec, PublicOutboxStore outbox) {
+                                                          ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                                          ObjectProvider<ArticleAttachmentService> attachments,
+                                                          ObjectProvider<ArticleDeliveryStore> deliveries) {
         return new ArticleOrganizationService(store, articles, descriptors, authorization, registration, acl, grants, members,
-                sharing, commands, context.transactions(), codec, outbox);
+                sharing, commands, context.transactions(), codec, outbox,
+                attachments.getIfAvailable(), deliveries.getIfAvailable());
     }
 
     @Bean

@@ -1,0 +1,406 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleContracts.Create;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleContracts.SaveReceipt;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleExportStore;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.application.platform.DefaultCommandExecutor.Result;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
+import com.arte.core.spi.platform.IdentityProvider;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.annotation.Scheduled;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import static com.arte.article.application.ArticleOrganizationCommands.request;
+import static com.arte.article.contract.ArticleCollaboration.*;
+import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
+import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
+import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
+
+/**
+ * 在正式命令中提交导入，导出任务在生成和下载时重新读取当前权限。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 12:50 ✾
+ */
+public final class ArticleFileExchangeService {
+
+    public static final int MAX_BYTES = 24 * 1024 * 1024;
+    private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                    .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(256).build()).build())
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+    private final ArticleExportStore exports;
+    private final ArticleJdbcStore articles;
+    private final ArticleWritingService writing;
+    private final ArticleAttachmentService attachments;
+    private final ArticleDocumentCodec codec;
+    private final ArticleOrganizationCommands commands;
+    private final PublicTransactionRunner tx;
+    private final WorkspaceWriteGuard guard;
+    private final IdentityProvider identities;
+
+    public ArticleFileExchangeService(ArticleExportStore exports, ArticleJdbcStore articles, ArticleWritingService writing,
+                                      ArticleAttachmentService attachments, ArticleDocumentCodec codec,
+                                      ArticleOrganizationCommands commands, PublicTransactionRunner tx,
+                                      WorkspaceWriteGuard guard, IdentityProvider identities) {
+        this.exports = exports;
+        this.articles = articles;
+        this.writing = writing;
+        this.attachments = attachments;
+        this.codec = codec;
+        this.commands = commands;
+        this.tx = tx;
+        this.guard = guard;
+        this.identities = identities;
+    }
+
+    public record ImportPreview(String digest, String title, String canonicalJson, List<String> warnings,
+                                int attachmentCount) {
+    }
+
+    public record Portable(String schemaVersion, String title, JsonNode document) {
+    }
+
+    public record Entry(String id, String name, String mediaType, long size, String digest) {
+    }
+
+    public record Manifest(List<Entry> attachments) {
+    }
+
+    private record ImportedFile(Entry entry, byte[] payload) {
+    }
+
+    private record Parsed(ImportPreview preview, List<ImportedFile> files) {
+    }
+
+    public ImportPreview preview(TrustedActor actor, Scope scope, ExportFormat format, byte[] bytes) {
+        if (!commands.allows(actor, scope, workspace(scope), ARTICLE_CREATE)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+        return parse(format, bytes).preview();
+    }
+
+    public CommandReceipt<SaveReceipt> commit(TrustedActor actor, Scope scope, CommandMeta meta, ExportFormat format,
+                                              byte[] bytes, String digest, String title, String folder,
+                                              String sharingConfirmation) {
+        if (bytes.length == 0 || bytes.length > MAX_BYTES) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
+        if (!ArticleAnchors.digest(bytes).equals(digest)) {
+            throw new ArticleFailure(VERSION_CONFLICT);
+        }
+        Parsed input = parse(format, bytes);
+        List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, workspace(scope), ARTICLE_CREATE)));
+        if (!input.files().isEmpty()) {
+            checks.add(request(scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE));
+        }
+        return commands.execute(actor, scope, meta, "article:import", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+                Arrays.asList(format.name(), digest, title, folder, sharingConfirmation), checks,
+                value -> commands.requireCurrent(actor, scope, ref(new Target(scope, value.articleId())), ARTICLE_READ),
+                operation -> {
+                    Map<String, String> mapping = new HashMap<>();
+                    for (ImportedFile file : input.files()) {
+                        Entry entry = file.entry();
+                        CommandMeta fileMeta = derived(operation, entry.id(), meta);
+                        Attachment ticket = attachments.ticket(actor, scope, fileMeta, entry.name(), entry.mediaType(),
+                                entry.size(), entry.digest()).value();
+                        attachments.complete(actor, scope, fileMeta, ticket.id(), file.payload());
+                        mapping.put(entry.id(), ticket.id());
+                    }
+                    DocumentInput inputDocument = new DocumentInput(SCHEMA_VERSION, input.preview().canonicalJson());
+                    DocumentInput document = ArticlePortableDocument.remap(inputDocument, mapping::get);
+                    SaveReceipt saved = writing.create(actor, new Create(derived(operation, "create", meta), scope, folder,
+                            title, document, sharingConfirmation)).value();
+                    return new Result<>(saved, saved.articleVersion());
+                });
+    }
+
+    public CommandReceipt<Export> create(TrustedActor actor, Target target, CommandMeta meta, long revision, ExportFormat format) {
+        Objects.requireNonNull(format);
+        return commands.execute(actor, target.scope(), meta, "article:export", EXPORT_RESULT, Export.class,
+                List.of(target.articleId(), Long.toString(revision), format.name()), exportGates(target),
+                value -> own(actor, target.scope(), value.id(), true), operation -> {
+                    revision(target, revision);
+                    Export job = new Export(commands.id(), target, revision, format, "PENDING");
+                    exports.create(job, subject(actor), commands.now());
+                    commands.changed(actor, target.scope(), "article:export:queued", operation, target.articleId(), revision);
+                    return new Result<>(job, revision);
+                });
+    }
+
+    public Export status(TrustedActor actor, Scope scope, String id) {
+        return tx.readOnly(() -> {
+            Export job = own(actor, scope, id, false).view();
+            requireRead(actor, job.target());
+            return job;
+        });
+    }
+
+    public Binary download(TrustedActor actor, Scope scope, String id) {
+        return tx.readOnly(() -> {
+            Export job = own(actor, scope, id, false).view();
+            requireRead(actor, job.target());
+            byte[] payload = exports.bytes(id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            String media = switch (job.format()) {
+                case ZIP -> "application/zip";
+                case JSON -> "application/json";
+                case TEXT, MARKDOWN -> "text/plain;charset=UTF-8";
+            };
+            String extension = switch (job.format()) {
+                case ZIP -> "zip";
+                case JSON -> "json";
+                case TEXT -> "txt";
+                case MARKDOWN -> "md";
+            };
+            return new Binary("article-r" + job.revisionNo() + "." + extension, media, payload);
+        });
+    }
+
+    @Scheduled(fixedDelay = 3000)
+    public void process() {
+        for (ArticleExportStore.Row row : tx.readOnly(exports::pending)) {
+            Export job = row.view();
+            try {
+                TrustedActor actor = actor(row.subject());
+                byte[] payload = tx.readOnly(() -> {
+                    requireRead(actor, job.target());
+                    return render(job);
+                });
+                tx.required(() -> guard.inCurrentTransaction(actor, exportGates(job.target()), () ->
+                        exports.finish(job.id(), "READY", payload)));
+            } catch (ArticleFailure | PlatformException exception) {
+                fail(job, "DENIED");
+            } catch (DataAccessException exception) {
+                // 数据库短暂不可用时由下一次扫描接手。
+            } catch (RuntimeException exception) {
+                fail(job, "FAILED");
+            }
+        }
+    }
+
+    private void fail(Export job, String state) {
+        tx.required(() -> exports.finish(job.id(), state, null));
+    }
+
+    private byte[] render(Export job) {
+        ArticleJdbcStore.RevisionData revision = revision(job.target(), job.revisionNo());
+        String canonical = revision.view().document().canonicalJson();
+        Portable portable = new Portable(SCHEMA_VERSION, revision.view().summary().title(), JSON.readTree(canonical));
+        return switch (job.format()) {
+            case TEXT -> revision.plainText().getBytes(StandardCharsets.UTF_8);
+            case MARKDOWN -> ArticlePortableDocument.markdown(canonical).getBytes(StandardCharsets.UTF_8);
+            case JSON -> JSON.writeValueAsBytes(portable);
+            case ZIP -> zip(job, canonical, portable);
+        };
+    }
+
+    private byte[] zip(Export job, String canonical, Portable portable) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(buffer, StandardCharsets.UTF_8)) {
+            byte[] document = JSON.writeValueAsBytes(portable);
+            write(zip, "article.json", document);
+            long size = document.length;
+            List<Entry> manifest = new ArrayList<>();
+            Set<String> written = new HashSet<>();
+            for (String id : attachmentIds(canonical)) {
+                Binary file = attachments.requireReference(job.target(), id, job.revisionNo(), null);
+                String digest = ArticleAnchors.digest(file.bytes());
+                if (written.add(digest)) {
+                    size += file.bytes().length;
+                    if (size > MAX_BYTES - 64 * 1024) {
+                        throw new IllegalArgumentException("article package exceeds size limit");
+                    }
+                    write(zip, "attachments/" + digest, file.bytes());
+                }
+                manifest.add(new Entry(id, file.name(), file.mediaType(), file.bytes().length, digest));
+            }
+            write(zip, "manifest.json", JSON.writeValueAsBytes(new Manifest(manifest)));
+        } catch (IOException exception) {
+            throw new IllegalArgumentException("article package generation failed", exception);
+        }
+        return buffer.toByteArray();
+    }
+
+    private Parsed parse(ExportFormat format, byte[] bytes) {
+        if (bytes.length == 0 || bytes.length > MAX_BYTES) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
+        Set<String> warnings = new LinkedHashSet<>();
+        List<ImportedFile> files = new ArrayList<>();
+        DocumentInput input;
+        String title = "导入文章";
+        try {
+            switch (format) {
+                case TEXT -> input = ArticlePortableDocument.fromText(decode(bytes));
+                case MARKDOWN -> input = ArticlePortableDocument.fromMarkdown(decode(bytes), warnings);
+                case JSON, ZIP -> {
+                    Map<String, byte[]> archive = format == ExportFormat.ZIP ? unpack(bytes) : Map.of();
+                    byte[] document = format == ExportFormat.ZIP ? required(archive, "article.json") : bytes;
+                    Portable portable = JSON.readValue(document, Portable.class);
+                    title = portable.title();
+                    input = new DocumentInput(portable.schemaVersion(), portable.document().toString());
+                    Set<String> references = attachmentIds(codec.validate(input).json());
+                    if (format == ExportFormat.ZIP) {
+                        Manifest manifest = JSON.readValue(required(archive, "manifest.json"), Manifest.class);
+                        readManifest(archive, manifest, references, files);
+                    } else if (!references.isEmpty()) {
+                        throw new ArticleFailure(INVALID_DOCUMENT);
+                    }
+                }
+                default -> throw new ArticleFailure(INVALID_DOCUMENT);
+            }
+        } catch (IOException | tools.jackson.core.JacksonException | NullPointerException exception) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+        String canonical = codec.validate(input).json();
+        return new Parsed(new ImportPreview(ArticleAnchors.digest(bytes), title, canonical, List.copyOf(warnings), files.size()), files);
+    }
+
+    private static void readManifest(Map<String, byte[]> archive, Manifest manifest, Set<String> references,
+                                     List<ImportedFile> files) {
+        if (manifest.attachments() == null || manifest.attachments().size() != references.size()) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+        Set<String> entries = new HashSet<>();
+        Set<String> paths = new HashSet<>(List.of("article.json", "manifest.json"));
+        for (Entry entry : manifest.attachments()) {
+            if (!references.contains(entry.id()) || !entries.add(entry.id()) || entry.digest() == null
+                    || !entry.digest().matches("[a-f0-9]{64}")) {
+                throw new ArticleFailure(INVALID_DOCUMENT);
+            }
+            String path = "attachments/" + entry.digest();
+            paths.add(path);
+            byte[] payload = required(archive, path);
+            ArticleAttachmentService.validateManifest(entry.name(), entry.mediaType(), entry.size(), entry.digest());
+            if (payload.length != entry.size() || !ArticleAnchors.digest(payload).equals(entry.digest())) {
+                throw new ArticleFailure(INVALID_DOCUMENT);
+            }
+            ArticleAttachmentService.inspect(entry.mediaType(), payload);
+            files.add(new ImportedFile(entry, payload));
+        }
+        if (!paths.equals(archive.keySet())) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+    }
+
+    private static Map<String, byte[]> unpack(byte[] bytes) throws IOException {
+        Map<String, byte[]> entries = new HashMap<>();
+        int remaining = MAX_BYTES;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
+            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                String name = entry.getName();
+                if (entries.size() >= 34 || entry.isDirectory() || entries.containsKey(name)
+                        || !name.equals("article.json") && !name.equals("manifest.json") && !name.matches("attachments/[a-f0-9]{64}")) {
+                    throw new ArticleFailure(INVALID_DOCUMENT);
+                }
+                int cap = Math.min(remaining, name.startsWith("attachments/") ? ArticleAttachmentService.MAX_BYTES : MAX_BYTES);
+                byte[] payload = zip.readNBytes(cap + 1);
+                if (payload.length > cap) {
+                    throw new ArticleFailure(LIMIT_EXCEEDED);
+                }
+                entries.put(name, payload);
+                remaining -= payload.length;
+            }
+        }
+        return entries;
+    }
+
+    private static void write(ZipOutputStream zip, String name, byte[] bytes) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(bytes);
+        zip.closeEntry();
+    }
+
+    private static byte[] required(Map<String, byte[]> archive, String name) {
+        byte[] result = archive.get(name);
+        if (result == null) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+        return result;
+    }
+
+    private static String decode(byte[] bytes) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    private static Set<String> attachmentIds(String canonical) {
+        Set<String> ids = new LinkedHashSet<>();
+        ArticleAttachmentService.references(canonical).forEach(reference -> ids.add(reference.attachmentId()));
+        return ids;
+    }
+
+    private ArticleJdbcStore.RevisionData revision(Target target, long version) {
+        return articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private ArticleExportStore.Row own(TrustedActor actor, Scope scope, String id, boolean current) {
+        return exports.get(id, current).filter(row -> row.subject().equals(subject(actor))
+                && row.view().target().scope().equals(scope)).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private TrustedActor actor(String subject) {
+        return identities.findBySubjectId(subject).filter(principal -> principal.subjectId().equals(subject))
+                .map(principal -> new TrustedActor(principal, commands.now())).orElseThrow(() -> new ArticleFailure(ACCESS_DENIED));
+    }
+
+    private void requireRead(TrustedActor actor, Target target) {
+        if (!commands.allows(actor, target.scope(), ref(target), ARTICLE_READ)
+                || !commands.allows(actor, target.scope(), ref(target), ARTICLE_EXPORT)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+    }
+
+    private static List<AccessRequest> exportGates(Target target) {
+        return List.of(request(target.scope(), ref(target), ARTICLE_READ), request(target.scope(), ref(target), ARTICLE_EXPORT));
+    }
+
+    private static ResourceRef ref(Target target) {
+        return new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+    }
+
+    private static ResourceRef workspace(Scope scope) {
+        return new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId());
+    }
+
+    private static String subject(TrustedActor actor) {
+        return actor.principal().subjectId();
+    }
+
+    private static CommandMeta derived(String operation, String part, CommandMeta original) {
+        return new CommandMeta(ArticleAnchors.digest((operation + "/" + part).getBytes(StandardCharsets.UTF_8)), original.traceId());
+    }
+}

@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+  font: 17px/1.7 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 45rem;
+  margin: auto;
+  padding: 2rem 1.25rem;
+}
+
+article {
+  margin-bottom: 2.5rem;
+  overflow-wrap: anywhere;
+}
+
+article > h1 {
+  font-size: 1.75rem;
+  line-height: 1.35;
+  margin-bottom: .4rem;
+}
+
+article > .revision {
+  font-size: .9rem;
+  opacity: .75;
+}
+
+pre, table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+pre, blockquote {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: .65rem 1rem;
+}
+
+blockquote {
+  margin-inline: 0;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+td, th {
+  border: 1px solid GrayText;
+  padding: .3rem .5rem;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+button {
+  padding: .45rem .85rem;
+  font: inherit;
+  cursor: pointer;
+}

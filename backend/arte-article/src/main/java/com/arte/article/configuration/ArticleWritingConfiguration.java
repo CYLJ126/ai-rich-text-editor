@@ -1,13 +1,7 @@
 package com.arte.article.configuration;
 
-import com.arte.article.application.ArticleDocumentCodec;
-import com.arte.article.application.ArticleResourceAccess;
-import com.arte.article.application.ArticleSharingService;
-import com.arte.article.application.ArticleWritingService;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleOrganizationStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.article.infrastructure.ArticleSharingStore;
+import com.arte.article.application.*;
+import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.transport.ArticleWritingController;
@@ -40,14 +34,15 @@ class ArticleWritingConfiguration {
     @Bean
     ArticleResourceAccess articleResourceAccess(ArticleJdbcStore store, ArticlePersistenceContext context,
                                                 ObjectProvider<ArticleOrganizationStore> organization,
-                                                ObjectProvider<ArticleSharingStore> sharing) {
+                                                ObjectProvider<ArticleSharingStore> sharing,
+                                                ObjectProvider<ArticleAttachmentStore> attachments) {
         return new ArticleResourceAccess(store, context.transactions(), organization.getIfAvailable(),
-                sharing.getIfAvailable(), Clock.systemUTC());
+                sharing.getIfAvailable(), Clock.systemUTC(), attachments.getIfAvailable());
     }
 
     @Bean
-    ArticleDocumentCodec articleDocumentCodec(ArticleContentLimits limits) {
-        return new ArticleDocumentCodec(limits);
+    ArticleDocumentCodec articleDocumentCodec(ArticleContentLimits limits, ObjectProvider<ArticleAttachmentStore> attachments) {
+        return new ArticleDocumentCodec(limits, attachments.getIfAvailable() != null);
     }
 
     @Bean
@@ -57,9 +52,12 @@ class ArticleWritingConfiguration {
                                                 WorkspaceWriteGuard guard, ResourceRegistrationService registration,
                                                 ArticlePersistenceContext context, IdentityProvider identities,
                                                 CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
-                                                PlatformIdGenerator ids, ObjectProvider<ArticleSharingService> sharing) {
+                                                PlatformIdGenerator ids, ObjectProvider<ArticleSharingService> sharing,
+                                                ObjectProvider<ArticleAttachmentService> attachments,
+                                                ObjectProvider<ArticleDeliveryStore> deliveries) {
         return new ArticleWritingService(store, codec, resources, authorization, guard,
-                registration, context.transactions(), identities, receipts, outbox, audit, ids, Clock.systemUTC(), sharing.getIfAvailable());
+                registration, context.transactions(), identities, receipts, outbox, audit, ids, Clock.systemUTC(),
+                sharing.getIfAvailable(), attachments.getIfAvailable(), deliveries.getIfAvailable());
     }
 
     @Bean
