@@ -13,7 +13,6 @@ import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -44,10 +43,9 @@ public class NewAiAutomationConfiguration {
                                                   BindingManager bindings, PublishedAiCatalog catalog, AiActionService actions,
                                                   ExecutionReceiptService receipts, ExecutionEventService events, ExecutionControl control, NewAiProperties properties,
                                                   @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                  @Qualifier("newAiClock") Clock clock,
-                                                  @Value("${arte.ai-new.automation.agent-enabled:false}") boolean agentEnabled) {
+                                                  @Qualifier("newAiClock") Clock clock) {
         return new DefaultAutomationRuntime(store, authorization, bindings, catalog, actions, receipts, events, control, scheduler, clock,
-                properties.limits().maximumTimeout(), agentEnabled);
+                properties.limits().maximumTimeout(), properties.automation().agentEnabled());
     }
 
     @Bean

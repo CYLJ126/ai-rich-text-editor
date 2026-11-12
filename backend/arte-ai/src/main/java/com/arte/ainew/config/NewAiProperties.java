@@ -2,6 +2,7 @@ package com.arte.ainew.config;
 
 import com.arte.ainew.common.validation.ContractChecks;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 
@@ -13,20 +14,37 @@ import java.time.Duration;
  * @param releaseRef 部署发布标识
  * @param persistence 数据库调度资源上限
  * @param limits 执行限制的部署上限
+ * @param automation 写作自动化开关
  */
 @ConfigurationProperties(prefix = "arte.ai-new", ignoreUnknownFields = false)
 public record NewAiProperties(boolean enabled, String dataSourceBean, String releaseRef,
-                              Persistence persistence, Limits limits) {
+                              Persistence persistence, Limits limits, Automation automation) {
 
+    public NewAiProperties(boolean enabled, String dataSourceBean, String releaseRef,
+                           Persistence persistence, Limits limits) {
+        this(enabled, dataSourceBean, releaseRef, persistence, limits, null);
+    }
+
+    @ConstructorBinding
     public NewAiProperties {
         dataSourceBean = dataSourceBean == null ? "appDataSource" : ContractChecks.id(dataSourceBean, "dataSourceBean");
         persistence = persistence == null ? new Persistence(4, 256) : persistence;
         limits = limits == null ? defaultLimits() : limits;
+        automation = automation == null ? new Automation(false, false) : automation;
         if (enabled) ContractChecks.id(releaseRef, "releaseRef");
     }
 
     public static Limits defaultLimits() {
         return new Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(2), Duration.ofMinutes(15));
+    }
+
+    /**
+     * 控制写作自动化及证据审阅 Agent。
+     *
+     * @param enabled 是否启用写作自动化
+     * @param agentEnabled 是否启用证据审阅 Agent
+     */
+    public record Automation(boolean enabled, boolean agentEnabled) {
     }
 
     /**

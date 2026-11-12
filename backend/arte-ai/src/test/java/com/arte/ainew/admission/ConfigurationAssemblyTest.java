@@ -9,6 +9,7 @@ import com.arte.ainew.application.control.BudgetAccountInitializer;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.application.control.ChatConfigurationQueryService;
 import com.arte.ainew.config.NewAiAdmissionConfiguration;
+import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.context.ExecutionContextRequest;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
@@ -89,7 +90,7 @@ public class ConfigurationAssemblyTest {
                     NewAiHttpContext.class, NewAiBudgetController.class, NewAiConfigurationController.class);
             TestSources.install(context);
             context.refresh();
-            assertEquals(AdmissionFixture.properties().deployment(), context.getBean(com.arte.ainew.config.NewAiProperties.class));
+            assertEquals(AdmissionFixture.properties().deployment(), context.getBean(NewAiProperties.class));
             assertEquals("existing-bean", context.getBean("chatService"));
             assertNotNull(context.getBean("newAiChatService", ChatService.class));
             assertNotNull(context.getBean(CapabilityCatalog.class));
@@ -109,6 +110,24 @@ public class ConfigurationAssemblyTest {
             assertNotNull(context.getBean(ChatConfigurationQueryService.class));
             assertNotNull(context.getBean(NewAiConfigurationController.class));
             assertTrue(context.getBeansOfType(ModelGateway.class).isEmpty());
+        }
+    }
+
+    @Test
+    public void automationSwitchesBindWithStrictAdmissionConfiguration() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("automation", Map.of(
+                    "arte.ai-new.enabled", "true",
+                    "arte.ai-new.release-ref", "release-v1",
+                    "arte.ai-new.automation.enabled", "true",
+                    "arte.ai-new.automation.agent-enabled", "true")));
+            context.registerBean("appDataSource", DataSource.class, () -> forbidden("automation datasource"));
+            context.register(NewAiAdmissionConfiguration.class);
+            TestSources.install(context);
+            context.refresh();
+            NewAiProperties.Automation automation = context.getBean(NewAiProperties.class).automation();
+            assertTrue(automation.enabled());
+            assertTrue(automation.agentEnabled());
         }
     }
 
@@ -186,7 +205,10 @@ public class ConfigurationAssemblyTest {
             context.register(NewAiAdmissionConfiguration.class);
             TestSources.install(context);
             context.refresh();
-            assertEquals("example-release-v1", context.getBean(com.arte.ainew.config.NewAiProperties.class).releaseRef());
+            NewAiProperties properties = context.getBean(NewAiProperties.class);
+            assertEquals("example-release-v1", properties.releaseRef());
+            assertFalse(properties.automation().enabled());
+            assertFalse(properties.automation().agentEnabled());
             assertNotNull(context.getBean(ChatService.class));
         }
     }
