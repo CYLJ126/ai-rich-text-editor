@@ -938,7 +938,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
         }
         if (type.equals(ARTICLE)) {
             return Set.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_COMMENT, ARTICLE_SHARE, ARTICLE_DELETE,
-                    ARTICLE_RESTORE, ARTICLE_EXPORT, ARTICLE_PUBLISH, ARTICLE_WITHDRAW, ARTICLE_LINK_CREATE, ARTICLE_LINK_REVOKE,
+                    ARTICLE_RESTORE, ARTICLE_EXPORT, ARTICLE_EGRESS, ARTICLE_PUBLISH, ARTICLE_WITHDRAW, ARTICLE_LINK_CREATE, ARTICLE_LINK_REVOKE,
                     RESOURCE_ACCESS_MANAGE);
         }
         if (type.equals(ARTICLE_FOLDER)) {

@@ -1,9 +1,6 @@
 package com.arte.article.configuration;
 
-import com.arte.article.application.ArticleDeliveryService;
-import com.arte.article.application.ArticleOrganizationCommands;
-import com.arte.article.application.ArticleProjectionService;
-import com.arte.article.application.ArticleSearchService;
+import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -37,6 +34,12 @@ class ArticleSearchConfiguration {
                                               @Value("${arte.article.search.cursor-key:}") String cursorKey) {
         return new ArticleSearchService(articles, rows, deliveries, search, authorization, context.transactions(),
                 index.getIfAvailable(), cursorKey);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
+    ArticleAiRetrievalProvider articleAiRetrievalProvider(ArticleSearchService search, ArticleAiContextAdapter adapter) {
+        return new ArticleAiRetrievalProvider(search, adapter);
     }
 
     @Bean

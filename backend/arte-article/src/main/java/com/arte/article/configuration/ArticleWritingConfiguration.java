@@ -1,5 +1,6 @@
 package com.arte.article.configuration;
 
+import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
@@ -58,6 +59,20 @@ class ArticleWritingConfiguration {
         return new ArticleWritingService(store, codec, resources, authorization, guard,
                 registration, context.transactions(), identities, receipts, outbox, audit, ids, Clock.systemUTC(),
                 sharing.getIfAvailable(), attachments.getIfAvailable(), deliveries.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
+    ArticleAiContextAdapter articleAiContextAdapter(ArticleJdbcStore store, ArticlePersistenceContext context,
+                                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                                    WorkspaceWriteGuard guard, IdentityProvider identities) {
+        return new ArticleAiContextAdapter(store, authorization, guard, identities, context.transactions(), Clock.systemUTC());
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai-new.enabled"}, havingValue = "true")
+    ArticleAiExecutionContext articleAiExecutionContext(ExecutionContextFactory factory) {
+        return new ArticleAiExecutionContext(factory);
     }
 
     @Bean

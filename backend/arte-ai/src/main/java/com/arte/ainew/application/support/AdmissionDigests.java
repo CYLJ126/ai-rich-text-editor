@@ -58,7 +58,9 @@ public final class AdmissionDigests {
             return CanonicalJson.digest(CanonicalJson.fields("schema", "tool-chat-model-admission-v1",
                     "owner", ExecutionOwners.from(context), "scopes", new TreeSet<>(context.authorization().scopes()),
                     "parent", context.parentExecutionId(), "child", context.executionId(), "budget", context.budgetRef(),
-                    "binding", request.binding(), "capability", request.capability(), "generation", generation,
+                    "binding", request.binding(), "capability", request.capability(), "generation",
+                    CanonicalJson.fields("messages", generation.messages(), "options", generation.options(),
+                            "tools", generation.tools(), "outputFormat", generation.outputFormat()),
                     "options", options, "context", submission.snapshot().contentDigest(), "contextBudget", submission.snapshot().budget()));
         var link = submission.conversation();
         var turn = submission.newTurn();
@@ -78,6 +80,9 @@ public final class AdmissionDigests {
                 "parentTurnId", turn == null ? null : turn.parentTurnId(),
                 "supersedesTurnId", turn == null ? null : turn.supersedesTurnId(),
                 "replacesInvocationId", submission.replacesInvocationId());
+        if (generation.action() != null) {
+            fields.put("action", generation.action());
+        }
         if (submission.snapshot().assistant() != null) fields.put("assistant", submission.snapshot().assistant());
         return CanonicalJson.digest(fields);
     }

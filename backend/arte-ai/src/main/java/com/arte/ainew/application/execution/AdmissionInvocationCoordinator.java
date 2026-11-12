@@ -12,6 +12,7 @@ import com.arte.ainew.application.tool.chat.ToolChatInputs;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
@@ -21,6 +22,7 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.ToolInvocationAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
@@ -115,8 +117,11 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         var snapshot = submission.snapshot();
         if (request.context().parentExecutionId() == null) {
             TextInputs.verify(snapshot, binding, ExecutionPolicies.legacy(policy));
+            if (!request.input().sources().equals(snapshot.sources())) {
+                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+            }
         } else if (!ToolChatInputs.TOKENIZER.equals(snapshot.tokenizerVersion())
-                || !snapshot.modelBinding().equals(binding.definition()) || submission.conversation() != null) {
+                || !snapshot.modelBinding().equals(binding.definition()) || submission.conversation() != null || !request.input().sources().isEmpty() || request.input().action() != null) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
         }
         if (request.input().options().maxOutputTokens() > snapshot.budget().reservedOutputTokens()) {
@@ -129,7 +134,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         if (turn != null && submission.replacesInvocationId() == null && (turn.parentTurnId() != null || turn.supersedesTurnId() != null
                 || turn.version() != 0 || turn.selectedInvocationId() != null
                 || !turn.invocationIds().equals(List.of(request.context().executionId()))
-                || !TextInputs.contentDigest(List.of(turn.userMessage())).equals(TextInputs.contentDigest(List.of(snapshot.messages().getLast()))))) {
+                || !TextInputs.contentDigest(List.of(turn.userMessage())).equals(TextInputs.contentDigest(List.of(TextInputs.userMessage(snapshot)))))) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_NEW_TURN);
         }
         var digest = AdmissionDigests.submission(submission);
@@ -143,7 +148,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                     }
                     log.info("AI admission replayed, requestedInvocationId={}, originalInvocationId={}, traceId={}, state={}",
                             request.context().executionId(), original.request().context().executionId(), request.context().traceId(), original.state());
-                    return Mono.just(receipt(original));
+                    return admissionAuthorization.readInvocation(original, request.context()).map(AdmissionInvocationCoordinator::receipt);
                 })
                 .switchIfEmpty(Mono.defer(() -> {
                     var now = clock.instant();
@@ -154,7 +159,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             || snapshot.expiresAt().isAfter(snapshot.createdAt().plus(policy.snapshotRetention()))) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
                     }
-                    return budgetService.account(owner, request.context().budgetRef())
+                    return admissionAuthorization.resourceContexts().verifyForAdmission(snapshot, request.context())
+                            .then(budgetService.account(owner, request.context().budgetRef()))
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_INITIALIZED)))
                             .flatMap(account -> definitions.resolve(request.context().budgetRef(), request.context(), BudgetDefinitionProvider.Operation.EXECUTE).flatMap(definition -> {
                                 if (!account.budgetRef().equals(request.context().budgetRef())
@@ -163,7 +169,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                                         || !account.limit().currency().equals(definition.limit().currency())) {
                                     throw new AdmissionException(ResultCodeEnum.AI_BUDGET_CONFIGURATION_CONFLICT);
                                 }
-                                return contextSnapshotStore.put(owner, snapshot);
+                                return snapshot.sources().isEmpty() ? contextSnapshotStore.put(owner, snapshot)
+                                        : Mono.just(com.arte.ainew.pojo.execution.StoreOutcome.applied(snapshot));
                             }))
                             .flatMap(saved -> {
                                 if (!saved.successful()) {
@@ -174,7 +181,22 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                                 return published.connection(binding.connection(), request.context()).flatMap(connection -> {
                                     var command = new ExecutionCommands.Accept(candidate, turn, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, connection.providerId()));
                                     return guard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
-                                            .flatMap(permit -> executionStore.accept(command, () -> permit.requireInCurrentTransaction(command.invocation().request())));
+                                            .flatMap(permit -> {
+                                                if (snapshot.sources().isEmpty()) {
+                                                    return executionStore.accept(command, () -> permit.requireInCurrentTransaction(candidate.request()));
+                                                }
+                                                return executionStore.accept(command, () -> {
+                                                    permit.requireInCurrentTransaction(candidate.request());
+                                                    admissionAuthorization.resourceContexts().requireInCurrentTransaction(
+                                                            snapshot.sources().stream().map(SourceRef::resource).toList(),
+                                                            Purpose.ADMISSION, request.context());
+                                                }, () -> {
+                                                    var stored = contextSnapshotStore.putInCurrentTransaction(owner, snapshot);
+                                                    if (!stored.successful()) {
+                                                        throw AdmissionException.fromStoreRejection(stored.code());
+                                                    }
+                                                });
+                                            });
                                 });
                             })
                             .map(accepted -> {

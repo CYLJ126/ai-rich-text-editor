@@ -4,11 +4,13 @@ import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.io.Serializable;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * 服务端实际输入快照
@@ -17,6 +19,7 @@ import java.util.Objects;
  * messages 是最终规范化消息（包括已编入的资料），fragments 是来源映射，不再次拼入输入。
  * history.turnIds 必须记录实际选入轮次，不再含模糊的最近历史选择。计数与摘要由受信组装器计算并核对。
  *
+ * @param historySources 实际选入的历史回答所依赖的来源，旧快照默认为空。
  * @param snapshotId       本次实际输入快照的唯一标识，用于受理记录关联、持久化及后续核对。
  * @param history          实际选入的历史来源，未选入历史时为空；非空时须固定会话版本并记录实际选入的非空轮次 ID 列表。
  * @param modelBinding     本次上下文对应的固定模型绑定引用，不能为空且类型必须为 binding，用于核对模型配置及上下文容量。
@@ -37,7 +40,23 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
                               DefinitionRef modelBinding, List<ChatMessage> messages, List<Fragment> fragments,
                               ContextBudget budget, long inputTokens, boolean estimatedTokens, String tokenizerVersion,
                               List<Truncation> truncations, String contentDigest, Instant createdAt,
-                              Instant expiresAt, AssistantSource assistant) implements Serializable {
+                              Instant expiresAt, AssistantSource assistant,
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources) implements Serializable {
+
+    public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
+                           List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
+                           boolean estimatedTokens, String tokenizerVersion, List<Truncation> truncations,
+                           String contentDigest, Instant createdAt, Instant expiresAt, AssistantSource assistant) {
+        this(snapshotId, history, modelBinding, messages, fragments, budget, inputTokens, estimatedTokens,
+                tokenizerVersion, truncations, contentDigest, createdAt, expiresAt, assistant, List.of());
+    }
+
+    /**
+     * 本轮输入及历史回答依赖的固定来源。
+     */
+    public List<SourceRef> sources() {
+        return Stream.concat(fragments.stream().map(Fragment::source), historySources.stream()).distinct().toList();
+    }
 
     public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
                            List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
@@ -51,6 +70,7 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
      * 实际上下文片段的来源类别，用于来源追踪，不表示已获读取或外发权限。
      */
     public enum Origin {
+        TARGET,
         /**
          * 用户显式选入的资料。
          */
@@ -133,6 +153,9 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
 
     public ContextSnapshot {
         ContractChecks.id(snapshotId, "snapshotId");
+        historySources = historySources == null ? List.of() : ContractChecks.list(historySources, "historySources", 0, ContractChecks.MAX_ITEMS);
+        ContractChecks.unique(historySources, "historySources");
+        ContractChecks.require(history != null || historySources.isEmpty(), "History sources require selected turns");
         if (history != null) {
             ContractChecks.require(!history.turnIds().isEmpty(), "Snapshot history must list actual turns; use null for none");
         }

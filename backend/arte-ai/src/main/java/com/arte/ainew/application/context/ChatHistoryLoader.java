@@ -7,6 +7,7 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
@@ -16,8 +17,10 @@ import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
@@ -52,9 +55,9 @@ public final class ChatHistoryLoader {
      * @param selection 实际选入历史的会话版本及 Turn ID 列表；没有选入历史时为 null。
      */
     public record Loaded(List<ChatMessage> messages, ContextRequest.HistorySelection selection,
-                         AssistantSource assistant) {
+                         AssistantSource assistant, List<SourceRef> sources) {
         public Loaded(List<ChatMessage> messages, ContextRequest.HistorySelection selection) {
-            this(messages, selection, null);
+            this(messages, selection, null, List.of());
         }
     }
 
@@ -64,7 +67,7 @@ public final class ChatHistoryLoader {
      * @param turn   已校验关联关系的原历史轮次，提供用户消息和轮次标识。
      * @param answer 从完整成功结果中按原顺序合并得到的纯文本 ASSISTANT 消息。
      */
-    private record Completed(Turn turn, ChatMessage answer) {
+    private record Completed(Turn turn, ChatMessage answer, List<SourceRef> sources) {
     }
 
     /**
@@ -150,10 +153,11 @@ public final class ChatHistoryLoader {
                                         selection.conversationId(), contextSnapshot.snapshotId());
                                 TextInputs.requireActualSnapshot(originalInvocation, contextSnapshot);
                                 Loaded loaded = new Loaded(contextSnapshot.messages().subList(0, contextSnapshot.messages().size() - 1),
-                                        contextSnapshot.history(), contextSnapshot.assistant());
+                                        contextSnapshot.history(), contextSnapshot.assistant(), contextSnapshot.historySources());
                                 // 无历史时不需要额外的历史读取权限；有历史时，即使是幂等重放也重新校验 ai:read。
-                                return loaded.messages().isEmpty() ? Mono.just(loaded)
-                                        : admissionAuthorization.require(executionContext, AdmissionAuthorization.READ).thenReturn(loaded);
+                                return admissionAuthorization.resourceContexts().authorize(contextSnapshot.sources(), Purpose.HISTORY, executionContext)
+                                        .then(loaded.messages().isEmpty() ? Mono.just(loaded)
+                                                : admissionAuthorization.require(executionContext, AdmissionAuthorization.READ).thenReturn(loaded));
                             });
                 }).switchIfEmpty(Mono.defer(() -> {
                     if (selection.conversationVersion() != conversation.version()) {
@@ -188,7 +192,7 @@ public final class ChatHistoryLoader {
                                             .skip(Math.max(0, turns.size() - selection.maxTurns())).toList();
                                     // 按历史顺序逐轮读取权威执行状态和已提交结果；concatMap 保留顺序。
                                     // 已知失败及合格普通文本 UNKNOWN 整轮跳过，活跃／不合格未知状态及完整性错误终止加载。
-                                    return Flux.fromIterable(recent).concatMap(turn -> completed(turn, conversation)).collectList();
+                                    return Flux.fromIterable(recent).concatMap(turn -> completed(turn, conversation, currentContext)).collectList();
                                 }).map(completed -> {
                                     ArrayList<ChatMessage> messages = new ArrayList<>();
                                     completed.forEach(turn -> {
@@ -199,7 +203,8 @@ public final class ChatHistoryLoader {
                                     // 若没有可用的完整成功回复，history 必须为 null，不能保存空 Turn ID 的历史选择。
                                     ContextRequest.HistorySelection actual = completed.isEmpty() ? null : new ContextRequest.HistorySelection(selection.conversationId(),
                                             selection.conversationVersion(), completed.stream().map(turn -> turn.turn().turnId()).toList(), selection.maxTurns());
-                                    return new Loaded(List.copyOf(messages), actual);
+                                    return new Loaded(List.copyOf(messages), actual, null,
+                                            completed.stream().flatMap(turn -> turn.sources().stream()).distinct().toList());
                                 });
                     });
                 })));
@@ -214,7 +219,7 @@ public final class ChatHistoryLoader {
      * @return 完整成功问答；已知失败或合格普通文本 UNKNOWN 整轮返回 empty。
      * 活跃、不合格 UNKNOWN、归属／关联错误及成功结果损坏明确拒绝，不作为可跳过的失败吞掉。
      */
-    private Mono<Completed> completed(Turn turn, Conversation conversation) {
+    private Mono<Completed> completed(Turn turn, Conversation conversation, ExecutionContext current) {
         ExecutionOwner owner = conversation.owner();
         if (!turn.conversationId().equals(conversation.conversationId())) {
             return Mono.error(new IllegalStateException("History turn does not match conversation"));
@@ -252,9 +257,12 @@ public final class ChatHistoryLoader {
                     if (invocation.result() == null || invocation.result().partial()) {
                         return Mono.error(new IllegalStateException("Successful history result is incomplete"));
                     }
-                    return executionResultStore.find(owner, id, invocation.result())
+                    List<SourceRef> sources = invocation.request().input() instanceof GenerationRequest input ? input.sources() : List.of();
+                    return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, current)
+                            .then(executionResultStore.find(owner, id, invocation.result()))
                             .switchIfEmpty(Mono.error(new IllegalStateException("Committed history result bytes are missing")))
-                            .flatMap(result -> answer(turn, result));
+                            .flatMap(result -> answer(turn, result))
+                            .map(answer -> new Completed(answer.turn(), answer.answer(), sources));
                 });
     }
 
@@ -272,7 +280,7 @@ public final class ChatHistoryLoader {
         // 只合并该轮最终 assistant 文本；工具过程独立保留。
         List<ChatMessage.ContentPart> parts = outputs.stream().flatMap(message -> message.content().stream()).toList();
         return Mono.just(new Completed(turn, new ChatMessage("history-" + turn.turnId(),
-                ChatMessage.Role.ASSISTANT, parts, List.of(), null)));
+                ChatMessage.Role.ASSISTANT, parts, List.of(), null), List.of()));
     }
 
     private Mono<Completed> completedRun(Turn turn, ExecutionOwner owner, String id) {

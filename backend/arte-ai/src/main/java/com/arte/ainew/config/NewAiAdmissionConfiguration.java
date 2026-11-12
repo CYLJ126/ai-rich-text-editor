@@ -5,14 +5,19 @@ import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.control.ConnectionManager;
 import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.ChatService;
+import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.execution.InvocationCoordinator;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.context.ChatHistoryLoader;
+import com.arte.ainew.application.context.ResourceContexts;
 import com.arte.ainew.application.context.TextContextService;
 import com.arte.ainew.application.control.*;
 import com.arte.ainew.application.conversation.DefaultConversationService;
+import com.arte.ainew.application.entry.DefaultAiActionService;
 import com.arte.ainew.application.entry.DefaultChatService;
+import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
 import com.arte.ainew.application.execution.AdmissionInvocationCoordinator;
 import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
@@ -25,6 +30,7 @@ import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.PublishedAiDefinitions;
 import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
@@ -196,8 +202,9 @@ public class NewAiAdmissionConfiguration {
     @Bean("newAiAdmissionAuthorization")
     AdmissionAuthorization authorization(ExecutionAuthorizationResolver resolver, @Qualifier("newAiClock") Clock clock,
                                          AiControlConfigurationSource source, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                         ObjectProvider<ToolInvocationAccess> toolInvocations) {
-        return new AdmissionAuthorization(resolver, clock, source, scheduler, toolInvocations.getIfAvailable());
+                                         ObjectProvider<ToolInvocationAccess> toolInvocations, ObjectProvider<ResourceContextAdapter> adapters) {
+        return new AdmissionAuthorization(resolver, clock, source, scheduler, toolInvocations.getIfAvailable())
+                .resourceContexts(new ResourceContexts(adapters.orderedStream().toList()));
     }
 
     /**
@@ -387,6 +394,18 @@ public class NewAiAdmissionConfiguration {
     /**
      * 普通消息创建新 Turn，重新生成追加最新 Turn 的候选；均通过可靠受理事务创建独立 Invocation。
      */
+    @Bean
+    AiActionService aiActionService(AdmissionAuthorization authorization, BindingManager bindings,
+                                    ContextService contexts, InvocationCoordinator coordinator) {
+        return new DefaultAiActionService(authorization, bindings, contexts, coordinator);
+    }
+
+    @Bean
+    ExecutionReceiptService executionReceiptService(AdmissionAuthorization authorization, ConversationService conversations,
+                                                    MybatisExecutionPersistence executions) {
+        return new DefaultExecutionReceiptService(authorization, conversations, executions);
+    }
+
     @Bean("newAiChatService")
     ChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
                             ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock, MybatisExecutionPersistence executions, NewAiProperties properties) {

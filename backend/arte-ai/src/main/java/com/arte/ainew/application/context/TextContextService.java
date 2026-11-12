@@ -7,6 +7,8 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
 import com.arte.ainew.pojo.context.ContextRequest;
@@ -14,12 +16,16 @@ import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.AiExecutionPolicy;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -27,11 +33,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * 用户文本及服务端有界会话历史组装
  * <p>
- * 不加载外部资料，不派发模型。
+ * 固定已授权资料并记录实际模型输入。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 16:22 ✾
@@ -103,9 +110,7 @@ public final class TextContextService implements ContextService {
                         resolvedBinding.capability().definition(), currentContext))
                 .flatMap(actualBinding -> {
                     // 重新解析的绑定必须与调用方传入的绑定一致，避免使用已变化或不匹配的模型配置。
-                    // 当前仅支持用户文本和会话历史；记忆、外部资源与目标资源尚未接入，显式拒绝而非忽略。
-                    if (!actualBinding.equals(resolvedBinding) || !contextRequest.memoryIds().isEmpty()
-                            || !contextRequest.resources().isEmpty() || contextRequest.target() != null) {
+                    if (!actualBinding.equals(resolvedBinding) || !contextRequest.memoryIds().isEmpty()) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
                     }
                     TextInputs.validate(contextRequest.messages(), ExecutionPolicies.legacy(policy));
@@ -135,37 +140,138 @@ public final class TextContextService implements ContextService {
                         messages.add(new ChatMessage(UUID.randomUUID().toString(), ChatMessage.Role.SYSTEM,
                                 List.of(new ChatMessage.Text(value.instruction())), List.of(), null));
                         messages.addAll(loaded.messages());
-                        return new ChatHistoryLoader.Loaded(messages, loaded.selection(), value.source());
+                        return new ChatHistoryLoader.Loaded(messages, loaded.selection(), value.source(), loaded.sources());
                     });
-                }).map(loaded -> {
-                    List<ChatMessage> messages = new ArrayList<>(loaded.messages());
-                    // 添加本轮用户输入的消息（即提问的问题）
-                    messages.addAll(contextRequest.messages());
-                    TextInputs.validateContext(messages, ExecutionPolicies.legacy(policy), loaded.assistant() != null);
-                    long tokenCount = TextInputs.estimatedTokens(messages);
-                    // 历史消息与本轮用户输入共同占用输入额度；按 UTF-8 字节数加固定开销估算 Token。
-                    // 超过 maxInputTokens 就明确拒绝，不静默截断历史或用户文本；估算值不用于冒充实际计费用量。
-                    if (tokenCount > contextRequest.budget().maxInputTokens()) {
-                        log.warn("AI context capacity exceeded, invocationId={}, traceId={}, inputTokens={}, maxInputTokens={}",
-                                executionContext.executionId(), executionContext.traceId(), tokenCount, contextRequest.budget().maxInputTokens());
-                        throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
-                    }
-                    Instant now = clock.instant();
-                    // 构造最终输入快照：记录实际选入的历史轮次、固定绑定、消息、容量约束、估算规则及内容摘要。
-                    // 未加载外部资料且未进行截断，因此 fragments、truncations 均为空；有效期由快照保留配置决定。
-                    // 此处只组装快照，由协调器在受理阶段持久化；到期禁止新调用，不表示立即删除存储字节。
-                    return new ContextSnapshot(UUID.randomUUID().toString(), loaded.selection(), resolvedBinding.definition(), messages, List.of(),
-                            contextRequest.budget(), tokenCount, true, TextInputs.TOKENIZER, List.of(), TextInputs.contentDigest(messages),
-                            now, now.plus(ExecutionPolicies.legacy(policy).snapshotRetention()), loaded.assistant());
-                }).doOnNext(snapshot -> log.debug("AI context assembled, invocationId={}, traceId={}, snapshotId={}, messageCount={}, inputTokens={}, historyTurns={}",
+                }).flatMap(loaded -> resolveResources(contextRequest, executionContext)
+                        .map(fragments -> snapshot(contextRequest, resolvedBinding, policy, loaded, fragments))).doOnNext(snapshot -> log.debug("AI context assembled, invocationId={}, traceId={}, snapshotId={}, messageCount={}, inputTokens={}, historyTurns={}",
                         executionContext.executionId(), executionContext.traceId(), snapshot.snapshotId(), snapshot.messages().size(), snapshot.inputTokens(),
                         snapshot.history() == null ? 0 : snapshot.history().turnIds().size()));
+    }
+
+    private Mono<List<ContextSnapshot.Fragment>> resolveResources(ContextRequest request, ExecutionContext context) {
+        // 先编入必需目标及整篇正文，剩余容量按用户选择顺序分配给参考范围。
+        List<ResourceVersionRef> references = Stream.concat(Stream.ofNullable(request.target()),
+                Stream.concat(request.resources().stream().filter(ref -> ref.rangeRef() == null),
+                        request.resources().stream().filter(ref -> ref.rangeRef() != null))).distinct().toList();
+        if (references.size() > ResourceContexts.MAX_REFERENCES) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED));
+        }
+        return Flux.fromIterable(references).concatMap(ref -> admissionAuthorization.resourceContexts()
+                .resolve(ref, request.budget(), context).map(resolved -> {
+                    ContextSnapshot.Origin origin = ref.equals(request.target())
+                            ? ContextSnapshot.Origin.TARGET : ContextSnapshot.Origin.USER_SELECTED;
+                    String id = CanonicalJson.digest(CanonicalJson.fields("resource", ref, "role", origin));
+                    return new ContextSnapshot.Fragment(origin, new SourceRef(id, ref, resolved.source().excerptDigest()),
+                            resolved.text(), resolved.originalCharacters());
+                })).collectList();
+    }
+
+    private ContextSnapshot snapshot(ContextRequest request, ResolvedBinding binding, AiExecutionPolicy policy,
+                                     ChatHistoryLoader.Loaded loaded, List<ContextSnapshot.Fragment> selected) {
+        List<ChatMessage> messages = new ArrayList<>(loaded.messages());
+        ChatMessage original = request.messages().getFirst();
+        messages.add(original);
+        NewAiProperties.Limits limits = ExecutionPolicies.legacy(policy);
+        TextInputs.validateContext(messages, limits, loaded.assistant() != null);
+        long remainingBytes = Math.min(limits.maxInputBytes() - TextInputs.utf8Bytes(messages),
+                request.budget().maxInputTokens() - TextInputs.estimatedTokens(messages));
+        long remainingCharacters = ContractChecks.MAX_TEXT_CHARS - messages.stream().mapToLong(ChatMessage::characterCount).sum();
+        if (remainingBytes < 0 || remainingCharacters < 0) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+        }
+
+        List<ChatMessage.ContentPart> parts = new ArrayList<>(original.content());
+        List<ContextSnapshot.Fragment> included = new ArrayList<>();
+        List<ContextSnapshot.Truncation> truncations = new ArrayList<>();
+        for (ContextSnapshot.Fragment selection : selected) {
+            boolean required = selection.origin() == ContextSnapshot.Origin.TARGET || selection.source().resource().rangeRef() == null;
+            ContextSnapshot.Fragment fragment = parts.size() == ContractChecks.MAX_PARTS ? null
+                    : fit(selection, required, remainingBytes, remainingCharacters);
+            if (fragment == null && required) {
+                throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+            }
+            if (fragment != null) {
+                ChatMessage.Text part = TextInputs.resourcePart(fragment);
+                parts.add(part);
+                remainingBytes -= utf8(part.text());
+                remainingCharacters -= part.text().length();
+                included.add(fragment);
+            }
+            long omitted = selection.originalCharacters() - (fragment == null ? 0 : fragment.text().length());
+            if (omitted > 0) {
+                truncations.add(new ContextSnapshot.Truncation(selection.source().citationId(), ContextSnapshot.TruncationReason.CAPACITY, omitted));
+            }
+        }
+        if (!included.isEmpty()) {
+            messages.set(messages.size() - 1, new ChatMessage(original.messageId(), original.role(), parts, List.of(), null));
+        }
+        if (Stream.concat(included.stream().map(ContextSnapshot.Fragment::source), loaded.sources().stream())
+                .map(SourceRef::resource).distinct().count() > ResourceContexts.MAX_REFERENCES
+                || Stream.concat(included.stream().map(ContextSnapshot.Fragment::source), loaded.sources().stream())
+                .distinct().count() > ContractChecks.MAX_ITEMS) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+        }
+        Instant now = clock.instant();
+        return new ContextSnapshot(UUID.randomUUID().toString(), loaded.selection(), binding.definition(), messages, included,
+                request.budget(), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, truncations,
+                TextInputs.snapshotDigest(messages, included, truncations, loaded.sources()),
+                now, now.plus(limits.snapshotRetention()), loaded.assistant(), loaded.sources());
+    }
+
+    private static ContextSnapshot.Fragment fit(ContextSnapshot.Fragment fragment, boolean required, long bytes, long characters) {
+        if (fits(fragment, bytes, characters)) {
+            return fragment;
+        }
+        if (required) {
+            return null;
+        }
+        String text = fragment.text();
+        ContextSnapshot.Fragment accepted = null;
+        int first = 0;
+        while (Character.isWhitespace(text.codePointAt(first))) {
+            first = text.offsetByCodePoints(first, 1);
+        }
+        int firstContent = text.offsetByCodePoints(first, 1);
+        int low = firstContent;
+        int high = text.length() - 1;
+        while (low <= high) {
+            int midpoint = (low + high) / 2;
+            int end = Character.isHighSurrogate(text.charAt(midpoint - 1)) ? midpoint - 1 : midpoint;
+            if (end < firstContent) {
+                low = midpoint + 1;
+                continue;
+            }
+            String excerpt = text.substring(0, end);
+            SourceRef source = new SourceRef(fragment.source().citationId(), fragment.source().resource(), CanonicalJson.sha256(excerpt));
+            ContextSnapshot.Fragment candidate = new ContextSnapshot.Fragment(fragment.origin(), source, excerpt, text.length());
+            if (fits(candidate, bytes, characters)) {
+                accepted = candidate;
+                low = midpoint + 1;
+            } else {
+                high = midpoint - 1;
+            }
+        }
+        return accepted;
+    }
+
+    private static boolean fits(ContextSnapshot.Fragment fragment, long bytes, long characters) {
+        if (fragment.text().length() > Math.min(bytes, characters)) {
+            return false;
+        }
+        String part = TextInputs.resourceText(fragment);
+        return part.length() <= characters && utf8(part) <= bytes;
+    }
+
+    private static int utf8(String text) {
+        return text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
     @Override
     public Mono<ContextSnapshot> find(String snapshotId, ExecutionContext context) {
         return admissionAuthorization.require(context, AdmissionAuthorization.READ)
-                .flatMap(currentContext -> contextSnapshotStore.find(ExecutionOwners.from(currentContext), snapshotId))
+                .flatMap(currentContext -> contextSnapshotStore.find(ExecutionOwners.from(currentContext), snapshotId)
+                        .flatMap(snapshot -> admissionAuthorization.resourceContexts().authorize(snapshot.sources(), Purpose.REPLAY, currentContext)
+                                .thenReturn(snapshot)))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)));
     }
 }

@@ -5,6 +5,8 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.entry.EntryRequests;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 /**
  * AI 动作入口
  * <p>
@@ -19,4 +21,11 @@ public interface AiActionService {
      * 解析已发布动作与类型化输入，选择上下文及能力，通过 Coordinator 受理；不直接改业务资源。
      */
     Mono<AcceptedExecution> execute(EntryRequests.Action request, ExecutionContext context);
+
+    List<AiActionDefinition> published();
+
+    /**
+     * 取得与受理语义一致的摘要，可随原操作键保存以恢复回执。
+     */
+    Mono<String> requestDigest(EntryRequests.Action request, ExecutionContext context);
 }

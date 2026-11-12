@@ -23,15 +23,21 @@ final class ArticleAnchors {
     }
 
     static boolean matches(Anchor anchor, String canonical) {
-        JsonNode node = find(JSON.readTree(canonical), anchor.nodeId());
+        String selected = rangeText(canonical, anchor.nodeId(), anchor.start(), anchor.end());
+        return selected != null && digest(selected.getBytes(StandardCharsets.UTF_8)).equals(anchor.selectedTextDigest());
+    }
+
+    static String rangeText(String canonical, String nodeId, int start, int end) {
+        JsonNode node = find(JSON.readTree(canonical), nodeId);
         if (node == null) {
-            return false;
+            return null;
         }
         StringBuilder text = new StringBuilder();
         text(node, text);
-        return anchor.end() <= text.length() && boundary(text, anchor.start()) && boundary(text, anchor.end())
-                && digest(text.substring(anchor.start(), anchor.end()).getBytes(StandardCharsets.UTF_8))
-                .equals(anchor.selectedTextDigest());
+        if (start < 0 || end <= start || end > text.length() || !boundary(text, start) || !boundary(text, end)) {
+            return null;
+        }
+        return text.substring(start, end);
     }
 
     static String digest(byte[] bytes) {

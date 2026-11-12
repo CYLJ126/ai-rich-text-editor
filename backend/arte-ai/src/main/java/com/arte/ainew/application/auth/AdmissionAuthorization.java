@@ -1,5 +1,6 @@
 package com.arte.ainew.application.auth;
 
+import com.arte.ainew.application.context.ResourceContexts;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
@@ -10,6 +11,8 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.ControlConfiguration.Grant;
 import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
 import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
@@ -79,6 +82,16 @@ public final class AdmissionAuthorization {
     private final AiControlConfigurationSource source;
     private final Scheduler scheduler;
     private final ToolInvocationAccess toolInvocations;
+    private ResourceContexts resourceContexts = ResourceContexts.EMPTY;
+
+    public AdmissionAuthorization resourceContexts(ResourceContexts contexts) {
+        this.resourceContexts = Objects.requireNonNull(contexts);
+        return this;
+    }
+
+    public ResourceContexts resourceContexts() {
+        return resourceContexts;
+    }
 
     public AdmissionAuthorization(ExecutionAuthorizationResolver resolver, Clock clock,
                                   AiControlConfigurationSource source, Scheduler scheduler,
@@ -94,6 +107,12 @@ public final class AdmissionAuthorization {
      * 通用 READ 不自动授予 TOOL 结果读取权；每次返回状态、结果、事件或刷新订阅时复核当前工具资格。
      */
     public Mono<Invocation> readInvocation(Invocation invocation, ExecutionContext context) {
+        if (invocation.request().input() instanceof GenerationRequest generation && !generation.sources().isEmpty()) {
+            if (!ExecutionOwners.from(invocation.request().context()).equals(ExecutionOwners.from(context))) {
+                return Mono.error(new AccessDeniedException("AI source unavailable"));
+            }
+            return resourceContexts.authorize(generation.sources(), Purpose.REPLAY, context).thenReturn(invocation);
+        }
         if (invocation.request().kind() != CapabilityDescriptor.Kind.TOOL) {
             return Mono.just(invocation);
         }

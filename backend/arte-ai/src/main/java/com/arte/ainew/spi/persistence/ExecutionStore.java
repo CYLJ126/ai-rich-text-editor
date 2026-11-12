@@ -33,6 +33,13 @@ public interface ExecutionStore {
     }
 
     /**
+     * 授权在领域锁前执行，资料快照只为本次新受理写入实际事务。
+     */
+    default Mono<StoreOutcome<Invocation>> accept(ExecutionCommands.Accept command, Runnable authorization, Runnable persistContext) {
+        return Mono.error(new UnsupportedOperationException("Atomic context admission is required"));
+    }
+
+    /**
      * 当前授权归属不匹配与不存在均不返回对象；调用者仍负责校验权限／grant。
      */
     Mono<Invocation> find(ExecutionOwner owner, String invocationId);

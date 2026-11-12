@@ -95,6 +95,9 @@ public class AdmissionIntegrationTest {
         var snapshot = second.payloads.find(AdmissionFixture.owner("alice-id"), invocation.contextSnapshotId()).block();
         assertNotNull(snapshot);
         assertTrue(snapshot.estimatedTokens());
+        assertFalse(first.codec.encode(invocation).contains("\"sources\":"));
+        assertFalse(first.codec.encode(invocation).contains("\"action\":"));
+        assertFalse(first.codec.encode(snapshot).contains("\"historySources\":"));
         assertEquals(invocation.request().input(), new GenerationRequest(snapshot.messages(), new GenerationOptions(128, null, null, List.of()),
                 List.of(), new GenerationRequest.TextOutput()));
         assertNotNull(second.conversations.turn(conversation.conversationId(), invocation.conversation().turnId(), second.context("alice", "read")).block());

@@ -227,6 +227,9 @@ public enum ResultCodeEnum {
     AI_TOOL_APPROVAL_UNAVAILABLE("205058", "result.ai.tool.approvalUnavailable"),
     AI_TOOL_MANAGEMENT_UNAVAILABLE("305002", "result.ai.tool.managementUnavailable"),
 
+    AI_ACTION_NOT_FOUND("205059", "result.ai.action.notFound"),
+    AI_INVALID_ACTION_INPUT("205060", "result.ai.action.invalidInput"),
+
     AI_SEARCH_EXPIRED("205044", "result.ai.search.expired"),
     AI_SEARCH_LIMIT_REACHED("205045", "result.ai.search.limitReached"),
     AI_SEARCH_BUSY("205046", "result.ai.search.busy"),

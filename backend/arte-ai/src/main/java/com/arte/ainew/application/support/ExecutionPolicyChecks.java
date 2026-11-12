@@ -33,12 +33,13 @@ public final class ExecutionPolicyChecks {
 
     public static void require(AiAdmissionAuthorizationGuard.Check check, AiExecutionPolicy policy, Clock clock) {
         InvocationRequest<?> request = check.request();
-        if (!(request.input() instanceof GenerationRequest(
-                List<ChatMessage> messages, GenerationOptions options1,
-                List<GenerationRequest.ToolDefinition> tools, GenerationRequest.OutputFormat outputFormat
-        ))) {
+        if (!(request.input() instanceof GenerationRequest generation)) {
             throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
         }
+        List<ChatMessage> messages = generation.messages();
+        GenerationOptions options1 = generation.options();
+        List<GenerationRequest.ToolDefinition> tools = generation.tools();
+        GenerationRequest.OutputFormat outputFormat = generation.outputFormat();
         if (request.kind() != CapabilityDescriptor.Kind.GENERATION
                 || !(outputFormat instanceof GenerationRequest.TextOutput)
                 || !tools.isEmpty() && !check.binding().capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)) {
@@ -59,6 +60,9 @@ public final class ExecutionPolicyChecks {
         NewAiProperties.Limits limits = ExecutionPolicies.legacy(policy);
         if (check.snapshot() != null) {
             ContextSnapshot snapshot = check.snapshot();
+            if (!snapshot.sources().equals(generation.sources()) || !snapshot.messages().equals(messages)) {
+                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+            }
             if (!snapshot.expiresAt().isAfter(clock.instant()) || snapshot.createdAt().isAfter(clock.instant())
                     || snapshot.expiresAt().isAfter(snapshot.createdAt().plus(policy.snapshotRetention()))) {
                 throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);

@@ -235,6 +235,29 @@ public final class ArticleJdbcStore {
                 .stream().findFirst();
     }
 
+    /**
+     * 复核已固定的正式版本，无需把正文加载到回放线程。
+     */
+    public boolean matchesRevision(Target target, long revision, String digest, boolean current) {
+        return !jdbc.queryForList("SELECT revision_no FROM arte_article_revision WHERE " + TARGET
+                        + "article_id=? AND revision_no=? AND content_digest=?" + (current ? " FOR UPDATE" : ""),
+                Long.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision, digest).isEmpty();
+    }
+
+    /**
+     * 只核验当前仍属于本人的固定草稿内容及可选基准版本。
+     */
+    public boolean matchesDraft(Target target, String id, String actor, Long baseRevision, String digest, boolean current) {
+        List<Object> args = new ArrayList<>(List.of(target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), id, actor, digest));
+        if (baseRevision != null) {
+            args.add(baseRevision);
+        }
+        return !jdbc.queryForList("SELECT draft_revision FROM arte_article_draft WHERE " + TARGET
+                        + "article_id=? AND id=? AND subject_id=? AND state='EDITING' AND digest=?"
+                        + (baseRevision == null ? "" : " AND base_revision=?") + (current ? " FOR UPDATE" : ""),
+                Long.class, args.toArray()).isEmpty();
+    }
+
     public List<String> ids(Scope scope, String after, int limit) {
         return jdbc.queryForList("SELECT id FROM arte_article_document WHERE " + TARGET + "id>? ORDER BY id LIMIT ?",
                 String.class, scope.tenantId(), scope.workspaceId(), after, limit);

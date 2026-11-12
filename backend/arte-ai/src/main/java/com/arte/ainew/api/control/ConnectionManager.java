@@ -54,4 +54,14 @@ public interface ConnectionManager {
     default Mono<ConnectionDefinition> resolveCurrent(DefinitionRef connection, GatewayCall<?> call) {
         return resolveCurrent(connection, call.runtime().execution());
     }
+
+    /**
+     * 在连接与凭据准备完成后，真正向提供者发出模型请求前，复核固定来源。
+     */
+    default Mono<Void> requireSourceEgress(GatewayCall<?> call) {
+        if (call.request().input() instanceof com.arte.ainew.pojo.generation.GenerationRequest generation && !generation.sources().isEmpty()) {
+            return Mono.error(new org.springframework.security.access.AccessDeniedException("AI source unavailable"));
+        }
+        return Mono.empty();
+    }
 }

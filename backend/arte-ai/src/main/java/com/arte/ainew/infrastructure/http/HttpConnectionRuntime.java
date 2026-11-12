@@ -338,7 +338,9 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                                                 ? Mono.<Void>fromRunnable(() -> egress.validateOrigin(request.url()))
                                                 .subscribeOn(Schedulers.boundedElastic())
                                                 : Mono.empty();
-                                        return egressCheck.then(Mono.defer(() -> {
+                                        Mono<Void> sources = call == null ? Mono.empty() : Mono.defer(() -> connections.requireSourceEgress(call))
+                                                .onErrorMap(error -> GenerationException.beforeSend("SOURCE_UNAVAILABLE"));
+                                        return egressCheck.then(sources).then(Mono.defer(() -> {
                                             lease.active();
                                             checkActive(runtime);
                                             ClientRequest authenticated = ClientRequest.from(request).headers(headers -> headers.setBearerAuth(credential.token())).build();

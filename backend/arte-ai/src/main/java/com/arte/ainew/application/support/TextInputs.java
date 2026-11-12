@@ -1,5 +1,6 @@
 package com.arte.ainew.application.support;
 
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.context.ContextSnapshot;
@@ -46,7 +47,8 @@ public final class TextInputs {
                 || !snapshot.snapshotId().equals(invocation.contextSnapshotId())
                 || !snapshot.modelBinding().equals(invocation.request().binding())
                 || !snapshot.messages().equals(generation.messages())
-                || !snapshot.contentDigest().equals(contentDigest(snapshot.messages()))) {
+                || !generation.sources().equals(snapshot.sources())
+                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources()))) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
         }
         Invocation.ConversationLink link = invocation.conversation();
@@ -100,7 +102,7 @@ public final class TextInputs {
      * @param messages 消息列表
      * @return 字节数
      */
-    private static long utf8Bytes(List<ChatMessage> messages) {
+    public static long utf8Bytes(List<ChatMessage> messages) {
         return messages.stream().flatMap(message -> message.content().stream())
                 .mapToLong(part -> ((ChatMessage.Text) part).text().getBytes(StandardCharsets.UTF_8).length).sum();
     }
@@ -128,16 +130,60 @@ public final class TextInputs {
         return CanonicalJson.digest(semanticMessages(messages));
     }
 
+    /**
+     * 可在用户角色下传递的资料。JSON 编码保持内容与标识边界。
+     */
+    public static ChatMessage.Text resourcePart(ContextSnapshot.Fragment fragment) {
+        return new ChatMessage.Text(resourceText(fragment));
+    }
+
+    public static String resourceText(ContextSnapshot.Fragment fragment) {
+        return "\n" + CanonicalJson.encode(CanonicalJson.fields(
+                "role", fragment.origin(), "citationId", fragment.source().citationId(), "text", fragment.text())) + "\n";
+    }
+
+    /**
+     * Turn 只保存用户显式输入。
+     */
+    public static ChatMessage userMessage(ContextSnapshot snapshot) {
+        ChatMessage message = snapshot.messages().getLast();
+        int userParts = message.content().size() - snapshot.fragments().size();
+        if (userParts <= 0 || !message.content().subList(userParts, message.content().size())
+                .equals(snapshot.fragments().stream().map(TextInputs::resourcePart).toList())) {
+            throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+        }
+        if (snapshot.fragments().isEmpty()) {
+            return message;
+        }
+        return new ChatMessage(message.messageId(), message.role(), message.content().subList(0, userParts), List.of(), null);
+    }
+
+    public static String snapshotDigest(List<ChatMessage> messages, List<ContextSnapshot.Fragment> fragments,
+                                        List<ContextSnapshot.Truncation> truncations, List<SourceRef> historySources) {
+        if (fragments.isEmpty() && truncations.isEmpty() && historySources.isEmpty()) {
+            return contentDigest(messages);
+        }
+        return CanonicalJson.digest(CanonicalJson.fields("messages", semanticMessages(messages),
+                "fragments", fragments, "truncations", truncations, "historySources", historySources));
+    }
+
     public static void verify(ContextSnapshot snapshot, ResolvedBinding binding, NewAiProperties.Limits limits) {
         validateContext(snapshot.messages(), limits, snapshot.assistant() != null);
+        userMessage(snapshot);
+        boolean invalidSources = snapshot.fragments().stream().anyMatch(fragment ->
+                (fragment.origin() != ContextSnapshot.Origin.USER_SELECTED && fragment.origin() != ContextSnapshot.Origin.TARGET)
+                        || !fragment.source().excerptDigest().equals(CanonicalJson.sha256(fragment.text()))
+                        || fragment.truncated() && (fragment.origin() == ContextSnapshot.Origin.TARGET
+                        || fragment.source().resource().rangeRef() == null));
         int chatSize = snapshot.messages().size() - (snapshot.assistant() == null ? 0 : 1);
         if (!snapshot.modelBinding().equals(binding.definition())
                 || chatSize != (snapshot.history() == null ? 1 : snapshot.history().turnIds().size() * 2 + 1)
                 || snapshot.assistant() != null && snapshot.assistant().trialId() != null && snapshot.history() != null
-                || !snapshot.fragments().isEmpty() || !snapshot.truncations().isEmpty()
+                || invalidSources || snapshot.sources().size() > com.arte.ainew.common.validation.ContractChecks.MAX_ITEMS
+                || snapshot.fragments().stream().filter(fragment -> fragment.origin() == ContextSnapshot.Origin.TARGET).count() > 1
                 || snapshot.budget().contextWindowTokens() != binding.contextWindowTokens()
                 || snapshot.budget().reservedToolTokens() != 0
-                || !snapshot.contentDigest().equals(contentDigest(snapshot.messages()))
+                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources()))
                 || snapshot.inputTokens() != estimatedTokens(snapshot.messages()) || !snapshot.estimatedTokens()
                 || !TOKENIZER.equals(snapshot.tokenizerVersion())) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);

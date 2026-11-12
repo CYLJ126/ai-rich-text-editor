@@ -333,6 +333,9 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
         return outcome(() -> {
             var owner = ownerKey(conversation.owner());
             var key = hash(idempotencyKey);
+            if (!conversation.resources().isEmpty()) {
+                beforeInsert.run();
+            }
             lock(hash("conversation-creation", owner, key));
             var existing = admission.conversationCreation(owner, key);
             if (existing != null) {
@@ -341,7 +344,9 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
                 require(original != null && original.owner().equals(conversation.owner()), NOT_FOUND);
                 return StoreOutcome.replayed(original);
             }
-            beforeInsert.run();
+            if (conversation.resources().isEmpty()) {
+                beforeInsert.run();
+            }
             admission.insertConversation(hash(conversation.conversationId()), owner, 0, codec.encode(conversation));
             conversationMetadata.initialize(conversation);
             admission.insertConversationCreation(owner, key, requestDigest, hash(conversation.conversationId()));
@@ -546,12 +551,19 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
 
     @Override
     public Mono<StoreOutcome<Invocation>> accept(Accept command, Runnable authorization) {
+        return accept(command, authorization, () -> {
+        });
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> accept(Accept command, Runnable authorization, Runnable persistContext) {
         Objects.requireNonNull(command);
         Objects.requireNonNull(authorization);
+        Objects.requireNonNull(persistContext);
         return outcome(() -> {
             requirePhysicalTransaction();
             authorization.run(); // 公共父范围先取锁，再进入 AI 受理／幂等／会话锁。
-            return acceptLocked(command);
+            return acceptLocked(command, false, persistContext);
         });
     }
 
@@ -580,14 +592,16 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
     StoreOutcome<Invocation> acceptWaitingToolInCurrentTransaction(Accept command) {
         requirePhysicalTransaction();
         require(command.invocation().request().kind() == CapabilityDescriptor.Kind.TOOL && command.turn() == null, INVALID_STATE);
-        return acceptLocked(command, true);
+        return acceptLocked(command, true, () -> {
+        });
     }
 
     private StoreOutcome<Invocation> acceptLocked(Accept command) {
-        return acceptLocked(command, false);
+        return acceptLocked(command, false, () -> {
+        });
     }
 
-    private StoreOutcome<Invocation> acceptLocked(Accept command, boolean waitingApproval) {
+    private StoreOutcome<Invocation> acceptLocked(Accept command, boolean waitingApproval, Runnable persistContext) {
         var candidate = command.invocation();
         var owner = ExecutionOwners.from(candidate.request().context());
         var capability = candidate.request().capability();
@@ -663,6 +677,7 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
                     conversation.state(), conversation.createdAt(), conversationUpdateTime(conversation));
             admission.advanceConversation(updatedConversation.version(), hash(id(candidate)), codec.encode(updatedConversation), hash(link.conversationId()));
         }
+        persistContext.run();
         var acceptedAt = now();
         var accepted = new Invocation(candidate.request(), candidate.requestDigest(), link, candidate.contextSnapshotId(),
                 candidate.replacesInvocationId(), Invocation.State.ACCEPTED, 0, null, null, null, acceptedAt, acceptedAt);

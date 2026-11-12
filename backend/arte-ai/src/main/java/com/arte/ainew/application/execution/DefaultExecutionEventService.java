@@ -12,6 +12,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
@@ -193,20 +194,27 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      * 每次事件授权同时复核 TOOL 当前资格，包含无通知期间的定时撤权检查。
      */
     private Mono<ExecutionContext> authorizeRead(String id, ExecutionContext context) {
+        return authorizeReadTarget(id, context).map(ReadTarget::context);
+    }
+
+    private Mono<ReadTarget> authorizeReadTarget(String id, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
                 executionStore.find(ExecutionOwners.from(current), id)
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                        .flatMap(invocation -> authorization.readInvocation(invocation, current)).thenReturn(current));
+                        .flatMap(invocation -> authorization.readInvocation(invocation, current))
+                        .map(invocation -> new ReadTarget(current, invocation)));
+    }
+
+    private record ReadTarget(ExecutionContext context, Invocation invocation) {
     }
 
     @Override
     public Mono<WatchPreparation> prepareWatch(ExecutionEvent.Cursor cursor, ExecutionContext context) {
-        return authorizeRead(cursor.executionId(), context).flatMap(current -> {
+        return authorizeReadTarget(cursor.executionId(), context).flatMap(target -> {
             var checkedAt = clock.instant();
-            var owner = ExecutionOwners.from(current);
+            var owner = ExecutionOwners.from(target.context());
             return executionEventStore.replay(owner, cursor, 1)
-                    .map(validation -> new WatchPreparation(validation,
-                            combined(cursor, context, current, checkedAt)));
+                    .map(validation -> new WatchPreparation(validation, combined(cursor, context, target, checkedAt)));
         });
     }
 
@@ -219,7 +227,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     }
 
     private Flux<WatchSignal> combined(ExecutionEvent.Cursor cursor, ExecutionContext context,
-                                       ExecutionContext prepared, java.time.Instant checkedAt) {
+                                       ReadTarget prepared, java.time.Instant checkedAt) {
         if (localExecutionEventNotifier == null)
             return Flux.error(new AdmissionException(ResultCodeEnum.AI_EVENT_WATCH_NOT_ENABLED));
         var subscribed = new AtomicBoolean();
@@ -227,6 +235,9 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             if (prepared != null && !subscribed.compareAndSet(false, true))
                 return Flux.error(new IllegalStateException("Prepared watch already subscribed"));
             var gate = new ConnectionAuthorization(cursor.executionId(), context);
+            if (prepared != null) {
+                gate.target = prepared.invocation();
+            }
             var done = Sinks.<Void>one();
             var after = new AtomicLong(cursor.afterSequence());
             var outcomeDelivered = new AtomicBoolean();
@@ -234,7 +245,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             if (remaining.isNegative() || remaining.isZero()) return gate.check().thenMany(Flux.empty());
             // 仅 HTTP 本次准备到实际订阅的一秒内交接可复用；延迟订阅重新检查，不能跨请求缓存。
             boolean reuse = prepared != null && !clock.instant().isAfter(checkedAt.plusSeconds(1));
-            return (reuse ? Mono.just(prepared) : gate.check()).flatMapMany(current -> {
+            return (reuse ? Mono.just(prepared.context()) : gate.check()).flatMapMany(current -> {
                 var owner = ExecutionOwners.from(current);
                 return (reuse ? Mono.just(true) : executionStore.find(owner, cursor.executionId())
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
@@ -243,13 +254,13 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                             var events = localExecutionEventNotifier.watch(owner, cursor.executionId())
                                     .publishOn(Schedulers.parallel(), 1)
                                     .filter(hint -> hint == 0L || hint > after.get())
-                                    .concatMap(hint -> (hint == 0L ? Mono.just(current) : gate.check())
+                                    .concatMap(hint -> (hint == 0L ? gate.checkContent() : gate.check().then())
                                             .thenMany(drain(owner, cursor.executionId(), after, done, outcomeDelivered, false)), 1)
                                     .map(event -> (WatchSignal) new WatchSignal.Event(event))
                                     .takeUntilOther(done.asMono());
                             Flux<WatchSignal> text = liveTextNotifier == null ? Flux.empty()
                                     : liveTextNotifier.watch(owner, cursor.executionId()).publishOn(Schedulers.parallel(), 1)
-                                    .map(delta -> (WatchSignal) new WatchSignal.Text(delta)).takeUntilOther(done.asMono());
+                                    .concatMap(delta -> gate.checkContent().thenReturn((WatchSignal) new WatchSignal.Text(delta)), 1).takeUntilOther(done.asMono());
                             var firstCheck = reuse ? Duration.between(clock.instant(), checkedAt.plus(REAUTHORIZE_INTERVAL)) : REAUTHORIZE_INTERVAL;
                             if (firstCheck.isNegative()) firstCheck = Duration.ZERO;
                             var reauthorize = Flux.interval(firstCheck, REAUTHORIZE_INTERVAL).concatMap(tick -> gate.check(), 1)
@@ -265,7 +276,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         private final String invocationId;
         private Mono<ExecutionContext> pending;
         // 仅缓存同一连接内不可变的能力／归属；当前权限仍每次重新检查，不缓存 Permit。
-        private Invocation target;
+        private volatile Invocation target;
 
         private ConnectionAuthorization(String invocationId, ExecutionContext context) {
             this.invocationId = invocationId;
@@ -283,6 +294,14 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             return pending;
         }
 
+        private Mono<Void> checkContent() {
+            Invocation known = target;
+            if (known != null && (!(known.request().input() instanceof GenerationRequest generation) || generation.sources().isEmpty())) {
+                return Mono.empty();
+            }
+            return check().then();
+        }
+
         private synchronized void clear() {
             pending = null;
         }
@@ -295,7 +314,13 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             var owner = ExecutionOwners.from(current);
             return executionStore.find(owner, invocationId)
                     .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                    .flatMapMany(ignored -> liveTextNotifier.watch(owner, invocationId).publishOn(Schedulers.parallel(), 1));
+                    .flatMapMany(invocation -> {
+                        Flux<LiveTextDelta> live = liveTextNotifier.watch(owner, invocationId).publishOn(Schedulers.parallel(), 1);
+                        if (invocation.request().input() instanceof GenerationRequest generation && !generation.sources().isEmpty()) {
+                            return live.concatMap(delta -> authorizeRead(invocationId, context).thenReturn(delta), 1);
+                        }
+                        return live;
+                    });
         }));
         var reauthorize = Flux.interval(REAUTHORIZE_INTERVAL)
                 .concatMap(ignored -> authorizeRead(invocationId, context), 1)

@@ -93,6 +93,7 @@ public final class MybatisPayloadPersistence implements ContextSnapshotStore, Ex
         return tx(() -> putInCurrentTransaction(owner, workspaceSnapshot));
     }
 
+    @Override
     public StoreOutcome<ContextSnapshot> putInCurrentTransaction(ExecutionOwner owner, ContextSnapshot workspaceSnapshot) {
         requireTransaction();
         var ownerId = ownerKey(owner);

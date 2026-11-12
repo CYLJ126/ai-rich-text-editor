@@ -1,9 +1,11 @@
 package com.arte.ainew.pojo.generation;
 
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.CapabilityInput;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.io.Serializable;
 import java.util.List;
@@ -18,6 +20,8 @@ import java.util.Objects;
  * 发布配置及能力校验决定可用模态／特性，不默默忽略参数；消息角色、来源与工具响应须由可信组装器核对。
  * 作为 InvocationRequest 的 GENERATION 类型输入，由提供商适配器转换为远端请求，不保存调用状态或执行结果。
  *
+ * @param sources      已选入资料及历史回答依赖，用于当前权限复核，不作为供应商参数发送。
+ * @param action       可选的固定文本动作版本。
  * @param messages     本次生成实际使用的有序消息列表，至少一条，消息 ID 不重复，保存为不可变列表；可包含已组装的指令、用户输入、历史及工具响应，角色与响应关联仍须校验。
  * @param options      模型生成参数，不能为空，包含输出 Token 上限、采样参数及停止序列；与控制期限、重试和字节上限的 ExecutionOptions 分别校验。
  * @param tools        本次允许模型提出调用的工具描述列表，可为空，固定工具引用及工具 ID 均不得重复；只声明候选工具，实际调用仍须经过参数校验、当前授权及运行时调度。
@@ -26,7 +30,14 @@ import java.util.Objects;
  * @since 2026/10/4 17:18 ✾
  */
 public record GenerationRequest(List<ChatMessage> messages, GenerationOptions options,
-                                List<ToolDefinition> tools, OutputFormat outputFormat) implements CapabilityInput {
+                                List<ToolDefinition> tools, OutputFormat outputFormat,
+                                @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> sources,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef action) implements CapabilityInput {
+
+    public GenerationRequest(List<ChatMessage> messages, GenerationOptions options,
+                             List<ToolDefinition> tools, OutputFormat outputFormat) {
+        this(messages, options, tools, outputFormat, List.of(), null);
+    }
 
     /**
      * 输出格式契约接口
@@ -84,6 +95,11 @@ public record GenerationRequest(List<ChatMessage> messages, GenerationOptions op
     }
 
     public GenerationRequest {
+        sources = sources == null ? List.of() : ContractChecks.list(sources, "sources", 0, ContractChecks.MAX_ITEMS);
+        ContractChecks.unique(sources, "sources");
+        if (action != null) {
+            action.requireType("action");
+        }
         messages = ContractChecks.list(messages, "messages", 1, ContractChecks.MAX_ITEMS);
         ContractChecks.unique(messages.stream().map(ChatMessage::messageId).toList(), "message IDs");
         ContractChecks.require(messages.stream().mapToLong(ChatMessage::characterCount).sum() <= ContractChecks.MAX_TEXT_CHARS,

@@ -2,11 +2,13 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.api.control.AssistantManager;
 import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.application.execution.GenerationDispatcher;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.config.NewAiExecutionConfiguration;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.context.ExecutionContextFactory;
@@ -15,12 +17,15 @@ import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextRequest;
+import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.entry.EntryRequests;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
@@ -32,13 +37,18 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.pojo.value.StructuredValue;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.server.HttpServer;
 
@@ -48,7 +58,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,6 +76,7 @@ class AssistantExecutionIntegrationTest {
         var fixture = new PersonalModelPublicationIntegrationTest();
         fixture.setup();
         var bodies = new CopyOnWriteArrayList<String>();
+        var source = new TestSource();
         reactor.netty.DisposableServer server = null;
         try {
             var persistence = fixture.f.f.f;
@@ -88,6 +101,7 @@ class AssistantExecutionIntegrationTest {
             fixture.f.f.allowOrigins(origin);
             fixture.useLoopbackSeed(origin, false);
             fixture.realGenerationContext().withUserConfiguration(PlatformAssistantConfiguration.class)
+                    .withBean(ResourceContextAdapter.class, () -> source)
                     .withConfiguration(AutoConfigurations.of(NewAiExecutionConfiguration.class))
                     .withPropertyValues("arte.ai-new-assistant.enabled=true", "arte.ai-new-execution.enabled=true",
                             "arte.ai-new-execution.worker-enabled=false")
@@ -202,10 +216,68 @@ class AssistantExecutionIntegrationTest {
                         var conflict = assertThrows(AdmissionException.class, () -> trials.submit(inputV2,
                                 fixture.f.execution(context, "trial-v1")).block(WAIT));
                         assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, conflict.getResultCode());
+
+                        var actions = context.getBean(AiActionService.class);
+                        var actionContext = fixture.f.execution(context, "source-action");
+                        var action = new EntryRequests.Action(new DefinitionRef("action", "rewrite", "1"),
+                                new StructuredValue.ObjectValue(Map.of("instruction", new StructuredValue.StringValue("缩短"))),
+                                TestSource.TARGET, List.of(), model.capability().definition(), model.definition(), 4096, 128, options(actionContext));
+                        assertNotNull(actions.execute(action, actionContext).block(WAIT));
+                        assertSucceeded(dispatch(context));
+                        assertEquals(5, bodies.size());
+                        assertTrue(bodies.getLast().contains(TestSource.TEXT));
+                        assertEquals(1, occurrences(bodies.getLast(), TestSource.TEXT));
+                        assertEquals(0, occurrences(bodies.getLast(), "\"role\":\"system\""));
+
+                        source.sends.set(0);
+                        source.revokeAtHttp = true;
+                        var revoked = fixture.f.execution(context, "source-revoked-at-http");
+                        var pending = new EntryRequests.Action(action.action(), action.input(), action.target(), action.references(),
+                                action.capability(), action.binding(), action.maxInputTokens(), action.maxOutputTokens(), options(revoked));
+                        assertNotNull(actions.execute(pending, revoked).block(WAIT));
+                        assertEquals(Invocation.State.FAILED, dispatch(context).state());
+                        assertEquals(2, source.sends.get());
+                        assertEquals(5, bodies.size(), "The second egress check must stop the actual HTTP exchange");
                     });
         } finally {
             if (server != null) server.disposeNow();
             fixture.cleanup();
+        }
+    }
+
+    private static final class TestSource implements ResourceContextAdapter {
+        private static final String TEXT = "AC5真实选区";
+        private static final ResourceVersionRef TARGET = new ResourceVersionRef("test-article", "fixture", "1", null,
+                "node:0:7", CanonicalJson.sha256(TEXT));
+        private final AtomicInteger sends = new AtomicInteger();
+        private volatile boolean revokeAtHttp;
+
+        @Override
+        public String resourceType() {
+            return TARGET.resourceType();
+        }
+
+        @Override
+        public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context) {
+            assertEquals(TARGET, resource);
+            return Mono.just(new ContextSnapshot.Fragment(ContextSnapshot.Origin.USER_SELECTED,
+                    new SourceRef("source", resource, CanonicalJson.sha256(TEXT)), TEXT, TEXT.length()));
+        }
+
+        @Override
+        public Mono<Void> authorize(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context) {
+            return Mono.defer(() -> {
+                if (purpose == Purpose.EXTERNAL_SEND && sends.incrementAndGet() == 2 && revokeAtHttp) {
+                    return Mono.error(new AccessDeniedException("Source revoked before HTTP send"));
+                }
+                return Mono.empty();
+            });
+        }
+
+        @Override
+        public void requireInCurrentTransaction(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context) {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            assertEquals(List.of(TARGET), resources);
         }
     }
 

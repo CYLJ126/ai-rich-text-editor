@@ -4,9 +4,12 @@ import com.arte.ainew.api.control.ConnectionManager;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.execution.GatewayCall;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.core.enums.ResultCodeEnum;
@@ -53,5 +56,20 @@ public final class EntitledConnectionManager implements ConnectionManager {
                         values.getOrDefault(com.arte.ainew.pojo.context.ContextSnapshot.class, null),
                         values.getOrDefault(ToolSetSnapshot.class, null), AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND))
                 .map(AiAdmissionAuthorizationGuard.Permit::connection));
+    }
+
+    @Override
+    public Mono<Void> requireSourceEgress(GatewayCall<?> call) {
+        if (call.request().input() instanceof GenerationRequest generation && !generation.sources().isEmpty()) {
+            return Mono.deferContextual(values -> {
+                ContextSnapshot snapshot = values.getOrDefault(ContextSnapshot.class, null);
+                if (snapshot == null || !snapshot.messages().equals(generation.messages())
+                        || !snapshot.sources().equals(generation.sources())) {
+                    return Mono.error(new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT));
+                }
+                return authorization.resourceContexts().authorize(generation.sources(), Purpose.EXTERNAL_SEND, call.runtime().execution());
+            });
+        }
+        return Mono.empty();
     }
 }

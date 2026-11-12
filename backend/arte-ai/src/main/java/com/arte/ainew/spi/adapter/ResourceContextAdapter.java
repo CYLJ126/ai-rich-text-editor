@@ -6,6 +6,8 @@ import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 /**
  * 资源上下文适配器服务
  * <p>
@@ -24,7 +26,21 @@ public interface ResourceContextAdapter {
     String resourceType();
 
     /**
-     * 先授权读取／外发再解析固定资源与范围，返回实际摘录、摘要来源及裁剪事实；不派发模型。
+     * 先授权读取与外发再解析固定资源和范围，返回完整所选文本及摘要。容量裁剪由 AI 组装服务执行。
      */
     Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context);
+
+    enum Purpose {
+        PREPARE, ADMISSION, DISPATCH, EXTERNAL_SEND, REPLAY, HISTORY, CONVERSATION
+    }
+
+    /**
+     * 在当前业务事实下重新核验全部固定来源。回放只要求读取资格。
+     */
+    Mono<Void> authorize(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context);
+
+    /**
+     * 加入调用方实际事务，对当前来源加门控并重查资格。
+     */
+    void requireInCurrentTransaction(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context);
 }

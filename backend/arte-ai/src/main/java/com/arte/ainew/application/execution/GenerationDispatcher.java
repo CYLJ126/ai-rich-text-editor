@@ -24,6 +24,7 @@ import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
@@ -215,7 +216,7 @@ public final class GenerationDispatcher {
                                 }
                                 return validation.then(bindings.resolve(request.binding(), request.capability(), current))
                                         .flatMap(binding -> {
-                                        if (!snapshot.messages().equals(generation.messages()) || !snapshot.expiresAt().isAfter(clock.instant())) {
+                                            if (!snapshot.messages().equals(generation.messages()) || !snapshot.sources().equals(generation.sources()) || !snapshot.expiresAt().isAfter(clock.instant())) {
                                             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
                                         }
                                         Mono<java.util.Optional<com.arte.ainew.pojo.tool.ToolSetSnapshot>> tools;
@@ -233,9 +234,10 @@ public final class GenerationDispatcher {
                                                         return java.util.Optional.of(root.tools());
                                                     });
                                         }
-                                        return tools.flatMap(set -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
+                                            return admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current)
+                                                    .then(tools.flatMap(set -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
                                                 admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, set.orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
-                                                        .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate, set.orElse(null), permit, permit.connection().providerId()))));
+                                                        .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate, set.orElse(null), permit, permit.connection().providerId())))));
                                         });
                             });
                 }))
@@ -272,7 +274,7 @@ public final class GenerationDispatcher {
                     DispatchPreparationStore.Command command = new DispatchPreparationStore.Command(version(invocation), message,
                             CanonicalJson.key(message.invocationId(), "attempt-" + number), newAiExecutionProperties.attemptLease(),
                             new DispatchPreparationStore.Charge(amount, prepared.binding().rate(), newAiExecutionProperties.reservationRetention()));
-                    return store.prepareDispatch(command, () -> prepared.permit().requireInCurrentTransaction(prepared.request()))
+                    return store.prepareDispatch(command, () -> requireDispatch(prepared))
                             .doOnNext(result -> {
                                 if (result.successful()) timing.mark("DISPATCH_PREPARATION_COMMITTED", started, 0);
                             });
@@ -280,8 +282,16 @@ public final class GenerationDispatcher {
                 .flatMap(GenerationDispatcher::applied)
                 .onErrorResume(AdmissionException.class, error -> assistantDenied(prepared, error)
                         ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
+                .onErrorResume(AccessDeniedException.class, error -> !prepared.snapshot().sources().isEmpty()
+                        ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
                 .flatMap(result -> new Session(result.invocation(), message, prepared, result.attempt(),
                         timing.withAttempt(result.attempt().attemptId())).run(result));
+    }
+
+    private void requireDispatch(Prepared prepared) {
+        prepared.permit().requireInCurrentTransaction(prepared.request());
+        admissionAuthorization.resourceContexts().requireInCurrentTransaction(prepared.snapshot().sources().stream()
+                .map(source -> source.resource()).toList(), Purpose.DISPATCH, prepared.request().context());
     }
 
     private Mono<Void> deferred(Invocation invocation, Duration delay) {
@@ -441,6 +451,10 @@ public final class GenerationDispatcher {
                         ExecutionError.Phase.ADMISSION, false, ExecutionError.SideEffect.NONE,
                         ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()), Usage.unknown(), null));
             });
+            work = work.onErrorResume(AccessDeniedException.class, error -> atomic == null && !prepared.snapshot().sources().isEmpty()
+                    ? finish(new GenerationSignal.Failure(new ExecutionError("SOURCE_UNAVAILABLE", ExecutionError.Phase.AUTHORIZATION,
+                    false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()),
+                    Usage.unknown(), null)) : Mono.error(error));
             var heartbeats = Flux.interval(newAiExecutionProperties.attemptLease().dividedBy(3)).concatMap(ignored ->
                     completed.get() ? Mono.empty() : load(message.owner(), message.invocationId()).flatMap(value ->
                             value.state().terminal() ? Mono.empty() : guarded(guard -> executionStore.renewLease(guard, newAiExecutionProperties.attemptLease()), 3).then()), 1).then();
@@ -483,7 +497,7 @@ public final class GenerationDispatcher {
                     .doOnNext(ignored -> timing.mark("BUDGET_RESERVED"))
                     .then(executionOutboxStore.validateClaim(message).flatMap(GenerationDispatcher::applied))
                     .then(guarded(guard -> executionStore.markDispatch(new ExecutionCommands.Dispatch(guard,
-                            CanonicalJson.key(claimed.attemptId(), "remote-request")), () -> prepared.permit().requireInCurrentTransaction(prepared.request())), 3))
+                            CanonicalJson.key(claimed.attemptId(), "remote-request")), () -> requireDispatch(prepared)), 3))
                     .doOnNext(ignored -> timing.mark("DISPATCH_MARKED"))
                     .flatMap(attempt -> consume(new GatewayCall<>(prepared.request(), prepared.binding(), attempt, prepared.runtime())))
                     .flatMap(this::finish);
@@ -519,10 +533,14 @@ public final class GenerationDispatcher {
             var gatewayTerminal = new AtomicBoolean();
             var signals = Flux.defer(() -> {
                         timing.mark("GATEWAY_SUBSCRIBED");
-                        if (prepared.snapshot().assistant() != null) {
-                            return modelGateway.generate(call).contextWrite(context -> context.put(ContextSnapshot.class, prepared.snapshot()));
+                        Flux<GenerationSignal> output = admissionAuthorization.resourceContexts()
+                                .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context())
+                                .thenMany(Flux.defer(() -> prepared.tools() == null
+                                        ? modelGateway.generate(call) : modelGateway.generate(call, prepared.tools())));
+                        if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()) {
+                            return output.contextWrite(context -> context.put(ContextSnapshot.class, prepared.snapshot()));
                         }
-                        return prepared.tools() == null ? modelGateway.generate(call) : modelGateway.generate(call, prepared.tools());
+                        return output;
                     }).doOnNext(signal -> {
                         if (signal instanceof GenerationSignal.Delta(GenerationEvent.TextDelta delta)) {
                             if (firstTextReceived.compareAndSet(false, true)) timing.mark("FIRST_TEXT_DELTA");
@@ -546,6 +564,11 @@ public final class GenerationDispatcher {
                         } else {
                             log.error("AI gateway flow interrupted, invocationId={}, traceId={}, attemptId={}, type={}",
                                     message.invocationId(), timing.traceId(), claimed.attemptId(), error.getClass().getName(), SafeExceptionDiagnostics.forLogging(error));
+                        }
+                        if (error instanceof AccessDeniedException && !prepared.snapshot().sources().isEmpty()) {
+                            return Flux.just(new GenerationSignal.Failure(new ExecutionError("SOURCE_UNAVAILABLE",
+                                    ExecutionError.Phase.AUTHORIZATION, false, ExecutionError.SideEffect.NONE,
+                                    ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()), Usage.unknown(), null));
                         }
                         if (!call.runtime().cancellation().isCancelled() && error instanceof GenerationException known) {
                             return Flux.just(new GenerationSignal.Failure(known.error(prepared.request().context().traceId()), usage, null));
@@ -664,7 +687,8 @@ public final class GenerationDispatcher {
                     String output = result.outputs().stream().flatMap(value -> value.content().stream())
                             .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
                             .map(ChatMessage.Text::text).reduce("", String::concat);
-                    boolean valid = result.structuredOutput() == null && result.sources().isEmpty()
+                    boolean valid = result.structuredOutput() == null && prepared.snapshot().fragments().stream()
+                            .map(ContextSnapshot.Fragment::source).toList().containsAll(result.sources())
                             && result.model().providerId().equals(prepared.providerId())
                             && result.outputs().stream().allMatch(value -> (value.toolCalls().isEmpty() || prepared.tools() != null
                             && value.toolCalls().stream().allMatch(c -> prepared.tools().entries().stream().anyMatch(e -> e.binding().tool().tool().definition().equals(c.tool()))))

@@ -1,0 +1,127 @@
+package com.arte.ainew.application.entry;
+
+import com.arte.ainew.api.context.ContextService;
+import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.entry.AiActionDefinition;
+import com.arte.ainew.api.entry.AiActionDefinition.InputField;
+import com.arte.ainew.api.entry.AiActionDefinition.Target;
+import com.arte.ainew.api.entry.AiActionService;
+import com.arte.ainew.api.execution.InvocationCoordinator;
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.support.AdmissionDigests;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ContextRequest;
+import com.arte.ainew.pojo.entry.EntryRequests;
+import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.execution.InvocationSubmission;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.value.StructuredValue;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+/**
+ * 第一批不可变文本动作发布与可靠受理。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 15:38 ✾
+ */
+public final class DefaultAiActionService implements AiActionService {
+
+    private static final List<AiActionDefinition> DEFINITIONS = List.of(
+            definition("polish", "润色 TARGET，保留事实与原意，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, false),
+            definition("rewrite", "按用户要求改写 TARGET，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, true),
+            definition("summarize", "概括 TARGET 中的主要事实与结论，返回摘要文本。", Target.DOCUMENT_OR_RANGE, false));
+
+    private final AdmissionAuthorization authorization;
+    private final BindingManager bindings;
+    private final ContextService contexts;
+    private final InvocationCoordinator coordinator;
+
+    public DefaultAiActionService(AdmissionAuthorization authorization, BindingManager bindings,
+                                  ContextService contexts, InvocationCoordinator coordinator) {
+        this.authorization = authorization;
+        this.bindings = bindings;
+        this.contexts = contexts;
+        this.coordinator = coordinator;
+    }
+
+    private static AiActionDefinition definition(String id, String purpose, Target target, boolean instructionRequired) {
+        return new AiActionDefinition(new DefinitionRef("action", id, "1"), purpose,
+                Map.of("instruction", new InputField(instructionRequired, 4096)), target, AiActionDefinition.Output.TEXT, 8, 2048);
+    }
+
+    @Override
+    public List<AiActionDefinition> published() {
+        return DEFINITIONS;
+    }
+
+    @Override
+    public Mono<AcceptedExecution> execute(EntryRequests.Action request, ExecutionContext context) {
+        return prepare(request, context, coordinator::submit);
+    }
+
+    @Override
+    public Mono<String> requestDigest(EntryRequests.Action request, ExecutionContext context) {
+        return prepare(request, context, submission -> Mono.just(AdmissionDigests.submission(submission)));
+    }
+
+    private <T> Mono<T> prepare(EntryRequests.Action request, ExecutionContext context,
+                                Function<InvocationSubmission<GenerationRequest>, Mono<T>> use) {
+        return authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), false, current -> {
+            AiActionDefinition definition = DEFINITIONS.stream().filter(action -> action.reference().equals(request.action()))
+                    .findFirst().orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_ACTION_NOT_FOUND));
+            String instruction = instruction(request, definition);
+            return bindings.resolve(request.binding(), request.capability(), current).flatMap(binding -> {
+                int outputTokens = request.maxOutputTokens();
+                long inputTokens = request.maxInputTokens();
+                if (inputTokens > binding.contextWindowTokens() - outputTokens) {
+                    return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED));
+                }
+                ContextBudget budget = new ContextBudget(binding.contextWindowTokens(), inputTokens, outputTokens, 0);
+                ChatMessage user = new ChatMessage(UUID.randomUUID().toString(), ChatMessage.Role.USER,
+                        List.of(new ChatMessage.Text(definition.purpose() + instruction)), List.of(), null);
+                ContextRequest input = new ContextRequest(List.of(user), null, List.of(), request.references(), request.target(), budget);
+                return contexts.assemble(input, binding, current).flatMap(snapshot -> {
+                    GenerationRequest generation = new GenerationRequest(snapshot.messages(), new GenerationOptions(outputTokens, null, null, List.of()),
+                            List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), definition.reference());
+                    InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(request.capability(), binding.definition(),
+                            generation.kind(), generation, request.options(), current);
+                    return use.apply(new InvocationSubmission<>(invocation, snapshot, null, null, null));
+                });
+            });
+        });
+    }
+
+    private static String instruction(EntryRequests.Action request, AiActionDefinition definition) {
+        Map<String, StructuredValue> fields = request.input().fields();
+        InputField rule = definition.input().get("instruction");
+        if (!definition.input().keySet().containsAll(fields.keySet())
+                || definition.target() == Target.RANGE_REQUIRED && request.target().rangeRef() == null
+                || request.references().size() > definition.maxReferences()
+                || request.maxOutputTokens() > definition.maxOutputTokens()
+                || request.options().maxToolSteps() != 0) {
+            throw new AdmissionException(ResultCodeEnum.AI_INVALID_ACTION_INPUT);
+        }
+        StructuredValue supplied = fields.get("instruction");
+        if (supplied == null && !rule.required()) {
+            return "";
+        }
+        if (!(supplied instanceof StructuredValue.StringValue value) || value.value().isBlank()
+                || value.value().length() > rule.maxCharacters()) {
+            throw new AdmissionException(ResultCodeEnum.AI_INVALID_ACTION_INPUT);
+        }
+        return "\n用户要求\n" + value.value();
+    }
+}

@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.*;
 import com.arte.article.contract.ArticleWriting.Summary;
@@ -13,10 +14,12 @@ import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSearchIndex.Ref;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 
 import java.time.Instant;
@@ -25,6 +28,7 @@ import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
@@ -69,13 +73,33 @@ public final class ArticleSearchService {
     public Results query(TrustedActor actor, Query query) {
         Mode mode = index == null ? Mode.SQL : query.mode();
         try {
-            return tx.readOnly(() -> query(actor, query, mode));
+            return tx.readOnly(() -> query(actor, query, mode, false));
         } catch (IndexUnavailable failure) {
-            return tx.readOnly(() -> query(actor, query, Mode.SQL));
+            return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
         }
     }
 
-    private Results query(TrustedActor actor, Query query, Mode mode) {
+    ResourceRetrievalProvider.Candidates aiCandidates(TrustedActor actor, Scope scope, ResourceRetrievalProvider.Query request) {
+        Query query = new Query(List.of(scope), request.keyword(), null, request.limit(), Mode.SQL, null, null);
+        return tx.readOnly(() -> {
+            Results matches = query(actor, query, Mode.SQL, true);
+            List<ResourceRetrievalProvider.Candidate> candidates = new ArrayList<>();
+            long watermark = 0;
+            for (Match match : matches.items()) {
+                Summary article = match.article();
+                Target source = target(article);
+                var revision = articles.revision(source, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                ResourceVersionRef reference = new ResourceVersionRef(ARTICLE.value(), article.articleId(),
+                        Long.toString(article.revisionNo()), null, null, revision.digest());
+                candidates.add(new ResourceRetrievalProvider.Candidate(reference, candidates.size() + 1));
+                watermark = Math.max(watermark, search.latestNotice(source));
+            }
+            return new ResourceRetrievalProvider.Candidates(candidates, "article-sql-v1", watermark,
+                    matches.scanLimited() || matches.nextCursor() != null);
+        });
+    }
+
+    private Results query(TrustedActor actor, Query query, Mode mode, boolean requireEgress) {
         String subject = actor.principal().subjectId();
         List<Scope> scopes = query.workspaceFilters();
         String binding = DefaultCommandExecutor.digest(List.of(subject, query.keyword(), query.view().name(),
@@ -88,8 +112,11 @@ public final class ArticleSearchService {
             List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
             List<Summary> allowed = new ArrayList<>();
             var decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
+            List<AccessDecision> egress = requireEgress ? authorization.batchCheck(actor, candidates.stream().map(article ->
+                    new AccessRequest(article.scope(), new ResourceRef(article.scope().tenantId(), ARTICLE, article.articleId()),
+                            ARTICLE_EGRESS, "article-ai-retrieval")).toList()) : List.of();
             for (int i = 0; i < candidates.size(); i++) {
-                if (decisions.get(i).allowed()) {
+                if (decisions.get(i).allowed() && (!requireEgress || egress.get(i).allowed())) {
                     allowed.add(candidates.get(i));
                 }
             }

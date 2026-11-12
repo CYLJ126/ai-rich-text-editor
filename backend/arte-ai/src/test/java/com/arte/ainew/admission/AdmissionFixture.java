@@ -77,6 +77,7 @@ public final class AdmissionFixture {
      */
     static final Set<String> REGULAR = Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
 
+    final com.arte.ainew.application.auth.AdmissionAuthorization authorization;
     final TestAiConfiguration properties;
     final ExecutionRecordCodec codec;
     final ExecutionContextFactory factory;
@@ -138,7 +139,7 @@ public final class AdmissionFixture {
         this.codec = codec;
         var clock = Clock.systemUTC();
         var resolver = new TestAuthorizationResolver(properties);
-        var authorization = com.arte.ainew.testing.TestAuthorizations.create(resolver, properties, clock);
+        authorization = com.arte.ainew.testing.TestAuthorizations.create(resolver, properties, clock);
         factory = new ExecutionContextFactory(resolver, clock);
         executions = new MybatisExecutionPersistence(dataSource, codec, scheduler, wakeup, dispatchWakeup);
         payloads = new MybatisPayloadPersistence(dataSource, codec, scheduler);

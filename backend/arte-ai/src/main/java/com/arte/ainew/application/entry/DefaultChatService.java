@@ -8,6 +8,7 @@ import com.arte.ainew.api.execution.InvocationCoordinator;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.context.ChatHistoryLoader;
 import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
+import com.arte.ainew.application.support.AdmissionDigests;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.common.execution.AcceptedExecution;
@@ -35,6 +36,8 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * 单条用户文本聊天入口
@@ -72,6 +75,18 @@ public final class DefaultChatService implements ChatService {
 
     @Override
     public Mono<AcceptedExecution> submit(EntryRequests.Chat request, ExecutionContext context) {
+        return prepare(request, context, invocationCoordinator::submit)
+                .doOnNext(accepted -> log.info("AI chat submission accepted, requestedInvocationId={}, acceptedInvocationId={}, traceId={}, conversationId={}",
+                        context.executionId(), accepted.executionId(), context.traceId(), request.conversationId()));
+    }
+
+    @Override
+    public Mono<String> requestDigest(EntryRequests.Chat request, ExecutionContext context) {
+        return prepare(request, context, submission -> Mono.just(AdmissionDigests.submission(submission)));
+    }
+
+    private <T> Mono<T> prepare(EntryRequests.Chat request, ExecutionContext context,
+                                Function<InvocationSubmission<GenerationRequest>, Mono<T>> use) {
         return authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION), false, currentContext ->
                         // 查找会话
                         conversationsService.find(request.conversationId(), currentContext).flatMap(conversation -> {
@@ -79,13 +94,14 @@ public final class DefaultChatService implements ChatService {
                                 throw new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_ACTIVE);
                             }
                             if (request.parentTurnId() != null || request.supersedesTurnId() != null
-                                    || !conversation.resources().isEmpty() || request.context().history() != null) {
+                                    || request.context().history() != null) {
                                 throw new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED);
                             }
                             ContextRequest input = request.context();
                             ContextRequest selection = new ContextRequest(input.messages(), new ContextRequest.HistorySelection(
                                     conversation.conversationId(), request.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS),
-                                    input.memoryIds(), input.resources(), input.target(), input.budget());
+                                    input.memoryIds(), Stream.concat(conversation.resources().stream(), input.resources().stream()).distinct().toList(),
+                                    input.target(), input.budget());
                             // 解析绑定
                             return bindingManager.resolve(request.binding(), request.capability(), currentContext)
                                     // 组装上下文
@@ -96,22 +112,20 @@ public final class DefaultChatService implements ChatService {
                                     .flatMap(snapshot -> admissionCatalogStore.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
                                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
                                             .flatMap(sequence -> {
-                                                GenerationRequest generation = new GenerationRequest(snapshot.messages(), request.generationOptions(), List.of(), new GenerationRequest.TextOutput());
+                                                GenerationRequest generation = new GenerationRequest(snapshot.messages(), request.generationOptions(), List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), null);
                                                 InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(request.capability(), request.binding(), generation.kind(), generation, request.options(), currentContext);
                                                 Instant now = clock.instant();
                                                 // 组装轮次
                                                 Turn turn = new Turn(UUID.randomUUID().toString(), conversation.conversationId(),
-                                                        sequence, null, null, snapshot.messages().getLast(),
+                                                        sequence, null, null, TextInputs.userMessage(snapshot),
                                                         List.of(currentContext.executionId()), null, 0, now, now);
                                                 Invocation.ConversationLink link = new Invocation.ConversationLink(conversation.conversationId(), request.expectedVersion(), turn.turnId());
                                                 // 委托给执行协调器
-                                                return invocationCoordinator.submit(new InvocationSubmission<>(invocation, snapshot, link, turn, null));
+                                                return use.apply(new InvocationSubmission<>(invocation, snapshot, link, turn, null));
                                             }));
                         }))
                 .doOnSubscribe(ignored -> log.info("AI chat submission started, invocationId={}, traceId={}, conversationId={}, expectedVersion={}, bindingId={}",
                         context.executionId(), context.traceId(), request.conversationId(), request.expectedVersion(), request.binding().id()))
-                .doOnNext(accepted -> log.info("AI chat submission accepted, requestedInvocationId={}, acceptedInvocationId={}, traceId={}, conversationId={}",
-                        context.executionId(), accepted.executionId(), context.traceId(), request.conversationId()))
                 .doOnError(error -> log.warn("AI chat submission failed, invocationId={}, traceId={}, conversationId={}, code={}, type={}",
                         context.executionId(), context.traceId(), request.conversationId(),
                         error instanceof AdmissionException rejected ? rejected.getResultCode().name() : "CHAT_SUBMISSION_FAILED",
@@ -138,7 +152,7 @@ public final class DefaultChatService implements ChatService {
                                             authorization.require(renewed, AdmissionAuthorization.READ).flatMap(read ->
                                                     executionStore.findAccepted(owner, original.request().capability().id(), renewed.idempotencyKey())
                                                             // 已受理同键先确认原操作，不因后来新增问题、源快照到期／删除或模型停用重建调用。
-                                                            .map(accepted -> regenerationReceipt(request, original, accepted))
+                                                            .flatMap(accepted -> authorization.readInvocation(accepted, read).map(value -> regenerationReceipt(request, original, value)))
                                                             .switchIfEmpty(Mono.defer(() -> regenerateNew(request, read, original, conversation, turn))))));
                         }));
     }
@@ -165,7 +179,7 @@ public final class DefaultChatService implements ChatService {
                     }
                     return contextService.find(original.contextSnapshotId(), current).flatMap(saved -> {
                         TextInputs.requireActualSnapshot(original, saved);
-                        if (!saved.messages().getLast().equals(turn.userMessage())) {
+                        if (!TextInputs.userMessage(saved).equals(turn.userMessage())) {
                             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
                         }
                         return invocationCoordinator.submit(regenerationSubmission(request, current, original, turn, saved));
@@ -214,7 +228,7 @@ public final class DefaultChatService implements ChatService {
         ContextSnapshot snapshot = new ContextSnapshot(UUID.randomUUID().toString(), saved.history(), saved.modelBinding(),
                 saved.messages(), saved.fragments(), saved.budget(), saved.inputTokens(), saved.estimatedTokens(),
                 saved.tokenizerVersion(), saved.truncations(), saved.contentDigest(), at,
-                at.plus(properties.limits().snapshotRetention()), saved.assistant());
+                at.plus(properties.limits().snapshotRetention()), saved.assistant(), saved.historySources());
         ArrayList<AnswerCandidate> candidates = new ArrayList<>(turn.candidates());
         candidates.add(AnswerCandidate.invocation(context.executionId()));
         // 重放已在上层返回原回执；只有新操作沿用原实际输入并追加候选。
@@ -224,7 +238,7 @@ public final class DefaultChatService implements ChatService {
                 turn.effectiveCandidate(),
                 turn.version() + 1, turn.createdAt(), turnUpdatedAt);
         GenerationRequest generation = (GenerationRequest) original.request().input();
-        GenerationRequest input = new GenerationRequest(snapshot.messages(), generation.options(), generation.tools(), generation.outputFormat());
+        GenerationRequest input = new GenerationRequest(snapshot.messages(), generation.options(), generation.tools(), generation.outputFormat(), snapshot.sources(), generation.action());
         InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(original.request().capability(), original.request().binding(), input.kind(), input, request.options(), context);
         return new InvocationSubmission<>(invocation, snapshot,
                 new Invocation.ConversationLink(turn.conversationId(), request.expectedConversationVersion(), turn.turnId()),

@@ -48,6 +48,9 @@ public final class ToolChatInputs {
 
     public static ContextSnapshot snapshot(String id, ContextSnapshot original, List<ChatMessage> messages,
                                            ToolSetSnapshot tools, Instant at, NewAiProperties.Limits limits) {
+        if (!original.sources().isEmpty()) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
+        }
         long tokens = estimate(messages, tools, limits);
         if (tokens > original.budget().maxInputTokens())
             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
@@ -59,7 +62,7 @@ public final class ToolChatInputs {
         if (!TOKENIZER.equals(input.tokenizerVersion()) || !input.estimatedTokens()
                 || input.inputTokens() != estimate(input.messages(), tools, limits)
                 || !input.contentDigest().equals(digest(input.messages(), tools))
-                || !input.fragments().isEmpty() || !input.truncations().isEmpty())
+                || !input.sources().isEmpty() || !input.truncations().isEmpty())
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
     }
 }

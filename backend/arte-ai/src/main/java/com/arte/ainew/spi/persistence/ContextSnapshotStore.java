@@ -18,6 +18,13 @@ public interface ContextSnapshotStore {
     Mono<StoreOutcome<ContextSnapshot>> put(ExecutionOwner owner, ContextSnapshot snapshot);
 
     /**
+     * 在受理的同一物理事务保存资料快照，禁止退回独立写入。
+     */
+    default StoreOutcome<ContextSnapshot> putInCurrentTransaction(ExecutionOwner owner, ContextSnapshot snapshot) {
+        throw new UnsupportedOperationException("Atomic context persistence unavailable");
+    }
+
+    /**
      * 必须带 owner 读取；不存在返回 empty，应用边界转换为明确错误并重新授权。
      */
     Mono<ContextSnapshot> find(ExecutionOwner owner, String snapshotId);

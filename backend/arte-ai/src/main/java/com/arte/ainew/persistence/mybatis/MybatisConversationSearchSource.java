@@ -11,6 +11,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync.*;
 import com.arte.ainew.serialization.CanonicalJson;
@@ -19,8 +20,8 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.search.ConversationSearchSource;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.mybatis.spring.SqlSessionTemplate;
-import javax.sql.DataSource;
 
+import javax.sql.DataSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -181,7 +182,8 @@ public final class MybatisConversationSearchSource implements ConversationSearch
             int ordinal = turn == null ? -1 : turn.candidates().indexOf(ToolChatProjection.candidate(i));
             if (turn != null && !turn.conversationId().equals(c.conversationId()))
                 throw new IllegalStateException("Turn scope mismatch");
-            if (ordinal >= 0 && i.state().terminal() && i.result() != null) {
+            if (ordinal >= 0 && i.state().terminal() && i.result() != null
+                    && (!(i.request().input() instanceof GenerationRequest request) || request.sources().isEmpty())) {
                 var ref = i.result();
                 var row = payloads.result(ref.resultId());
                 String ownerKey = key(c.owner().tenantId(), c.owner().workspaceId(), c.owner().subjectId());

@@ -24,6 +24,13 @@ public interface ChatService {
     Mono<AcceptedExecution> submit(EntryRequests.Chat request, ExecutionContext context);
 
     /**
+     * 固定本次会话版本下的受理语义，用于原键回执查询。
+     */
+    default Mono<String> requestDigest(EntryRequests.Chat request, ExecutionContext context) {
+        return Mono.error(new UnsupportedOperationException("Chat receipt digest unavailable"));
+    }
+
+    /**
      * 校验原调用及会话归属，复用固定 Turn；重建／重新授权上下文，新建 Invocation 并关联原调用。
      * <p>
      * 同一个 Turn

@@ -73,7 +73,13 @@ public final class ExecutionContextFactory {
      * @return 操作结果，或认证、授权、准备、超时错误
      */
     public <T> Mono<T> prepareCurrent(ExecutionContextRequest request, Function<ExecutionContext, Mono<T>> work) {
-        Authentication captured = SecurityContextHolder.getContext().getAuthentication();
+        return prepare(SecurityContextHolder.getContext().getAuthentication(), request, work);
+    }
+
+    /**
+     * 使用入口已捕获的认证身份准备当前配置和指定权限，适用于业务应用组合。
+     */
+    public <T> Mono<T> prepare(Authentication captured, ExecutionContextRequest request, Function<ExecutionContext, Mono<T>> work) {
         if (!(authorizationResolver instanceof ExecutionPreparationAuthorizationResolver preparations)
                 || captured == null || !captured.isAuthenticated() || captured instanceof AnonymousAuthenticationToken) {
             return create(captured, request).flatMap(work).timeout(request.timeout());
@@ -99,7 +105,14 @@ public final class ExecutionContextFactory {
      * MVC 身份仍在调用时捕获；快照按订阅创建，数据库读取完成后才进入本次只读操作。
      */
     public <T> Mono<T> readCurrent(ExecutionContextRequest request, boolean includeConfiguration, Function<ExecutionContext, Mono<T>> work) {
-        Authentication captured = SecurityContextHolder.getContext().getAuthentication();
+        return read(SecurityContextHolder.getContext().getAuthentication(), request, includeConfiguration, work);
+    }
+
+    /**
+     * 从可信入口捕获的认证身份准备一次只读操作。
+     */
+    public <T> Mono<T> read(Authentication captured, ExecutionContextRequest request, boolean includeConfiguration,
+                            Function<ExecutionContext, Mono<T>> work) {
         if (!(authorizationResolver instanceof ExecutionReadAuthorizationResolver reads)) {
             return create(captured, request).flatMap(work).timeout(request.timeout());
         }

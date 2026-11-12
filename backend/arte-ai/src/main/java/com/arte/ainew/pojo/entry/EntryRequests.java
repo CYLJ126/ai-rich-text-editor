@@ -5,9 +5,11 @@ import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 
 import java.io.Serializable;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -58,13 +60,21 @@ public final class EntryRequests {
     }
 
     /**
-     * action 必须是已发布固定版本；context=null 表示动作不选入额外上下文，不要求会话。
+     * 以已发布固定动作版本执行明确选择的目标及参考资料。
      */
-    public record Action(DefinitionRef action, StructuredValue.ObjectValue input,
-                         ContextRequest context, ExecutionOptions options) implements Serializable {
+    public record Action(DefinitionRef action, StructuredValue.ObjectValue input, ResourceVersionRef target,
+                         List<ResourceVersionRef> references, DefinitionRef capability, DefinitionRef binding,
+                         long maxInputTokens, int maxOutputTokens, ExecutionOptions options) implements Serializable {
         public Action {
             Objects.requireNonNull(action, "action").requireType("action");
             Objects.requireNonNull(input, "input");
+            Objects.requireNonNull(target, "target");
+            references = ContractChecks.list(references, "references", 0, 16);
+            ContractChecks.unique(references, "references");
+            Objects.requireNonNull(capability, "capability").requireType("capability");
+            Objects.requireNonNull(binding, "binding").requireType("binding");
+            ContractChecks.range(maxInputTokens, "maxInputTokens", 1, 10_000_000);
+            ContractChecks.range(maxOutputTokens, "maxOutputTokens", 1, 1_000_000);
             Objects.requireNonNull(options, "options");
         }
     }

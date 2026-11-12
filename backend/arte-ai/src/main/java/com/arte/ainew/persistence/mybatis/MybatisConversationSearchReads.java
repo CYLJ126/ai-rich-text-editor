@@ -13,6 +13,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.conversation.ConversationArchiveReader;
@@ -25,8 +26,8 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import javax.sql.DataSource;
 
+import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -176,6 +177,9 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
     }
 
     private InvocationResult.Generation generation(ExecutionOwner owner, Invocation i, PersistenceRows.ResultBatchRow row) {
+        if (i.request().input() instanceof GenerationRequest request && !request.sources().isEmpty()) {
+            return null;
+        }
         var ref = i.result();
         if (!"model-result".equals(ref.resultType()) || i.request().kind() != com.arte.ainew.pojo.control.CapabilityDescriptor.Kind.GENERATION)
             return null;

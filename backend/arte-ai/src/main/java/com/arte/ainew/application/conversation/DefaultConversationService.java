@@ -10,6 +10,7 @@ import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.conversation.*;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
 import com.arte.core.enums.ResultCodeEnum;
@@ -20,6 +21,7 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.MybatisPages;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -73,17 +75,23 @@ public final class DefaultConversationService implements ConversationService {
         return authorization.requireWrite(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             ContractChecks.text(title, "title", 256);
             List<ResourceVersionRef> selections = ContractChecks.list(resources, "resources", 0, ContractChecks.MAX_ITEMS);
-            if (profile != null && (assistants == null || !"chat-profile".equals(profile.type())) || !selections.isEmpty()) {
+            if (profile != null && (assistants == null || !"chat-profile".equals(profile.type()))) {
                 throw new AdmissionException(ResultCodeEnum.AI_CONVERSATION_CONFIGURATION_NOT_SUPPORTED);
             }
             ContractChecks.id(current.idempotencyKey(), "idempotencyKey");
             Instant now = clock.instant();
             Conversation conversation = new Conversation(UUID.randomUUID().toString(), ExecutionOwners.from(current), title, 0, profile,
                     selections, Conversation.State.ACTIVE, now, now);
-            Mono<StoreOutcome<Conversation>> creation = profile == null ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest)
-                    : admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest,
-                    () -> assistants.requireNewConversation(current, profile));
-            return creation.map(outcome -> {
+            Mono<StoreOutcome<Conversation>> creation = profile == null && selections.isEmpty()
+                    ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest)
+                    : admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
+                if (profile != null) {
+                    assistants.requireNewConversation(current, profile);
+                }
+                authorization.resourceContexts().requireInCurrentTransaction(selections, Purpose.CONVERSATION, current);
+            });
+            return authorization.resourceContexts().authorizeReferences(selections, Purpose.CONVERSATION, current)
+                    .then(creation).map(outcome -> {
                 if (!outcome.successful()) {
                     log.warn("AI conversation creation rejected, invocationId={}, traceId={}, code={}", current.executionId(), current.traceId(), outcome.code());
                     throw AdmissionException.fromStoreRejection(outcome.code());
@@ -161,10 +169,12 @@ public final class DefaultConversationService implements ConversationService {
         // 搜索的普通打开入口复用详情，归档资格不能只在 PIT 或消息定位路径校验。
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION)
                         .flatMap(current -> admissionCatalogStore.findConversation(ExecutionOwners.from(current), id)
-                                .flatMap(value -> archives == null ? Mono.just(value)
+                                .flatMap(value -> (archives == null ? Mono.just(value)
                                         : archives.findArchivedConversationIds(ExecutionOwners.from(current), java.util.Set.of(id))
                                         .switchIfEmpty(Mono.error(new IllegalStateException("Archive qualification is unavailable")))
-                                        .flatMap(excluded -> excluded.contains(id) ? Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)) : Mono.just(value))))
+                                        .flatMap(excluded -> excluded.contains(id) ? Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)) : Mono.just(value)))
+                                        .flatMap(visible -> authorization.resourceContexts().authorizeReferences(visible.resources(), Purpose.REPLAY, current)
+                                                .thenReturn(visible))))
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND))),
                 context, "getConversation", id, null, null);
     }
@@ -187,7 +197,12 @@ public final class DefaultConversationService implements ConversationService {
     public Mono<ConversationPage<Conversation>> list(PageParam page, ExecutionContext context) {
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             Page<Conversation> pagination = MybatisPages.from(page);
-            return admissionCatalogStore.listConversations(ExecutionOwners.from(current), pagination.getCurrent(), pagination.getSize());
+            return admissionCatalogStore.listConversations(ExecutionOwners.from(current), pagination.getCurrent(), pagination.getSize())
+                    .flatMap(result -> Flux.fromIterable(result.records()).concatMap(conversation ->
+                                    authorization.resourceContexts().authorizeReferences(conversation.resources(), Purpose.REPLAY, current)
+                                            .thenReturn(conversation)
+                                            .onErrorResume(org.springframework.security.access.AccessDeniedException.class, error -> Mono.empty()))
+                            .collectList().map(visible -> new ConversationPage<>(result.current(), result.size(), result.total(), visible)));
         }), context, "listConversations", null, page, null);
     }
 
