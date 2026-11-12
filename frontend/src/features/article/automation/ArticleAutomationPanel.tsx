@@ -1,0 +1,813 @@
+import {Alert, Button, Drawer, Input, Select, Space, Tag} from 'antd';
+import {useEffect, useRef, useState} from 'react';
+import type {ChatTestConfig} from '@/features/ainew/config';
+import {readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
+import {
+  type ArticleReference,
+  type AutomationKind,
+  type AutomationOutput,
+  automationPost,
+  type AutomationRun,
+  type AutomationStart,
+  type Money,
+  type SkillDraft,
+  type SkillState,
+  type SkillVersion,
+} from '@/services/arte-article/automation';
+import type {ArticleTarget, DraftReceipt,} from '@/services/arte-article/writing';
+import type {CommandReceipt} from '@/services/platform/workspaceTypes';
+
+const kinds = {
+  SKILL_TRIAL: 'Skill 试用',
+  DRAFTING: '资料起草',
+  REVIEW_AGENT: '证据审阅',
+};
+const states = {
+  READY: '可继续',
+  ADMITTING: '受理待确认',
+  RUNNING: '执行中',
+  WAITING_CONFIRMATION: '等待确认提纲',
+  UNKNOWN: '等待核对',
+  COMPLETED: '已完成',
+  STOPPED: '已停止',
+  FAILED: '未完成',
+};
+const steps = {
+  TRIAL: '试用',
+  OUTLINE: '提纲',
+  DRAFT: '起草',
+  VALIDATE: '校验',
+  IDENTIFY_GAPS: '检查缺口',
+  COMPARE: '比较证据',
+  SUGGEST: '修订建议',
+};
+const skillStates = {
+  DRAFT: '草稿',
+  VERIFIED: '已验证',
+  PUBLISHED: '已发布',
+  DISABLED: '已停用',
+};
+const reasons: Record<string, string> = {
+  DEADLINE: '任务期限已到。',
+  RECEIPT_UNCONFIRMED: '暂未找到原步骤回执。可继续核对。',
+  RECONCILIATION_REQUIRED: '执行或结算仍待核对。',
+  STOP_REQUESTED: '已登记停止，正在核对原调用。',
+  USAGE_OUTSIDE_QUOTE: '供应商用量超出本次预估范围，需核对。',
+  STOPPED: '任务已停止。',
+  INSUFFICIENT_EVIDENCE: '当前资料不足以继续。',
+  STEP_LIMIT: '已达到步骤上限。',
+  INCOMPLETE_OUTPUT: '模型没有返回完整文本。',
+};
+type Pending = { key: string; path: string; body: object };
+type SkillFields = Pick<
+  SkillDraft,
+  'name' | 'purpose' | 'instructions' | 'trialExpectation'
+>;
+const emptySkill: SkillFields = {
+  name: '',
+  purpose: '',
+  instructions: '',
+  trialExpectation: '',
+};
+const labels: Record<keyof SkillFields, string> = {
+  name: 'Skill 名称',
+  purpose: '用途',
+  instructions: '写作规范',
+  trialExpectation: '试用核对要求',
+};
+
+export default function ArticleAutomationPanel({
+                                                 target,
+                                                 subjectId,
+                                                 revisionNo,
+                                                 articleVersion,
+                                                 clean,
+                                                 editable,
+                                                 config,
+                                                 sources,
+                                                 agent,
+                                                 close,
+                                               }: {
+  target: ArticleTarget;
+  subjectId: string;
+  revisionNo: number;
+  articleVersion: number;
+  clean: boolean;
+  editable: boolean;
+  config: ChatTestConfig | null;
+  sources: ArticleReference[];
+  agent?: boolean;
+  close(): void;
+}) {
+  const storage = storageKey(
+    {userId: subjectId, scope: target.scope},
+    'article-automation-pending',
+    target.articleId,
+  );
+  const [pending, setPending] = useState(
+    () => readValue<Pending>(storage).value ?? undefined,
+  );
+  const [skills, setSkills] = useState<SkillVersion[]>([]);
+  const [selected, setSelected] = useState<SkillVersion>();
+  const [skillForm, setSkillForm] = useState<SkillFields>(emptySkill);
+  const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const [run, setRun] = useState<AutomationRun>();
+  const [output, setOutput] = useState<{
+    step: number;
+    value: AutomationOutput;
+  }>();
+  const [kind, setKind] = useState<AutomationKind>('DRAFTING');
+  const [instruction, setInstruction] = useState('');
+  const [draftInstruction, setDraftInstruction] = useState('');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('');
+  const [maxSteps, setMaxSteps] = useState(3);
+  const [draftSections, setDraftSections] = useState(2);
+  const [timeout, setTimeoutSeconds] = useState(600);
+  const [error, setError] = useState('');
+  const [savedDraft, setSavedDraft] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const mutation = useRef(false);
+  const lifetime = useRef<AbortController | null>(null);
+  const {
+    articleId,
+    scope: {tenantId, workspaceId},
+  } = target;
+  const choice =
+    kind === 'SKILL_TRIAL'
+      ? selected?.state === 'DRAFT'
+      : !selected || selected.state === 'PUBLISHED';
+  const money: Money | undefined =
+    /^\d{1,12}(?:\.\d{1,8})?$/.test(amount) && /^[A-Z]{3}$/.test(currency)
+      ? {amount, currency}
+      : undefined;
+  const validTimeout =
+    Number.isInteger(timeout) && timeout >= 15 && timeout <= 3600;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const scopeTarget = {articleId, scope: {tenantId, workspaceId}};
+    const token = currentAiCredential();
+    void Promise.all([
+      automationPost<SkillVersion[]>(
+        'skills/list',
+        scopeTarget,
+        controller.signal,
+      ),
+      automationPost<AutomationRun[]>(
+        'runs/recent',
+        scopeTarget,
+        controller.signal,
+      ),
+    ])
+      .then(([versions, history]) => {
+        if (!controller.signal.aborted && currentAiCredential() === token) {
+          setSkills(versions);
+          setRuns(history);
+          setRun((current) => current ?? history[0]);
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(message(failure));
+      });
+    return () => controller.abort();
+  }, [articleId, tenantId, workspaceId, subjectId]);
+
+  function operate(work: (signal?: AbortSignal) => Promise<void>) {
+    if (mutation.current) return;
+    mutation.current = true;
+    setBusy(true);
+    setError('');
+    void work(lifetime.current?.signal)
+      .catch((failure) => {
+        setOutput(undefined);
+        setError(message(failure));
+      })
+      .finally(() => {
+        mutation.current = false;
+        setBusy(false);
+      });
+  }
+
+  function remember(next: AutomationRun) {
+    setRun(next);
+    setRuns((history) =>
+      [next, ...history.filter((value) => value.id !== next.id)].slice(0, 20),
+    );
+  }
+
+  function saveSkill(next: SkillVersion) {
+    setSelected(next);
+    setSkillForm(next.draft);
+    setSkills((previous) => [
+      next,
+      ...previous.filter((value) => skillKey(value) !== skillKey(next)),
+    ]);
+  }
+
+  function create(next: Pending) {
+    operate(async (signal) => {
+      if (!writeValue(storage, next))
+        throw new Error('浏览器无法保存原任务请求。');
+      setPending(next);
+      try {
+        const token = currentAiCredential();
+        const value = await automationPost<AutomationRun>(
+          next.path,
+          next.body,
+          signal,
+          next.key,
+        );
+        if (signal?.aborted || currentAiCredential() !== token) return;
+        if (!removeValue(storage))
+          throw new Error('已受理，原请求仍保存在本地。');
+        setPending(undefined);
+        setOutput(undefined);
+        remember(value);
+      } catch (failure) {
+        if (
+          failure instanceof AiApiError &&
+          failure.httpStatus >= 400 &&
+          failure.httpStatus < 500 &&
+          failure.httpStatus !== 408 &&
+          failure.httpStatus !== 409
+        ) {
+          removeValue(storage);
+          setPending(undefined);
+        }
+        throw failure;
+      }
+    });
+  }
+
+  function start() {
+    if (
+      !config ||
+      !money ||
+      !clean ||
+      !validTimeout ||
+      !choice ||
+      sources.length > 8
+    )
+      return;
+    const body: AutomationStart = {
+      target,
+      revisionNo,
+      kind,
+      skill: selected?.reference,
+      sources,
+      capability: {
+        type: 'capability',
+        id: config.capabilityId,
+        version: config.capabilityVersion,
+      },
+      binding: {
+        type: 'binding',
+        id: config.bindingId,
+        version: config.bindingVersion,
+      },
+      budgetRef: config.budgetRef,
+      maxCost: money,
+      inputTokens: config.maxInputTokens,
+      outputTokens: Math.min(config.maxOutputTokens, 512),
+      maxSteps:
+        kind === 'SKILL_TRIAL'
+          ? 1
+          : kind === 'DRAFTING'
+            ? draftSections + 2
+            : maxSteps,
+      maxSources: 8,
+      timeoutSeconds: timeout,
+      instruction,
+    };
+    create({path: 'runs/start', body, key: crypto.randomUUID()});
+  }
+
+  function draft() {
+    if (!config) return;
+    operate(async (signal) => {
+      const skillId = selected?.reference.id ?? crypto.randomUUID();
+      const version = Math.max(
+        0,
+        ...skills
+          .filter((item) => item.reference.id === skillId)
+          .map((item) => Number(item.reference.version)),
+      );
+      saveSkill(
+        await automationPost<SkillVersion>(
+          'skills/draft',
+          {
+            target,
+            draft: {
+              ...skillForm,
+              skillId,
+              expectedVersion: version,
+              examples: [],
+              resources: [],
+              action: {type: 'action', id: 'outline', version: '1'},
+              capability: {
+                type: 'capability',
+                id: config.capabilityId,
+                version: config.capabilityVersion,
+              },
+              binding: {
+                type: 'binding',
+                id: config.bindingId,
+                version: config.bindingVersion,
+              },
+            },
+          },
+          signal,
+        ),
+      );
+    });
+  }
+
+  function changeSkill(next: SkillState) {
+    if (!selected) return;
+    operate(async (signal) =>
+      saveSkill(
+        await automationPost<SkillVersion>(
+          'skills/transition',
+          {
+            target,
+            change: {
+              reference: selected.reference,
+              expected: selected.state,
+              next,
+              trialRunId: next === 'VERIFIED' ? run?.id : undefined,
+            },
+          },
+          signal,
+        ),
+      ),
+    );
+  }
+
+  function refresh(id: string) {
+    operate(async (signal) =>
+      remember(
+        await automationPost<AutomationRun>(
+          'runs/refresh',
+          {target, id},
+          signal,
+        ),
+      ),
+    );
+  }
+
+  function stepCommand(path: 'advance' | 'stop', confirmOutputDigest?: string) {
+    if (!run) return;
+    operate(async (signal) =>
+      remember(
+        await automationPost<AutomationRun>(
+          `runs/${path}`,
+          {
+            target,
+            command: {
+              id: run.id,
+              revision: run.revision,
+              confirmOutputDigest,
+            },
+          },
+          signal,
+        ),
+      ),
+    );
+  }
+
+  function readOutput(step: number) {
+    if (!run) return;
+    operate(async (signal) =>
+      setOutput({
+        step,
+        value: await automationPost<AutomationOutput>(
+          'runs/output',
+          {target, id: run.id, step},
+          signal,
+        ),
+      }),
+    );
+  }
+
+  function savePrivateDraft() {
+    if (!run || !output) return;
+    operate(async (signal) => {
+      await automationPost<CommandReceipt<DraftReceipt>>(
+        'runs/save-private-draft',
+        {
+          target,
+          id: run.id,
+          step: output.step,
+          baseVersion: articleVersion,
+          digest: output.value.digest,
+        },
+        signal,
+      );
+      setSavedDraft(true);
+    });
+  }
+
+  const trialReady =
+    run?.state === 'COMPLETED' &&
+    run.intent.kind === 'SKILL_TRIAL' &&
+    output?.step === 0 &&
+    run.steps[0]?.outputDigest === output.value.digest &&
+    selected &&
+    run.intent.skill &&
+    skillKey(selected) === refKey(run.intent.skill);
+  const confirmedOutline =
+    run?.state === 'WAITING_CONFIRMATION' &&
+    output?.step === 0 &&
+    run.steps[0]?.outputDigest === output.value.digest;
+
+  return (
+    <Drawer title="写作自动化" size="large" open onClose={close}>
+      <div className="space-y-4">
+        {error && <Alert type="error" title={error}/>}
+        <details>
+          <summary>Skill 版本</summary>
+          <div className="space-y-2">
+            <Select
+              className="w-full"
+              aria-label="固定 Skill"
+              allowClear
+              placeholder="选择 Skill 版本"
+              value={selected ? skillKey(selected) : undefined}
+              options={skills.map((value) => ({
+                value: skillKey(value),
+                label: `${value.draft.name} · v${value.reference.version} · ${skillStates[value.state]}`,
+              }))}
+              onChange={(key) => {
+                const value = skills.find((item) => skillKey(item) === key);
+                setSelected(value);
+                setSkillForm(value?.draft ?? emptySkill);
+              }}
+            />
+            {(Object.keys(labels) as Array<keyof SkillFields>).map((key) => (
+              <Input.TextArea
+                key={key}
+                aria-label={labels[key]}
+                placeholder={labels[key]}
+                value={skillForm[key]}
+                autoSize
+                maxLength={
+                  {
+                    name: 100,
+                    purpose: 200,
+                    instructions: 800,
+                    trialExpectation: 300,
+                  }[key]
+                }
+                onChange={(event) =>
+                  setSkillForm((value) => ({
+                    ...value,
+                    [key]: event.target.value,
+                  }))
+                }
+              />
+            ))}
+            <Space wrap>
+              <Button
+                disabled={
+                  busy ||
+                  !config ||
+                  Object.values(skillForm).some((value) => !value.trim())
+                }
+                onClick={draft}
+              >
+                {selected ? '保存为新版本' : '保存 Skill 草稿'}
+              </Button>
+              {selected?.state === 'DRAFT' && (
+                <Button
+                  disabled={busy || !trialReady}
+                  onClick={() => changeSkill('VERIFIED')}
+                >
+                  确认试用通过
+                </Button>
+              )}
+              {selected?.state === 'VERIFIED' && (
+                <Button
+                  disabled={busy}
+                  onClick={() => changeSkill('PUBLISHED')}
+                >
+                  发布该版本
+                </Button>
+              )}
+              {selected?.state === 'PUBLISHED' && (
+                <Button disabled={busy} onClick={() => changeSkill('DISABLED')}>
+                  停用该版本
+                </Button>
+              )}
+            </Space>
+          </div>
+        </details>
+
+        {!config && (
+          <Alert type="info" title="先在文章 AI 中应用模型和预算配置。"/>
+        )}
+        <div>
+          目标为整篇文章的已保存修订 {revisionNo}，附带 {sources.length}{' '}
+          篇已选参考资料。
+        </div>
+        <Space wrap>
+          <Select
+            aria-label="自动化类型"
+            value={kind}
+            onChange={setKind}
+            options={(agent
+                ? ['DRAFTING', 'SKILL_TRIAL', 'REVIEW_AGENT']
+                : ['DRAFTING', 'SKILL_TRIAL']
+            ).map((value) => ({
+              value: value as AutomationKind,
+              label: kinds[value as AutomationKind],
+            }))}
+          />
+          <Input
+            aria-label="任务费用上限"
+            placeholder="费用上限"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            inputMode="decimal"
+          />
+          <Input
+            aria-label="预算币种"
+            placeholder="预算币种"
+            maxLength={3}
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+          />
+          <Input
+            aria-label="任务时限（秒）"
+            title="任务时限（秒）"
+            type="number"
+            min={15}
+            max={3600}
+            value={timeout}
+            onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+          />
+          {kind === 'REVIEW_AGENT' && (
+            <Select
+              aria-label="最大步骤数"
+              value={maxSteps}
+              onChange={setMaxSteps}
+              options={[1, 2, 3].map((value) => ({
+                value,
+                label: `最多 ${value} 步`,
+              }))}
+            />
+          )}
+          {kind === 'DRAFTING' && (
+            <Select
+              aria-label="正文起草段数"
+              value={draftSections}
+              onChange={setDraftSections}
+              options={[
+                {value: 1, label: '单段起草'},
+                {value: 2, label: '两段起草'},
+              ]}
+            />
+          )}
+        </Space>
+        {selected && (
+          <div>
+            选用 Skill {selected.draft.name} · v{selected.reference.version}
+          </div>
+        )}
+        <Input.TextArea
+          aria-label="任务要求"
+          placeholder="任务要求"
+          maxLength={400}
+          value={instruction}
+          onChange={(event) => setInstruction(event.target.value)}
+          autoSize={{minRows: 2, maxRows: 5}}
+        />
+        <Space wrap>
+          {pending ? (
+            <Button disabled={busy} onClick={() => create(pending)}>
+              核对原任务
+            </Button>
+          ) : (
+            <Button
+              disabled={
+                busy ||
+                !config ||
+                !clean ||
+                !money ||
+                !validTimeout ||
+                !choice ||
+                sources.length > 8
+              }
+              onClick={start}
+            >
+              登记任务
+            </Button>
+          )}
+          {runs.length > 0 && (
+            <Select
+              aria-label="最近自动化任务"
+              placeholder="打开最近任务"
+              value={run?.id}
+              options={runs.map((value) => ({
+                value: value.id,
+                label: `${kinds[value.intent.kind]} · 修订 ${value.intent.target.version} · ${states[value.state]}`,
+              }))}
+              onChange={(id) => {
+                setOutput(undefined);
+                refresh(id);
+              }}
+            />
+          )}
+        </Space>
+
+        {run && (
+          <section aria-label="任务检查点" className="space-y-2 border-t pt-3">
+            {run.intent.kind === 'REVIEW_AGENT' && !agent && (
+              <Alert type="info" title="证据审阅已停用，仍可核对历史任务。"/>
+            )}
+            <Space wrap>
+              <Tag>{kinds[run.intent.kind]}</Tag>
+              <Tag>{states[run.state]}</Tag>
+              <span>
+                修订 {run.intent.target.version} · 每步预估上限{' '}
+                {run.perStep.amount} {run.perStep.currency}
+              </span>
+              <span>截止 {new Date(run.deadline).toLocaleString()}</span>
+              <span>
+                任务上限 {run.intent.maxCost.amount}{' '}
+                {run.intent.maxCost.currency}
+              </span>
+            </Space>
+            {run.reusedOutlineFrom && <div>已复用原任务的固定提纲。</div>}
+            {run.reason && (
+              <Alert
+                type="info"
+                title={reasons[run.reason] ?? `执行状态 ${run.reason}`}
+              />
+            )}
+            {run.next && <div>下一步 {steps[run.next]}</div>}
+            <ol className="space-y-1">
+              {run.steps.map((step, index) => {
+                const label =
+                  step.kind === 'DRAFT'
+                    ? `起草第 ${index} 段`
+                    : steps[step.kind];
+                return (
+                  <li key={step.requestDigest}>
+                    <Space wrap>
+                      <span>
+                        {label} ·{' '}
+                        {step.outputDigest
+                          ? '已核对'
+                          : step.invocationId
+                            ? '已受理'
+                            : '回执待确认'}
+                      </span>
+                      {step.outputDigest && (
+                        <Button
+                          size="small"
+                          disabled={busy}
+                          onClick={() => readOutput(index)}
+                        >
+                          查看{label}
+                        </Button>
+                      )}
+                    </Space>
+                  </li>
+                );
+              })}
+            </ol>
+            {output && (
+              <section className="rounded border p-3" aria-label="固定步骤结果">
+                <div className="whitespace-pre-wrap break-words">
+                  {output.value.text}
+                </div>
+                {run.state === 'COMPLETED' &&
+                  ['DRAFT', 'SUGGEST'].includes(
+                    run.steps[output.step]?.kind ?? '',
+                  ) && (
+                    <Button
+                      size="small"
+                      disabled={
+                        busy ||
+                        !clean ||
+                        !editable ||
+                        String(revisionNo) !== run.intent.target.version ||
+                        output.value.sources.some(
+                          (source) =>
+                            source.resourceId !== articleId ||
+                            source.version !== run.intent.target.version,
+                        )
+                      }
+                      onClick={savePrivateDraft}
+                    >
+                      确认追加到私有草稿
+                    </Button>
+                  )}
+              </section>
+            )}
+            {savedDraft && (
+              <Alert type="success" title="已保存到我的私有草稿。"/>
+            )}
+            <Space wrap>
+              <Button disabled={busy} onClick={() => refresh(run.id)}>
+                核对任务状态
+              </Button>
+              {run.state === 'READY' &&
+                (run.intent.kind !== 'REVIEW_AGENT' || agent) && (
+                  <Button
+                    type="primary"
+                    disabled={busy}
+                    onClick={() => stepCommand('advance')}
+                  >
+                    执行下一步
+                  </Button>
+                )}
+              {run.state === 'ADMITTING' &&
+                (run.intent.kind !== 'REVIEW_AGENT' || agent) && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => stepCommand('advance')}
+                  >
+                    用原键恢复受理
+                  </Button>
+                )}
+              {run.state === 'WAITING_CONFIRMATION' && (
+                <Button
+                  type="primary"
+                  disabled={busy || !confirmedOutline}
+                  onClick={() => stepCommand('advance', output?.value.digest)}
+                >
+                  确认此提纲并起草
+                </Button>
+              )}
+              {[
+                'READY',
+                'WAITING_CONFIRMATION',
+                'RUNNING',
+                'ADMITTING',
+                'UNKNOWN',
+              ].includes(run.state) && (
+                <Button disabled={busy} onClick={() => stepCommand('stop')}>
+                  停止任务
+                </Button>
+              )}
+            </Space>
+            {run.intent.kind === 'DRAFTING' && run.steps[0]?.outputDigest && (
+              <Space wrap>
+                <Input
+                  aria-label="起草补充要求"
+                  placeholder="起草补充要求"
+                  value={draftInstruction}
+                  maxLength={200}
+                  onChange={(event) => setDraftInstruction(event.target.value)}
+                />
+                <Button
+                  disabled={
+                    busy ||
+                    !!pending ||
+                    !money ||
+                    !validTimeout ||
+                    !draftInstruction.trim()
+                  }
+                  onClick={() =>
+                    create({
+                      key: crypto.randomUUID(),
+                      path: 'runs/redraft',
+                      body: {
+                        target,
+                        command: {
+                          id: run.id,
+                          revision: run.revision,
+                          draftInstruction,
+                          maxCost: money,
+                          timeoutSeconds: timeout,
+                        },
+                      },
+                    })
+                  }
+                >
+                  复用提纲并登记新起草
+                </Button>
+              </Space>
+            )}
+          </section>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function refKey(ref: { id: string; version: string }) {
+  return JSON.stringify([ref.id, ref.version]);
+}
+
+function skillKey(skill: SkillVersion) {
+  return refKey(skill.reference);
+}
+
+function message(failure: unknown) {
+  return failure instanceof Error ? failure.message : '操作暂不可用';
+}

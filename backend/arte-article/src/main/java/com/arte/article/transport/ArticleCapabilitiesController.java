@@ -1,5 +1,6 @@
 package com.arte.article.transport;
 
+import com.arte.ainew.api.orchestrator.AgentRuntime;
 import com.arte.article.api.ArticleCommandService;
 import com.arte.article.application.*;
 import com.arte.article.contract.ArticleContracts;
@@ -32,18 +33,23 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleProjectionService> projection;
     private final ObjectProvider<ArticleAiService> ai;
     private final ObjectProvider<ArticleGovernanceService> governance;
+    private final ObjectProvider<ArticleAutomationController> automation;
+    private final ObjectProvider<AgentRuntime> agents;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
                                          ObjectProvider<ArticleCollaborationService> collaboration,
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
-                                         ObjectProvider<ArticleGovernanceService> governance) {
+                                         ObjectProvider<ArticleGovernanceService> governance,
+                                         ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
         this.projection = projection;
         this.ai = ai;
         this.governance = governance;
+        this.automation = automation;
+        this.agents = agents;
     }
 
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
@@ -54,10 +60,12 @@ public class ArticleCapabilitiesController {
         ArticleProjectionService search = projection.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
         boolean governed = governance.getIfAvailable() != null;
+        boolean automated = automation.getIfAvailable() != null;
         return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", false), Map.entry("aiWriting", aiWriting), Map.entry("publication", collaborative),
-                Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed))));
+                Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
+                Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null))));
     }
 }

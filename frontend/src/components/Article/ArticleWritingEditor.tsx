@@ -57,6 +57,8 @@ export interface ArticleWritingEditorProps {
   collaboration?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
+  automation?: boolean;
+  automationAgent?: boolean;
   governance?: boolean;
   aiConversationId?: string;
   onOpenArticle?: (articleId: string) => void;
@@ -102,6 +104,8 @@ function EditorSession({
                          collaboration,
                          keywordSearch,
                          aiWriting,
+                         automation,
+                         automationAgent,
                          governance,
                          aiConversationId,
                          onOpenArticle
@@ -629,7 +633,8 @@ function EditorSession({
                               editable={detail.editable} clean={clean && !model.draft}
                               onClose={() => setGovernanceOpen(false)} onOpenArticle={onOpenArticle}/>}
     {aiWriting && aiVisited &&
-      <ArticleAiPanel governance={governance} open={aiOpen} close={() => setAiOpen(false)} target={target}
+      <ArticleAiPanel governance={governance} automation={automation} automationAgent={automationAgent}
+                      open={aiOpen} close={() => setAiOpen(false)} target={target}
                                                subjectId={subjectId} chatUserId={chatUserId} title={model.title}
                                                initialConversationId={aiConversationId} base={aiBase}
                                                instance={model.instance}

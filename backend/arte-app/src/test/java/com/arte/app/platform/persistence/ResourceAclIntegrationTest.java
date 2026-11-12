@@ -1,5 +1,10 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.ainew.common.execution.ExecutionAuthorization;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ainew.pojo.automation.Automation;
+import com.arte.ainew.pojo.budget.Money;
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
 import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
@@ -35,6 +40,8 @@ import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
@@ -42,6 +49,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +64,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -520,6 +529,37 @@ class ResourceAclIntegrationTest {
                     DeliveryMode.FIXED, List.of(new ItemSelection(id, 2, null)), null)).code());
             assertEquals(1, delivery.content(DeliveryKind.PUBLICATION, published.id(), null).items().getFirst().revisionNo());
         }
+    }
+
+    @Test
+    void articleAutomationDraftRequiresConfirmedResultAndUsesTheExistingPrivateBranch() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        String id = createArticle(fixture, "自动化正文").resourceId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        var initial = fixture.writing().get(alice, target);
+        var persistence = new ArticlePersistenceContext(source, tx);
+        var articles = new ArticleJdbcStore(persistence);
+        var sourceAdapter = new ArticleAiContextAdapter(articles, services.authorization(), services.writeGuard(), identity, tx, clock);
+        var drafts = new ArticleAutomationDrafts(fixture.writing(), sourceAdapter, articles, services.writeGuard(), tx);
+        var fixed = new ResourceVersionRef(ARTICLE.value(), id, "1", null, null, ContentDigests.sha256(initial.document().canonicalJson()));
+        var budget = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var intent = new Automation.Start(Automation.Kind.DRAFTING, null, fixed, List.of(),
+                new DefinitionRef("capability", "text", "1"), new DefinitionRef("binding", "model", "1"), "budget", budget,
+                100, 50, 3, 4, 180, "起草", "");
+        var run = new Automation.Run("a".repeat(64), "b".repeat(64), 4, intent, now.get().plusSeconds(180),
+                Automation.State.COMPLETED, List.of(), null, null, budget, new DefinitionRef("rate", "rate", "1"),
+                null, null, new DefinitionRef("workflow", "article-drafting", "1"), null);
+        var context = new ExecutionContext("execution", "trace", new ExecutionAuthorization(
+                new ExecutionPrincipal("alice", "alice", ExecutionPrincipal.Kind.USER), scope.tenantId(), scope.workspaceId(),
+                Set.of("ai:read"), "grant"), now.get().plusSeconds(30), null, null, null, null);
+        var output = new Automation.Output("invoke", "result", "c".repeat(64), "待审追加文字", List.of(fixed));
+        assertEquals(ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () -> drafts.save(alice, target,
+                initial.article().articleVersion(), run, output, "d".repeat(64), context)).code());
+        var saved = drafts.save(alice, target, initial.article().articleVersion(), run, output, output.digest(), context);
+        assertEquals(saved.operationId(), drafts.save(alice, target, initial.article().articleVersion(), run, output, output.digest(), context).operationId());
+        assertEquals(1, count("arte_article_draft"));
+        assertEquals(initial.document(), fixture.writing().get(alice, target).document());
+        assertTrue(fixture.writing().draft(alice, target, saved.value().draftId()).document().canonicalJson().contains("待审追加文字"));
     }
 
     private record CollaborationFixture(ArticleWritingService writing, ArticleCollaborationService collaboration,

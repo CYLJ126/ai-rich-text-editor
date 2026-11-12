@@ -10,6 +10,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -32,21 +33,25 @@ final class ArticleAiDocument {
     }
 
     static DocumentInput append(String canonical, String fragment) {
+        return appendWithNodeIds(canonical, fragment, ArticleAiDocument::nodeId);
+    }
+
+    static DocumentInput appendWithNodeIds(String canonical, String fragment, Supplier<String> ids) {
         ObjectNode document = (ObjectNode) JSON.readTree(canonical);
         ArrayNode blocks = (ArrayNode) document.path("content");
-        addBlocks(blocks, fragment);
+        addBlocks(blocks, fragment, ids);
         return input(document);
     }
 
     static DocumentInput fresh(String fragment) {
         ObjectNode document = JSON.createObjectNode().put("type", "doc");
-        addBlocks(document.putArray("content"), fragment);
+        addBlocks(document.putArray("content"), fragment, ArticleAiDocument::nodeId);
         return input(document);
     }
 
     static DocumentInput plain(String fragment) {
         ObjectNode document = JSON.createObjectNode().put("type", "doc");
-        appendInline(block(document.putArray("content"), "paragraph").putArray("content"), fragment);
+        appendInline(block(document.putArray("content"), "paragraph", ArticleAiDocument::nodeId).putArray("content"), fragment);
         return input(document);
     }
 
@@ -126,29 +131,29 @@ final class ArticleAiDocument {
         output.add(original.deepCopy().put("text", value));
     }
 
-    private static void addBlocks(ArrayNode blocks, String fragment) {
+    private static void addBlocks(ArrayNode blocks, String fragment, Supplier<String> ids) {
         StringBuilder plain = new StringBuilder();
         ArrayNode list = null;
         for (String line : normalize(fragment).split("\n", -1)) {
             Matcher heading = HEADING.matcher(line);
             Matcher bullet = BULLET.matcher(line);
             if (heading.matches()) {
-                flushParagraph(blocks, plain);
+                flushParagraph(blocks, plain, ids);
                 list = null;
-                ObjectNode block = block(blocks, "heading");
+                ObjectNode block = block(blocks, "heading", ids);
                 ((ObjectNode) block.path("attrs")).put("level", heading.group(1).length());
                 appendInline(block.putArray("content"), heading.group(2));
             } else if (bullet.matches()) {
-                flushParagraph(blocks, plain);
+                flushParagraph(blocks, plain, ids);
                 if (list == null) {
-                    list = block(blocks, "bulletList").putArray("content");
+                    list = block(blocks, "bulletList", ids).putArray("content");
                 }
-                ArrayNode item = block(list, "listItem").putArray("content");
-                appendInline(block(item, "paragraph").putArray("content"), bullet.group(1));
+                ArrayNode item = block(list, "listItem", ids).putArray("content");
+                appendInline(block(item, "paragraph", ids).putArray("content"), bullet.group(1));
             } else {
                 list = null;
                 if (line.isBlank()) {
-                    flushParagraph(blocks, plain);
+                    flushParagraph(blocks, plain, ids);
                 } else {
                     if (!plain.isEmpty()) {
                         plain.append('\n');
@@ -157,18 +162,18 @@ final class ArticleAiDocument {
                 }
             }
         }
-        flushParagraph(blocks, plain);
+        flushParagraph(blocks, plain, ids);
     }
 
-    private static ObjectNode block(ArrayNode parent, String type) {
+    private static ObjectNode block(ArrayNode parent, String type, Supplier<String> ids) {
         ObjectNode block = parent.addObject().put("type", type);
-        block.putObject("attrs").put("nodeId", UUID.randomUUID().toString());
+        block.putObject("attrs").put("nodeId", ids.get());
         return block;
     }
 
-    private static void flushParagraph(ArrayNode blocks, StringBuilder plain) {
+    private static void flushParagraph(ArrayNode blocks, StringBuilder plain, Supplier<String> ids) {
         if (!plain.isEmpty()) {
-            appendInline(block(blocks, "paragraph").putArray("content"), plain.toString());
+            appendInline(block(blocks, "paragraph", ids).putArray("content"), plain.toString());
             plain.setLength(0);
         }
     }
@@ -187,6 +192,10 @@ final class ArticleAiDocument {
 
     static String normalize(String text) {
         return text.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    private static String nodeId() {
+        return UUID.randomUUID().toString();
     }
 
     private static DocumentInput input(ObjectNode value) {

@@ -21,6 +21,8 @@ export default function ArticleWritingEntry({
     identity?: string;
     writing: boolean;
     aiWriting?: boolean;
+    automation?: boolean;
+    automationAgent?: boolean;
     organization?: boolean;
     governance?: boolean;
     collaboration?: boolean;
@@ -55,6 +57,8 @@ export default function ArticleWritingEntry({
             identity,
             writing: true,
             aiWriting: capabilities.data.capabilities.aiWriting,
+            automation: capabilities.data.capabilities.automation,
+            automationAgent: capabilities.data.capabilities.automationAgent,
             organization: capabilities.data.capabilities.organization,
             governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
@@ -112,6 +116,8 @@ export default function ArticleWritingEntry({
       subjectId={entry.subjectId}
       chatUserId={chatUserId ?? entry.subjectId}
       aiWriting={!!entry.aiWriting}
+      automation={entry.automation}
+      automationAgent={entry.automationAgent}
       organization={!!entry.organization}
       governance={!!entry.governance}
       collaboration={!!entry.collaboration}

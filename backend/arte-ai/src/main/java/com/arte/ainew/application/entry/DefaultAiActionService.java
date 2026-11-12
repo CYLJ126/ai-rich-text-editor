@@ -49,6 +49,7 @@ public final class DefaultAiActionService implements AiActionService {
             definition("condense", "缩写 TARGET，保留要点并仅返回替换文本。", Target.RANGE_REQUIRED, false),
             definition("title", "为 TARGET 提议一个标题，只返回标题文字。", Target.DOCUMENT_OR_RANGE, false),
             definition("outline", "根据 TARGET 生成层次清晰的提纲。", Target.DOCUMENT_OR_RANGE, false),
+            definition("draft-article", "根据 TARGET、固定参考资料及用户已确认的提纲准备待审正文。", Target.DOCUMENT_OR_RANGE, true),
             definition("explain", "解释 TARGET 的主要内容和关键术语，标明不确定之处。", Target.DOCUMENT_OR_RANGE, false),
             definition("compare", "比较 TARGET 与选入参考资料，区分共同点、差异和无法确认之处。", Target.DOCUMENT_OR_RANGE, false),
             definition("review", "审阅 TARGET，区分原文事实、推断、风险和待核实事项。", Target.DOCUMENT_OR_RANGE, false),
@@ -107,6 +108,9 @@ public final class DefaultAiActionService implements AiActionService {
                         List.of(new ChatMessage.Text(definition.purpose() + instruction)), List.of(), null);
                 ContextRequest input = new ContextRequest(List.of(user), null, List.of(), request.references(), request.target(), budget);
                 return contexts.assemble(input, binding, current).flatMap(snapshot -> {
+                    if (request.requireCompleteSources() && !snapshot.truncations().isEmpty()) {
+                        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED));
+                    }
                     GenerationRequest generation = new GenerationRequest(snapshot.messages(), new GenerationOptions(outputTokens, null, null, List.of()),
                             List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), definition.reference());
                     InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(request.capability(), binding.definition(),

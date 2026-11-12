@@ -42,9 +42,28 @@ export async function startArticleFixture() {
     }]
   }).scan();
   const css = style.build(candidates);
-  const state = {mode: 'unavailable', loseAcknowledgement: false, saves: 0, receipts: 0, legacyCalls: 0, aiSubmits: 0};
+  const state = {
+    mode: 'unavailable',
+    loseAcknowledgement: false,
+    saves: 0,
+    receipts: 0,
+    legacyCalls: 0,
+    aiSubmits: 0,
+    automationAdvances: 0
+  };
   const receipts = new Map();
   const target = {scope, articleId: article.article.articleId};
+  const outlineDigest = 'b'.repeat(64);
+  const automation = {
+    id: 'a'.repeat(64),
+    revision: 3,
+    intent: {kind: 'DRAFTING', skill: null, target: {version: '2'}, maxCost: {amount: '1', currency: 'CNY'}},
+    deadline: at,
+    state: 'WAITING_CONFIRMATION',
+    next: 'DRAFT',
+    perStep: {amount: '0.1', currency: 'CNY'},
+    steps: [{kind: 'OUTLINE', invocationId: 'outline', requestDigest: outlineDigest, outputDigest: outlineDigest}],
+  };
   const fixed = {target, revisionNo: 1};
   const review = {
     review: {
@@ -127,8 +146,9 @@ export async function startArticleFixture() {
                 : send(envelope({
                   capabilities: {
                     writing: state.mode !== 'legacy',
-                    aiWriting: state.mode === 'writing-ai',
-                    governance: state.mode === 'governance'
+                    aiWriting: state.mode === 'writing-ai' || state.mode === 'automation',
+                    governance: state.mode === 'governance',
+                    automation: state.mode === 'automation'
                   }
                 }));
             case '/arte/article/session':
@@ -206,6 +226,24 @@ export async function startArticleFixture() {
             case '/arte/article/ai/conversations/list':
             case '/arte/article/ai/operations':
               return send(envelope([]));
+            case '/arte/article/automation/skills/list':
+              return send(envelope([]));
+            case '/arte/article/automation/runs/recent':
+              return send(envelope([automation]));
+            case '/arte/article/automation/runs/output':
+              return send(envelope({
+                invocationId: 'outline',
+                resultId: 'result-outline',
+                digest: outlineDigest,
+                text: '自动化验收提纲',
+                sources: []
+              }));
+            case '/arte/article/automation/runs/advance':
+              if (body.command?.id !== automation.id || body.command.confirmOutputDigest !== outlineDigest) {
+                return send(failure('提纲确认不匹配'), 409);
+              }
+              state.automationAdvances++;
+              return send(envelope({...automation, revision: 4, state: 'RUNNING', next: null}));
             case '/arte/ai-new/configuration/discoverChatOptions':
               return send(envelope({modelOptions: []}));
             default:

@@ -127,6 +127,9 @@ arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false
 arte.article.governance.enabled=false
+arte.article.automation.enabled=false
+arte.ai-new.automation.enabled=false
+arte.ai-new.automation.agent-enabled=false
 arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
 # AC5 固定文章资料适配。启用前确认空间政策、资料授权和同库事务。

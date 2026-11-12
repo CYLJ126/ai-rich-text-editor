@@ -13,12 +13,12 @@ import java.math.RoundingMode;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 16:14 ✾
  */
-final class GenerationPricing {
+public final class GenerationPricing {
 
     private GenerationPricing() {
     }
 
-    static Money amount(RateDefinition rate, long input, long output) {
+    public static Money amount(RateDefinition rate, long input, long output) {
         if (rate.toolPerCall() != null) throw new IllegalArgumentException("Generation requires Token pricing");
         var cost = rate.inputPerMillion().amount().multiply(BigDecimal.valueOf(input))
                 .add(rate.outputPerMillion().amount().multiply(BigDecimal.valueOf(output)))

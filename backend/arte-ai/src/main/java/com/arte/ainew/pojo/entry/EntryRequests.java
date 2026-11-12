@@ -64,7 +64,15 @@ public final class EntryRequests {
      */
     public record Action(DefinitionRef action, StructuredValue.ObjectValue input, ResourceVersionRef target,
                          List<ResourceVersionRef> references, DefinitionRef capability, DefinitionRef binding,
-                         long maxInputTokens, int maxOutputTokens, ExecutionOptions options) implements Serializable {
+                         long maxInputTokens, int maxOutputTokens, ExecutionOptions options,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                         boolean requireCompleteSources) implements Serializable {
+        public Action(DefinitionRef action, StructuredValue.ObjectValue input, ResourceVersionRef target,
+                      List<ResourceVersionRef> references, DefinitionRef capability, DefinitionRef binding,
+                      long maxInputTokens, int maxOutputTokens, ExecutionOptions options) {
+            this(action, input, target, references, capability, binding, maxInputTokens, maxOutputTokens, options, false);
+        }
+
         public Action {
             Objects.requireNonNull(action, "action").requireType("action");
             Objects.requireNonNull(input, "input");

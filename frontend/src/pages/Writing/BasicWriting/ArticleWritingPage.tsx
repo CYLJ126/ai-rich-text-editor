@@ -22,13 +22,17 @@ export default function ArticleWritingPage({
                                              collaboration,
                                              keywordSearch,
                                              esProjection,
-                                             aiWriting
+                                             aiWriting,
+                                             automation,
+                                             automationAgent,
                                            }: {
   subjectId: string;
   chatUserId: string;
   organization: boolean;
   governance?: boolean;
   aiWriting?: boolean;
+  automation?: boolean;
+  automationAgent?: boolean;
   collaboration: boolean;
   keywordSearch: boolean;
   esProjection: boolean;
@@ -125,6 +129,8 @@ export default function ArticleWritingPage({
               chatUserId,
               headingId,
               aiWriting,
+              automation,
+              automationAgent,
               aiConversationId: params.get('aiConversation') ?? undefined,
               onBackHome: close,
               organization,

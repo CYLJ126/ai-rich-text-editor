@@ -1,12 +1,12 @@
 package com.arte.ainew.api.orchestrator;
 
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.automation.Automation;
+import reactor.core.publisher.Mono;
+
 /**
- * Agent 运行时服务
- * <p>
- * 主要操作：启动目标任务、决策、反馈、人工接管等。
- * 边界：受授权、预算、期限和停止条件约束。
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/4 16:55 ✾
- **/
+ * 有界目标任务，采用统一的检查点与调用核对机制。
+ */
 public interface AgentRuntime {
+    Mono<Automation.Run> start(Automation.Start intent, ExecutionContext context);
 }

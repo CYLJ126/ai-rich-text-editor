@@ -1,14 +1,21 @@
 package com.arte.ainew.api.control;
 
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.automation.WritingSkill;
+import com.arte.core.pojo.reference.DefinitionRef;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+
 /**
- * Skill 管理服务
- * 受信 Skill 注册。登记、校验、解析和加载受信版本的指令及资源；脚本通过隔离工具或任务执行，注册表不直接执行脚本。
- * <p>
- * 主要操作：登记、校验、解析和加载受信版本等。
- * 边界：脚本进入隔离工具机制，不由注册表直接执行。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/4 17:35 ✾
- **/
+ * 当前主体在执行空间内管理和解析不可变的 Skill 版本。
+ */
 public interface SkillRegistry {
+    Mono<WritingSkill.Version> draft(WritingSkill.Draft draft, ExecutionContext context);
+
+    Mono<WritingSkill.Version> transition(WritingSkill.Transition transition, ExecutionContext context);
+
+    Mono<WritingSkill.Version> get(DefinitionRef reference, ExecutionContext context);
+
+    Mono<List<WritingSkill.Version>> list(ExecutionContext context);
 }

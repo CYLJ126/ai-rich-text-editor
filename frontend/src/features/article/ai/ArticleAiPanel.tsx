@@ -11,6 +11,7 @@ import MarkdownText from '@/features/ainew/MarkdownText';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
 import ToolChatRunPanel from '@/features/ainew/ToolChatRunPanel';
 import ToolChatSettings from '@/features/ainew/ToolChatSettings';
+import ArticleAutomationPanel from '@/features/article/automation/ArticleAutomationPanel';
 import {hasAvailableBudget, HISTORY_PAGE_SIZE, isActive, useChatSession,} from '@/features/ainew/useChatSession';
 import {useToolChatCommand} from '@/features/ainew/useToolChatCommand';
 import {
@@ -115,6 +116,8 @@ interface Props {
   clean: boolean;
   editable: boolean;
   governance?: boolean;
+  automation?: boolean;
+  automationAgent?: boolean;
   documentBytes: number;
   chapters: Array<{ id: string; title: string }>;
 
@@ -207,6 +210,7 @@ export default function ArticleAiPanel(props: Props) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [automationOpen, setAutomationOpen] = useState(false);
   const [settings, setSettings] = useState<WritingSettings>();
   const [settingsError, setSettingsError] = useState(false);
   const [usePreferences, setUsePreferences] = useState(false);
@@ -745,6 +749,7 @@ export default function ArticleAiPanel(props: Props) {
           <Typography.Text strong>{props.title}</Typography.Text>
           <Tag>{target.scope.workspaceId}</Tag>
           <Tag>{scopeLabel}</Tag>
+          {props.automation && <Button onClick={() => setAutomationOpen(true)}>写作自动化</Button>}
         </div>
         {!props.clean && (
           <Alert
@@ -1353,6 +1358,12 @@ export default function ArticleAiPanel(props: Props) {
           </section>
         )}
       </div>
+      {open && props.automation && automationOpen &&
+        <ArticleAutomationPanel target={target} subjectId={subjectId} revisionNo={base.revisionNo}
+                                articleVersion={base.articleVersion} editable={props.editable}
+                                clean={props.clean && !base.draftId}
+                                config={config} sources={references} agent={props.automationAgent}
+                                close={() => setAutomationOpen(false)}/>}
     </Drawer>
   );
 }

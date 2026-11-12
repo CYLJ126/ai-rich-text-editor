@@ -23,6 +23,7 @@ public final class ArticleAiExecutionContext {
 
     public enum Operation {
         ACTION(Set.of(AdmissionAuthorization.INVOKE)),
+        AUTOMATION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
         CHAT(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ)),
         ACTION_RECEIPT(Set.of(AdmissionAuthorization.READ)),
         CHAT_RECEIPT(Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ));
@@ -54,7 +55,7 @@ public final class ArticleAiExecutionContext {
         ExecutionContextRequest request = new ExecutionContextRequest(actual.scope().tenantId(), actual.scope().workspaceId(),
                 operation.scopes, timeout, null, budgetRef, releaseRef, operationKey);
         return switch (operation) {
-            case ACTION, CHAT -> factory.prepare(authentication, request, deadline, work);
+            case ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
             case ACTION_RECEIPT, CHAT_RECEIPT -> factory.read(authentication, request, false, work);
         };
     }

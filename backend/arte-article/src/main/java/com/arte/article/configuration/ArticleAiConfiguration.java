@@ -2,12 +2,15 @@ package com.arte.article.configuration;
 
 import com.arte.ainew.api.context.ContextService;
 import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.control.SkillRegistry;
 import com.arte.ainew.api.conversation.ConversationService;
 import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
+import com.arte.ainew.api.orchestrator.AgentRuntime;
+import com.arte.ainew.api.orchestrator.WorkflowRuntime;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -15,6 +18,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.transport.ArticleAiController;
+import com.arte.article.transport.ArticleAutomationController;
 import com.arte.article.transport.ArticleKnowledgeController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
@@ -28,6 +32,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 
@@ -74,6 +79,17 @@ class ArticleAiConfiguration {
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors) {
         return new ArticleAiController(service, adoption, actors);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
+    ArticleAutomationController articleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
+                                                            ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
+                                                            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, ArticleAiContextAdapter sources,
+                                                            ArticleJdbcStore articles, WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
+                                                            NewAiProperties properties) {
+        return new ArticleAutomationController(workflow, agents, skills, writing, contexts, actors, scheduler,
+                new ArticleAutomationDrafts(writing, sources, articles, guard, persistence.transactions()), properties.releaseRef());
     }
 
     @Bean

@@ -1,8 +1,20 @@
 package com.arte.ainew.admission;
 
+import com.arte.ainew.application.automation.DefaultAutomationRuntime;
+import com.arte.ainew.application.context.ResourceContexts;
+import com.arte.ainew.application.entry.DefaultAiActionService;
+import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
+import com.arte.ainew.application.execution.DefaultExecutionControl;
+import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ainew.pojo.automation.Automation;
+import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.entry.EntryRequests;
@@ -11,25 +23,32 @@ import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.*;
 
@@ -82,6 +101,61 @@ public class AdmissionIntegrationTest {
 
     private static void code(ResultCodeEnum expected, Runnable action) {
         assertEquals(expected, assertThrows(AdmissionException.class, action::run).getResultCode());
+    }
+
+    @Test
+    public void workflowAdmitsOneRealActionAndRejectsSilentSourceTruncation() {
+        new ResourceDatabasePopulator(new FileSystemResource("scripts/arte-ai-writing-automation-ac10-mysql.sql")).execute(dataSource);
+        first.initializeBudget("alice");
+        AtomicBoolean longSource = new AtomicBoolean();
+        first.authorization.resourceContexts(new ResourceContexts(List.of(new ResourceContextAdapter() {
+            @Override
+            public String resourceType() {
+                return "fixture-article";
+            }
+
+            @Override
+            public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context) {
+                String text = longSource.get() ? "资料".repeat(550) : "固定正文";
+                return Mono.just(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET,
+                        new SourceRef("fixed", resource, CanonicalJson.sha256(text)), text, text.length()));
+            }
+
+            @Override
+            public Mono<Void> authorize(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context) {
+                return Mono.empty();
+            }
+
+            @Override
+            public void requireInCurrentTransaction(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context) {
+            }
+        })));
+        var actions = new DefaultAiActionService(first.authorization, first.catalog, first.contexts, first.coordinator);
+        var runtime = new DefaultAutomationRuntime(new JdbcAutomationStore(dataSource), first.authorization, first.catalog,
+                first.catalog.readAdapter(), actions, new DefaultExecutionReceiptService(first.authorization, first.conversations, first.executions),
+                new DefaultExecutionEventService(first.authorization, first.executions, first.executions, first.payloads),
+                new DefaultExecutionControl(first.authorization, first.executions, first.coordinator), scheduler, Clock.systemUTC(),
+                Duration.ofSeconds(60), false);
+        var target = new ResourceVersionRef("fixture-article", "source", "1", null, null, "a".repeat(64));
+        var intent = new Automation.Start(Automation.Kind.DRAFTING, null, target, List.of(), AdmissionFixture.CAP, AdmissionFixture.BINDING,
+                "alice-budget", AdmissionFixture.money("1"), 768, 128, 3, 3, 90, "根据固定正文起草", "");
+        var context = first.context("alice", "workflow");
+        var run = runtime.start(intent, context).block(Duration.ofSeconds(5));
+        assertEquals(0, count("arte_ai_invocation"));
+        var advance = new Automation.Advance(run.id(), run.revision(), null);
+        var running = runtime.advance(advance, context).block(Duration.ofSeconds(5));
+        assertEquals(Automation.State.RUNNING, running.state());
+        assertEquals(running, runtime.advance(advance, context).block(Duration.ofSeconds(5)));
+        assertEquals(1, count("arte_ai_invocation"));
+        assertEquals(List.of(target), ((GenerationRequest) invocation(new AcceptedExecution(running.steps().getFirst().invocationId(),
+                AcceptedExecution.Kind.INVOCATION, Clock.systemUTC().instant())).request().input()).sources().stream().map(SourceRef::resource).toList());
+
+        longSource.set(true);
+        var largeContext = first.context("alice", "workflow-too-large");
+        var large = runtime.start(intent, largeContext).block(Duration.ofSeconds(5));
+        code(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED, () -> runtime.advance(new Automation.Advance(large.id(), large.revision(), null),
+                largeContext).block(Duration.ofSeconds(5)));
+        assertEquals(1, count("arte_ai_invocation"));
     }
 
     @Test
