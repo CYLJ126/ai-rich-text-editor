@@ -11,6 +11,7 @@ import {
   uploadAttachment
 } from '@/services/arte-article/collaboration';
 import {resource} from '@/services/arte-article/organization';
+import {readArticleNotices} from '@/services/arte-article/search';
 import {ArticleDiscussionPanel, errorText, useArticleDiscussions} from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
@@ -50,6 +51,7 @@ export interface ArticleWritingEditorProps {
   headingId?: string;
   organization?: boolean;
   collaboration?: boolean;
+  keywordSearch?: boolean;
   onOpenArticle?: (articleId: string) => void;
 }
 
@@ -90,6 +92,7 @@ function EditorSession({
                          recovered,
                          organization,
                          collaboration,
+                         keywordSearch,
                          onOpenArticle
                        }:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
@@ -171,7 +174,7 @@ function EditorSession({
     if (!editor || editor.isDestroyed) return;
     let selected: number | undefined;
     if (headingId) editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === 'heading' && node.attrs.nodeId === headingId) selected = pos + 1;
+      if (node.isTextblock && node.attrs.nodeId === headingId) selected = pos + 1;
     });
     else {
       try {
@@ -348,6 +351,41 @@ function EditorSession({
     return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, clean && !model.draft);
+  const [remoteRevision, setRemoteRevision] = useState<number>();
+  const currentRevision = useRef(model.revisionNo);
+  currentRevision.current = model.revisionNo;
+  const reloadDiscussions = useRef(discussions.reload);
+  reloadDiscussions.current = discussions.reload;
+  useEffect(() => {
+    if (!keywordSearch) return;
+    const controller = new AbortController();
+    const currentTarget = {scope: {tenantId, workspaceId}, articleId};
+    let after: number | undefined;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const page = await readArticleNotices(currentTarget, after, controller.signal);
+        if (controller.signal.aborted) return;
+        if (page.items.some(item => item.kind === 'COMMENT')) await reloadDiscussions.current();
+        if (after === undefined || page.items.some(item => item.kind === 'REVISION' || item.kind === 'LIFECYCLE')) {
+          const latest = await getWritingArticle(currentTarget, controller.signal);
+          if (!controller.signal.aborted && latest.article.revisionNo > currentRevision.current) {
+            setRemoteRevision(latest.article.revisionNo);
+          }
+        }
+        after = page.next;
+      } catch {
+        // The next request rechecks authority and resumes from the last received cursor.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 5000);
+      }
+    };
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [keywordSearch, tenantId, workspaceId, articleId]);
   const upload = async (file: File) => {
     if (!editor || !canWrite) return;
     setUploading(true);
@@ -530,6 +568,9 @@ function EditorSession({
         <ArticleDeliveryPanel key={panel} source={resource(target.scope, 'article', target.articleId)} channel={panel}
                               revisionNo={model.revisionNo} open close={() => setPanel(undefined)}/>}
     </>}
+    {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
+      <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
+             action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
     {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>

@@ -17,6 +17,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 /**
  * 文章集合配置
@@ -26,11 +27,12 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
+@Import(ArticleSearchConfiguration.class)
 class ArticleCollaborationConfiguration {
 
     @Bean
-    ArticleCollaborationStore articleCollaborationStore(ArticlePersistenceContext context) {
-        ArticleCollaborationStore store = new ArticleCollaborationStore(context);
+    ArticleCollaborationStore articleCollaborationStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
+        ArticleCollaborationStore store = new ArticleCollaborationStore(context, search.getIfAvailable());
         store.verifySchema();
         return store;
     }
@@ -41,8 +43,8 @@ class ArticleCollaborationConfiguration {
     }
 
     @Bean
-    ArticleDeliveryStore articleDeliveryStore(ArticlePersistenceContext context) {
-        return new ArticleDeliveryStore(context);
+    ArticleDeliveryStore articleDeliveryStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
+        return new ArticleDeliveryStore(context, search.getIfAvailable());
     }
 
     @Bean

@@ -786,6 +786,26 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     }
 
     @Test
+    void articleWritingMakesTheClosureInspectorMandatory() throws Exception {
+        fixture.installDdl(java.nio.file.Path.of("scripts/arte-platform-workspace-lifecycle-ddl-mysql.sql"));
+        membershipContext().withPropertyValues("arte.article.writing.enabled=true").run(c -> {
+            Authentication alice = login(1, "alice");
+            try (ManagementHttpHarness http = membershipHttp(c)) {
+                String tenant = command(http, "createOrganization", "org", alice, Map.of("name", "Article Closure")).getStr("id");
+                Scope scope = createSpace(http, tenant, alice, "Missing inspector");
+                JSONObject preview = readMembership(http, "previewWorkspaceClosure", alice, Map.of("scope", scope));
+                JSONObject blocker = preview.getJSONArray("blockers").getJSONObject(0);
+                assertEquals("article", blocker.getStr("domain"));
+                assertEquals("PARTICIPANT_UNAVAILABLE", blocker.getStr("code"));
+                assertFalse(blocker.getBool("retryable"));
+                http.rejected("/workspace/closeWorkspace", fixture.json.write(Map.of("scope", scope, "expectedWorkspaceVersion", 0)),
+                        "missing-article-inspector", alice, 403, "POLICY_DENIED");
+                assertEquals(0, fixture.workspaces.find(scope).orElseThrow().version());
+            }
+        });
+    }
+
+    @Test
     void expiredClosureLeaseCannotCommitAfterAnotherWorkerReclaimsIt() throws Exception {
         fixture.installDdl(java.nio.file.Path.of("scripts/arte-platform-workspace-lifecycle-ddl-mysql.sql"));
         membershipContext().run(c -> {

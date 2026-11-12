@@ -3,10 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.article.application.ArticleCollectionService;
-import com.arte.article.contract.ArticleCollaboration;
-import com.arte.article.contract.ArticleContracts;
-import com.arte.article.contract.ArticleOrganization;
-import com.arte.article.contract.ArticleWriting;
+import com.arte.article.contract.*;
 import com.arte.article.spi.ArticleDeliveryPolicy;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
@@ -51,6 +48,7 @@ public final class PlatformJson {
                     Map.entry(ArticleOrganization.TAGS_RESULT, ArticleOrganization.Tags.class),
                     Map.entry(ArticleOrganization.PERSONAL_RESULT, ArticleOrganization.Personal.class),
                     Map.entry(ArticleOrganization.RESTRICTION_RESULT, ArticleOrganization.Restriction.class),
+                    Map.entry(ArticleSearch.REBUILD_RESULT, ArticleSearch.Rebuild.class),
                     Map.entry(ArticleCollaboration.THREAD_RESULT, ArticleCollaboration.ThreadView.class),
                     Map.entry(ArticleCollaboration.COMMENT_RESULT, ArticleCollaboration.Comment.class),
                     Map.entry(ArticleCollaboration.TRASH_RESULT, ArticleCollaboration.Lifecycle.class),

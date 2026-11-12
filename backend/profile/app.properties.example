@@ -127,6 +127,9 @@ arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false
 arte.article.collaboration.enabled=false
+arte.article.search.enabled=false
+arte.article.search.elasticsearch.enabled=false
+arte.article.search.elasticsearch.namespace=local
 arte.article.attachments.storage=local
 arte.article.attachments.qiniu.access-key=
 arte.article.attachments.qiniu.secret-key=

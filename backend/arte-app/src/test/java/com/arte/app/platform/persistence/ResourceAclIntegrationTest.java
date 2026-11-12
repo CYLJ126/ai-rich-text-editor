@@ -5,16 +5,14 @@ import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.configuration.ArticleModuleConfiguration;
 import com.arte.article.contract.ArticleCollaboration.*;
-import com.arte.article.contract.ArticleContracts;
-import com.arte.article.contract.ArticleErrorCode;
-import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleOrganization.*;
-import com.arte.article.contract.ArticleWriting;
 import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticlePrivateObjectStore;
+import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.collection.ResourceCollectionService;
@@ -331,7 +329,8 @@ class ResourceAclIntegrationTest {
 
     private record CollaborationFixture(ArticleWritingService writing, ArticleCollaborationService collaboration,
                                         ArticleAttachmentService attachments, ArticleDeliveryService deliveries,
-                                        ArticleFileExchangeService files) {
+                                        ArticleFileExchangeService files, ArticleSearchService search,
+                                        ArticleProjectionService projection, ArticleSearchStore searchStore) {
     }
 
     private void collaborationSchema() throws Exception {
@@ -345,15 +344,26 @@ class ResourceAclIntegrationTest {
     }
 
     private CollaborationFixture collaborationFixture(ArticlePrivateObjectStore objects) throws Exception {
+        return collaborationFixture(objects, null);
+    }
+
+    private CollaborationFixture collaborationFixture(ArticlePrivateObjectStore objects, ArticleSearchIndex index) throws Exception {
         organizationFixture();
         collaborationSchema();
         ArticlePersistenceContext context = new ArticlePersistenceContext(source, tx);
-        ArticleJdbcStore articles = new ArticleJdbcStore(context);
+        ArticleSearchStore searchStore = null;
+        if (index != null) {
+            String sql = Files.readString(Path.of("../arte-article/scripts/arte-article-ac4-ddl-mysql.sql"));
+            ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(articleDdlForTestDatabase(sql).getBytes(StandardCharsets.UTF_8)));
+            searchStore = new ArticleSearchStore(context);
+            searchStore.verifySchema();
+        }
+        ArticleJdbcStore articles = new ArticleJdbcStore(context, searchStore);
         ArticleOrganizationStore organization = new ArticleOrganizationStore(context);
         ArticleSharingStore shareStore = new ArticleSharingStore(context);
-        ArticleCollaborationStore collaboration = new ArticleCollaborationStore(context);
+        ArticleCollaborationStore collaboration = new ArticleCollaborationStore(context, searchStore);
         collaboration.verifySchema();
-        ArticleDeliveryStore deliveryStore = new ArticleDeliveryStore(context);
+        ArticleDeliveryStore deliveryStore = new ArticleDeliveryStore(context, searchStore);
         ArticleAttachmentStore attachmentStore = new ArticleAttachmentStore(context);
         ArticleResourceAccess access = new ArticleResourceAccess(articles, tx, organization, shareStore, clock, attachmentStore);
         services = graph(stores.audit(), List.of(access), List.of(access));
@@ -370,7 +380,217 @@ class ResourceAclIntegrationTest {
                 services.resources(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(), ids, clock, sharing, attachments, deliveryStore);
         return new CollaborationFixture(writing, new ArticleCollaborationService(collaboration, articles, organization, deliveryStore,
                 commands, services.resources(), tx), attachments, deliveries, new ArticleFileExchangeService(new ArticleExportStore(context),
-                articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity));
+                articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity),
+                new ArticleSearchService(articles, deliveryStore, deliveries, searchStore, services.authorization(), tx, index),
+                new ArticleProjectionService(searchStore, articles, deliveryStore, commands, tx, stores.workspaces(), index), searchStore);
+    }
+
+    private static final class TestArticleIndex implements ArticleSearchIndex {
+        private final Map<List<Object>, Projection> documents = new HashMap<>();
+        private boolean unavailable;
+
+        @Override
+        public void put(String generation, Projection projection) {
+            documents.merge(List.of(generation, projection.kind(), projection.id()), projection,
+                    (old, next) -> old.sourceVersion() > next.sourceVersion() ? old : next);
+        }
+
+        @Override
+        public Set<Ref> match(String generation, ArticleSearch.Kind kind, Scope scope, List<String> ids, String keyword) {
+            if (unavailable) {
+                throw new IllegalStateException();
+            }
+            Set<Ref> matches = new HashSet<>();
+            for (String id : ids) {
+                Projection found = documents.get(List.of(generation, kind, id));
+                if (found != null && found.scope().equals(scope) && found.items().stream()
+                        .anyMatch(text -> text.title().contains(keyword) || text.body().contains(keyword))) {
+                    matches.add(new Ref(id, found.contentVersion()));
+                }
+            }
+            return matches;
+        }
+
+        @Override
+        public void refresh(String generation) {
+            assertTrue(documents.keySet().stream().anyMatch(key -> key.getFirst().equals(generation)));
+        }
+    }
+
+    @Test
+    void articleSearchAndNoticesCheckCurrentScopeAclAndPublicGeneration() throws Exception {
+        TestArticleIndex index = new TestArticleIndex();
+        CollaborationFixture fixture = collaborationFixture(null, index);
+        allowArticleFiles();
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("search-doc"), scope, null,
+                "标题", articleDocument("带有检索词的段落"))).value().articleId();
+        String hidden = fixture.writing().create(alice, new ArticleContracts.Create(meta("hidden-search-doc"), scope, null,
+                "私密检索词", articleDocument("私密检索词"))).value().articleId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        ArticleSearch.Query sql = new ArticleSearch.Query(List.of(), "检索词", null, 20, ArticleSearch.Mode.SQL, null, null);
+        ArticleSearch.Query indexed = new ArticleSearch.Query(List.of(), "检索词", null, 20, ArticleSearch.Mode.INDEXED, null, null);
+        assertTrue(fixture.search().query(bob, sql).items().isEmpty());
+        assertThrows(ArticleFailure.class, () -> fixture.search().notices(bob, target, 0L));
+        var grant = give("search-doc-read", "bob", Set.of(ARTICLE_READ)).value().grants().getFirst();
+        ArticleSearch.Match match = fixture.search().query(bob, sql).items().getFirst();
+        assertEquals(id, match.article().articleId());
+        assertNotEquals(hidden, match.article().articleId());
+        assertNotNull(match.nodeId());
+        assertTrue(match.excerpt().contains("检索词"));
+        long notice = fixture.search().notices(bob, target, null).next();
+        fixture.projection().poll();
+        assertEquals(1, fixture.search().query(bob, indexed).items().size());
+        index.unavailable = true;
+        assertEquals(ArticleSearch.Mode.SQL, fixture.search().query(bob, indexed).mode());
+        index.unavailable = false;
+        fixture.deliveries().changePolicy(alice, scope, meta("search-tenant"), true, 0, true, false, null, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("search-space"), false, 0, true, false, null, Set.of());
+        Container container = new Container(scope, resource);
+        Delivery published = fixture.deliveries().create(alice, meta("search-publish"), container, DeliveryKind.PUBLICATION,
+                DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
+        fixture.projection().poll();
+        assertEquals(published.id(), fixture.search().publicQuery("检索词", null, 20, true).items().getFirst().publicationId());
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("replace-search"), scope, id, 1,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "新标题", articleDocument("替换正文")));
+        assertTrue(fixture.search().query(bob, indexed).items().isEmpty());
+        assertEquals("REVISION", fixture.search().notices(bob, target, notice).items().getFirst().kind());
+        assertEquals(1, fixture.search().publicQuery("检索词", null, 20, true).items().size());
+        fixture.deliveries().change(alice, meta("remove-from-search"), container, DeliveryKind.PUBLICATION,
+                published.id(), published.version(), "revoke", null, List.of(), null);
+        assertTrue(fixture.search().publicQuery("检索词", null, 20, true).items().isEmpty());
+        revoke(grant, "revoke-search-doc");
+        assertThrows(ArticleFailure.class, () -> fixture.search().notices(bob, target, notice));
+        assertTrue(fixture.search().query(bob, new ArticleSearch.Query(List.of(scope), "替换正文", null, 20,
+                ArticleSearch.Mode.SQL, null, null)).items().isEmpty());
+        fixture.collaboration().trash(alice, scope, meta("trash-search-doc"),
+                List.of(new ArticleCollaborationService.TrashItem(id, 2)));
+        fixture.projection().poll();
+        assertTrue(index.documents.get(List.of("initial", ArticleSearch.Kind.PRIVATE, id)).tombstone());
+        assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM arte_article_revision WHERE article_id=?", Long.class, id));
+        fixture.collaboration().restore(alice, target, meta("restore-search-doc"), 3, null);
+        fixture.projection().poll();
+        assertFalse(index.documents.get(List.of("initial", ArticleSearch.Kind.PRIVATE, id)).tombstone());
+    }
+
+    @Test
+    void articleProjectionFencesExpiredWorkAndSwitchesOnlyAfterRebuildVerification() throws Exception {
+        TestArticleIndex index = new TestArticleIndex();
+        CollaborationFixture fixture = collaborationFixture(null, index);
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("rebuild-doc"), scope, null,
+                "索引重建", articleDocument("待重建正文"))).value().articleId();
+        ArticleSearchStore store = fixture.searchStore();
+        var candidate = tx.readOnly(() -> store.due(now.get())).getFirst();
+        var first = tx.required(() -> store.claim(candidate, now.get())).orElseThrow();
+        now.set(now.get().plusSeconds(46));
+        var reclaim = tx.readOnly(() -> store.due(now.get())).getFirst();
+        var second = tx.required(() -> store.claim(reclaim, now.get())).orElseThrow();
+        assertTrue(second.fence() > first.fence());
+        tx.required(() -> {
+            store.finish(first, first.sourceVersion(), now.get());
+            return null;
+        });
+        assertEquals(1, fixture.projection().status(alice, scope).pending());
+        now.set(now.get().plusSeconds(46));
+        fixture.projection().poll();
+        assertEquals(0, fixture.projection().status(alice, scope).pending());
+        assertThrows(PlatformException.class, () -> fixture.projection().manage(bob, scope, meta("unauthorized-rebuild"), "start", 0));
+        var started = fixture.projection().manage(alice, scope, meta("start-rebuild"), "start", 0).value();
+        assertEquals("initial", started.activeGeneration());
+        var paused = fixture.projection().manage(alice, scope, meta("pause-rebuild"), "pause", started.version()).value();
+        fixture.projection().poll();
+        assertEquals("PAUSED", fixture.projection().status(alice, scope).rebuild().state());
+        fixture.projection().manage(alice, scope, meta("resume-rebuild"), "resume", paused.version());
+        fixture.projection().poll();
+        assertEquals("initial", fixture.projection().status(alice, scope).rebuild().activeGeneration());
+        fixture.projection().poll();
+        now.set(now.get().plusSeconds(6));
+        fixture.projection().poll();
+        var rebuilt = fixture.projection().status(alice, scope).rebuild();
+        assertEquals(started.buildGeneration(), rebuilt.activeGeneration());
+        assertEquals("READY", rebuilt.state());
+        assertEquals(id, fixture.search().query(alice, new ArticleSearch.Query(List.of(scope), "待重建", null, 20,
+                ArticleSearch.Mode.INDEXED, null, null)).items().getFirst().article().articleId());
+    }
+
+    @Test
+    void articleClosureChecksStorageWithoutMutatingRetainedRecordsAndFailsOnMissingTables() throws Exception {
+        CollaborationFixture fixture = collaborationFixture(null, new TestArticleIndex());
+        allowArticleFiles();
+        fixture.writing().create(alice, new ArticleContracts.Create(meta("retained-doc"), scope, null,
+                "保留", articleDocument("保留正文")));
+        fixture.projection().poll();
+        ArticleWorkspaceClosureInspector inspector = new ArticleWorkspaceClosureInspector(new ArticlePersistenceContext(source, tx));
+        var ready = inspector.inspect(scope);
+        assertEquals(1L, ready.retainedResources().get("revisions"));
+        assertTrue(ready.blockers().isEmpty());
+        fixture.attachments().ticket(alice, scope, meta("unfinished-ticket"), "a.png", "image/png", 10, "0".repeat(64));
+        var blocked = inspector.inspect(scope);
+        assertTrue(blocked.blockers().stream().anyMatch(blocker -> blocker.code().equals("UPLOAD_IN_PROGRESS") && blocker.retryable()));
+        assertEquals(1, count("arte_article_revision"));
+        jdbc.execute("DROP TABLE arte_article_notice");
+        assertTrue(inspector.inspect(scope).blockers().stream()
+                .anyMatch(blocker -> blocker.code().equals("ARTICLE_AUTHORITY_UNAVAILABLE") && !blocker.retryable()));
+    }
+
+    @Test
+    void articleSearchAssemblesSqlHttpAndNoticesWithoutElasticsearch() throws Exception {
+        CollaborationFixture fixture = collaborationFixture(null, new TestArticleIndex());
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("search-http-doc"), scope, null,
+                "搜索装配", articleDocument("搜索 HTTP 正文"))).value().articleId();
+        try (AnnotationConfigApplicationContext context = articleContext(Map.of(
+                "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
+                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true"))) {
+            assertEquals("article", context.getBean(ArticleWorkspaceClosureInspector.class).domain());
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleSearchController.class),
+                            context.getBean(ArticleCapabilitiesController.class), context.getBean(ArticlePublicSearchController.class))
+                    .setControllerAdvice(new ArticleWritingErrors()).build();
+            mvc.perform(get("/arte/article/capabilities").contextPath("/arte")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.implementationStage").value("AC4"))
+                    .andExpect(jsonPath("$.data.capabilities.keywordSearch").value(true))
+                    .andExpect(jsonPath("$.data.capabilities.esProjection").value(false));
+            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"keyword":"搜索","limit":20,"mode":"SQL"}
+                                    """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
+            mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
+                            .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));
+            mvc.perform(get("/arte/article-public/search").contextPath("/arte").param("keyword", "搜索"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        }
+    }
+
+    private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches) {
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
+        context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+        context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
+        context.registerBean(DefaultResourceAccessService.class, services::resources);
+        context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
+        context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
+        context.getBeanFactory().registerSingleton("workspaceStore", stores.workspaces());
+        context.getBeanFactory().registerSingleton("tenantStore", stores.tenants());
+        context.getBeanFactory().registerSingleton("policyStore", stores.policies());
+        context.registerBean(IdentityProvider.class, () -> identity);
+        context.registerBean(ArticleActorResolver.class, () -> new ArticleActorResolver() {
+            public TrustedActor currentActor() {
+                return alice;
+            }
+
+            public TrustedActor currentActorInTransaction() {
+                tx.requireWritable();
+                return alice;
+            }
+        });
+        context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
+        context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
+        context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
+        context.getBeanFactory().registerSingleton("auditSink", stores.audit());
+        context.register(ArticleModuleConfiguration.class);
+        context.refresh();
+        return context;
     }
 
     private void allowArticleFiles() {
@@ -547,34 +767,8 @@ class ResourceAclIntegrationTest {
                 articleDocument("公开正文"))).value().articleId();
         Container container = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
         String scopeJson = new PlatformJson().write(scope);
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac3-fixture", Map.of(
-                    "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true")));
-            context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
-            context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
-            context.registerBean(DefaultResourceAccessService.class, services::resources);
-            context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
-            context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
-            context.getBeanFactory().registerSingleton("workspaceStore", stores.workspaces());
-            context.getBeanFactory().registerSingleton("tenantStore", stores.tenants());
-            context.getBeanFactory().registerSingleton("policyStore", stores.policies());
-            context.registerBean(IdentityProvider.class, () -> identity);
-            context.registerBean(ArticleActorResolver.class, () -> new ArticleActorResolver() {
-                public TrustedActor currentActor() {
-                    return alice;
-                }
-
-                public TrustedActor currentActorInTransaction() {
-                    tx.requireWritable();
-                    return alice;
-                }
-            });
-            context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
-            context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
-            context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
-            context.getBeanFactory().registerSingleton("auditSink", stores.audit());
-            context.register(ArticleModuleConfiguration.class);
-            context.refresh();
+        try (AnnotationConfigApplicationContext context = articleContext(Map.of(
+                "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
                             context.getBean(ArticleCapabilitiesController.class), new ArticlePublicController(fixture.deliveries()))
                     .setControllerAdvice(new ArticleWritingErrors()).build();

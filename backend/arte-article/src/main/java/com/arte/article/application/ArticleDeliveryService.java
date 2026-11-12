@@ -382,17 +382,30 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     }
 
     public DeliveryContent content(DeliveryKind kind, String id, String token) {
-        return tx.readOnly(() -> {
-            Row row = live(id, kind, false);
-            authorizeSession(row, token);
-            Delivery view = row.view();
-            List<DeliveredArticle> result = store.items(view).stream().filter(item -> deliverable(view, item))
-                    .map(item -> render(view.source().scope(), item, view)).toList();
-            if (result.isEmpty()) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            return new DeliveryContent(id, view.contentGeneration(), result);
-        });
+        return tx.readOnly(() -> currentContent(kind, id, token));
+    }
+
+    DeliveryContent currentContent(DeliveryKind kind, String id, String token) {
+        tx.requireActive();
+        Row row = live(id, kind, false);
+        authorizeSession(row, token);
+        Delivery view = row.view();
+        List<DeliveredArticle> result = currentItems(view).stream()
+                .map(item -> render(view.source().scope(), item, view)).toList();
+        return new DeliveryContent(id, view.contentGeneration(), result);
+    }
+
+    List<Item> currentPublicItems(String id) {
+        tx.requireActive();
+        return currentItems(live(id, DeliveryKind.PUBLICATION, false).view());
+    }
+
+    private List<Item> currentItems(Delivery view) {
+        List<Item> result = store.items(view).stream().filter(item -> deliverable(view, item)).toList();
+        if (result.isEmpty()) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return result;
     }
 
     public Binary publicAttachment(DeliveryKind kind, String id, String token, long generation, String articleId, String attachmentId) {
@@ -681,7 +694,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     private EffectiveRules deliveryRules(Scope scope, DeliveryKind kind, DeliveryMode mode, Instant expiresAt,
                                          boolean current, boolean starting) {
         WorkspaceStateEnum state = (current ? workspaces.lock(scope) : workspaces.find(scope)).map(row -> row.state()).orElse(null);
-        if (state != WorkspaceStateEnum.ACTIVE || tenants.find(scope.tenantId()).filter(row -> row.state() == TenantStateEnum.ACTIVE).isEmpty()) {
+        boolean reading = !starting && mode == DeliveryMode.FIXED;
+        if ((state != WorkspaceStateEnum.ACTIVE && !(reading && state == WorkspaceStateEnum.ARCHIVED)) || tenants.find(scope.tenantId()).filter(row -> row.state() == TenantStateEnum.ACTIVE).isEmpty()) {
             throw new ArticleFailure(NOT_FOUND);
         }
         EffectiveRules rules = policies(scope, current).effective();

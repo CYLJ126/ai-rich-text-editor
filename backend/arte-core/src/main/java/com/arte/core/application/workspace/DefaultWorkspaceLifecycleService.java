@@ -41,6 +41,7 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
     private final CommandReceiptStore receipts;
     private final WorkspaceMutationEffects effects;
     private final Map<String, WorkspaceClosureInspector> inspectors;
+    private final Set<String> requiredInspectors;
     private final Clock clock;
     private final String worker = UUID.randomUUID().toString();
 
@@ -48,7 +49,8 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
                                             WorkspaceStore spaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                             PolicyStore policies, PreferenceStore preferences, WorkspaceAccessFactsStore facts, CommandReceiptStore receipts,
                                             PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock, ClosureWorkStore store,
-                                            List<WorkspaceClosureInspector> inspectors, TenantInvitationStore invitations) {
+                                            List<WorkspaceClosureInspector> inspectors, TenantInvitationStore invitations,
+                                            Set<String> requiredInspectors) {
         this.principals = new CurrentPrincipalResolver(identity);
         this.tx = tx;
         this.spaces = spaces;
@@ -68,6 +70,7 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
                 throw new IllegalArgumentException("Duplicate closure domain");
         }
         this.inspectors = Map.copyOf(index);
+        this.requiredInspectors = Set.copyOf(requiredInspectors);
     }
 
     /**
@@ -310,17 +313,18 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
     private Set<String> domains() {
         Set<String> domains = new TreeSet<>(REQUIRED);
         domains.addAll(inspectors.keySet());
+        domains.addAll(requiredInspectors);
         return domains;
     }
 
     private WorkspaceClosureInspector.Inspection inspect(String domain, Scope scope) {
         var inspector = inspectors.get(domain);
         if (inspector == null)
-            return new WorkspaceClosureInspector.Inspection(List.of(new ClosureBlocker(domain, "retention", "PARTICIPANT_UNAVAILABLE", true)), Map.of());
+            return new WorkspaceClosureInspector.Inspection(List.of(new ClosureBlocker(domain, "retention", "PARTICIPANT_UNAVAILABLE", !requiredInspectors.contains(domain))), Map.of());
         try {
             return inspector.inspect(scope);
         } catch (RuntimeException unavailable) {
-            return new WorkspaceClosureInspector.Inspection(List.of(new ClosureBlocker(domain, "retention", "AUTHORITY_UNAVAILABLE", true)), Map.of());
+            return new WorkspaceClosureInspector.Inspection(List.of(new ClosureBlocker(domain, "retention", "AUTHORITY_UNAVAILABLE", !requiredInspectors.contains(domain))), Map.of());
         }
     }
 

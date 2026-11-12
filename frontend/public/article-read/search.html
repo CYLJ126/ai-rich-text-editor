@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>公开文章检索</title>
+  <link rel="stylesheet" href="/article-read/reader.css">
+  <script defer src="/article-read/search.js"></script>
+</head>
+<body>
+<main>
+  <h1>公开文章检索</h1>
+  <form id="search">
+    <label for="keyword">标题或正文</label>
+    <input id="keyword" type="search" maxlength="100" required>
+    <button type="submit">搜索</button>
+  </form>
+  <p id="status" role="status"></p>
+  <div id="results"></div>
+  <button id="more" hidden>继续查找</button>
+</main>
+</body>
+</html>

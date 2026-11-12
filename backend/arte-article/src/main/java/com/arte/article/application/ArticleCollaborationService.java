@@ -89,6 +89,7 @@ public final class ArticleCollaborationService {
             ThreadView thread = new ThreadView(commands.id(), target, anchor, subject(actor), "OPEN", false, 0, now);
             store.insertThread(thread);
             store.insertComment(target, new Comment(commands.id(), thread.id(), subject(actor), text, "ACTIVE", 0, now, now));
+            store.notice(target, now);
             commands.changed(actor, target.scope(), "article:comment:created", operation, target.articleId(), 0);
             return new Result<>(thread, 0);
         });
@@ -105,6 +106,7 @@ public final class ArticleCollaborationService {
                     Comment value = new Comment(commands.id(), id, subject(actor), text, "ACTIVE", 0, now, now);
                     store.insertComment(target, value);
                     bumpThread(old, old.anchor(), old.state());
+                    store.notice(target, commands.now());
                     commands.changed(actor, target.scope(), "article:comment:replied", operation, target.articleId(), expected + 1);
                     return new Result<>(value, 0);
                 });
@@ -128,6 +130,7 @@ public final class ArticleCollaborationService {
                     Comment next = new Comment(old.id(), old.threadId(), old.author(), text, delete ? "DELETED" : "ACTIVE",
                             expected + 1, old.createdAt(), commands.now());
                     expect(store.updateComment(target, next, expected));
+                    store.notice(target, commands.now());
                     commands.changed(actor, target.scope(), action, operation, target.articleId(), next.version());
                     return new Result<>(next, next.version());
                 });
@@ -160,6 +163,7 @@ public final class ArticleCollaborationService {
                         validateAnchor(target, nextAnchor);
                     }
                     ThreadView next = bumpThread(old, nextAnchor, state == null ? old.state() : state);
+                    store.notice(target, commands.now());
                     commands.changed(actor, target.scope(), action, operation, target.articleId(), next.version());
                     return new Result<>(next, next.version());
                 });

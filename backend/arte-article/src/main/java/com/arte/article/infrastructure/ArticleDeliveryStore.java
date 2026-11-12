@@ -5,6 +5,7 @@ import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleOrganization.Container;
+import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.pojo.access.ResourceRef;
@@ -45,9 +46,15 @@ public final class ArticleDeliveryStore {
     private static final RowMapper<Candidate> CANDIDATE = (row, index) -> new Candidate(row.getString("delivery_id"),
             row.getLong("mode_epoch"), row.getLong("revision_no"), row.getString("state"));
     private final JdbcTemplate jdbc;
+    private final ArticleSearchStore search;
 
     public ArticleDeliveryStore(ArticlePersistenceContext context) {
+        this(context, null);
+    }
+
+    public ArticleDeliveryStore(ArticlePersistenceContext context, ArticleSearchStore search) {
         jdbc = new JdbcTemplate(context.dataSource());
+        this.search = search;
     }
 
     public record Row(Delivery view, long epoch, long credentialGeneration, String secretDigest, String owner,
@@ -93,6 +100,24 @@ public final class ArticleDeliveryStore {
                 ROW, scope.tenantId(), scope.workspaceId(), source.resource().type().value(), source.resource().resourceId(), kind.name());
     }
 
+    public List<Row> publications(Scope scope, String after, int limit) {
+        if (scope == null) {
+            return jdbc.query("SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND id>? ORDER BY id LIMIT ?",
+                    ROW, after, limit);
+        }
+        return jdbc.query("""
+                SELECT * FROM arte_article_delivery WHERE tenant_id=? AND workspace_id=? AND kind='PUBLICATION'
+                AND id>? ORDER BY id LIMIT ?
+                """, ROW, scope.tenantId(), scope.workspaceId(), after, limit);
+    }
+
+    private void dirty(Delivery view) {
+        if (search != null && view.kind() == DeliveryKind.PUBLICATION) {
+            search.dirty(Kind.PUBLIC, view.source().scope(), view.id(),
+                    view.version(), view.updatedAt());
+        }
+    }
+
     public void create(Row row) {
         Delivery view = row.view();
         Container source = view.source();
@@ -104,15 +129,20 @@ public final class ArticleDeliveryStore {
                 source.resource().resourceId(), view.kind().name(), view.state(), view.mode().name(), row.epoch(), view.version(),
                 view.contentGeneration(), row.credentialGeneration(), row.secretDigest(), timestamp(view.expiresAt()),
                 view.label(), row.owner(), row.follower(), timestamp(view.updatedAt()));
+        dirty(view);
     }
 
     public boolean update(Row row, long expected) {
         Delivery view = row.view();
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                         UPDATE arte_article_delivery SET state=?,mode=?,mode_epoch=?,version=?,content_generation=?,
                         credential_generation=?,secret_digest=?,follow_actor=?,updated_at=? WHERE id=? AND version=?
                         """, view.state(), view.mode().name(), row.epoch(), view.version(), view.contentGeneration(),
                 row.credentialGeneration(), row.secretDigest(), row.follower(), timestamp(view.updatedAt()), view.id(), expected) == 1;
+        if (changed) {
+            dirty(view);
+        }
+        return changed;
     }
 
     public List<Item> items(Delivery delivery) {
@@ -143,11 +173,19 @@ public final class ArticleDeliveryStore {
                 UPDATE arte_article_delivery_item SET revoked=TRUE
                 WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revoked=FALSE
                 """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
+        List<Row> affected = search == null ? List.of()
+                : list(new Container(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId())),
+                DeliveryKind.PUBLICATION, true);
         jdbc.update("""
                 UPDATE arte_article_delivery SET state='REVOKED',version=version+1,mode_epoch=mode_epoch+1,
                 credential_generation=credential_generation+1,updated_at=?
                 WHERE tenant_id=? AND workspace_id=? AND source_kind=? AND source_id=? AND state='ACTIVE'
                 """, timestamp(now), target.scope().tenantId(), target.scope().workspaceId(), ARTICLE.value(), target.articleId());
+        for (Row row : affected) {
+            if (row.view().state().equals("ACTIVE")) {
+                get(row.view().id(), true).map(Row::view).ifPresent(this::dirty);
+            }
+        }
     }
 
     public boolean activeDelivery(Target target, Instant now) {

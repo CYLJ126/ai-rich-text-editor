@@ -20,6 +20,7 @@ import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 工作空间生命周期装配，不自动执行 DDL。
@@ -64,9 +65,11 @@ public class WorkspaceLifecycleConfiguration {
                                                                TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PolicyStore policies, PreferenceStore preferences,
                                                                WorkspaceAccessFactsStore facts, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
                                                                PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock, JdbcWorkspaceClosureStore store,
-                                                               List<WorkspaceClosureInspector> inspectors, DefaultWorkspaceServices services, TenantInvitationStore invitations) {
+                                                               List<WorkspaceClosureInspector> inspectors, DefaultWorkspaceServices services, TenantInvitationStore invitations,
+                                                               Environment environment) {
         var lifecycle = new DefaultWorkspaceLifecycleService(identity, tx, tenants, spaces, tenantMembers, members, policies,
-                preferences, facts, receipts, outbox, audit, ids, clock, store, inspectors, invitations);
+                preferences, facts, receipts, outbox, audit, ids, clock, store, inspectors, invitations,
+                environment.getProperty("arte.article.writing.enabled", Boolean.class, false) ? Set.of("article") : Set.of());
         services.receiptQueries().registerLifecycle(lifecycle);
         return lifecycle;
     }

@@ -17,6 +17,13 @@
     return;
   }
 
+  if (channel === 'publications') {
+    const discovery = document.createElement('a');
+    discovery.href = '/article-read/search.html';
+    discovery.textContent = '检索公开文章';
+    document.querySelector('main').append(discovery);
+  }
+
   const path = '/arte/article-public/' + channel + '/' + encodeURIComponent(id);
   const request = {credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer'};
   const tags = new Map(Object.entries({

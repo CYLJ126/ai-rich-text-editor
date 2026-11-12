@@ -1,0 +1,258 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.*;
+import com.arte.article.contract.ArticleWriting.Summary;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleDeliveryStore;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
+import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
+import com.arte.article.infrastructure.ArticleSearchStore;
+import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSearchIndex.Ref;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+
+/**
+ * 使用与主页相同的全局顺序，授权过滤后才生成片段和定位。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 14:50 ✾
+ */
+public final class ArticleSearchService {
+
+    private static final int WINDOW = 50;
+    private static final int MAX_WINDOWS = 8;
+    private final ArticleJdbcStore articles;
+    private final ArticleDeliveryStore deliveryRows;
+    private final ArticleDeliveryService deliveries;
+    private final ArticleSearchStore search;
+    private final AuthorizationService authorization;
+    private final PublicTransactionRunner tx;
+    private final ArticleSearchIndex index;
+    private final ArticleFeedCursor cursors;
+
+    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchIndex index) {
+        this(articles, deliveryRows, deliveries, search, authorization, tx, index, null);
+    }
+
+    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchIndex index, String cursorKey) {
+        this.cursors = new ArticleFeedCursor(cursorKey);
+        this.articles = articles;
+        this.deliveryRows = deliveryRows;
+        this.deliveries = deliveries;
+        this.search = search;
+        this.authorization = authorization;
+        this.tx = tx;
+        this.index = index;
+    }
+
+    public Results query(TrustedActor actor, Query query) {
+        Mode mode = index == null ? Mode.SQL : query.mode();
+        try {
+            return tx.readOnly(() -> query(actor, query, mode));
+        } catch (IndexUnavailable failure) {
+            return tx.readOnly(() -> query(actor, query, Mode.SQL));
+        }
+    }
+
+    private Results query(TrustedActor actor, Query query, Mode mode) {
+        String subject = actor.principal().subjectId();
+        List<Scope> scopes = query.workspaceFilters();
+        String binding = DefaultCommandExecutor.digest(List.of(subject, query.keyword(), query.view().name(),
+                Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
+        String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
+        Cursor cursor = cursors.decode(query.cursor(), binding, scopes);
+        List<Match> matches = new ArrayList<>();
+        for (int batch = 0; batch < MAX_WINDOWS; batch++) {
+            List<FeedRow> rows = articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag);
+            List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
+            List<Summary> allowed = new ArrayList<>();
+            var decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
+            for (int i = 0; i < candidates.size(); i++) {
+                if (decisions.get(i).allowed()) {
+                    allowed.add(candidates.get(i));
+                }
+            }
+            if (mode == Mode.INDEXED && !allowed.isEmpty()) {
+                Set<String> candidatesInIndex = indexed(Kind.PRIVATE, allowed, query.keyword());
+                allowed.removeIf(article -> !candidatesInIndex.contains(article.articleId()));
+            }
+            Set<String> matched = articles.keywordMatches(allowed, query.keyword());
+            for (int i = 0; i < rows.size(); i++) {
+                Summary article = candidates.get(i);
+                cursor = new Cursor(rows.get(i).orderTime(), article.articleId());
+                if (matched.contains(article.articleId())) {
+                    matches.add(render(article, query.keyword()));
+                    if (matches.size() == query.limit()) {
+                        String next = i + 1 < rows.size() || rows.size() == WINDOW ? cursors.encode(cursor, binding, scopes) : null;
+                        return new Results(List.copyOf(matches), next, false, mode);
+                    }
+                }
+            }
+            if (rows.size() < WINDOW) {
+                return new Results(List.copyOf(matches), null, false, mode);
+            }
+        }
+        return new Results(List.copyOf(matches), cursors.encode(cursor, binding, scopes), true, mode);
+    }
+
+    private Set<String> indexed(Kind kind, List<Summary> candidates, String keyword) {
+        Map<Scope, List<Summary>> groups = candidates.stream().collect(Collectors.groupingBy(Summary::scope));
+        if (groups.size() > 8) {
+            throw new IndexUnavailable();
+        }
+        Set<String> verified = new HashSet<>();
+        for (var group : groups.entrySet()) {
+            String generation = search.generation(group.getKey(), false).view().activeGeneration();
+            Set<Ref> hits = indexMatches(generation, kind, group.getKey(),
+                    group.getValue().stream().map(Summary::articleId).toList(), keyword);
+            for (Summary article : group.getValue()) {
+                if (hits.contains(new Ref(article.articleId(), article.revisionNo()))) {
+                    verified.add(article.articleId());
+                }
+            }
+        }
+        return verified;
+    }
+
+    private Set<Ref> indexMatches(String generation, Kind kind, Scope scope, List<String> ids, String keyword) {
+        try {
+            return index.match(generation, kind, scope, ids, keyword);
+        } catch (RuntimeException failure) {
+            throw new IndexUnavailable();
+        }
+    }
+
+    public PublicResults publicQuery(String raw, String next, int limit, boolean indexed) {
+        String keyword = checkedKeyword(raw);
+        if (limit < 1 || limit > 50) {
+            throw new IllegalArgumentException("invalid public search limit");
+        }
+        try {
+            return tx.readOnly(() -> publicResults(keyword, next, limit, indexed && index != null));
+        } catch (IndexUnavailable failure) {
+            return tx.readOnly(() -> publicResults(keyword, next, limit, false));
+        }
+    }
+
+    private PublicResults publicResults(String keyword, String next, int limit, boolean indexed) {
+        String binding = DefaultCommandExecutor.digest(List.of("public", keyword, Integer.toString(limit)));
+        Cursor cursor = cursors.decode(next, binding, List.of());
+        String after = cursor == null ? "" : cursor.articleId();
+        List<PublicMatch> result = new ArrayList<>();
+        int window = 20;
+        for (int batch = 0; batch < 4; batch++) {
+            List<ArticleDeliveryStore.Row> rows = deliveryRows.publications(null, after, window);
+            Set<Ref> indexedRows = indexed ? indexedPublications(rows, keyword) : Set.of();
+            for (int i = 0; i < rows.size(); i++) {
+                var view = rows.get(i).view();
+                after = view.id();
+                if (indexed && !indexedRows.contains(new Ref(view.id(), view.contentGeneration()))) {
+                    continue;
+                }
+                List<ArticleDeliveryStore.Item> current;
+                try {
+                    current = deliveries.currentPublicItems(view.id());
+                } catch (ArticleFailure failure) {
+                    if (failure.code() == NOT_FOUND || failure.code() == ACCESS_DENIED) {
+                        continue;
+                    }
+                    throw failure;
+                }
+                List<ArticleJdbcStore.KeywordRevision> matches = articles.publicKeywords(view.source().scope(), current, keyword);
+                for (ArticleDeliveryStore.Item item : current) {
+                    var matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
+                            && (revision.bodyOffset() > 0 || ArticleSearchText.offset(revision.title(), keyword) >= 0)).findFirst();
+                    if (matched.isPresent()) {
+                        var revision = matched.get();
+                        String excerpt = revision.excerpt() == null ? null : revision.excerpt().strip();
+                        result.add(new PublicMatch(view.id(), item.articleId(), item.revisionNo(), revision.title(), excerpt));
+                        break;
+                    }
+                }
+                if (result.size() == limit) {
+                    return new PublicResults(result, i + 1 < rows.size() || rows.size() == window
+                            ? cursors.encode(new Cursor(Instant.EPOCH, after), binding, List.of()) : null, false);
+                }
+            }
+            if (rows.size() < window) {
+                return new PublicResults(result, null, false);
+            }
+        }
+        return new PublicResults(result, cursors.encode(new Cursor(Instant.EPOCH, after), binding, List.of()), true);
+    }
+
+    private Set<Ref> indexedPublications(List<ArticleDeliveryStore.Row> rows, String keyword) {
+        Map<Scope, List<ArticleDeliveryStore.Row>> groups = rows.stream()
+                .collect(Collectors.groupingBy(row -> row.view().source().scope()));
+        if (groups.size() > 8) {
+            throw new IndexUnavailable();
+        }
+        Set<Ref> matches = new HashSet<>();
+        for (var group : groups.entrySet()) {
+            Scope scope = group.getKey();
+            String generation = search.generation(scope, false).view().activeGeneration();
+            matches.addAll(indexMatches(generation, Kind.PUBLIC, scope,
+                    group.getValue().stream().map(row -> row.view().id()).toList(), keyword));
+        }
+        return matches;
+    }
+
+    public Notices notices(TrustedActor actor, Target target, Long after) {
+        if (after != null && after < 0) {
+            throw new IllegalArgumentException("invalid notice cursor");
+        }
+        return tx.readOnly(() -> {
+            if (!authorization.check(actor, access(target)).allowed()) {
+                throw new ArticleFailure(NOT_FOUND);
+            }
+            if (after == null) {
+                return new Notices(List.of(), search.latestNotice(target));
+            }
+            List<Notice> result = search.notices(target, after, 50);
+            return new Notices(result, result.isEmpty() ? after : result.getLast().sequence());
+        });
+    }
+
+    private Match render(Summary article, String keyword) {
+        var revision = articles.revision(target(article), article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
+        if (location != null) {
+            return new Match(article, location.excerpt(), location.nodeId());
+        }
+        return new Match(article, ArticleSearchText.excerpt(revision.plainText(),
+                ArticleSearchText.offset(revision.plainText(), keyword)), null);
+    }
+
+    private static AccessRequest access(Target target) {
+        return new AccessRequest(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()),
+                ARTICLE_READ, "article-search");
+    }
+
+    private static Target target(Summary article) {
+        return new Target(article.scope(), article.articleId());
+    }
+
+    private static final class IndexUnavailable extends RuntimeException {
+    }
+}

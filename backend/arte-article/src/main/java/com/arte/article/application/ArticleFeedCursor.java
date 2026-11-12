@@ -30,8 +30,20 @@ final class ArticleFeedCursor {
     private final SecretKeySpec key;
 
     ArticleFeedCursor() {
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
+        this(null);
+    }
+
+    ArticleFeedCursor(String configuredKey) {
+        byte[] bytes;
+        if (configuredKey == null || configuredKey.isBlank()) {
+            bytes = new byte[32];
+            random.nextBytes(bytes);
+        } else {
+            bytes = Base64.getUrlDecoder().decode(configuredKey);
+            if (bytes.length != 32) {
+                throw new IllegalArgumentException("Article search cursor key must decode to 32 bytes");
+            }
+        }
         key = new SecretKeySpec(bytes, "AES");
     }
 

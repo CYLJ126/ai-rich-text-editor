@@ -675,6 +675,8 @@ export default function BasicWritingLayout() {
     writing: boolean;
     organization?: boolean;
     collaboration?: boolean;
+    keywordSearch?: boolean;
+    esProjection?: boolean;
     subjectId?: string;
     failed?: boolean
   }>();
@@ -699,6 +701,8 @@ export default function BasicWritingLayout() {
             writing: true,
             organization: capabilities.data.capabilities.organization,
             collaboration: capabilities.data.capabilities.collaboration,
+            keywordSearch: capabilities.data.capabilities.keywordSearch,
+            esProjection: capabilities.data.capabilities.esProjection,
             subjectId: session.data.subjectId
           });
       } catch {
@@ -716,6 +720,7 @@ export default function BasicWritingLayout() {
   </div>;
   return entry.writing && entry.subjectId
     ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId} organization={!!entry.organization}
-                          collaboration={!!entry.collaboration}/>
+                          collaboration={!!entry.collaboration} keywordSearch={!!entry.keywordSearch}
+                          esProjection={!!entry.esProjection}/>
     : <LegacyBasicWritingLayout/>;
 }

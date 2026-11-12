@@ -3,6 +3,7 @@ package com.arte.article.infrastructure;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleOrganization.FeedView;
+import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,10 +28,16 @@ public final class ArticleJdbcStore {
                     r.getTimestamp("updated_at").toInstant(), null),
             r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"));
     private final JdbcTemplate jdbc;
+    private final ArticleSearchStore search;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public ArticleJdbcStore(ArticlePersistenceContext context) {
+        this(context, null);
+    }
+
+    public ArticleJdbcStore(ArticlePersistenceContext context, ArticleSearchStore search) {
         jdbc = new JdbcTemplate(context.dataSource());
+        this.search = search;
     }
 
     public record Head(Summary view, String state, String createdBy, String restriction) {
@@ -210,6 +217,11 @@ public final class ArticleJdbcStore {
                 SCHEMA_VERSION, ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
                 content.json(), content.plainText(), content.digest(), json.writeValueAsString(new MetadataSnapshot(title, metadata)),
                 origin, source, actor, Timestamp.from(now));
+        if (search != null) {
+            long version = head(target.scope().tenantId(), target.articleId(), true).orElseThrow().view().articleVersion();
+            search.dirty(Kind.PRIVATE, target.scope(), target.articleId(), version, now);
+            search.notice(target, "REVISION", now);
+        }
     }
 
     public Optional<RevisionData> revision(Target target, long revision) {
@@ -221,6 +233,47 @@ public final class ArticleJdbcStore {
                                     r.getString("content_digest"), r.getString("plain_text"));
                         }, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision)
                 .stream().findFirst();
+    }
+
+    public List<String> ids(Scope scope, String after, int limit) {
+        return jdbc.queryForList("SELECT id FROM arte_article_document WHERE " + TARGET + "id>? ORDER BY id LIMIT ?",
+                String.class, scope.tenantId(), scope.workspaceId(), after, limit);
+    }
+
+    public Set<String> keywordMatches(List<Summary> candidates, String keyword) {
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        List<Object> args = new ArrayList<>(List.of(keyword, keyword));
+        for (Summary article : candidates) {
+            args.addAll(List.of(article.scope().tenantId(), article.scope().workspaceId(), article.articleId(), article.revisionNo()));
+        }
+        String slots = String.join(",", Collections.nCopies(candidates.size(), "(?,?,?,?)"));
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT d.id FROM arte_article_document d JOIN arte_article_revision r
+                  ON r.tenant_id=d.tenant_id AND r.workspace_id=d.workspace_id AND r.article_id=d.id
+                  AND r.revision_no=d.current_revision
+                WHERE d.state='ACTIVE' AND (locate(lower(?),lower(d.title))>0 OR locate(lower(?),lower(coalesce(r.plain_text,'')))>0)
+                  AND (d.tenant_id,d.workspace_id,d.id,d.current_revision) IN (
+                """ + slots + ")", String.class, args.toArray()));
+    }
+
+    public record KeywordRevision(String articleId, long revisionNo, String title, int bodyOffset, String excerpt) {
+    }
+
+    public List<KeywordRevision> publicKeywords(Scope scope, List<ArticleDeliveryStore.Item> items, String keyword) {
+        List<Object> args = new ArrayList<>(List.of(keyword, keyword, scope.tenantId(), scope.workspaceId()));
+        for (ArticleDeliveryStore.Item item : items) {
+            args.addAll(List.of(item.articleId(), item.revisionNo()));
+        }
+        String slots = String.join(",", Collections.nCopies(items.size(), "(?,?)"));
+        return jdbc.query("""
+                SELECT article_id,revision_no,metadata_snapshot,
+                  locate(lower(?),lower(coalesce(plain_text,''))) AS matched_at,
+                  substring(plain_text,greatest(1,locate(lower(?),lower(plain_text))-35),150) AS excerpt
+                FROM arte_article_revision WHERE tenant_id=? AND workspace_id=? AND (article_id,revision_no) IN (
+                """ + slots + ")", (row, position) -> new KeywordRevision(row.getString(1), row.getLong(2),
+                metadata(row).title(), row.getInt("matched_at"), row.getString("excerpt")), args.toArray());
     }
 
     public List<RevisionSummary> history(Target target, long before, int limit) {

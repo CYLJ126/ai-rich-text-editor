@@ -7,15 +7,18 @@ import type {ArticleFeedBookmark} from '@/components/Article/ArticleWritingHome'
 import RichTextEditor from '@/components/Article/RichTextEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import type {SearchMode} from '@/services/arte-article/search';
 import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
 import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import styles from './index.less';
 
-export default function ArticleWritingPage({subjectId, organization, collaboration}: {
+export default function ArticleWritingPage({subjectId, organization, collaboration, keywordSearch, esProjection}: {
   subjectId: string;
   organization: boolean;
-  collaboration: boolean
+  collaboration: boolean;
+  keywordSearch: boolean;
+  esProjection: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const articleId = params.get('articleId');
@@ -26,6 +29,8 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
   const [retry, setRetry] = useState(0);
   const [filter, setFilter] = useState<ArticleScope>();
   const [view, setView] = useState<FeedView>('ALL');
+  const [keyword, setKeyword] = useState('');
+  const [searchMode, setSearchMode] = useState<SearchMode>('SQL');
   const [tag, setTag] = useState<string>();
   const [bookmark, setBookmark] = useState<ArticleFeedBookmark>();
 
@@ -48,19 +53,22 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
     return () => controller.abort();
   }, [articleId, subjectId, retry, organization]);
 
-  const open = (id: string) => {
+  const open = (id: string, nodeId?: string) => {
     const next = new URLSearchParams(params);
     next.set('articleId', id);
+    if (nodeId) next.set('node', nodeId);
+    else next.delete('node');
     setParams(next);
   };
   const close = () => {
     const next = new URLSearchParams(params);
     next.delete('articleId');
+    next.delete('node');
     setParams(next);
   };
-  let headingId: string | undefined;
+  let headingId = params.get('node') ?? undefined;
   try {
-    if (location.hash) headingId = decodeURIComponent(location.hash.slice(1));
+    if (!headingId && location.hash) headingId = decodeURIComponent(location.hash.slice(1));
   } catch { /* invalid fragment */
   }
 
@@ -69,10 +77,30 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
       <Splitter.Panel>
         {!articleId ? <ArticleHome writingHome={{
             onOpen: open, subjectId, filter, onFilter: setFilter,
-            organization, collaboration, view, onView: setView, tag, onTag: setTag, bookmark, onBookmark: setBookmark
+            organization,
+            collaboration,
+            keywordSearch,
+            esProjection,
+            keyword,
+            onKeyword: setKeyword,
+            searchMode,
+            onSearchMode: setSearchMode,
+            view,
+            onView: setView,
+            tag,
+            onTag: setTag,
+            bookmark,
+            onBookmark: setBookmark
           }}/>
           : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
-              detail, subjectId, headingId, onBackHome: close, organization, collaboration, onOpenArticle: open,
+              detail,
+              subjectId,
+              headingId,
+              onBackHome: close,
+              organization,
+              collaboration,
+              keywordSearch,
+              onOpenArticle: open,
               onOpenCopy: async (title, document) => {
                 const copied = await createWritingArticle(detail.article.scope, title, {
                   schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),

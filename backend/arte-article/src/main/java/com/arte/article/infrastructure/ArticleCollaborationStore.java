@@ -3,6 +3,7 @@ package com.arte.article.infrastructure;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
+import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,9 +31,15 @@ public final class ArticleCollaborationStore {
             row.getString("author_id"), row.getString("body"), row.getString("state"), row.getLong("version"),
             time(row, "created_at"), time(row, "updated_at"));
     private final JdbcTemplate jdbc;
+    private final ArticleSearchStore search;
 
     public ArticleCollaborationStore(ArticlePersistenceContext context) {
+        this(context, null);
+    }
+
+    public ArticleCollaborationStore(ArticlePersistenceContext context, ArticleSearchStore search) {
         jdbc = new JdbcTemplate(context.dataSource());
+        this.search = search;
     }
 
     public void verifySchema() {
@@ -98,11 +105,22 @@ public final class ArticleCollaborationStore {
     }
 
     public boolean lifecycle(Target target, String current, String next, long version, String actor, Instant now) {
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                         UPDATE arte_article_document SET state=?,deleted_at=?,version=version+1,updated_by=?,updated_at=?
                         WHERE tenant_id=? AND workspace_id=? AND id=? AND state=? AND version=?
                         """, next, next.equals("TRASHED") ? timestamp(now) : null, actor, timestamp(now), target.scope().tenantId(),
                 target.scope().workspaceId(), target.articleId(), current, version) == 1;
+        if (changed && search != null) {
+            search.dirty(Kind.PRIVATE, target.scope(), target.articleId(), version + 1, now);
+            search.notice(target, "LIFECYCLE", now);
+        }
+        return changed;
+    }
+
+    public void notice(Target target, Instant now) {
+        if (search != null) {
+            search.notice(target, "COMMENT", now);
+        }
     }
 
     public List<ArticleJdbcStore.Head> trashed(Scope scope, String after, int limit, ArticleJdbcStore articles) {

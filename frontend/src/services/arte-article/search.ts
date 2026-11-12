@@ -1,0 +1,64 @@
+import {request} from '@umijs/max';
+import type {CommandReceipt} from '@/services/platform/workspaceTypes';
+import {ARTICLE_EVENTS, type ArticleHomeQuery, type ArticleScope} from './contract';
+import type {FeedView} from './organization';
+import {articlePost, type ArticleSummary, type ArticleTarget} from './writing';
+
+export type SearchMode = 'SQL' | 'INDEXED';
+
+export interface ArticleMatch {
+  article: ArticleSummary;
+  excerpt?: string;
+  nodeId?: string;
+}
+
+export interface ArticleSearchPage {
+  items: ArticleMatch[];
+  nextCursor: string | null;
+  scanLimited: boolean;
+  mode: SearchMode;
+}
+
+export interface ArticleProjectionStatus {
+  rebuild: {
+    state: 'READY' | 'BUILDING' | 'PAUSED' | 'FAILED' | 'CANCELLED';
+    version: number;
+    activeGeneration: string;
+    buildGeneration: string | null;
+    phase: 'PRIVATE' | 'PUBLIC' | 'VERIFY';
+    indexedCount: number;
+    errorCode: string | null;
+  };
+  pending: number;
+  failed: number;
+  indexed: number;
+  oldestPendingAt: string | null;
+  indexAvailable: boolean;
+}
+
+export interface ArticleNoticePage {
+  items: { sequence: number; kind: 'REVISION' | 'COMMENT' | 'LIFECYCLE'; createdAt: string }[];
+  next: number;
+}
+
+export const searchArticles = (query: ArticleHomeQuery & {
+  keyword: string; mode: SearchMode; view: FeedView; tag?: string
+}, signal: AbortSignal) => articlePost<ArticleSearchPage>('search/query', query, signal);
+
+export const articleProjectionStatus = (scope: ArticleScope, signal?: AbortSignal) =>
+  articlePost<ArticleProjectionStatus>('search/status', scope, signal);
+
+export const manageArticleProjection = (scope: ArticleScope, action: string, expectedVersion: number, key: string) =>
+  articlePost<CommandReceipt<ArticleProjectionStatus['rebuild']>>('search/rebuild', {
+    scope,
+    action,
+    expectedVersion
+  }, undefined, key);
+
+export async function readArticleNotices(target: ArticleTarget, after: number | undefined, signal: AbortSignal) {
+  const result = await request<{ success: boolean; data: ArticleNoticePage }>(ARTICLE_EVENTS, {
+    method: 'GET', params: {...target.scope, articleId: target.articleId, after}, skipErrorHandler: true, signal,
+  });
+  if (!result.success || !result.data) throw new Error('无法读取文章通知');
+  return result.data;
+}

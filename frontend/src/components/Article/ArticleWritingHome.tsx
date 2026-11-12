@@ -14,6 +14,8 @@ import {
 import {browseAccessibleWorkspaces, type WorkspaceSummary} from '@/services/platform/workspace';
 import {type FeedView, getJoinPreview, listOrganizedArticles, resource} from '@/services/arte-article/organization';
 import {ArticleWorkspaceCollaboration, type WorkspaceArticlePanel} from './ArticleWorkspaceCollaboration';
+import {type ArticleMatch, searchArticles, type SearchMode} from '@/services/arte-article/search';
+import {ArticleProjectionPanel} from './ArticleProjectionPanel';
 import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
 import {describeRecipient} from './ArticleSharingPanel';
 import {renderCover} from './components/article/ArticleCard';
@@ -53,6 +55,12 @@ export function ArticleWritingHome({
                                      onFilter,
                                      organization,
                                      collaboration,
+                                     keywordSearch,
+                                     esProjection,
+                                     keyword = '',
+                                     onKeyword,
+                                     searchMode = 'SQL',
+                                     onSearchMode,
                                      view,
                                      onView,
                                      tag,
@@ -60,12 +68,18 @@ export function ArticleWritingHome({
                                      bookmark,
                                      onBookmark
                                    }: {
-  onOpen: (articleId: string) => void;
+  onOpen: (articleId: string, nodeId?: string) => void;
   subjectId: string;
   filter?: ArticleScope;
   onFilter: (scope?: ArticleScope) => void;
   organization: boolean;
   collaboration?: boolean;
+  keywordSearch?: boolean;
+  esProjection?: boolean;
+  keyword?: string;
+  onKeyword?: (keyword: string) => void;
+  searchMode?: SearchMode;
+  onSearchMode?: (mode: SearchMode) => void;
   view: FeedView;
   onView: (view: FeedView) => void;
   tag?: string;
@@ -73,7 +87,7 @@ export function ArticleWritingHome({
   bookmark?: ArticleFeedBookmark;
   onBookmark: (value: ArticleFeedBookmark) => void;
 }) {
-  const [workspacePanel, setWorkspacePanel] = useState<WorkspaceArticlePanel>();
+  const [workspacePanel, setWorkspacePanel] = useState<WorkspaceArticlePanel | 'projection'>();
   const [panelScope, setPanelScope] = useState<ArticleScope>();
   const [modal, modalContext] = Modal.useModal();
   const createKey = `arte-article-create:v1:${JSON.stringify(subjectId)}`;
@@ -89,6 +103,10 @@ export function ArticleWritingHome({
   const [folderCursor, setFolderCursor] = useState<string | null>(null);
   const [folderLoading, setFolderLoading] = useState(false);
   const [folderError, setFolderError] = useState('');
+  const [searchInput, setSearchInput] = useState(keyword);
+  const [matches, setMatches] = useState<Record<string, ArticleMatch>>({});
+  const [scanLimited, setScanLimited] = useState(false);
+  const [usedMode, setUsedMode] = useState<SearchMode>();
   const [items, setItems] = useState<ArticleSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +121,7 @@ export function ArticleWritingHome({
   const alive = useRef(true);
   const pages = useRef(0);
   const scroll = useRef<HTMLDivElement | null>(null);
-  const queryKey = JSON.stringify([filter, view, tag]);
+  const queryKey = JSON.stringify([filter, view, tag, keyword, searchMode]);
   const restore = useRef(bookmark);
   const restoreTop = useRef<number | undefined>(undefined);
 
@@ -134,21 +152,35 @@ export function ArticleWritingHome({
     setLoading(true);
     setError('');
     const position = !next && restore.current?.queryKey === queryKey ? restore.current : undefined;
-    const read = (cursor?: string) => {
+    const read = async (cursor?: string) => {
       const query = {...allAccessibleArticles(), workspaceFilters: filter ? [filter] : [], cursor};
-      return organization ? listOrganizedArticles(query, view, tag, controller.signal) : listWritingArticles(query, controller.signal);
+      if (keywordSearch && keyword) {
+        const result = await searchArticles({...query, keyword, mode: searchMode, view, tag}, controller.signal);
+        return {...result, items: result.items.map(item => item.article), matches: result.items};
+      }
+      const result = await (organization ? listOrganizedArticles(query, view, tag, controller.signal)
+        : listWritingArticles(query, controller.signal));
+      return {...result, matches: [], scanLimited: false, mode: undefined};
     };
     const collect = async () => {
       const records: ArticleSummary[] = [];
       let cursor: string | null = next ?? null;
       let count = 0;
+      let scanLimited = false;
+      let mode: SearchMode | undefined;
+      const found: Record<string, ArticleMatch> = {};
       do {
         const result = await read(cursor ?? undefined);
         records.push(...result.items);
+        result.matches.forEach(item => {
+          found[item.article.articleId] = item;
+        });
+        scanLimited = result.scanLimited;
+        mode = result.mode;
         cursor = result.nextCursor;
         count++;
       } while (cursor && position && count < position.pages && !controller.signal.aborted);
-      return {records, cursor, count};
+      return {records, cursor, count, found, scanLimited, mode};
     };
     collect().then(result => {
       if (controller.signal.aborted) return;
@@ -157,6 +189,9 @@ export function ArticleWritingHome({
       restoreTop.current = position?.scrollTop;
       setItems(current => next ? [...current, ...result.records] : result.records);
       setCursor(result.cursor);
+      setMatches(current => next ? {...current, ...result.found} : result.found);
+      setScanLimited(result.scanLimited);
+      setUsedMode(result.mode);
     }).catch(error => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '文章加载失败');
     }).finally(() => {
@@ -171,9 +206,9 @@ export function ArticleWritingHome({
     }
   }, [items]);
 
-  const openArticle = (id: string) => {
+  const openArticle = (id: string, nodeId?: string) => {
     onBookmark({queryKey, pages: pages.current, scrollTop: scroll.current?.scrollTop ?? 0});
-    onOpen(id);
+    onOpen(id, nodeId);
   };
 
   useEffect(() => {
@@ -183,7 +218,7 @@ export function ArticleWritingHome({
     return () => work.current?.abort();
     // The selected scope is identified by its stable key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, organization, view, tag]);
+  }, [filter, organization, view, tag, keywordSearch, keyword, searchMode]);
 
   const loadFolders = (scope: ArticleScope, next?: string) => {
     folderWork.current?.abort();
@@ -303,6 +338,22 @@ export function ArticleWritingHome({
                 ? [...options, {label: filter.workspaceId, value: scopeKey(filter), disabled: false}] : options}
               style={{minWidth: 200}}/>
       <Button onClick={() => load()} disabled={loading}>刷新</Button>
+      {keywordSearch && <>
+        <Input.Search aria-label="搜索文章标题和正文" placeholder="搜索标题和正文" maxLength={100} allowClear
+                      value={searchInput} onChange={event => {
+          setSearchInput(event.target.value);
+          if (!event.target.value) onKeyword?.('');
+        }} onSearch={value => onKeyword?.(value.trim())} style={{width: 250}}/>
+        {esProjection && <Select aria-label="文章检索方式" value={searchMode} onChange={onSearchMode}
+                                 options={[{value: 'SQL', label: '数据库检索'}, {
+                                   value: 'INDEXED',
+                                   label: '索引检索'
+                                 }]}/>}
+        {esProjection && <Button onClick={() => {
+          setPanelScope(filter);
+          setWorkspacePanel('projection');
+        }}>索引管理</Button>}
+      </>}
       {organization &&
         <Button onClick={() => filter ? setOrganizeScope(filter) : setSelectOrganization(true)}>目录与集合</Button>}
       {collaboration && <>
@@ -369,14 +420,21 @@ export function ArticleWritingHome({
       <div className="flex flex-wrap gap-4">
         {items.map(article => <Card key={article.articleId} hoverable style={{width: 240}}
                                     cover={renderCover(article.cover ?? undefined, article.title)}>
-          <Button type="link" onClick={() => openArticle(article.articleId)}>{article.title || '未命名文章'}</Button>
+          <Button type="link"
+                  onClick={() => openArticle(article.articleId, matches[article.articleId]?.nodeId)}>{article.title || '未命名文章'}</Button>
           <div className="text-xs text-gray-500">
             {options.find(option => option.value === scopeKey(article.scope))?.label ?? article.scope.workspaceId}
           </div>
+          {matches[article.articleId]?.excerpt &&
+            <p className="mt-2 line-clamp-3 text-sm">{matches[article.articleId].excerpt}</p>}
         </Card>)}
       </div>
-      {!loading && items.length === 0 && !cursor && <Empty description="没有可读文章"/>}
+      {!loading && items.length === 0 && !cursor &&
+        <Empty description={keyword ? '没有匹配的可读文章' : '没有可读文章'}/>}
       {loading && <Spin/>}
+      {scanLimited && <Typography.Text type="secondary">已达到本页扫描范围，可继续查找。</Typography.Text>}
+      {keyword && usedMode === 'SQL' && searchMode === 'INDEXED' &&
+        <Typography.Text type="secondary">索引暂不可用，已使用数据库检索。</Typography.Text>}
       {cursor && <Button disabled={loading} onClick={() => load(cursor)}>加载更多</Button>}
     </div>
     <Modal open={selectOrganization} title="选择要管理的工作空间" footer={null}
@@ -397,7 +455,10 @@ export function ArticleWritingHome({
         <Select aria-label="选择工作空间" options={options} className="w-full"
                 onChange={key => setPanelScope(workspaces.find(item => scopeKey(item.scope) === key)?.scope)}/>
       </Modal>}
-    {workspacePanel && panelScope && <ArticleWorkspaceCollaboration kind={workspacePanel} scope={panelScope}
+    {workspacePanel === 'projection' && panelScope &&
+      <ArticleProjectionPanel scope={panelScope} onClose={() => setWorkspacePanel(undefined)}/>}
+    {workspacePanel && workspacePanel !== 'projection' && panelScope &&
+      <ArticleWorkspaceCollaboration kind={workspacePanel} scope={panelScope}
                                                                     close={() => {
                                                                       setWorkspacePanel(undefined);
                                                                       if (workspacePanel === 'trash') load();

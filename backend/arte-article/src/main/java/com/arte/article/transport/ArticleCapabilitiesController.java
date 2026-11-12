@@ -3,6 +3,7 @@ package com.arte.article.transport;
 import com.arte.article.api.ArticleCommandService;
 import com.arte.article.application.ArticleCollaborationService;
 import com.arte.article.application.ArticleOrganizationService;
+import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.beans.factory.ObjectProvider;
@@ -30,13 +31,16 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleCommandService> commands;
     private final ObjectProvider<ArticleOrganizationService> organization;
     private final ObjectProvider<ArticleCollaborationService> collaboration;
+    private final ObjectProvider<ArticleProjectionService> projection;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
-                                         ObjectProvider<ArticleCollaborationService> collaboration) {
+                                         ObjectProvider<ArticleCollaborationService> collaboration,
+                                         ObjectProvider<ArticleProjectionService> projection) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
+        this.projection = projection;
     }
 
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
@@ -44,8 +48,9 @@ public class ArticleCapabilitiesController {
         boolean writing = commands.getIfAvailable() != null;
         boolean organized = organization.getIfAvailable() != null;
         boolean collaborative = collaboration.getIfAvailable() != null;
-        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
-                "foundation", true, "writing", writing, "organization", organized, "keywordSearch", false, "esProjection", false,
+        ArticleProjectionService search = projection.getIfAvailable();
+        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
+                "foundation", true, "writing", writing, "organization", organized, "keywordSearch", search != null, "esProjection", search != null && search.available(),
                 "semanticSearch", false, "aiWriting", false, "publication", collaborative, "collaboration", collaborative, "attachments", collaborative)));
     }
 }

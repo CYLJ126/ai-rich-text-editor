@@ -25,8 +25,8 @@ import java.time.Clock;
 class ArticleWritingConfiguration {
 
     @Bean
-    ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context) {
-        var store = new ArticleJdbcStore(context);
+    ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
+        var store = new ArticleJdbcStore(context, search.getIfAvailable());
         store.verifySchema();
         return store;
     }
