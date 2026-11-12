@@ -1,12 +1,9 @@
 package com.arte.article.application;
 
 import com.arte.article.api.ArticleCommandService;
-import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleContracts.*;
-import com.arte.article.contract.ArticleEditPlan;
-import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.FeedView;
-import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -110,7 +107,7 @@ public final class ArticleWritingService implements ArticleCommandService {
             gates.add(new AccessRequest(scope, folder, ARTICLE_FOLDER_EDIT, "article-create"));
         }
         return tx.required(() -> guard.inCurrentTransaction(actor, gates, () -> commands.execute(actor, input.meta(),
-                scope(scope), "article:create", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+                scope(scope), "article:create", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 input.sharingConfirmation() == null ? java.util.Arrays.asList(input.folderId(), input.title(), content.digest())
                         : java.util.Arrays.asList(input.folderId(), input.title(), content.digest(), input.sharingConfirmation()), () -> {
                 },
@@ -138,7 +135,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public CommandReceipt<SaveReceipt> save(TrustedActor actor, Save input) {
         var content = codec.validate(input.document());
         var target = new Target(input.scope(), input.articleId());
-        return write(actor, input.meta(), target, "article:save", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+        return write(actor, input.meta(), target, "article:save", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(input.title(), Long.toString(input.expectedVersion()), input.reason().name(), content.digest()),
                 value -> {
                 }, operation -> saveRevision(actor, target, input.expectedVersion(), input.title(),
@@ -150,7 +147,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         checkedTitle(title);
         ArticleContracts.version(expected);
         Objects.requireNonNull(metadata);
-        return write(actor, meta, target, "article:metadata", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+        return write(actor, meta, target, "article:metadata", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 java.util.Arrays.asList(Long.toString(expected), title, metadata.summary(), metadata.cover(), metadata.articleType()),
                 value -> {
                 }, operation -> {
@@ -165,7 +162,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                                                long expected, long source) {
         ArticleContracts.version(expected);
         ArticleContracts.version(source);
-        return write(actor, meta, target, "article:revision:restore", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+        return write(actor, meta, target, "article:revision:restore", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(Long.toString(expected), Long.toString(source)), value -> {
                 }, operation -> {
                     var prior = revisionData(target, source);
@@ -179,7 +176,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         ArticleContracts.version(revisionNo);
         if (name == null || name.isBlank() || name.length() > 100)
             throw new IllegalArgumentException("invalid checkpoint name");
-        return write(actor, meta, target, "article:revision:checkpoint", CHECKPOINT_RESULT_SCHEMA, Checkpoint.class,
+        return write(actor, meta, target, "article:revision:checkpoint", ArticleWriting.CHECKPOINT_RESULT_SCHEMA, Checkpoint.class,
                 List.of(Long.toString(revisionNo), name), value -> {
                 }, operation -> {
                     revisionData(target, revisionNo);
@@ -199,7 +196,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         ArticleContracts.version(baseVersion);
         ArticleContracts.version(baseRevision);
         var content = codec.validate(document);
-        return write(actor, meta, target, "article:draft:create", DRAFT_RESULT_SCHEMA, DraftReceipt.class,
+        return write(actor, meta, target, "article:draft:create", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(instance, Long.toString(baseVersion), Long.toString(baseRevision), content.digest()),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
                     var head = current(target).view();
@@ -216,7 +213,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public CommandReceipt<DraftReceipt> syncDraft(TrustedActor actor, SyncDraft input) {
         var target = new Target(input.scope(), input.articleId());
         var content = codec.validate(input.document());
-        return write(actor, input.meta(), target, "article:draft:save", DRAFT_RESULT_SCHEMA, DraftReceipt.class,
+        return write(actor, input.meta(), target, "article:draft:save", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(input.draftId(), input.editorInstance(), Long.toString(input.expectedDraftRevision()),
                         Long.toString(input.baseArticleVersion()), Long.toString(input.baseRevision()), content.digest()),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
@@ -236,7 +233,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                                                      String draftId, long expectedDraftRevision) {
         ArticleContracts.version(expectedDraftRevision);
         ArticleContracts.resourceId(draftId);
-        return write(actor, meta, target, "article:draft:discard", DRAFT_RESULT_SCHEMA, DraftReceipt.class,
+        return write(actor, meta, target, "article:draft:discard", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(draftId, Long.toString(expectedDraftRevision)),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
                     var draft = ownDraft(actor, target, draftId, true).draft();
@@ -252,7 +249,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         ArticleContracts.resourceId(draftId);
         ArticleContracts.version(expectedDraftRevision);
         ArticleContracts.version(expectedArticleVersion);
-        return write(actor, meta, target, "article:draft:commit", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+        return write(actor, meta, target, "article:draft:commit", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(draftId, Long.toString(expectedDraftRevision), Long.toString(expectedArticleVersion)),
                 value -> ownDraft(actor, target, draftId, true), operation -> {
                     var draft = ownDraft(actor, target, draftId, true);

@@ -1,0 +1,121 @@
+import {Alert, Button, Spin} from 'antd';
+import {type ReactNode, useEffect, useState} from 'react';
+import {useSearchParams} from 'react-router-dom';
+import {currentAiCredential} from '@/services/arte-ai/request';
+import {getWritingCapabilities, getWritingSession,} from '@/services/arte-article/writing';
+import ArticleWritingPage from './ArticleWritingPage';
+
+export default function ArticleWritingEntry({
+                                              identity,
+                                              chatUserId,
+                                              legacy,
+                                            }: {
+  identity?: string;
+  chatUserId?: string;
+  legacy: ReactNode;
+}) {
+  const [params, setParams] = useSearchParams();
+  const credential = currentAiCredential();
+  const [entry, setEntry] = useState<{
+    credential: string | null;
+    identity?: string;
+    writing: boolean;
+    aiWriting?: boolean;
+    organization?: boolean;
+    collaboration?: boolean;
+    keywordSearch?: boolean;
+    esProjection?: boolean;
+    subjectId?: string;
+    failed?: boolean;
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setEntry(undefined);
+    const load = async () => {
+      try {
+        const capabilities = await getWritingCapabilities(controller.signal);
+        if (controller.signal.aborted || currentAiCredential() !== credential)
+          return;
+        if (
+          !capabilities.success ||
+          typeof capabilities.data?.capabilities?.writing !== 'boolean'
+        )
+          throw new Error();
+        if (!capabilities.data.capabilities.writing) {
+          setEntry({credential, identity, writing: false});
+          return;
+        }
+        const session = await getWritingSession(controller.signal);
+        if (!session.success || !session.data?.subjectId) throw new Error();
+        if (!controller.signal.aborted && currentAiCredential() === credential)
+          setEntry({
+            credential,
+            identity,
+            writing: true,
+            aiWriting: capabilities.data.capabilities.aiWriting,
+            organization: capabilities.data.capabilities.organization,
+            collaboration: capabilities.data.capabilities.collaboration,
+            keywordSearch: capabilities.data.capabilities.keywordSearch,
+            esProjection: capabilities.data.capabilities.esProjection,
+            subjectId: session.data.subjectId,
+          });
+      } catch {
+        if (!controller.signal.aborted && currentAiCredential() === credential)
+          setEntry({credential, identity, writing: false, failed: true});
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [credential, identity, attempt]);
+  if (!entry || entry.credential !== credential || entry.identity !== identity)
+    return (
+      <div className="p-5">
+        <Spin/>
+      </div>
+    );
+  if (entry.failed)
+    return (
+      <div className="space-y-3 p-5">
+        <Alert type="error" title="无法读取文章工作台状态" showIcon/>
+        <Button onClick={() => setAttempt((value) => value + 1)}>重试</Button>
+      </div>
+    );
+  const articleId = params.get('articleId');
+  const modernLink =
+    params.has('aiConversation') ||
+    (articleId !== null &&
+      (!/^\d+$/.test(articleId) || !Number.isSafeInteger(Number(articleId))));
+  if (!entry.writing && modernLink) {
+    return (
+      <div className="space-y-3 p-5">
+        <Alert type="warning" title="此链接需要启用新文章工作台" showIcon/>
+        <Button
+          onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete('articleId');
+            next.delete('aiConversation');
+            next.delete('node');
+            setParams(next, {replace: true});
+          }}
+        >
+          返回主页
+        </Button>
+      </div>
+    );
+  }
+  return entry.writing && entry.subjectId ? (
+    <ArticleWritingPage
+      key={entry.subjectId}
+      subjectId={entry.subjectId}
+      chatUserId={chatUserId ?? entry.subjectId}
+      aiWriting={!!entry.aiWriting}
+      organization={!!entry.organization}
+      collaboration={!!entry.collaboration}
+      keywordSearch={!!entry.keywordSearch}
+      esProjection={!!entry.esProjection}
+    />
+  ) : (
+    legacy
+  );
+}

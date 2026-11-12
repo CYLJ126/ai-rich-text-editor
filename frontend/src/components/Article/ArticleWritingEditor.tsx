@@ -150,6 +150,7 @@ function EditorSession({
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
     onUpdate({editor}) {
+      if (!editable || !editing) return;
       writing.edit(editor.getJSON());
       if (!markdownDirty && format !== 'rich') setMarkdown(editor.getMarkdown());
     },
@@ -182,7 +183,7 @@ function EditorSession({
   });
   editorRef.current = editor;
   useEffect(() => {
-    editor?.setEditable(editable && editing && !markdownDirty);
+    editor?.setEditable(editable && editing && !markdownDirty, false);
   }, [editor, editable, editing, markdownDirty]);
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;

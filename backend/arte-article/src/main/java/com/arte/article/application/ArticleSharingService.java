@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -232,7 +233,7 @@ public final class ArticleSharingService {
         appendExclusions(fields, omitted);
         return transactions.required(() -> {
             grants.prepareSubjects(actor, subjectRecipients(recipient));
-            return commands.execute(actor, scope, meta, "article:sharing:create", RULE_RESULT, RuleResult.class, fields,
+            return commands.execute(actor, scope, meta, "article:sharing:create", ArticleOrganization.RULE_RESULT, RuleResult.class, fields,
                     List.of(request(scope, container.resource(), shareAction(container))), result -> verifyReceipt(actor, result), operation -> {
                         expect(containerVersion(container, true) == expectedContainer);
                         grants.validateRecipient(actor, scope, container.resource(), resolved, expires);
@@ -280,7 +281,7 @@ public final class ArticleSharingService {
         ResourceRef workspace = new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId());
         AccessRequest gate = revoke ? request(scope, workspace, WORKSPACE_READ)
                 : request(scope, container.resource(), shareAction(container));
-        return commands.execute(actor, scope, meta, "article:sharing:update", RULE_RESULT, RuleResult.class, fields,
+        return commands.execute(actor, scope, meta, "article:sharing:update", ArticleOrganization.RULE_RESULT, RuleResult.class, fields,
                 List.of(gate), result -> {
                     if (revoke) {
                         grants.requireShareReduction(actor, scope, container.resource());
@@ -334,7 +335,7 @@ public final class ArticleSharingService {
         ArticleContracts.resourceId(articleId);
         ArticleContracts.version(expected);
         Scope scope = container.scope();
-        return commands.execute(actor, scope, meta, "article:sharing:retry", RULE_RESULT, RuleResult.class,
+        return commands.execute(actor, scope, meta, "article:sharing:retry", ArticleOrganization.RULE_RESULT, RuleResult.class,
                 List.of(id, articleId, Long.toString(expected)),
                 List.of(request(scope, container.resource(), shareAction(container)), request(scope, article(scope, articleId), ARTICLE_READ)),
                 result -> verifyReceipt(actor, result), operation -> {

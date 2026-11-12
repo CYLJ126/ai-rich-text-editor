@@ -1,0 +1,179 @@
+import {compile} from '@tailwindcss/node';
+import {Scanner} from '@tailwindcss/oxide';
+import {transform as svgComponent} from '@svgr/core';
+import {readFile} from 'node:fs/promises';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createServer, transformWithEsbuild} from 'vite';
+
+const directory = dirname(fileURLToPath(import.meta.url));
+const frontend = resolve(directory, '../..');
+const at = '2026-11-12T09:00:00Z';
+const scope = {tenantId: 'tenant-r1', workspaceId: 'workspace-shared'};
+const secondScope = {tenantId: 'tenant-r1', workspaceId: 'workspace-other'};
+const document = text => ({
+  schemaVersion: 'article-tiptap-v1', canonicalJson: JSON.stringify({
+    type: 'doc', content: [
+      {type: 'heading', attrs: {nodeId: 'section-a', level: 2}, content: [{type: 'text', text: '验收章节'}]},
+      {type: 'paragraph', attrs: {nodeId: 'paragraph-a'}, content: [{type: 'text', text}]},
+    ]
+  })
+});
+const summary = (articleId, scope, title) => ({
+  articleId, scope, title, author: 'writer', updatedBy: 'writer', articleVersion: 1, revisionNo: 1, updatedAt: at,
+});
+const article = {
+  article: summary('article-r1-demo', scope, '写作验收文章'),
+  metadata: {}, document: document('初始正文'), characterCount: 4,
+};
+const other = summary('article-r1-other', secondScope, '另一空间文章');
+
+export async function startArticleFixture() {
+  const style = await compile(await readFile(resolve(frontend, 'tailwind.css'), 'utf8'), {
+    base: frontend,
+    onDependency() {
+    }
+  });
+  const candidates = new Scanner({
+    sources: [{
+      base: resolve(frontend, 'src'),
+      pattern: '**/*.{tsx,ts}',
+      negated: false
+    }]
+  }).scan();
+  const css = style.build(candidates);
+  const state = {mode: 'unavailable', loseAcknowledgement: false, saves: 0, receipts: 0, legacyCalls: 0, aiSubmits: 0};
+  const receipts = new Map();
+  const envelope = data => ({success: true, code: '000000', desc: 'OK', data});
+  const failure = desc => ({success: false, code: 'FIXTURE', desc});
+  const server = await createServer({
+    root: directory,
+    configFile: false,
+    cacheDir: resolve(frontend, 'node_modules/.vite-article-ac8'),
+    esbuild: {jsx: 'automatic'},
+    define: {'process.env': JSON.stringify({NODE_ENV: 'development', UMI_ENV: 'dev'})},
+    resolve: {
+      dedupe: ['react', 'react-dom'], alias: {
+        '@': resolve(frontend, 'src'), '@root': frontend,
+        '@@/exports': resolve(directory, 'umi.ts'), '@@/core/history': resolve(directory, 'umi.ts'),
+        '@umijs/max': resolve(directory, 'umi.ts')
+      }
+    },
+    server: {host: '127.0.0.1', port: 0, fs: {allow: [frontend]}},
+    plugins: [{
+      name: 'article-ac8-fixture',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        if (importer && id.startsWith('.') && id.endsWith('.less') && !id.endsWith('.module.less')) {
+          return resolve(dirname(importer), id.replace(/\.less$/, '.module.less'));
+        }
+      },
+      load(id) {
+        if (id.endsWith('.module.less')) return readFile(id.replace(/\.module\.less$/, '.less'), 'utf8');
+      },
+      async transform(code, id) {
+        if (id.endsWith('.svg?ac8-component')) {
+          const svg = await readFile(id.split('?')[0], 'utf8');
+          const jsx = await svgComponent(svg, {
+            plugins: ['@svgr/plugin-jsx'],
+            exportType: 'named'
+          }, {componentName: 'SvgAsset'});
+          return transformWithEsbuild(jsx, id + '.jsx', {loader: 'jsx'});
+        }
+        if (id.endsWith('.tsx')) {
+          const next = code.replace(/(import\s+\{\s*ReactComponent[^}]*\}\s+from\s+['"])([^'"]+\.svg)(['"])/g, '$1$2?ac8-component$3');
+          return next === code ? undefined : next;
+        }
+      },
+      configureServer(vite) {
+        vite.middlewares.use(async (req, res, next) => {
+          if (req.url === '/fixture-tailwind.css') {
+            res.setHeader('Content-Type', 'text/css');
+            return res.end(css);
+          }
+          if (!req.url?.startsWith('/arte/')) return next();
+          const parts = [];
+          for await (const part of req) parts.push(part);
+          const body = parts.length ? JSON.parse(Buffer.concat(parts).toString()) : {};
+          const send = (value, status = 200) => {
+            res.writeHead(status, {'Content-Type': 'application/json'});
+            res.end(JSON.stringify(value));
+          };
+          const role = req.headers['x-fixture-account'];
+          const writer = role === 'writer';
+          const detail = () => ({...article, editable: writer});
+          const path = req.url.split('?')[0];
+          switch (path) {
+            case '/arte/article/capabilities':
+              return state.mode === 'unavailable' ? send(failure('能力暂不可用'), 503)
+                : send(envelope({
+                  capabilities: {
+                    writing: state.mode !== 'legacy',
+                    aiWriting: state.mode === 'writing-ai'
+                  }
+                }));
+            case '/arte/article/session':
+              return send(envelope({subjectId: role}));
+            case '/arte/article/articles/list':
+              return send(envelope({items: writer ? [article.article, other] : [article.article], nextCursor: null}));
+            case '/arte/article/articles/locate':
+            case '/arte/article/articles/get':
+              return body.articleId === article.article.articleId
+                ? send(envelope(detail())) : send(failure('文章不可见'), 404);
+            case '/arte/article/revisions/list':
+              return send(envelope([{
+                revisionNo: article.article.revisionNo,
+                title: article.article.title,
+                origin: 'CREATE',
+                createdBy: 'writer',
+                createdAt: at,
+                checkpointNames: []
+              }]));
+            case '/arte/article/articles/save': {
+              if (!writer || body.scope?.workspaceId !== scope.workspaceId) return send(failure('拒绝写入'), 403);
+              if (body.expectedVersion !== article.article.articleVersion) return send(failure('版本冲突'), 409);
+              const key = req.headers['idempotency-key'];
+              state.saves++;
+              article.article = {
+                ...article.article, title: body.title,
+                articleVersion: article.article.articleVersion + 1, revisionNo: article.article.revisionNo + 1
+              };
+              article.document = {
+                schemaVersion: body.document.schemaVersion,
+                canonicalJson: JSON.stringify(body.document.json)
+              };
+              const receipt = {
+                operationId: 'save-fixture-' + state.saves, status: 'APPLIED', delivery: 'APPLIED',
+                value: {...article.article, contentDigest: 'a'.repeat(64), noChange: false}
+              };
+              receipts.set(key, receipt);
+              if (state.loseAcknowledgement) {
+                state.loseAcknowledgement = false;
+                res.writeHead(502, {'Content-Type': 'text/plain'});
+                return res.end('fixture upstream connection lost after commit');
+              }
+              return send(envelope(receipt));
+            }
+            case '/arte/article/operations/receipt': {
+              state.receipts++;
+              const receipt = receipts.get(body.operationKey);
+              return receipt ? send(envelope(receipt)) : send(failure('回执不存在'), 404);
+            }
+            case '/arte/article/ai/conversations/list':
+            case '/arte/article/ai/operations':
+              return send(envelope([]));
+            case '/arte/ai-new/configuration/discoverChatOptions':
+              return send(envelope({modelOptions: []}));
+            default:
+              if (path.startsWith('/arte/richText')) state.legacyCalls++;
+              if (path.endsWith('/turnsForChat') || path.endsWith('/ai/submit') || path.endsWith('/conversations/create')) state.aiSubmits++;
+              return send(failure('未定义的夹具端点'), 404);
+          }
+        });
+      },
+    }],
+  });
+  await server.listen();
+  const {port} = server.httpServer.address();
+  return {server, state, url: `http://127.0.0.1:${port}`};
+}

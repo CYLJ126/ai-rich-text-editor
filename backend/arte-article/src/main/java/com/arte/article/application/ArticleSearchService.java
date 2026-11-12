@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.*;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -171,7 +172,7 @@ public final class ArticleSearchService {
     }
 
     public PublicResults publicQuery(String raw, String next, int limit, boolean indexed) {
-        String keyword = checkedKeyword(raw);
+        String keyword = ArticleSearch.checkedKeyword(raw);
         if (limit < 1 || limit > 50) {
             throw new IllegalArgumentException("invalid public search limit");
         }

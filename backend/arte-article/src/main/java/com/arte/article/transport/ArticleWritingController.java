@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Metadata;
@@ -27,7 +28,7 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 @RestController
-@RequestMapping(HTTP_PREFIX)
+@RequestMapping(ArticleContracts.HTTP_PREFIX)
 @PreAuthorize("isAuthenticated()")
 public class ArticleWritingController {
 

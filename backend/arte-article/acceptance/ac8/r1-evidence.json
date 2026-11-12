@@ -1,0 +1,64 @@
+{
+  "baseline": "ARTICLE-V2.11-AC0",
+  "sourceRevision": "e81c80cc235cdf5171bc915140509530368d534f",
+  "includesAc8WorkingTree": true,
+  "recordedDate": "2026-11-12",
+  "release": "R1",
+  "releaseStatus": "PENDING_TARGET_ACCEPTANCE",
+  "localEvidence": {
+    "backend": {
+      "passed": 142,
+      "database": "isolated MySQL 8.4.11 and H2 fixtures",
+      "search": "isolated Elasticsearch 9.4.2",
+      "modelTransport": "loopback HTTP fixture",
+      "mysqlAclAndArticleTests": 47,
+      "databaseReassembly": "independent transaction runners over one isolated MySQL database",
+      "package": {
+        "status": "PASS",
+        "artifact": "arte-app-boot.jar",
+        "jdk": 21
+      }
+    },
+    "frontend": {
+      "passed": 176,
+      "typecheckDiagnostics": 107,
+      "newDiagnostics": 0,
+      "productionBuild": {
+        "status": "PASS",
+        "bundler": "utoo pack 1.5.11",
+        "assets": 347
+      }
+    },
+    "browser": {
+      "status": "PASS",
+      "transport": "synthetic HTTP",
+      "entry": "BasicWriting ArticleWritingEntry / ArticleWritingPage / Tiptap",
+      "chromeVersion": "157.0.8103.51",
+      "checks": 11,
+      "report": "browser.json",
+      "screenshot": "basicwriting-reader-390.png"
+    },
+    "qualitySet": {
+      "file": "quality-r1.jsonl",
+      "samples": 100,
+      "sha256": "b9b8fa4175d85a48e6a33482bf8914e1271b4fb8b049e43e3b6bc5b3ae3ad172",
+      "scoringStatus": "PENDING"
+    }
+  },
+  "targetAcceptance": {
+    "productScopeAndFlags": "PENDING",
+    "humanTrials": {
+      "status": "PENDING",
+      "recordedAuthors": 0,
+      "recordedReviewersOrReaders": 0,
+      "recordedTasks": 0
+    },
+    "crossNodeAuthorization": "PENDING",
+    "liveFaultRestartAndRecovery": "PENDING",
+    "modelQualityAndSettlement": "PENDING",
+    "capacityAndProductExperience": "PENDING",
+    "databaseObjectRestoreAndRpoRto": "PENDING",
+    "deploymentAndRollback": "PENDING",
+    "monitoringAndOnCall": "PENDING"
+  }
+}

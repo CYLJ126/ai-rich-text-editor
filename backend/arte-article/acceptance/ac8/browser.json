@@ -1,0 +1,33 @@
+{
+  "scope": "Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap / synthetic HTTP",
+  "revision": "e81c80cc235cdf5171bc915140509530368d534f",
+  "recordedAt": "2026-11-12T09:18:59.963Z",
+  "status": "PASS",
+  "checks": [
+    "capability-retry",
+    "workspace-home-and-detail",
+    "writing-without-ai",
+    "outline-and-history",
+    "reading-editing-and-markdown-without-save",
+    "save-lost-response-original-receipt",
+    "return-to-home",
+    "readonly-reader-and-390px",
+    "ai-panel-opens-without-submission",
+    "modern-link-does-not-enter-legacy",
+    "explicit-legacy-capability"
+  ],
+  "viewport": {
+    "width": 390,
+    "body": 390,
+    "editor": 350
+  },
+  "counters": {
+    "mode": "legacy",
+    "loseAcknowledgement": false,
+    "saves": 1,
+    "receipts": 1,
+    "legacyCalls": 0,
+    "aiSubmits": 0
+  },
+  "pageErrors": []
+}

@@ -64,7 +64,7 @@ describe('TiptapVideo', () => {
 
     expect(items).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: 'video', title: 'Video' }),
+        expect.objectContaining({id: 'video', title: '视频'}),
       ]),
     );
   });

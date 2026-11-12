@@ -1,8 +1,8 @@
 import {i18nText} from '@/utils/i18n';
 import {forwardRef, type ReactNode, useCallback, useEffect, useMemo, useRef, useState,} from 'react';
 import ReactPlayer from 'react-player';
-import type {VideoPlayerError, VideoPlayerProps, VideoPlayerRef,} from '@/components';
-import {resolveVideoSource} from '@/components';
+import type {VideoPlayerError, VideoPlayerProps, VideoPlayerRef,} from './VideoPlayer.types';
+import {resolveVideoSource} from './resolveVideoSource';
 import {cn} from '@/lib/utils';
 import {BilibiliPlayer} from './BilibiliPlayer';
 import './VideoPlayer.css';

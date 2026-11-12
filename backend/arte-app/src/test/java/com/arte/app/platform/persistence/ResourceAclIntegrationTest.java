@@ -45,6 +45,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ByteArrayResource;
@@ -283,6 +284,38 @@ class ResourceAclIntegrationTest {
         return new ArticleWritingService(store, new ArticleDocumentCodec(ArticleContentLimits.defaults()), access,
                 services.authorization(), services.writeGuard(), services.resources(), tx, identity, stores.receipts(),
                 stores.outbox(), stores.audit(), () -> UUID.randomUUID().toString(), clock);
+    }
+
+    private ArticleWritingService reconnectArticleWriter() {
+        var connection = new DriverManagerDataSource(source.getUrl(), source.getUsername(), source.getPassword());
+        var runner = new JdbcPublicTransactionRunner(connection, new DataSourceTransactionManager(connection), 15);
+        var persistence = new PlatformServiceTestFactory(connection, runner, new PlatformJson(), null);
+        var articles = new ArticleJdbcStore(new ArticlePersistenceContext(connection, runner));
+        articles.verifySchema();
+        var access = new ArticleResourceAccess(articles, runner);
+        IdentityProvider identities = new IdentityProvider() {
+            public Optional<Principal> resolveAuthenticatedName(String name) {
+                return findBySubjectId(name);
+            }
+
+            public Optional<Principal> findBySubjectId(String subject) {
+                return Optional.ofNullable(principals.get(subject));
+            }
+
+            public Optional<Principal> findCurrentBySubjectId(String subject) {
+                runner.requireActive();
+                return findBySubjectId(subject);
+            }
+        };
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var workspace = new DefaultWorkspaceServices(identities, runner, persistence.tenants(), persistence.workspaces(),
+                persistence.tenantMembers(), persistence.workspaceMembers(), persistence.policies(), persistence.preferences(),
+                persistence.receipts(), persistence.outbox(), persistence.audit(), ids, clock,
+                new DefaultWorkspacePolicies(persistence.templates()), persistence.facts(), List.of(),
+                WorkspaceBrowseBudget.defaults(), System::nanoTime, persistence.grants(), List.of(access), List.of(access));
+        return new ArticleWritingService(articles, new ArticleDocumentCodec(ArticleContentLimits.defaults()), access,
+                workspace.authorization(), workspace.writeGuard(), workspace.resources(), runner, identities, persistence.receipts(),
+                persistence.outbox(), persistence.audit(), ids, clock);
     }
 
     private record OrganizationFixture(ArticleWritingService writing, ArticleCollectionService collections,
@@ -1209,6 +1242,7 @@ class ResourceAclIntegrationTest {
     @Test
     void concurrentArticleSavesCannotBothCommitTheSameBase() throws Exception {
         var writing = writingService();
+        var otherWriter = reconnectArticleWriter();
         var created = writing.create(alice, new ArticleContracts.Create(meta("article-new"), scope, null,
                 "", articleDocument(""))).value();
         var ready = new CountDownLatch(2);
@@ -1216,12 +1250,13 @@ class ResourceAclIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         try {
             var attempts = new ArrayList<Future<Boolean>>();
-            for (String value : List.of("第一份", "第二份")) {
+            for (var node : List.of(writing, otherWriter)) {
+                String value = node == writing ? "第一份" : "第二份";
                 attempts.add(executor.submit(() -> {
                     ready.countDown();
                     if (!begin.await(5, TimeUnit.SECONDS)) throw new AssertionError("start timed out");
                     try {
-                        writing.save(alice, new ArticleContracts.Save(meta(value), scope, created.articleId(),
+                        node.save(alice, new ArticleContracts.Save(meta(value), scope, created.articleId(),
                                 created.articleVersion(), ArticleContracts.SaveReason.AUTO_SAVE, "", articleDocument(value)));
                         return true;
                     } catch (ArticleFailure failure) {
@@ -1238,6 +1273,32 @@ class ResourceAclIntegrationTest {
             begin.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "platform.acl.test.mysql", matches = ".+")
+    void articleReleaseSchemaAndOriginalReceiptsSurviveIndependentReassemblyOnMySql() throws Exception {
+        // 正式发布顺序 AC0 → AC2 → AC3 → AC4 → AC6，平台授权表由夹具先安装。
+        var fixture = collaborationFixture(null, new TestArticleIndex());
+        String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql"));
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+        new ArticleAiStore(new ArticlePersistenceContext(source, tx));
+        var first = fixture.writing();
+        var created = first.create(alice, new ArticleContracts.Create(meta("restart-create"), scope, null, "复原",
+                articleDocument("初始版本"))).value();
+        var target = new ArticleWriting.Target(scope, created.articleId());
+        var save = new ArticleContracts.Save(meta("restart-save"), scope, target.articleId(), created.articleVersion(),
+                ArticleContracts.SaveReason.MANUAL_SAVE, "复原", articleDocument("已确认版本"));
+        var committed = first.save(alice, save);
+        long events = count("arte_platform_outbox");
+
+        var reassembled = reconnectArticleWriter();
+        assertEquals(committed.operationId(), reassembled.receipt(alice, scope, "article:save", "restart-save").operationId());
+        assertEquals(committed.operationId(), reassembled.save(alice, save).operationId());
+        assertTrue(reassembled.get(alice, target).document().canonicalJson().contains("已确认版本"));
+        assertThrows(ArticleFailure.class, () -> reassembled.get(carol, target));
+        assertEquals(2, count("arte_article_revision"));
+        assertEquals(events, count("arte_platform_outbox"));
     }
 
     private static ArticleContracts.DocumentInput articleDocument(String text) {
