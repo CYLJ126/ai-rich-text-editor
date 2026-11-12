@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import static com.arte.article.contract.ArticleErrorCode.*;
 
 @RestControllerAdvice(assignableTypes = {ArticleWritingController.class, ArticleOrganizationController.class, ArticleCollaborationController.class,
-        ArticleSearchController.class, ArticleAiController.class, ArticleKnowledgeController.class})
+        ArticleSearchController.class, ArticleAiController.class, ArticleKnowledgeController.class, ArticleGovernanceController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ArticleWritingErrors {
 

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   adopt: vi.fn(),
   snapshot: vi.fn(),
   discover: vi.fn(),
+  settings: vi.fn(),
 }));
 vi.mock('@umijs/max', () => ({history: {push: vi.fn()}, request: vi.fn()}));
 vi.mock('@/features/ainew/MarkdownText', () => ({
@@ -26,6 +27,7 @@ vi.mock('@/services/arte-ai/assistant', async (original) => ({
 vi.mock('@/services/arte-article/writing', () => ({
   listWritingArticles: async () => ({items: []}),
 }));
+vi.mock('@/services/arte-article/governance', () => ({writingSettings: mocks.settings}));
 vi.mock('@/services/arte-article/ai', () => ({
   listArticleConversations: async () => ({body: {data: []}}),
   listArticleAi: async () => ({body: {data: []}}),
@@ -168,7 +170,7 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
   );
   fireEvent.click(screen.getByRole('button', {name: '确认资料并执行'}));
   expect(mocks.submit).toHaveBeenCalledWith(
-    expect.objectContaining({target, selection, task: 'POLISH'}),
+    expect.objectContaining({target, selection, task: 'POLISH', usePreferences: undefined}),
     expect.any(String),
     expect.any(Object),
   );
@@ -196,4 +198,26 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
     expect.any(String),
     expect.any(Object),
   );
+});
+
+it('明确选择后才为文章任务提交个人写作偏好', async () => {
+  mocks.settings.mockResolvedValue({
+    personal: {enabled: true, tone: '审慎表达'},
+    terms: {enabled: true, terminology: '统一术语', sensitivityNotice: '核对敏感内容'},
+  });
+  render(<ArticleAiPanel open close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                         base={base} instance="editor" editable clean governance documentBytes={64} chapters={[]}
+                         capture={() => ({base, range: selection.range, text: '目标', before: '前文', after: '后文'})}
+                         onAdopt={onAdopt}/>);
+  const preferences = await screen.findByRole('checkbox', {name: /启用个人写作偏好/});
+  expect(preferences).not.toBeChecked();
+  expect(screen.getByText('核对敏感内容')).toBeVisible();
+  fireEvent.click(preferences);
+  fireEvent.click(screen.getByRole('tab', {name: '写作任务'}));
+  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  const submit = screen.getByRole('button', {name: '确认资料并执行'});
+  await waitFor(() => expect(submit).not.toBeDisabled());
+  fireEvent.click(submit);
+  expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({usePreferences: true}),
+    expect.any(String), expect.any(Object));
 });

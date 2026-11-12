@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
+import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.FolderRow;
@@ -63,6 +64,7 @@ public final class ArticleOrganizationService {
     private final PublicOutboxStore outbox;
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryStore deliveries;
+    private final ArticleGovernanceStore governance;
 
     public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
@@ -79,8 +81,19 @@ public final class ArticleOrganizationService {
                                       ArticleOrganizationCommands commands, PublicTransactionRunner transactions,
                                       ArticleDocumentCodec codec, PublicOutboxStore outbox,
                                       ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
+        this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
+                transactions, codec, outbox, attachments, deliveries, null);
+    }
+
+    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
+                                      AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
+                                      ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
+                                      ArticleOrganizationCommands commands, PublicTransactionRunner transactions,
+                                      ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                      ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleGovernanceStore governance) {
         this.attachments = attachments;
         this.deliveries = deliveries;
+        this.governance = governance;
         this.store = store;
         this.articles = articles;
         this.descriptors = descriptors;
@@ -417,6 +430,9 @@ public final class ArticleOrganizationService {
         Scope scope = source.scope();
         List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, article(scope, source.articleId()), ARTICLE_READ),
                 request(scope, workspace(scope), ARTICLE_CREATE)));
+        if (governance != null) {
+            checks.add(request(scope, article(scope, source.articleId()), ARTICLE_EXPORT));
+        }
         folderDestination(scope, destination, checks);
         return commands.execute(actor, scope, meta, "article:copy", SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class,
                 Arrays.asList(source.articleId(), Long.toString(revision), destination, title, sharingConfirmation), checks,
@@ -426,6 +442,10 @@ public final class ArticleOrganizationService {
                     }
                     ArticleJdbcStore.RevisionData original = articles.revision(source, revision)
                             .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                    if (governance != null && articles.head(scope.tenantId(), source.articleId(), true)
+                            .filter(head -> head.view().scope().equals(scope) && "UNRESTRICTED".equals(head.restriction())).isEmpty()) {
+                        throw new ArticleFailure(PROPAGATION_DENIED);
+                    }
                     ArticleDocumentCodec.Document content = codec.copy(original.view().document());
                     Target target = new Target(scope, commands.id());
                     Instant now = commands.now();
@@ -436,11 +456,17 @@ public final class ArticleOrganizationService {
                     registration.registerCreated(actor, descriptors.findCurrent(article(scope, target.articleId())).orElseThrow(),
                             new CommandMeta(operation, meta.traceId()));
                     if (attachments != null && !ArticleAttachmentService.references(content.json()).isEmpty()) {
-                        commands.requireCurrent(actor, scope, article(scope, source.articleId()), ARTICLE_EXPORT);
+                        if (governance == null) {
+                            commands.requireCurrent(actor, scope, article(scope, source.articleId()), ARTICLE_EXPORT);
+                        }
                         attachments.bind(actor, target, content, null, 1, 0, null, null);
                     }
                     // Explicit placement in a folder with automatic sharing is handled by the same join path as create.
                     sharing.articleCreated(actor, target, destination);
+                    if (governance != null) {
+                        governance.copyDecision(target.articleId(), null, source.articleId(), revision, original.digest(),
+                                actor.principal().subjectId(), now);
+                    }
                     outbox.append(new ArticleRevisionCommitted(scope, target.articleId(), 1, 1).toPublicEvent(commands.id(), now));
                     commands.changed(actor, scope, "article:copied", operation, target.articleId(), 1);
                     return new Result<>(new ArticleContracts.SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1);

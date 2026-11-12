@@ -161,6 +161,25 @@ try {
   await until('文章 AI 侧栏', () => has('新建会话'));
   assert.equal(state.aiSubmits, 0);
   checks.push('ai-panel-opens-without-submission');
+  state.mode = 'governance';
+  await navigate(url + '/?articleId=article-r1-demo&fixture=governance');
+  await click('知识治理');
+  const tab = label => until(label, () => evaluate(`(() => {
+    const tab = [...document.querySelectorAll('[role=tab]')].find(el => el.textContent.trim() === ${JSON.stringify(label)});
+    if (!tab) return false;
+    tab.click();
+    return true;
+  })()`));
+  await tab('审阅');
+  await until('历史修订审阅状态', () => has('历史修订 1'));
+  await click('查看审阅版本');
+  await until('固定审阅内容', () => has('初始修订 · 修订 1'));
+  await click('关闭固定版本');
+  await tab('站内通知');
+  await until('站内通知内容', () => has('审阅更新'));
+  await click('标为已读');
+  await until('标记通知已读', async () => await has('审阅更新') && !await has('标为已读'));
+  checks.push('governance-pinned-review-and-notice-read');
   state.mode = 'legacy';
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=linked');
   await until('新链接在关闭时保留提示', () => has('此链接需要启用新文章工作台'));

@@ -41,6 +41,7 @@ public final class PlatformJson {
                     Map.entry(ArticleAiAdoptionService.SCHEMA, ArticleAi.Adopted.class),
                     Map.entry(ArticleAiAdoptionService.SECTION_SCHEMA, ArticleAi.SectionSummary.class),
                     Map.entry(ArticleEditPlan.RECEIPT, ArticleEditPlan.Applied.class),
+                    Map.entry(ArticleGovernance.CHANGE_SCHEMA, ArticleGovernance.Changed.class),
                     Map.entry(ArticleWriting.SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class),
                     Map.entry(ArticleWriting.DRAFT_RESULT_SCHEMA, ArticleWriting.DraftReceipt.class),
                     Map.entry(ArticleWriting.CHECKPOINT_RESULT_SCHEMA, ArticleWriting.Checkpoint.class),

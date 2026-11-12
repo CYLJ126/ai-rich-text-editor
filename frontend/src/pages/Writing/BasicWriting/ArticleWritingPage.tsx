@@ -8,6 +8,7 @@ import {ArticleWritingEditor} from '@/components/Article/ArticleWritingEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import type {SearchMode} from '@/services/arte-article/search';
+import {governanceRead} from '@/services/arte-article/governance';
 import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
 import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
@@ -17,6 +18,7 @@ export default function ArticleWritingPage({
                                              subjectId,
                                              chatUserId,
                                              organization,
+                                             governance,
                                              collaboration,
                                              keywordSearch,
                                              esProjection,
@@ -25,6 +27,7 @@ export default function ArticleWritingPage({
   subjectId: string;
   chatUserId: string;
   organization: boolean;
+  governance?: boolean;
   aiWriting?: boolean;
   collaboration: boolean;
   keywordSearch: boolean;
@@ -37,6 +40,8 @@ export default function ArticleWritingPage({
   const [detail, setDetail] = useState<ArticleDetail>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [accessStatus, setAccessStatus] = useState('');
+  const [accessBusy, setAccessBusy] = useState(false);
   const [filter, setFilter] = useState<ArticleScope>();
   const [view, setView] = useState<FeedView>('ALL');
   const [keyword, setKeyword] = useState('');
@@ -48,6 +53,7 @@ export default function ArticleWritingPage({
     const controller = new AbortController();
     setDetail(undefined);
     setError('');
+    setAccessStatus('');
     if (articleId) locateWritingArticle(articleId, controller.signal).then(article => {
       if (!controller.signal.aborted) {
         setDetail(article);
@@ -66,7 +72,11 @@ export default function ArticleWritingPage({
   const open = (id: string, nodeId?: string) => {
     const next = new URLSearchParams(params);
     next.set('articleId', id);
-    if (id !== articleId) next.delete('aiConversation');
+    if (id !== articleId) {
+      next.delete('aiConversation');
+      next.delete('tenantId');
+      next.delete('workspaceId');
+    }
     if (nodeId) next.set('node', nodeId);
     else next.delete('node');
     setParams(next);
@@ -76,8 +86,12 @@ export default function ArticleWritingPage({
     next.delete('articleId');
     next.delete('aiConversation');
     next.delete('node');
+    next.delete('tenantId');
+    next.delete('workspaceId');
     setParams(next);
   };
+  const tenantId = params.get('tenantId');
+  const workspaceId = params.get('workspaceId');
   let headingId = params.get('node') ?? undefined;
   try {
     if (!headingId && location.hash) headingId = decodeURIComponent(location.hash.slice(1));
@@ -90,6 +104,7 @@ export default function ArticleWritingPage({
         {!articleId ? <ArticleHome writingHome={{
             onOpen: open, subjectId, filter, onFilter: setFilter,
             organization,
+            governance,
             collaboration,
             keywordSearch,
             esProjection,
@@ -113,6 +128,7 @@ export default function ArticleWritingPage({
               aiConversationId: params.get('aiConversation') ?? undefined,
               onBackHome: close,
               organization,
+              governance,
               collaboration,
               keywordSearch,
               onOpenArticle: open,
@@ -127,6 +143,18 @@ export default function ArticleWritingPage({
               <Alert type="error" title={error} showIcon/>
               <Button onClick={close}>返回主页</Button>
               <Button onClick={() => setRetry(attempt => attempt + 1)}>重试</Button>
+              {governance && tenantId && workspaceId && <Button loading={accessBusy} onClick={async () => {
+                setAccessBusy(true);
+                try {
+                  await governanceRead('access/request', {scope: {tenantId, workspaceId}, articleId});
+                  setAccessStatus('已登记申请。若可以转交，将通过站内通知处理。');
+                } catch {
+                  setAccessStatus('当前无法提交申请。');
+                } finally {
+                  setAccessBusy(false);
+                }
+              }}>申请访问</Button>}
+              {accessStatus && <div role="status">{accessStatus}</div>}
             </div> : <div className="p-5"><Spin/></div>}
       </Splitter.Panel>
     </Splitter>

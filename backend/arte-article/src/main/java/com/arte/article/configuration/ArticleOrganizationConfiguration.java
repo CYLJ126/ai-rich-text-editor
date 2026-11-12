@@ -22,7 +22,7 @@ import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.organization", name = "enabled", havingValue = "true")
-@Import(ArticleCollaborationConfiguration.class)
+@Import({ArticleCollaborationConfiguration.class, ArticleGovernanceConfiguration.class})
 class ArticleOrganizationConfiguration {
 
     @Bean
@@ -73,10 +73,11 @@ class ArticleOrganizationConfiguration {
                                                           ArticleOrganizationCommands commands, ArticlePersistenceContext context,
                                                           ArticleDocumentCodec codec, PublicOutboxStore outbox,
                                                           ObjectProvider<ArticleAttachmentService> attachments,
-                                                          ObjectProvider<ArticleDeliveryStore> deliveries) {
+                                                          ObjectProvider<ArticleDeliveryStore> deliveries,
+                                                          ObjectProvider<ArticleGovernanceStore> governance) {
         return new ArticleOrganizationService(store, articles, descriptors, authorization, registration, acl, grants, members,
                 sharing, commands, context.transactions(), codec, outbox,
-                attachments.getIfAvailable(), deliveries.getIfAvailable());
+                attachments.getIfAvailable(), deliveries.getIfAvailable(), governance.getIfAvailable());
     }
 
     @Bean

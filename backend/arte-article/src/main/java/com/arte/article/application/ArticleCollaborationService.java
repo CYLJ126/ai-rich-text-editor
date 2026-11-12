@@ -45,11 +45,19 @@ public final class ArticleCollaborationService {
     private final ArticleOrganizationCommands commands;
     private final ContainerGrantService grants;
     private final PublicTransactionRunner transactions;
+    private final ArticleGovernanceService governance;
 
     public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
                                        ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                        ArticleOrganizationCommands commands, ContainerGrantService grants,
                                        PublicTransactionRunner transactions) {
+        this(store, articles, organization, deliveries, commands, grants, transactions, null);
+    }
+
+    public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
+                                       ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
+                                       ArticleOrganizationCommands commands, ContainerGrantService grants,
+                                       PublicTransactionRunner transactions, ArticleGovernanceService governance) {
         this.store = store;
         this.articles = articles;
         this.organization = organization;
@@ -57,6 +65,7 @@ public final class ArticleCollaborationService {
         this.commands = commands;
         this.grants = grants;
         this.transactions = transactions;
+        this.governance = governance;
     }
 
     public List<Discussion> threads(TrustedActor actor, Target target, PageQuery page) {
@@ -89,6 +98,9 @@ public final class ArticleCollaborationService {
             ThreadView thread = new ThreadView(commands.id(), target, anchor, subject(actor), "OPEN", false, 0, now);
             store.insertThread(thread);
             store.insertComment(target, new Comment(commands.id(), thread.id(), subject(actor), text, "ACTIVE", 0, now, now));
+            if (governance != null) {
+                governance.commentPosted(actor, target, thread.id(), null, text, operation);
+            }
             store.notice(target, now);
             commands.changed(actor, target.scope(), "article:comment:created", operation, target.articleId(), 0);
             return new Result<>(thread, 0);
@@ -105,6 +117,9 @@ public final class ArticleCollaborationService {
                     Instant now = commands.now();
                     Comment value = new Comment(commands.id(), id, subject(actor), text, "ACTIVE", 0, now, now);
                     store.insertComment(target, value);
+                    if (governance != null) {
+                        governance.commentPosted(actor, target, id, old.creator(), text, operation);
+                    }
                     bumpThread(old, old.anchor(), old.state());
                     store.notice(target, commands.now());
                     commands.changed(actor, target.scope(), "article:comment:replied", operation, target.articleId(), expected + 1);

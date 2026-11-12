@@ -73,6 +73,7 @@ public final class ArticleAiService {
     private final ArticleJdbcStore articles;
     private final ArticleWritingService writing;
     private final ArticleCollectionService collections;
+    private final ArticleGovernanceService governance;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final PublicTransactionRunner tx;
@@ -94,10 +95,21 @@ public final class ArticleAiService {
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
                             ArticleCollectionService collections) {
+        this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
+                receipts, execution, events, snapshots, properties, clock, collections, null);
+    }
+
+    public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
+                            AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
+                            ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
+                            BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
+                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                            ArticleCollectionService collections, ArticleGovernanceService governance) {
         this.operations = operations;
         this.articles = articles;
         this.writing = writing;
         this.collections = collections;
+        this.governance = governance;
         this.authorization = authorization;
         this.guard = guard;
         this.tx = tx;
@@ -186,10 +198,18 @@ public final class ArticleAiService {
     }
 
     private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest) {
-        return database(() -> selections(actor, request)).flatMap(fixed ->
+        return database(() -> {
+            Fixed fixed = selections(actor, request);
+            boolean personal = Boolean.TRUE.equals(request.usePreferences());
+            if (governance == null && personal) {
+                throw new ArticleFailure(CAPABILITY_NOT_READY);
+            }
+            String guidance = governance == null ? null : governance.guidance(actor, request.target().scope(), personal);
+            return new Fixed(fixed.target(), fixed.references(), guidance);
+        }).flatMap(fixed ->
                 executionContext(auth, request, key, null, current -> {
                     sameActor(actor, current);
-                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null, current.executionId(), current.deadline());
+                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null, current.executionId(), current.deadline(), fixed.guidance());
                     return requestDigest(plan, current).flatMap(hash ->
                             database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
                                 Optional<Row> existing = operations.operation(subject(actor), request.target().scope(), key, true);
@@ -199,7 +219,7 @@ public final class ArticleAiService {
                                     }
                                     return existing.get();
                                 }
-                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash, current.executionId(), current.deadline());
+                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash, current.executionId(), current.deadline(), plan.writingGuidance());
                                 operations.insert(subject(actor), key, digest, recorded, clock.instant());
                                 return new Row(key, digest, recorded, null, null);
                             }))).flatMap(row -> current.executionId().equals(row.plan().preparedExecutionId())
@@ -299,7 +319,7 @@ public final class ArticleAiService {
                 throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
             }
             ChatMessage message = new ChatMessage(ContentDigests.key(current.idempotencyKey(), "user"), ChatMessage.Role.USER,
-                    List.of(new ChatMessage.Text(request.text())), List.of(), null);
+                    List.of(new ChatMessage.Text(instruction(plan))), List.of(), null);
             ContextRequest context = new ContextRequest(List.of(message), null, List.of(), plan.references(), plan.target(),
                     new ContextBudget(binding.contextWindowTokens(), request.maxInputTokens(), output, 0));
             return new EntryRequests.Chat(request.conversationId(), request.expectedVersion(), null, null, context,
@@ -309,10 +329,26 @@ public final class ArticleAiService {
 
     private EntryRequests.Action actionRequest(Plan plan, ExecutionContext current) {
         Submit request = plan.request();
-        var input = new StructuredValue.ObjectValue(request.text().isEmpty() ? Map.of()
-                : Map.of("instruction", new StructuredValue.StringValue(request.text())));
+        String instruction = instruction(plan);
+        if (request.text().isEmpty() && (request.task() == Task.REWRITE || request.task() == Task.TRANSLATE)) {
+            throw new IllegalArgumentException("Task instruction required");
+        }
+        var input = new StructuredValue.ObjectValue(instruction.isEmpty() ? Map.of()
+                : Map.of("instruction", new StructuredValue.StringValue(instruction)));
         return new EntryRequests.Action(request.task().action(), input, plan.target(), plan.references(), request.capability(),
                 request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens(), options(request, current));
+    }
+
+    private static String instruction(Plan plan) {
+        String text = plan.request().text();
+        if (plan.writingGuidance() == null) {
+            return text;
+        }
+        String combined = text + "\n\n写作约定\n" + plan.writingGuidance();
+        if (combined.length() > (plan.request().task() == null ? 64_000 : 4_096)) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
+        return combined;
     }
 
     private ExecutionOptions options(Submit request, ExecutionContext current) {
@@ -320,7 +356,10 @@ public final class ArticleAiService {
                 Duration.ofSeconds(request.timeoutSeconds()));
     }
 
-    private record Fixed(ResourceVersionRef target, List<ResourceVersionRef> references) {
+    private record Fixed(ResourceVersionRef target, List<ResourceVersionRef> references, String guidance) {
+        private Fixed(ResourceVersionRef target, List<ResourceVersionRef> references) {
+            this(target, references, null);
+        }
     }
 
     private Fixed selections(TrustedActor actor, Submit request) {

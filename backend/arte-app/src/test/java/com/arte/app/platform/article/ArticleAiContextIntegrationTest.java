@@ -54,6 +54,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.CommandReceiptStore;
@@ -261,10 +262,13 @@ class ArticleAiContextIntegrationTest {
             return Mono.justOrEmpty(accepted.get());
         });
         var conversations = mock(ConversationService.class);
+        var governance = mock(ArticleGovernanceService.class);
+        String originalGuidance = "空间术语（冲突时优先）：术语甲。\n个人写作偏好：保留数字";
+        when(governance.guidance(actor, SCOPE, true)).thenReturn(originalGuidance);
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), conversations, mock(ChatService.class), actions,
                 mock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
-                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
+                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null, governance);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
@@ -273,13 +277,16 @@ class ArticleAiContextIntegrationTest {
         var capability = new DefinitionRef("capability", "text", "1");
         var generationOptions = new GenerationOptions(128, null, null, List.of());
         var request = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.REWRITE, "改写", selection, List.of(), capability, binding,
-                "budget", 2048, generationOptions, 30);
+                "budget", 2048, generationOptions, 30, null, true);
 
         assertThrows(RuntimeException.class, () -> ai.submit(actor, authentication, request, "operation").block(WAIT));
         assertNull(aiStore.operation("alice", SCOPE, "operation", false).orElseThrow().invocationId());
+        assertEquals(originalGuidance, aiStore.operation("alice", SCOPE, "operation", false).orElseThrow().plan().writingGuidance());
+        when(governance.guidance(actor, SCOPE, true)).thenReturn("更新后的写作偏好");
         assertEquals("durable-invocation", ai.lookup(actor, authentication, ARTICLE, "operation").block(WAIT).invocationId());
         assertEquals("durable-invocation", ai.submit(actor, authentication, request, "operation").block(WAIT).invocationId());
         assertEquals(1, calls.get());
+        assertEquals(new StructuredValue.StringValue("改写\n\n写作约定\n" + originalGuidance), actualAction.get().input().fields().get("instruction"));
         assertEquals("paragraph-a:2:4", actualAction.get().target().rangeRef());
         assertEquals(List.of("paragraph-a:0:2", "paragraph-a:4:6"),
                 actualAction.get().references().stream().map(ResourceVersionRef::rangeRef).toList());

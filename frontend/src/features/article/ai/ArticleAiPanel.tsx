@@ -54,6 +54,7 @@ import {
   submitArticleAi,
 } from '@/services/arte-article/ai';
 import {type Collection, listCollections,} from '@/services/arte-article/organization';
+import {type WritingSettings, writingSettings} from '@/services/arte-article/governance';
 import {
   type ArticleSummary,
   type ArticleTarget,
@@ -113,6 +114,7 @@ interface Props {
   instance: string;
   clean: boolean;
   editable: boolean;
+  governance?: boolean;
   documentBytes: number;
   chapters: Array<{ id: string; title: string }>;
 
@@ -205,8 +207,26 @@ export default function ArticleAiPanel(props: Props) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [settings, setSettings] = useState<WritingSettings>();
+  const [settingsError, setSettingsError] = useState(false);
+  const [usePreferences, setUsePreferences] = useState(false);
   const activeRequest = useRef<AbortController | undefined>(undefined);
   const openRequest = useRef<AbortController | undefined>(undefined);
+  const personalPreferences = props.governance && settings?.personal.enabled && usePreferences ? true : undefined;
+
+  useEffect(() => {
+    setSettings(undefined);
+    setSettingsError(false);
+    setUsePreferences(false);
+    if (!open || !props.governance) return;
+    const controller = new AbortController();
+    void writingSettings(context.scope, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setSettings(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSettingsError(true);
+    });
+    return () => controller.abort();
+  }, [context, open, props.governance]);
 
   const selectedModel = models.find(
     (option) => modelOptionKey(option) === model,
@@ -496,6 +516,7 @@ export default function ArticleAiPanel(props: Props) {
             target,
             selection: taskSelection,
             references,
+            usePreferences: personalPreferences,
             task,
             text: instruction.trim(),
             capability: {
@@ -733,6 +754,27 @@ export default function ArticleAiPanel(props: Props) {
         )}
         {error && <Alert type="error" title={error} showIcon/>}
         {notice && <Alert type="success" title={notice} showIcon/>}
+        {settingsError && <Alert type="warning" title="暂时无法读取写作偏好。"/>}
+        {settings?.terms.enabled && settings.terms.sensitivityNotice &&
+          <Alert type="info" title={settings.terms.sensitivityNotice} showIcon/>}
+        {settings?.terms.enabled && (settings.terms.terminology || settings.terms.preserve) &&
+          <Typography.Text type="secondary">文章 AI 优先应用工作空间术语和保留要求。</Typography.Text>}
+        {settings?.personal.enabled && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={usePreferences}
+                 onChange={(event) => setUsePreferences(event.target.checked)}/>
+          为本次打开的面板启用个人写作偏好
+        </label>}
+        {(settings?.terms.enabled || personalPreferences) && settings && <details>
+          <summary>查看本次写作约定</summary>
+          {settings.terms.enabled && <div className="whitespace-pre-wrap">
+            空间术语（冲突时优先） {settings.terms.terminology}。保留 {settings.terms.preserve}
+          </div>}
+          {personalPreferences && <div className="whitespace-pre-wrap">
+            个人偏好 · 语气 {settings.personal.tone} · 语言 {settings.personal.language} ·
+            篇幅 {settings.personal.length}
+            {' · '}术语 {settings.personal.terminology} · 保留 {settings.personal.preserve}
+          </div>}
+        </details>}
         <details open={!config || undefined}>
           <summary>
             执行配置
@@ -902,6 +944,7 @@ export default function ArticleAiPanel(props: Props) {
                           collection
                             ? {
                               target,
+                              usePreferences: personalPreferences,
                               selection: {material: 'NONE', base},
                               collection: {
                                 collectionId: collection.resource.resourceId,
@@ -909,7 +952,7 @@ export default function ArticleAiPanel(props: Props) {
                                 collection.membershipVersion,
                               },
                             }
-                            : {target, selection, references}
+                            : {target, selection, references, usePreferences: personalPreferences}
                         }
                         ready={!!collection || materialReady}
                         onUpdated={setConversation}
@@ -1394,7 +1437,8 @@ function ArticleChat({
   const materialWithTools =
     article.selection.material !== 'NONE' ||
     !!article.references?.length ||
-    !!article.collection;
+    !!article.collection ||
+    !!article.usePreferences;
   const pendingTool = !!tool.saved && !tool.saved.acceptedId;
   const toolBlocked =
     tool.blocked ||
@@ -1707,7 +1751,7 @@ function ArticleChat({
           {tools && materialWithTools && (
             <Alert
               type="info"
-              title="工具聊天只接受本次不附正文且没有参考文章的消息。可清除资料选择，或关闭工具后发送。"
+              title="工具聊天需要清除文章资料和个人写作偏好，或关闭工具后发送。"
             />
           )}
         </>

@@ -30,7 +30,11 @@ public final class ArticleAiStore {
     private final JsonMapper json = JsonMapper.builder().build();
 
     public record Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
-                       String requestDigest, String preparedExecutionId, Instant deadline) {
+                       String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance) {
+        public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
+                    String requestDigest, String preparedExecutionId, Instant deadline) {
+            this(request, target, references, requestDigest, preparedExecutionId, deadline, null);
+        }
     }
 
     public record Row(String key, String digest, Plan plan, String invocationId, Instant acceptedAt) {

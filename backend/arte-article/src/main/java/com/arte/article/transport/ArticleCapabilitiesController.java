@@ -1,10 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.api.ArticleCommandService;
-import com.arte.article.application.ArticleAiService;
-import com.arte.article.application.ArticleCollaborationService;
-import com.arte.article.application.ArticleOrganizationService;
-import com.arte.article.application.ArticleProjectionService;
+import com.arte.article.application.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,16 +31,19 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleCollaborationService> collaboration;
     private final ObjectProvider<ArticleProjectionService> projection;
     private final ObjectProvider<ArticleAiService> ai;
+    private final ObjectProvider<ArticleGovernanceService> governance;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
                                          ObjectProvider<ArticleCollaborationService> collaboration,
-                                         ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai) {
+                                         ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
+                                         ObjectProvider<ArticleGovernanceService> governance) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
         this.projection = projection;
         this.ai = ai;
+        this.governance = governance;
     }
 
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
@@ -53,8 +53,11 @@ public class ArticleCapabilitiesController {
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
-        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.of(
-                "foundation", true, "writing", writing, "organization", organized, "keywordSearch", search != null, "esProjection", search != null && search.available(),
-                "semanticSearch", false, "aiWriting", aiWriting, "publication", collaborative, "collaboration", collaborative, "attachments", collaborative)));
+        boolean governed = governance.getIfAvailable() != null;
+        return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
+                Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
+                Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
+                Map.entry("semanticSearch", false), Map.entry("aiWriting", aiWriting), Map.entry("publication", collaborative),
+                Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed))));
     }
 }

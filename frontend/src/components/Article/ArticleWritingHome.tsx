@@ -1,6 +1,8 @@
 import {ReadOutlined} from '@ant-design/icons';
-import {Alert, Button, Card, Empty, Input, Modal, Segmented, Select, Space, Spin, Typography} from 'antd';
+import {Alert, Button, Card, Drawer, Empty, Input, Modal, Segmented, Select, Space, Spin, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
+import {ArticleInbox} from '@/features/article/governance/ArticleInbox';
+import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {
@@ -54,6 +56,7 @@ export function ArticleWritingHome({
                                      filter,
                                      onFilter,
                                      organization,
+                                     governance,
                                      collaboration,
                                      keywordSearch,
                                      esProjection,
@@ -73,6 +76,7 @@ export function ArticleWritingHome({
   filter?: ArticleScope;
   onFilter: (scope?: ArticleScope) => void;
   organization: boolean;
+  governance?: boolean;
   collaboration?: boolean;
   keywordSearch?: boolean;
   esProjection?: boolean;
@@ -113,6 +117,9 @@ export function ArticleWritingHome({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [tagInput, setTagInput] = useState(tag ?? '');
+  const [templateScope, setTemplateScope] = useState<ArticleScope>();
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxScope, setInboxScope] = useState<ArticleScope>();
   const [organizeScope, setOrganizeScope] = useState<ArticleScope>();
   const [selectOrganization, setSelectOrganization] = useState(false);
   const createInFlight = useRef(false);
@@ -356,6 +363,10 @@ export function ArticleWritingHome({
       </>}
       {organization &&
         <Button onClick={() => filter ? setOrganizeScope(filter) : setSelectOrganization(true)}>目录与集合</Button>}
+      {governance && <Button onClick={() => {
+        setInboxScope(filter);
+        setInboxOpen(true);
+      }}>文章通知</Button>}
       {collaboration && <>
         <Button onClick={() => {
           setPanelScope(filter);
@@ -414,6 +425,15 @@ export function ArticleWritingHome({
              disabled={creating || !!pendingCreate.current}/>
       <Button type="primary" loading={creating} disabled={!createScope && !pendingCreate.current}
               onClick={() => void create()}>{pendingCreate.current ? '用原请求重试' : '新建文章'}</Button>
+      {governance && <Button disabled={!createScope || creating || !!pendingCreate.current} onClick={() => {
+        const selected = workspaces.find(item => scopeKey(item.scope) === createScope);
+        if (selected) setTemplateScope(selected.scope);
+      }}>从模板新建</Button>}
+      {templateScope && <ArticleTemplatePicker scope={templateScope} subjectId={subjectId} initialTitle={title}
+                                               onClose={() => setTemplateScope(undefined)} onCreate={id => {
+        setTemplateScope(undefined);
+        openArticle(id);
+      }}/>}
     </Space>
     {folderError && <Alert type="warning" title={folderError} showIcon/>}
     <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto">
@@ -450,6 +470,18 @@ export function ArticleWritingHome({
     {organizeScope && <ArticleOrganizationPanel scope={organizeScope} onOpen={openArticle}
                                                 collaboration={collaboration}
                                                 onClose={() => setOrganizeScope(undefined)}/>}
+    {inboxOpen && <Drawer open title="文章通知" onClose={() => setInboxOpen(false)}>
+      <Space vertical className="w-full">
+        <Select className="w-full" aria-label="通知工作空间" placeholder="选择通知工作空间" options={options}
+                value={inboxScope && scopeKey(inboxScope)}
+                onChange={key => setInboxScope(workspaces.find(item => scopeKey(item.scope) === key)?.scope)}/>
+        {inboxScope &&
+          <ArticleInbox key={scopeKey(inboxScope)} scope={inboxScope} subjectId={subjectId} onOpenArticle={id => {
+            setInboxOpen(false);
+            openArticle(id);
+          }}/>}
+      </Space>
+    </Drawer>}
     {workspacePanel && !panelScope &&
       <Modal open title="选择工作空间" footer={null} onCancel={() => setWorkspacePanel(undefined)}>
         <Select aria-label="选择工作空间" options={options} className="w-full"

@@ -66,17 +66,19 @@ class ArticleCollaborationConfiguration {
                                                   ArticleOrganizationStore organization, ArticleAttachmentService attachments,
                                                   ArticleOrganizationCommands commands, ArticlePersistenceContext context,
                                                   WorkspaceStore workspaces, TenantStore tenants, WorkspaceWriteGuard guard,
-                                                  ContainerGrantService grants, IdentityProvider identities) {
+                                                  ContainerGrantService grants, IdentityProvider identities,
+                                                  ObjectProvider<ArticleGovernanceService> governance) {
         return new ArticleDeliveryService(store, articles, organization, attachments, commands, context.transactions(),
-                workspaces, tenants, guard, grants, identities);
+                workspaces, tenants, guard, grants, identities, governance.getIfAvailable());
     }
 
     @Bean
     ArticleCollaborationService articleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
                                                             ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                                             ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                                            ArticlePersistenceContext context) {
-        return new ArticleCollaborationService(store, articles, organization, deliveries, commands, grants, context.transactions());
+                                                            ArticlePersistenceContext context, ObjectProvider<ArticleGovernanceService> governance) {
+        return new ArticleCollaborationService(store, articles, organization, deliveries, commands, grants, context.transactions(),
+                governance.getIfAvailable());
     }
 
     @Bean

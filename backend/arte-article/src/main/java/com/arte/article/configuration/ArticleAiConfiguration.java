@@ -53,10 +53,11 @@ class ArticleAiConfiguration {
                                       WorkspaceWriteGuard guard, ArticlePersistenceContext persistence, ArticleAiExecutionContext contexts,
                                       ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
-                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections) {
+                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
+                                      ObjectProvider<ArticleGovernanceService> governance) {
         return new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
-                collections.getIfAvailable());
+                collections.getIfAvailable(), governance.getIfAvailable());
     }
 
     @Bean

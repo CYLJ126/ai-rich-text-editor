@@ -44,6 +44,24 @@ export async function startArticleFixture() {
   const css = style.build(candidates);
   const state = {mode: 'unavailable', loseAcknowledgement: false, saves: 0, receipts: 0, legacyCalls: 0, aiSubmits: 0};
   const receipts = new Map();
+  const target = {scope, articleId: article.article.articleId};
+  const fixed = {target, revisionNo: 1};
+  const review = {
+    review: {
+      id: 'review-1',
+      fixed,
+      requester: 'writer',
+      reviewer: 'reader',
+      instruction: '核对固定版本',
+      state: 'APPROVED',
+      version: 2
+    },
+    currentRevision: false, reviewerAvailable: true, notes: [],
+  };
+  const notice = {
+    id: 'notice-1', target, title: article.article.title, kind: 'REVIEW_UPDATE', referenceId: 'review-1',
+    createdAt: at, readAt: null
+  };
   const envelope = data => ({success: true, code: '000000', desc: 'OK', data});
   const failure = desc => ({success: false, code: 'FIXTURE', desc});
   const server = await createServer({
@@ -109,7 +127,8 @@ export async function startArticleFixture() {
                 : send(envelope({
                   capabilities: {
                     writing: state.mode !== 'legacy',
-                    aiWriting: state.mode === 'writing-ai'
+                    aiWriting: state.mode === 'writing-ai',
+                    governance: state.mode === 'governance'
                   }
                 }));
             case '/arte/article/session':
@@ -129,6 +148,31 @@ export async function startArticleFixture() {
                 createdAt: at,
                 checkpointNames: []
               }]));
+            case '/arte/article/revisions/get':
+              return body.target?.articleId === target.articleId && body.revisionNo === 1
+                ? send(envelope({summary: {title: '初始修订', revisionNo: 1}, document: document('初始正文')}))
+                : send(failure('修订不可见'), 404);
+            case '/arte/article/governance/references/list':
+              return send(envelope({incoming: [], outgoing: []}));
+            case '/arte/article/governance/templates/list':
+              return send(envelope([]));
+            case '/arte/article/governance/reviews/list':
+              return send(envelope([review]));
+            case '/arte/article/governance/reviews/reviewers':
+              return send(envelope(['reader']));
+            case '/arte/article/governance/maintenance/get':
+              return send(envelope(null));
+            case '/arte/article/governance/writing/get':
+              return send(envelope({
+                personalVersion: 0, personal: {enabled: false, muted: false},
+                termsVersion: 0, terms: {enabled: false, requireApprovedPublicRevision: false}, canManageTerms: writer
+              }));
+            case '/arte/article/governance/inbox/list':
+              return send(envelope([notice]));
+            case '/arte/article/governance/inbox/read':
+              if (body.id !== notice.id) return send(failure('通知不存在'), 404);
+              notice.readAt = at;
+              return send(envelope(true));
             case '/arte/article/articles/save': {
               if (!writer || body.scope?.workspaceId !== scope.workspaceId) return send(failure('拒绝写入'), 403);
               if (body.expectedVersion !== article.article.articleVersion) return send(failure('版本冲突'), 409);

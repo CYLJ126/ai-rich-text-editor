@@ -22,6 +22,7 @@ export default function ArticleWritingEntry({
     writing: boolean;
     aiWriting?: boolean;
     organization?: boolean;
+    governance?: boolean;
     collaboration?: boolean;
     keywordSearch?: boolean;
     esProjection?: boolean;
@@ -55,6 +56,7 @@ export default function ArticleWritingEntry({
             writing: true,
             aiWriting: capabilities.data.capabilities.aiWriting,
             organization: capabilities.data.capabilities.organization,
+            governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
             keywordSearch: capabilities.data.capabilities.keywordSearch,
             esProjection: capabilities.data.capabilities.esProjection,
@@ -111,6 +113,7 @@ export default function ArticleWritingEntry({
       chatUserId={chatUserId ?? entry.subjectId}
       aiWriting={!!entry.aiWriting}
       organization={!!entry.organization}
+      governance={!!entry.governance}
       collaboration={!!entry.collaboration}
       keywordSearch={!!entry.keywordSearch}
       esProjection={!!entry.esProjection}

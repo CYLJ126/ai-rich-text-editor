@@ -76,11 +76,20 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     private final WorkspaceWriteGuard guard;
     private final ContainerGrantService grants;
     private final IdentityProvider identities;
+    private final ArticleGovernanceService governance;
 
     public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
                                   ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
                                   PublicTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
                                   WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities) {
+        this(store, articles, organization, attachments, commands, tx, workspaces, tenants, guard, grants, identities, null);
+    }
+
+    public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
+                                  ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
+                                  PublicTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
+                                  WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities,
+                                  ArticleGovernanceService governance) {
         this.store = store;
         this.articles = articles;
         this.organization = organization;
@@ -92,6 +101,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         this.guard = guard;
         this.grants = grants;
         this.identities = identities;
+        this.governance = governance;
     }
 
     public record Issued(CommandReceipt<Delivery> receipt, String secret) {
@@ -629,6 +639,9 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     .filter(generation -> generation.equals(item.relationGeneration())).isPresent());
         }
         ArticleJdbcStore.RevisionData revision = revision(target, item.revisionNo());
+        if (governance != null && kind == DeliveryKind.PUBLICATION) {
+            governance.requirePublicReview(target, item.revisionNo(), current);
+        }
         validatePublicContent(JSON.readTree(revision.view().document().canonicalJson()));
         return new Item(item.articleId(), item.revisionNo(), item.relationGeneration(), false);
     }

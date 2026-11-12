@@ -24,6 +24,7 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     SOURCE_CHANGED(409, "来源内容已变化"),
     SOURCE_UNAVAILABLE(403, "来源不可用"),
     PROPAGATION_DENIED(403, "来源政策禁止传播"),
+    REVIEW_REQUIRED(409, "该修订须通过内容审阅后才能公开发布"),
     CAPABILITY_NOT_READY(503, "文章能力尚未就绪"),
     INDEX_NOT_READY(503, "文章索引尚未就绪"),
     LIMIT_EXCEEDED(422, "超出文章限制"),

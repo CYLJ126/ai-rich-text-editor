@@ -360,6 +360,168 @@ class ResourceAclIntegrationTest {
                 .replace("json_valid(canonical_json)", "canonical_json is json");
     }
 
+    private AnnotationConfigApplicationContext governanceContext() throws Exception {
+        return governanceContext(false);
+    }
+
+    private AnnotationConfigApplicationContext governanceContext(boolean collaboration) throws Exception {
+        String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac9-ddl-mysql.sql"));
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(articleDdlForTestDatabase(ddl).getBytes(StandardCharsets.UTF_8)));
+        return articleContext(Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
+                "arte.article.governance.enabled", "true", "arte.article.collaboration.enabled", Boolean.toString(collaboration)));
+    }
+
+    @Test
+    void articleGovernancePinsTemplatesLinksAndReviewsWhileRecheckingAccess() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        String sourceId = createArticle(fixture, "模板初稿").resourceId();
+        String originId = createArticle(fixture, "引用文章").resourceId();
+        ArticleWriting.Target source = new ArticleWriting.Target(scope, sourceId);
+        ArticleWriting.Target origin = new ArticleWriting.Target(scope, originId);
+        ArticleGovernance.Fixed fixedSource = new ArticleGovernance.Fixed(source, 1, null);
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, sourceId);
+        var reviewerGrants = give("source-reviewer", "bob", Set.of(ARTICLE_READ, ARTICLE_COMMENT)).value().grants();
+        give("replacement-reviewer", "carol", Set.of(ARTICLE_READ, ARTICLE_COMMENT));
+        try (var context = governanceContext()) {
+            var governance = context.getBean(ArticleGovernanceService.class);
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCapabilitiesController.class)).build();
+            mvc.perform(get("/arte/article/capabilities").contextPath("/arte")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.implementationStage").value("AC9"))
+                    .andExpect(jsonPath("$.data.capabilities.governance").value(true));
+            var template = governance.registerTemplate(alice, new ArticleGovernance.CreateTemplate(fixedSource, "写作模板"),
+                    meta("create-fixed-template")).value();
+            var review = governance.requestReview(alice, new ArticleGovernance.RequestReview(fixedSource, "bob", "验证内容"),
+                    meta("review-fixed-source")).value();
+            assertEquals(1, governance.inbox(bob, scope).size());
+            governance.link(alice, new ArticleGovernance.CreateLink(new ArticleGovernance.Fixed(origin, 1, "p1"),
+                    new ArticleGovernance.Fixed(source, 1, "p1")), meta("link-fixed-anchor"));
+            assertTrue(governance.links(bob, source).incoming().isEmpty());
+            assertEquals(1, governance.links(alice, source).incoming().size());
+            fixture.writing().save(alice, new ArticleContracts.Save(meta("advance-template-source"), scope, sourceId, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "模板新版", articleDocument("不同正文")));
+            assertEquals(ArticleGovernance.LinkState.SOURCE_UPDATED, governance.links(alice, origin).outgoing().getFirst().state());
+            var use = new ArticleGovernance.UseTemplate(scope, template.id(), template.version(), "私有副本");
+            var cloned = governance.useTemplate(alice, use, meta("use-template")).value();
+            assertEquals(cloned, governance.useTemplate(alice, use, meta("use-template")).value());
+            assertEquals(1, count("arte_article_copy_decision"));
+            ArticleWriting.Target destination = new ArticleWriting.Target(scope, cloned.articleId());
+            assertTrue(fixture.writing().get(alice, destination).document().canonicalJson().contains("模板初稿"));
+            assertEquals(ArticleErrorCode.NOT_FOUND,
+                    assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, destination)).code());
+            var ordinaryCopy = context.getBean(ArticleOrganizationService.class).copy(alice, source, meta("ordinary-approved-copy"),
+                    1, null, "普通副本", null).value();
+            assertNotEquals(cloned.articleId(), ordinaryCopy.articleId());
+            assertEquals(2, count("arte_article_copy_decision"));
+            var approve = new ArticleGovernance.UpdateReview(source, review.id(), review.version(),
+                    ArticleGovernance.ReviewAction.APPROVE, null, "批准固定版本");
+            assertThrows(ArticleFailure.class, () -> governance.updateReview(alice, approve, meta("unauthorized-approval")));
+            governance.updateReview(bob, approve, meta("approve-fixed-revision"));
+            var approved = governance.reviews(alice, source).getFirst();
+            assertEquals(ArticleGovernance.ReviewState.APPROVED, approved.review().state());
+            assertEquals(1, approved.review().fixed().revisionNo());
+            assertFalse(approved.currentRevision());
+            assertEquals("批准固定版本", approved.notes().getFirst().body());
+            var pending = governance.requestReview(alice, new ArticleGovernance.RequestReview(
+                    new ArticleGovernance.Fixed(source, 2, null), "bob", "复核新正文"), meta("review-new-source")).value();
+            for (var grant : reviewerGrants) {
+                revoke(grant, "revoke-reviewer-" + grant.id());
+            }
+            assertTrue(governance.inbox(bob, scope).isEmpty());
+            assertTrue(governance.templates(bob, scope).isEmpty());
+            var reassigned = governance.updateReview(alice, new ArticleGovernance.UpdateReview(source, pending.id(), pending.version(),
+                    ArticleGovernance.ReviewAction.REASSIGN, "carol", "接替失权的审阅人"), meta("reassign-review")).value();
+            assertEquals(ArticleGovernance.NoticeKind.REVIEW_REASSIGNED, governance.inbox(carol, scope).getFirst().kind());
+            governance.updateReview(alice, new ArticleGovernance.UpdateReview(source, reassigned.id(), reassigned.version(),
+                    ArticleGovernance.ReviewAction.CANCEL, null, ""), meta("cancel-reassigned-review"));
+            assertEquals(ArticleGovernance.ReviewState.CANCELLED, governance.reviews(carol, source).stream()
+                    .filter(value -> value.review().id().equals(pending.id())).findFirst().orElseThrow().review().state());
+            resource = new ResourceRef(scope.tenantId(), ARTICLE, originId);
+            give("origin-reader", "bob", Set.of(ARTICLE_READ));
+            var unavailable = governance.links(bob, origin).outgoing().getFirst();
+            assertEquals(ArticleGovernance.LinkState.UNAVAILABLE, unavailable.state());
+            assertNull(unavailable.source());
+            assertNull(unavailable.otherTitle());
+        }
+    }
+
+    @Test
+    void articleGovernanceRemindersAreDeduplicatedAndWritingPreferencesRequireOptIn() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        String id = createArticle(fixture, "定期维护").resourceId();
+        String sourceId = createArticle(fixture, "维护资料").resourceId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        ArticleWriting.Target source = new ArticleWriting.Target(scope, sourceId);
+        try (var context = governanceContext()) {
+            var governance = context.getBean(ArticleGovernanceService.class);
+            governance.link(alice, new ArticleGovernance.CreateLink(new ArticleGovernance.Fixed(target, 1, null),
+                    new ArticleGovernance.Fixed(source, 1, null)), meta("maintenance-source"));
+            governance.maintain(alice, new ArticleGovernance.ChangeMaintenance(target, 0, "alice", "仅内部",
+                    Instant.parse("2000-01-01T00:00:00Z"), 1L), meta("set-maintenance"));
+            assertEquals(ArticleGovernance.MaintenanceState.EXPIRED, governance.maintenance(alice, target).state());
+            governance.processMaintenanceReminders();
+            assertEquals(1, count("arte_article_inbox"));
+            var first = governance.inbox(alice, scope).getFirst();
+            assertEquals(ArticleGovernance.NoticeKind.MAINTENANCE_DUE, first.kind());
+            assertEquals(List.of(first), governance.inbox(alice, scope));
+            governance.readNotice(alice, new ArticleGovernance.MarkRead(scope, first.id()));
+            assertNotNull(governance.inbox(alice, scope).getFirst().readAt());
+            var writing = context.getBean(ArticleWritingService.class);
+            for (int version = 1; version <= 2; version++) {
+                writing.save(alice, new ArticleContracts.Save(meta("maintenance-change-" + version), scope, sourceId, version,
+                        ArticleContracts.SaveReason.AUTO_SAVE, "资料变更", articleDocument("变更 " + version)));
+                assertTrue(governance.maintenance(alice, target).sourceChanged());
+                assertEquals(1, governance.inbox(alice, scope).stream()
+                        .filter(notice -> notice.kind() == ArticleGovernance.NoticeKind.SOURCE_CHANGED).count());
+            }
+            var profile = new ArticleGovernance.Profile(true, "审慎表达", "中文", "", "", "", false);
+            var terms = new ArticleGovernance.WorkspaceTerms(true, "空间统一术语", "保留数字", "处理前核对敏感信息", false);
+            governance.saveProfile(alice, new ArticleGovernance.ChangeProfile(scope, 0, profile), meta("save-personal-profile"));
+            governance.saveTerms(alice, new ArticleGovernance.ChangeTerms(scope, 0, terms), meta("save-workspace-terms"));
+            assertFalse(governance.guidance(alice, scope, false).contains("审慎表达"));
+            assertTrue(governance.guidance(alice, scope, true).contains("审慎表达"));
+            assertTrue(governance.guidance(bob, scope, true).contains("空间统一术语"));
+            assertFalse(governance.guidance(bob, scope, true).contains("审慎表达"));
+            assertThrows(PlatformException.class, () -> governance.saveTerms(bob,
+                    new ArticleGovernance.ChangeTerms(scope, 1, terms), meta("unauthorized-terms")));
+        }
+    }
+
+    @Test
+    void articleGovernancePublicationPolicyRequiresApprovalOfTheExactRevision() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        LinkRules links = new LinkRules(Duration.ofHours(2), false, true);
+        fixture.deliveries().changePolicy(alice, scope, meta("governance-tenant-delivery"), true, 0, true, true, links, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("governance-space-delivery"), false, 0, true, true, links, Set.of());
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("governance-publish-article"), scope, null,
+                "第一版", articleDocument("已审正文"))).value().articleId();
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        give("publication-reviewer", "bob", Set.of(ARTICLE_READ, ARTICLE_COMMENT));
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        Container source = new Container(scope, resource);
+        List<ItemSelection> first = List.of(new ItemSelection(id, 1, null));
+        try (var context = governanceContext(true)) {
+            var governance = context.getBean(ArticleGovernanceService.class);
+            var delivery = context.getBean(ArticleDeliveryService.class);
+            var rules = new ArticleGovernance.WorkspaceTerms(false, "", "", "", true);
+            governance.saveTerms(alice, new ArticleGovernance.ChangeTerms(scope, 0, rules), meta("require-public-review"));
+            assertEquals(ArticleErrorCode.REVIEW_REQUIRED, assertThrows(ArticleFailure.class,
+                    () -> delivery.preview(alice, source, DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, first)).code());
+            var request = governance.requestReview(alice, new ArticleGovernance.RequestReview(new ArticleGovernance.Fixed(target, 1, null),
+                    "bob", ""), meta("publication-review-request")).value();
+            governance.updateReview(bob, new ArticleGovernance.UpdateReview(target, request.id(), request.version(),
+                    ArticleGovernance.ReviewAction.APPROVE, null, ""), meta("publication-approval"));
+            var published = delivery.create(alice, meta("publish-approved"), source, DeliveryKind.PUBLICATION,
+                    DeliveryMode.FIXED, null, "", first).receipt().value();
+            fixture.writing().save(alice, new ArticleContracts.Save(meta("new-unreviewed-content"), scope, id, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "第二版", articleDocument("未经审阅的正文")));
+            assertEquals(ArticleErrorCode.REVIEW_REQUIRED, assertThrows(ArticleFailure.class, () -> delivery.change(alice,
+                    meta("publish-unreviewed"), source, DeliveryKind.PUBLICATION, published.id(), published.version(), "update",
+                    DeliveryMode.FIXED, List.of(new ItemSelection(id, 2, null)), null)).code());
+            assertEquals(1, delivery.content(DeliveryKind.PUBLICATION, published.id(), null).items().getFirst().revisionNo());
+        }
+    }
+
     private record CollaborationFixture(ArticleWritingService writing, ArticleCollaborationService collaboration,
                                         ArticleAttachmentService attachments, ArticleDeliveryService deliveries,
                                         ArticleFileExchangeService files, ArticleSearchService search,

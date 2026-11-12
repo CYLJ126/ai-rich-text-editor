@@ -1,7 +1,8 @@
 import type {Editor} from '@tiptap/core';
-import {Alert, Button, Drawer, Input, Modal, Space, Tag, Typography} from 'antd';
+import {Alert, Button, Drawer, Input, Modal, Select, Space, Tag, Typography} from 'antd';
 import {useCallback, useEffect, useState} from 'react';
 import {type Anchor, collaborationWrite, type Comment, type Discussion} from '@/services/arte-article/collaboration';
+import {governanceRead} from '@/services/arte-article/governance';
 import {articlePost, type ArticleTarget} from '@/services/arte-article/writing';
 import {markDiscussions, showDiscussion} from './extension/articleCommentAnchors';
 
@@ -43,7 +44,7 @@ export function useArticleDiscussions(editor: Editor | null, target: ArticleTarg
   };
 }
 
-export function ArticleDiscussionPanel({editor, target, subjectId, open, close, state, anchor, clean}:
+export function ArticleDiscussionPanel({editor, target, subjectId, open, close, state, anchor, clean, governance}:
                                        {
                                          editor: Editor | null;
                                          target: ArticleTarget;
@@ -52,7 +53,8 @@ export function ArticleDiscussionPanel({editor, target, subjectId, open, close, 
                                          close: () => void;
                                          state: ReturnType<typeof useArticleDiscussions>;
                                          anchor: Anchor | undefined;
-                                         clean: boolean
+                                         clean: boolean;
+                                         governance?: boolean
                                        }) {
   const [text, setText] = useState('');
   const [threadId, setThreadId] = useState('');
@@ -61,7 +63,26 @@ export function ArticleDiscussionPanel({editor, target, subjectId, open, close, 
   const [replyPages, setReplyPages] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mentionSubjects, setMentionSubjects] = useState<string[]>([]);
   const [confirm, context] = Modal.useModal();
+  const {articleId, scope: {tenantId, workspaceId}} = target;
+
+  useEffect(() => {
+    setMentionSubjects([]);
+    if (!open || !governance) return;
+    const controller = new AbortController();
+    void governanceRead<string[]>('reviews/reviewers', {
+      target: {articleId, scope: {tenantId, workspaceId}},
+      page: 1
+    }, controller.signal)
+      .then(value => {
+        if (!controller.signal.aborted) setMentionSubjects(value.filter(id => id !== subjectId));
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) setError(errorText(failure));
+      });
+    return () => controller.abort();
+  }, [articleId, governance, open, subjectId, tenantId, workspaceId]);
 
   const execute = async (operation: string, fields: object) => {
     setBusy(true);
@@ -157,6 +178,14 @@ export function ArticleDiscussionPanel({editor, target, subjectId, open, close, 
       {(threadId || (clean && anchor)) ? <Space direction="vertical" className="w-full">
         <Input.TextArea value={text} onChange={event => setText(event.target.value)} maxLength={4000} showCount
                         placeholder={comment ? '编辑评论' : threadId ? '回复线程' : '对当前选区添加批注'}/>
+        {!comment && mentionSubjects.length > 0 && <Select aria-label="提及文章协作者" placeholder="@ 提及协作者"
+                                                           showSearch value={undefined} disabled={busy}
+                                                           options={mentionSubjects.map(id => ({value: id, label: id}))}
+                                                           onChange={id => setText(previous => {
+                                                             const mention = `@{${id}}`;
+                                                             if (previous.includes(mention) || previous.length + mention.length + 2 > 4000) return previous;
+                                                             return `${previous.trimEnd()} ${mention} `.trimStart();
+                                                           })}/>}
         <Space>
           <Button type="primary" onClick={submit} loading={busy} disabled={!text.trim()}>提交</Button>
           {threadId && <Button onClick={() => {

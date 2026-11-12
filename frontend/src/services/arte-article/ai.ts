@@ -49,6 +49,7 @@ export type ArticleAiDestination = 'EDITOR' | 'PRIVATE_DRAFT' | 'FORMAL' | 'NEW_
 export interface ArticleChatContext {
   target: ArticleTarget;
   selection: ArticleAiSelection;
+  usePreferences?: boolean;
   references?: Array<{ articleId: string; revisionNo: number }>;
   collection?: { collectionId: string; membershipVersion: number };
 }

@@ -12,6 +12,7 @@ import {
 } from '@/services/arte-article/collaboration';
 import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
+import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {ArticleDiscussionPanel, errorText, useArticleDiscussions} from './ArticleDiscussionPanel';
@@ -56,6 +57,7 @@ export interface ArticleWritingEditorProps {
   collaboration?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
+  governance?: boolean;
   aiConversationId?: string;
   onOpenArticle?: (articleId: string) => void;
 }
@@ -100,6 +102,7 @@ function EditorSession({
                          collaboration,
                          keywordSearch,
                          aiWriting,
+                         governance,
                          aiConversationId,
                          onOpenArticle
                        }:
@@ -136,6 +139,7 @@ function EditorSession({
   const [compareFormat, setCompareFormat] = useState<'text' | 'structure'>('text');
   const [uiError, setUiError] = useState('');
   const [outline, setOutline] = useState(false);
+  const [governanceOpen, setGovernanceOpen] = useState(false);
   const [metadata, setMetadata] = useState<ArticleDetail['metadata']>();
   const [fullscreen, setFullscreen] = useState(false);
   const saveRef = useRef(writing.save);
@@ -534,6 +538,7 @@ function EditorSession({
                               setAiVisited(true);
                               setAiOpen(true);
                             }}>文章 AI</Button>}
+      {governance && <Button onClick={() => setGovernanceOpen(true)}>知识治理</Button>}
       <Button onClick={() => void showHistory()} loading={historyBusy}>历史版本</Button>
       {detail.editable &&
         <Button disabled={writing.blocked || markdownDirty} onClick={() => setEditing(value => !value)}>
@@ -612,14 +617,19 @@ function EditorSession({
       </Space>
       <ArticleDiscussionPanel editor={editor} target={target} subjectId={subjectId} open={panel === 'discussion'}
                               close={() => setPanel(undefined)} state={discussions} anchor={anchor}
-                              clean={clean && !model.draft}/>
+                              clean={clean && !model.draft} governance={governance}/>
       <ArticleExportPanel target={target} revisionNo={model.revisionNo} open={panel === 'export'}
                           close={() => setPanel(undefined)}/>
       {(panel === 'publication' || panel === 'sharing/links') &&
         <ArticleDeliveryPanel key={panel} source={resource(target.scope, 'article', target.articleId)} channel={panel}
                               revisionNo={model.revisionNo} open close={() => setPanel(undefined)}/>}
     </>}
-    {aiWriting && aiVisited && <ArticleAiPanel open={aiOpen} close={() => setAiOpen(false)} target={target}
+    {governance && governanceOpen &&
+      <ArticleGovernancePanel target={target} subjectId={subjectId} revisionNo={model.revisionNo}
+                              editable={detail.editable} clean={clean && !model.draft}
+                              onClose={() => setGovernanceOpen(false)} onOpenArticle={onOpenArticle}/>}
+    {aiWriting && aiVisited &&
+      <ArticleAiPanel governance={governance} open={aiOpen} close={() => setAiOpen(false)} target={target}
                                                subjectId={subjectId} chatUserId={chatUserId} title={model.title}
                                                initialConversationId={aiConversationId} base={aiBase}
                                                instance={model.instance}

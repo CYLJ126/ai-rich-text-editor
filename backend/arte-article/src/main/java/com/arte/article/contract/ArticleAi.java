@@ -106,12 +106,20 @@ public final class ArticleAi {
                          Selection selection, List<Reference> references, DefinitionRef capability,
                          DefinitionRef binding, String budgetRef,
                          long maxInputTokens, GenerationOptions generation, long timeoutSeconds,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) CollectionInput collection) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) CollectionInput collection,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean usePreferences) {
         public Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
                       Selection selection, List<Reference> references, DefinitionRef capability, DefinitionRef binding,
                       String budgetRef, long maxInputTokens, GenerationOptions generation, long timeoutSeconds) {
             this(target, conversationId, expectedVersion, task, text, selection, references, capability, binding,
-                    budgetRef, maxInputTokens, generation, timeoutSeconds, null);
+                    budgetRef, maxInputTokens, generation, timeoutSeconds, null, null);
+        }
+
+        public Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
+                      Selection selection, List<Reference> references, DefinitionRef capability, DefinitionRef binding,
+                      String budgetRef, long maxInputTokens, GenerationOptions generation, long timeoutSeconds, CollectionInput collection) {
+            this(target, conversationId, expectedVersion, task, text, selection, references, capability, binding,
+                    budgetRef, maxInputTokens, generation, timeoutSeconds, collection, null);
         }
 
         public Submit {
