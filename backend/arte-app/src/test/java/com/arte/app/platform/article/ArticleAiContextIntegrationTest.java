@@ -1,36 +1,64 @@
 package com.arte.app.platform.article;
 
+import com.arte.ainew.api.context.ContextService;
+import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.AiActionService;
+import com.arte.ainew.api.entry.ChatService;
+import com.arte.ainew.api.entry.ExecutionReceiptService;
+import com.arte.ainew.api.execution.ExecutionControl;
+import com.arte.ainew.api.execution.ExecutionEventService;
+import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.conversation.Turn;
+import com.arte.ainew.pojo.entry.EntryRequests;
+import com.arte.ainew.pojo.execution.*;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
-import com.arte.article.application.ArticleAiContextAdapter;
-import com.arte.article.application.ArticleAiRetrievalProvider;
-import com.arte.article.application.ArticleDocumentCodec;
-import com.arte.article.application.ArticleSearchService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.article.application.*;
+import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.access.ResourceRegistrationService;
+import com.arte.core.application.platform.CurrentPrincipalResolver;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.platform.AuthorizationVersions;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
+import com.arte.core.spi.platform.AuditSink;
+import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
+import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +66,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import reactor.core.publisher.Mono;
 
 import java.io.StringReader;
 import java.nio.file.Files;
@@ -50,13 +80,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -75,6 +107,11 @@ class ArticleAiContextIntegrationTest {
     private ArticleAiContextAdapter adapter;
     private ArticleAiRetrievalProvider retrieval;
     private ArticleJdbcStore articles;
+    private ArticleAiStore aiStore;
+    private AuthorizationService authorization;
+    private WorkspaceWriteGuard guard;
+    private IdentityProvider identities;
+    private ArticleDocumentCodec codec;
     private JdbcTemplate jdbc;
     private ArticleDocumentCodec.Document document;
     private boolean egress = true;
@@ -83,7 +120,8 @@ class ArticleAiContextIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
-        String schema = Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql"))
+        String schema = (Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql")) + "\n"
+                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql")))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
                 .replace("json_valid(canonical_json)", "canonical_json is json");
@@ -101,15 +139,19 @@ class ArticleAiContextIntegrationTest {
         var persistence = new ArticlePersistenceContext(ds, transactions);
         articles = new ArticleJdbcStore(persistence);
         var notices = new ArticleSearchStore(persistence);
-        var identities = mock(IdentityProvider.class);
+        aiStore = new ArticleAiStore(persistence);
+        identities = mock(IdentityProvider.class);
         when(identities.findBySubjectId(any())).thenAnswer(call -> Optional.of(
                 new Principal(call.getArgument(0), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE)));
-        var authorization = mock(AuthorizationService.class);
+        when(identities.findCurrentBySubjectId(any())).thenAnswer(call -> Optional.of(
+                new Principal(call.getArgument(0), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE)));
+        authorization = mock(AuthorizationService.class);
+        when(authorization.check(any(), any())).thenAnswer(call -> decision(call.getArgument(1)));
         when(authorization.batchCheck(any(), anyList())).thenAnswer(call -> {
             List<AccessRequest> requests = call.getArgument(1);
             return requests.stream().map(this::decision).toList();
         });
-        WorkspaceWriteGuard guard = new WorkspaceWriteGuard() {
+        guard = new WorkspaceWriteGuard() {
             @Override
             public <T> T inCurrentTransaction(TrustedActor actor, List<AccessRequest> requests, Supplier<T> work) {
                 transactions.requireWritable();
@@ -122,7 +164,7 @@ class ArticleAiContextIntegrationTest {
         adapter = new ArticleAiContextAdapter(articles, authorization, guard, identities, transactions, Clock.systemUTC());
         retrieval = new ArticleAiRetrievalProvider(new ArticleSearchService(articles, null, null, notices, authorization,
                 transactions, null), adapter);
-        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
+        codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         document = codec.validate(new DocumentInput("article-tiptap-v1", JSON));
         transactions.required(() -> {
             create(ARTICLE, "alice", document);
@@ -183,13 +225,149 @@ class ArticleAiContextIntegrationTest {
         assertTrue(retrieval.retrieve(query, context).block(WAIT).items().isEmpty());
     }
 
+    @Test
+    void recoversLostAcceptanceAndCommitsEditedAdoptionWithTheExactRangeAndReceipt() {
+        var clock = Clock.systemUTC();
+        var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+        var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
+        var receiptFailure = new AtomicBoolean(true);
+        CommandReceiptStore commandReceipts = commandReceipts(receiptFailure);
+        var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
+                new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
+        var actions = mock(AiActionService.class);
+        var aiReceipt = mock(ExecutionReceiptService.class);
+        var aiExecution = mock(ExecutionControl.class);
+        var aiEvents = mock(ExecutionEventService.class);
+        var snapshots = mock(ContextService.class);
+        var accepted = new AtomicReference<AcceptedExecution>();
+        var actualAction = new AtomicReference<EntryRequests.Action>();
+        var calls = new AtomicInteger();
+        String requestDigest = "1".repeat(64);
+        when(actions.requestDigest(any(), any())).thenReturn(Mono.just(requestDigest));
+        when(actions.execute(any(), any())).thenAnswer(call -> {
+            calls.incrementAndGet();
+            actualAction.set(call.getArgument(0));
+            accepted.set(new AcceptedExecution("durable-invocation", AcceptedExecution.Kind.INVOCATION, clock.instant()));
+            return Mono.error(new java.io.IOException("response lost after acceptance"));
+        });
+        when(aiReceipt.find(any(), any())).thenAnswer(call -> {
+            ExecutionReceiptService.Query query = call.getArgument(0);
+            assertEquals(requestDigest, query.requestDigest());
+            assertEquals(new DefinitionRef("action", "rewrite", "1"), query.action());
+            return Mono.justOrEmpty(accepted.get());
+        });
+        var conversations = mock(ConversationService.class);
+        var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
+                new ArticleAiExecutionContext(factory), conversations, mock(ChatService.class), actions,
+                mock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
+                new NewAiProperties(true, "appDataSource", "release", null, null), clock);
+        var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
+                transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
+        var base = new ArticleAi.Base(1, 1, null, null);
+        var selection = new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
+        var binding = new DefinitionRef("binding", "text", "1");
+        var capability = new DefinitionRef("capability", "text", "1");
+        var generationOptions = new GenerationOptions(128, null, null, List.of());
+        var request = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.REWRITE, "改写", selection, List.of(), capability, binding,
+                "budget", 2048, generationOptions, 30);
+
+        assertThrows(RuntimeException.class, () -> ai.submit(actor, authentication, request, "operation").block(WAIT));
+        assertNull(aiStore.operation("alice", SCOPE, "operation", false).orElseThrow().invocationId());
+        assertEquals("durable-invocation", ai.lookup(actor, authentication, ARTICLE, "operation").block(WAIT).invocationId());
+        assertEquals("durable-invocation", ai.submit(actor, authentication, request, "operation").block(WAIT).invocationId());
+        assertEquals(1, calls.get());
+        assertEquals("paragraph-a:2:4", actualAction.get().target().rangeRef());
+        assertEquals(List.of("paragraph-a:0:2", "paragraph-a:4:6"),
+                actualAction.get().references().stream().map(ResourceVersionRef::rangeRef).toList());
+
+        ResourceVersionRef targetRef = actualAction.get().target();
+        var source = new SourceRef("citation", targetRef, ContentDigests.sha256("🙂"));
+        var input = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
+        var generation = new GenerationRequest(List.of(input), generationOptions, List.of(), new GenerationRequest.TextOutput(), List.of(source),
+                ArticleAi.Task.REWRITE.action());
+        ExecutionContext current = context("alice", SCOPE);
+        var invocation = new Invocation(new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, generation,
+                new ExecutionOptions(current.deadline(), 1, 4096, 0, 0), current), requestDigest, null, "snapshot", null,
+                Invocation.State.SUCCEEDED, 3, "attempt", new ResultRef("result", "model-result", 1, "2".repeat(64), false),
+                null, clock.instant(), clock.instant());
+        var result = new ModelResult("result", new ModelResult.ModelIdentity("fixture", "fixture", null),
+                List.of(new ChatMessage("output", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("原建议")), List.of(), null)),
+                ModelResult.FinishReason.STOP, true, null, Usage.unknown(), List.of(source));
+        when(aiExecution.status(any(), any())).thenReturn(Mono.just(invocation));
+        when(aiEvents.result(any(), any())).thenReturn(Mono.just(new InvocationResult.Generation(result)));
+        when(snapshots.find(any(), any())).thenReturn(Mono.just(new ContextSnapshot("snapshot", null, binding,
+                List.of(input), List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, source, "🙂", 2)),
+                BUDGET, 80, true, "fixture", List.of(), requestDigest, clock.instant(), clock.instant().plusSeconds(60))));
+
+        assertEquals("🙂", ai.proposal(actor, authentication, ARTICLE, "durable-invocation").block(WAIT).originalText());
+        assertEquals(1, articles.head("tenant", "article-a", false).orElseThrow().view().revisionNo());
+        var apply = new ArticleAi.Apply(ARTICLE, "durable-invocation", "2".repeat(64), ArticleAi.Destination.FORMAL,
+                "人工修改", null, "editor-a", null, null);
+        var meta = new CommandMeta("adopt-operation", "trace-adopt");
+        assertThrows(RuntimeException.class, () -> adoption.adopt(actor, authentication, apply, meta).block(WAIT));
+        assertEquals(1, articles.head("tenant", "article-a", false).orElseThrow().view().revisionNo());
+        receiptFailure.set(false);
+        var committed = adoption.adopt(actor, authentication, apply, meta).block(WAIT);
+        assertEquals(ContentDigests.sha256("人工修改"), committed.value().fragmentDigest());
+        assertEquals("开始人工修改结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
+        assertEquals(committed.operationId(), adoption.adopt(actor, authentication, apply, meta).block(WAIT).operationId());
+        assertEquals(committed.operationId(), adoption.receipt(actor, ARTICLE, meta.operationKey()).block(WAIT).operationId());
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                adoption.adopt(actor, authentication, apply, new CommandMeta("different-adoption", "trace-different")).block(WAIT)).code());
+
+        var chatRequest = new ArticleAi.Submit(ARTICLE, "conversation", 1L, null, "接着写", selection, List.of(), capability, binding,
+                "budget", 2048, generationOptions, 30);
+        aiStore.insert("alice", "chat-operation", requestDigest,
+                new ArticleAiStore.Plan(chatRequest, targetRef, List.of(), requestDigest, "original", current.deadline()), clock.instant());
+        aiStore.associate("alice", SCOPE, "chat-operation", "original", clock.instant());
+        var chatInput = new GenerationRequest(List.of(input), generationOptions, List.of(), new GenerationRequest.TextOutput(), List.of(source), null);
+        var invocationRequest = new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, chatInput, invocation.request().options(), current);
+        var chatLink = new Invocation.ConversationLink("conversation", 1, "turn");
+        when(conversations.turn(eq("conversation"), eq("turn"), any())).thenReturn(Mono.just(new Turn("turn", "conversation", 1, null, null,
+                input, List.of("original", "regenerated"), "original", 1, clock.instant(), clock.instant())));
+        when(aiExecution.status(eq("original"), any())).thenReturn(Mono.just(new Invocation(invocationRequest, requestDigest, chatLink, "snapshot", null,
+                Invocation.State.SUCCEEDED, 3, "attempt", invocation.result(), null, clock.instant(), clock.instant())));
+        when(aiExecution.status(eq("regenerated"), any())).thenReturn(Mono.just(new Invocation(invocationRequest, "3".repeat(64), chatLink, "snapshot", "original",
+                Invocation.State.SUCCEEDED, 3, "attempt", invocation.result(), null, clock.instant(), clock.instant())));
+        var regenerated = ai.proposal(actor, authentication, ARTICLE, "regenerated").block(WAIT);
+        assertEquals("regenerated", regenerated.invocationId());
+        assertEquals(selection, regenerated.selection());
+        assertEquals(List.of(source), regenerated.sources());
+        assertEquals(1, calls.get());
+    }
+
+    private CommandReceiptStore commandReceipts(AtomicBoolean failure) {
+        jdbc.execute("CREATE TABLE ac6_receipt(id VARCHAR(64) PRIMARY KEY, payload CLOB)");
+        var mapper = new PlatformJson();
+        var receipts = mock(CommandReceiptStore.class);
+        when(receipts.find(any())).thenAnswer(call -> findReceipt(call.getArgument(0), mapper));
+        when(receipts.findCurrent(any())).thenAnswer(call -> findReceipt(call.getArgument(0), mapper));
+        when(receipts.insertIfAbsent(any())).thenAnswer(call -> {
+            StoredCommandReceipt stored = call.getArgument(0);
+            if (failure.get() && ArticleAiAdoptionService.COMMAND.equals(stored.identity().commandType())) {
+                return false;
+            }
+            return jdbc.update("INSERT INTO ac6_receipt VALUES (?,?)", ContentDigests.sha256(mapper.write(stored.identity())),
+                    mapper.write(stored)) == 1;
+        });
+        return receipts;
+    }
+
+    private Optional<StoredCommandReceipt> findReceipt(CommandIdentity identity, PlatformJson mapper) {
+        return jdbc.queryForList("SELECT payload FROM ac6_receipt WHERE id=?", String.class, ContentDigests.sha256(mapper.write(identity)))
+                .stream().findFirst().map(mapper::receipt);
+    }
+
     private void create(Target target, String author, ArticleDocumentCodec.Document content) {
         articles.create(target, "测试文章", author, null, Instant.now());
         articles.addRevision(target, 1, "测试文章", new Metadata(null, null, null), author, "CREATE", null, content, Instant.now());
     }
 
     private AccessDecision decision(AccessRequest request) {
-        boolean allowed = request.action().equals(ARTICLE_READ) ? read : request.action().equals(ARTICLE_EGRESS) && egress;
+        boolean allowed = request.action().equals(ARTICLE_READ) ? read : !request.action().equals(ARTICLE_EGRESS) || egress;
         return new AccessDecision(allowed, allowed ? AccessReasonEnum.ALLOWED : AccessReasonEnum.POLICY_DENIED,
                 allowed ? new AuthorizationVersions(1, 1L, 1, 1, 1L, 1L, 1L, 1L) : null, Instant.now());
     }

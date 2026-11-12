@@ -101,6 +101,7 @@ export function useChatSession(
   sendingEnabled = true,
   writesAllowed = true,
   onTitleUpdated?: (conversationId: string, value: import('@/services/arte-ai').ConversationTitleMetadata) => void,
+  article?: SubmitChatRequest['article'],
 ) {
   const rejected = useRef(onConfigurationRejected);
   rejected.current = onConfigurationRejected;
@@ -944,6 +945,7 @@ export function useChatSession(
           key: crypto.randomUUID(),
           request: {
             scope,
+            ...(article ? {article} : {}),
             conversationId: initial.conversationId,
             expectedVersion: metadata.current.version,
             text: draft.trim(),

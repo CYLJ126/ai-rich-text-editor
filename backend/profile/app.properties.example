@@ -130,6 +130,8 @@ arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
 # AC5 固定文章资料适配。启用前确认空间政策、资料授权和同库事务。
 arte.article.ai-context.enabled=false
+# 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
+arte.article.ai-writing.enabled=false
 arte.article.search.elasticsearch.enabled=false
 arte.article.search.elasticsearch.namespace=local
 arte.article.attachments.storage=local

@@ -1,0 +1,152 @@
+package com.arte.article.infrastructure;
+
+import com.arte.article.contract.ArticleAi.Operation;
+import com.arte.article.contract.ArticleAi.SectionSummary;
+import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.utils.ContentDigests;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 文章侧耐久关联，不存储模型状态、结果正文或费用。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 16:38 ✾
+ */
+public final class ArticleAiStore {
+
+    private final JdbcTemplate jdbc;
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    public record Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
+                       String requestDigest, String preparedExecutionId, Instant deadline) {
+    }
+
+    public record Row(String key, String digest, Plan plan, String invocationId, Instant acceptedAt) {
+        public Operation view() {
+            return new Operation(key, invocationId, acceptedAt, plan.request().conversationId(), plan.request().task(), plan.request().selection());
+        }
+    }
+
+    public ArticleAiStore(ArticlePersistenceContext context) {
+        jdbc = new JdbcTemplate(context.dataSource());
+        jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
+        jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
+        jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
+    }
+
+    public void link(String subject, Target target, String conversation, Instant now) {
+        try {
+            jdbc.update("""
+                    INSERT INTO arte_article_ai_conversation (id,tenant_id,workspace_id,subject_id,article_id,conversation_id,created_at)
+                    VALUES (?,?,?,?,?,?,?)
+                    """, id(subject, target.scope(), conversation), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), conversation, Timestamp.from(now));
+        } catch (DuplicateKeyException failure) {
+            if (!linkedArticle(subject, target.scope(), conversation, true).filter(target.articleId()::equals).isPresent()) {
+                throw failure;
+            }
+        }
+    }
+
+    public List<String> conversations(String subject, Target target) {
+        return jdbc.queryForList("""
+                SELECT conversation_id FROM arte_article_ai_conversation
+                WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=?
+                ORDER BY created_at DESC,conversation_id DESC LIMIT 50
+                """, String.class, target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId());
+    }
+
+    public Optional<String> linkedArticle(String subject, Scope scope, String id, boolean current) {
+        return jdbc.queryForList("""
+                SELECT article_id FROM arte_article_ai_conversation WHERE id=?
+                """ + (current ? " FOR UPDATE" : ""), String.class, id(subject, scope, id)).stream().findFirst();
+    }
+
+    public Optional<Row> operation(String subject, Scope scope, String key, boolean current) {
+        return jdbc.query("""
+                SELECT operation_key,request_digest,plan_json,invocation_id,accepted_at FROM arte_article_ai_operation WHERE id=?
+                """ + (current ? " FOR UPDATE" : ""), (r, n) -> row(r), id(subject, scope, key)).stream().findFirst();
+    }
+
+    public void insert(String subject, String key, String digest, Plan plan, Instant now) {
+        Target target = plan.request().target();
+        jdbc.update("""
+                        INSERT INTO arte_article_ai_operation (id,tenant_id,workspace_id,subject_id,article_id,operation_key,request_digest,plan_json,created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?)
+                        """, id(subject, target.scope(), key), target.scope().tenantId(), target.scope().workspaceId(), subject,
+                target.articleId(), key, digest, json.writeValueAsString(plan), Timestamp.from(now));
+    }
+
+    public void associate(String subject, Scope scope, String key, String invocation, Instant acceptedAt) {
+        int updated = jdbc.update("""
+                UPDATE arte_article_ai_operation SET invocation_id=?,accepted_at=? WHERE id=? AND invocation_id IS NULL
+                """, invocation, Timestamp.from(acceptedAt), id(subject, scope, key));
+        if (updated == 0 && operation(subject, scope, key, true).filter(row -> invocation.equals(row.invocationId())).isEmpty()) {
+            throw new IllegalStateException("Article AI acceptance mismatch");
+        }
+    }
+
+    public List<Row> operations(String subject, Target target) {
+        return jdbc.query("""
+                SELECT operation_key,plan_json,request_digest,invocation_id,accepted_at FROM arte_article_ai_operation
+                WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=?
+                ORDER BY created_at DESC,id DESC LIMIT 40
+                """, (r, n) -> row(r), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId());
+    }
+
+    public Optional<Row> invocation(String subject, Target target, String invocation) {
+        return jdbc.query("""
+                        SELECT operation_key,plan_json,request_digest,invocation_id,accepted_at FROM arte_article_ai_operation
+                        WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=? AND invocation_id=?
+                        """, (r, n) -> row(r), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), invocation)
+                .stream().findFirst();
+    }
+
+    public Optional<SectionSummary> section(Target target, String heading, long atRevision) {
+        return jdbc.query("""
+                        SELECT revision_no,section_digest,summary FROM arte_article_section_summary
+                        WHERE tenant_id=? AND workspace_id=? AND article_id=? AND heading_id=? AND revision_no<=?
+                        ORDER BY revision_no DESC LIMIT 1
+                        """, (row, n) -> new SectionSummary(heading, row.getLong("revision_no"), row.getString("section_digest"),
+                        row.getString("summary"), false), target.scope().tenantId(), target.scope().workspaceId(),
+                target.articleId(), heading, atRevision).stream().findFirst();
+    }
+
+    public void saveSection(Target target, SectionSummary section, Instant now) {
+        int updated = jdbc.update("""
+                        UPDATE arte_article_section_summary SET section_digest=?,summary=?,updated_at=?
+                        WHERE tenant_id=? AND workspace_id=? AND article_id=? AND heading_id=? AND revision_no=?
+                        """, section.sectionDigest(), section.summary(), Timestamp.from(now), target.scope().tenantId(), target.scope().workspaceId(),
+                target.articleId(), section.headingId(), section.revisionNo());
+        if (updated == 0) {
+            jdbc.update("""
+                            INSERT INTO arte_article_section_summary
+                                (article_id,tenant_id,workspace_id,heading_id,revision_no,section_digest,summary,updated_at)
+                            VALUES (?,?,?,?,?,?,?,?)
+                            """, target.articleId(), target.scope().tenantId(), target.scope().workspaceId(), section.headingId(), section.revisionNo(),
+                    section.sectionDigest(), section.summary(), Timestamp.from(now));
+        }
+    }
+
+    private Row row(ResultSet result) throws SQLException {
+        Plan plan = json.readValue(result.getString("plan_json"), Plan.class);
+        Timestamp accepted = result.getTimestamp("accepted_at");
+        return new Row(result.getString("operation_key"), result.getString("request_digest"), plan,
+                result.getString("invocation_id"), accepted == null ? null : accepted.toInstant());
+    }
+
+    private static String id(String subject, Scope scope, String key) {
+        return ContentDigests.key(subject, scope.tenantId(), scope.workspaceId(), key);
+    }
+}

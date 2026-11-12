@@ -1,0 +1,298 @@
+package com.arte.article.application;
+
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleContracts.*;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Metadata;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAiStore;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
+import com.arte.core.spi.platform.CommandReceiptStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static com.arte.article.application.ArticleAiService.*;
+import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
+
+/**
+ * 采纳的固定结果、传播决定和正文写入共用文章事务与原键回执。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 16:38 ✾
+ */
+public final class ArticleAiAdoptionService {
+
+    public static final String COMMAND = "article:ai:adopt";
+    public static final String SECTION_SCHEMA = "article:section-summary:v1";
+    public static final String SCHEMA = "article:ai-adopt:v1";
+
+    private final ArticleAiService ai;
+    private final ArticleAiStore store;
+    private final ArticleWritingService writing;
+    private final ArticleJdbcStore articles;
+    private final ArticleDocumentCodec codec;
+    private final ArticleAiContextAdapter sources;
+    private final AuthorizationService authorization;
+    private final WorkspaceWriteGuard guard;
+    private final PublicTransactionRunner tx;
+    private final DefaultCommandExecutor commands;
+    private final CommandReceiptStore receipts;
+
+    public ArticleAiAdoptionService(ArticleAiService ai, ArticleAiStore store, ArticleWritingService writing, ArticleJdbcStore articles, ArticleDocumentCodec codec,
+                                    ArticleAiContextAdapter sources, AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                    PublicTransactionRunner tx, DefaultCommandExecutor commands, CommandReceiptStore receipts) {
+        this.ai = ai;
+        this.store = store;
+        this.writing = writing;
+        this.articles = articles;
+        this.codec = codec;
+        this.sources = sources;
+        this.authorization = authorization;
+        this.guard = guard;
+        this.tx = tx;
+        this.commands = commands;
+        this.receipts = receipts;
+    }
+
+    public Mono<CommandReceipt<Adopted>> adopt(TrustedActor actor, Authentication auth, Apply input, CommandMeta meta) {
+        return database(() -> previous(actor, input.target(), meta.operationKey())).flatMap(previous -> {
+            if (previous.isPresent()) {
+                if (!previous.get().requestDigest().equals(DefaultCommandExecutor.digest(fields(input)))) {
+                    return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
+                }
+                return Mono.just(visibleReceipt(actor, input.target(), previous.get()));
+            }
+            return ai.evidence(actor, auth, input.target(), input.invocationId())
+                    .flatMap(evidence -> database(() -> apply(actor, input, meta, evidence)));
+        });
+    }
+
+    public Mono<CommandReceipt<Adopted>> receipt(TrustedActor actor, Target target, String key) {
+        return database(() -> visibleReceipt(actor, target, previous(actor, target, key)
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {
+        ArticleContracts.resourceId(heading);
+        return database(() -> tx.readOnly(() -> {
+            authorization.require(actor, read(target));
+            String digest = sectionDigest(actor, target, base, heading, false);
+            return store.section(target, heading, base.revisionNo()).map(value -> new SectionSummary(heading,
+                    value.revisionNo(), value.sectionDigest(), value.summary(), !value.sectionDigest().equals(digest)));
+        }));
+    }
+
+    public Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta) {
+        Target target = input.target();
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target), edit(target)), () ->
+                commands.execute(actor, meta, scope(target), "article:section:summary", SECTION_SCHEMA, SectionSummary.class,
+                        List.of(CanonicalJson.digest(input)), () -> {
+                        }, previous -> authorization.requireInCurrentTransaction(actor, read(target)),
+                        ignored -> new DefaultCommandExecutor.Result<>(persistSection(actor, target, input.base(), input.headingId(), input.summary()),
+                                input.base().revisionNo())))));
+    }
+
+    private SectionSummary persistSection(TrustedActor actor, Target target, Base base, String heading, String text) {
+        String digest = sectionDigest(actor, target, base, heading, true);
+        String summary = com.arte.ainew.common.validation.ContractChecks.text(text, "section summary", 4000);
+        SectionSummary saved = new SectionSummary(heading, base.revisionNo(), digest, summary, false);
+        store.saveSection(target, saved, java.time.Instant.now());
+        return saved;
+    }
+
+    private String sectionDigest(TrustedActor actor, Target target, Base base, String heading, boolean current) {
+        if (base == null || base.draftId() != null) {
+            throw new IllegalArgumentException("Section summary requires a formal revision");
+        }
+        String section = ArticleSections.canonical(ai.base(actor, target, base, current), heading);
+        if (section == null) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        return ContentDigests.sha256(section);
+    }
+
+    private CommandReceipt<Adopted> apply(TrustedActor actor, Apply input, CommandMeta meta, ArticleAiService.Evidence evidence) {
+        ArticleAiService.Proposal proposal = evidence.proposal();
+        if (!proposal.resultDigest().equals(input.resultDigest())) {
+            throw new ArticleFailure(SOURCE_CHANGED);
+        }
+        String text = ArticleAiDocument.normalize(input.edited() == null ? proposal.text() : input.edited());
+        Target target = input.target();
+        List<ResourceVersionRef> refs = proposal.sources().stream().map(source -> source.resource()).distinct().toList();
+        if (!refs.isEmpty() && input.destination() == Destination.EXISTING_ARTICLE
+                || refs.stream().anyMatch(ref -> !target.articleId().equals(ref.resourceId()) || !sources.resourceType().equals(ref.resourceType()))) {
+            throw new ArticleFailure(PROPAGATION_DENIED);
+        }
+        List<AccessRequest> gates = new ArrayList<>();
+        gates.add(read(target));
+        if (input.destination() == Destination.NEW_ARTICLE) {
+            gates.add(new AccessRequest(target.scope(), new com.arte.core.pojo.access.ResourceRef(target.scope().tenantId(), WORKSPACE,
+                    target.scope().workspaceId()), ARTICLE_CREATE, "article-ai-adoption"));
+        } else if (input.destination() == Destination.EXISTING_ARTICLE) {
+            gates.add(read(input.existing()));
+            gates.add(edit(input.existing()));
+        } else {
+            gates.add(edit(target));
+        }
+        if (!refs.isEmpty()) {
+            gates.add(new AccessRequest(target.scope(), read(target).resource(), ARTICLE_EXPORT, "article-ai-propagation"));
+        }
+        return tx.required(() -> guard.inCurrentTransaction(actor, gates, () -> commands.execute(actor, meta,
+                scope(target), COMMAND, SCHEMA, Adopted.class, fields(input), () -> {
+                },
+                existing -> requireReceiptTarget(actor, target, existing, true), operation -> {
+                    if (!refs.isEmpty()) {
+                        sources.requireInCurrentTransaction(refs, ResourceContextAdapter.Purpose.REPLAY, evidence.context());
+                    }
+                    if (input.destination() == Destination.NEW_ARTICLE && !refs.isEmpty()
+                            && (refs.stream().anyMatch(ref -> ref.draftId() != null)
+                            || articles.head(target.scope().tenantId(), target.articleId(), true)
+                            .filter(head -> "UNRESTRICTED".equals(head.restriction())).isEmpty())) {
+                        throw new ArticleFailure(PROPAGATION_DENIED);
+                    }
+                    Applied written = write(actor, input, proposal, evidence.row().plan().target(), text,
+                            new CommandMeta(ContentDigests.key("article-ai-adoption-write", operation), meta.traceId()));
+                    Adopted result = new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(),
+                            ContentDigests.sha256(text), documentDigest(actor, written), input.edited() != null, input.destination(), target, written.target(),
+                            written.articleVersion(), written.revision(), written.draftId(), written.draftRevision(),
+                            proposal.sources(), "COPY_APPROVED");
+                    return new DefaultCommandExecutor.Result<>(result,
+                            written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
+                })));
+    }
+
+    private record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
+    }
+
+    private Applied write(TrustedActor actor, Apply input, ArticleAiService.Proposal proposal, ResourceVersionRef fixed, String text, CommandMeta meta) {
+        Target target = input.target();
+        if (input.destination() == Destination.NEW_ARTICLE) {
+            var receipt = writing.create(actor, new Create(meta, target.scope(), null,
+                    input.title() == null ? "AI 写作成果" : input.title(), validated(ArticleAiDocument.fresh(text)))).value();
+            return new Applied(new Target(target.scope(), receipt.articleId()), receipt.articleVersion(), receipt.revisionNo(), null, null);
+        }
+        if (input.destination() == Destination.EXISTING_ARTICLE) {
+            Target existing = input.existing();
+            Base base = input.existingBase();
+            String canonical = ai.base(actor, existing, base, true);
+            var head = articles.head(existing.scope().tenantId(), existing.articleId(), true)
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+            var receipt = writing.save(actor, new Save(meta, existing.scope(), existing.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
+                    head.title(), validated(ArticleAiDocument.append(canonical, text)))).value();
+            return new Applied(existing, receipt.articleVersion(), receipt.revisionNo(), null, null);
+        }
+        Base base = proposal.selection().base();
+        String canonical = ai.base(actor, target, base, true);
+        if (fixed != null && !fixed.contentDigest().equals(ContentDigests.sha256(canonical))) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        var head = articles.head(target.scope().tenantId(), target.articleId(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        if (proposal.task() == Task.SECTION_SUMMARY && input.destination() != Destination.PRIVATE_DRAFT) {
+            persistSection(actor, target, base, proposal.selection().headingId(), text);
+            return new Applied(target, base.articleVersion(), base.revisionNo(), null, null);
+        }
+        if ((proposal.task() == Task.SUMMARIZE || proposal.task() == Task.TITLE) && base.draftId() == null
+                && input.destination() != Destination.PRIVATE_DRAFT) {
+            var existing = articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata();
+            var summary = writing.updateMetadata(actor, meta, target, base.articleVersion(),
+                    proposal.task() == Task.TITLE ? text : head.title(),
+                    proposal.task() == Task.TITLE ? existing : new Metadata(text, existing.cover(), existing.articleType())).value();
+            return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
+        }
+        Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;
+        DocumentInput document = validated(range == null ? ArticleAiDocument.append(canonical, text)
+                : ArticleAiDocument.replace(canonical, range, proposal.task() == Task.CONTINUE, text));
+        if (input.destination() == Destination.PRIVATE_DRAFT) {
+            var receipt = writing.createDraft(actor, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document).value();
+            return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
+        }
+        if (base.draftId() != null) {
+            var receipt = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input),
+                    base.draftRevision(), base.articleVersion(), base.revisionNo(), document)).value();
+            if (input.destination() == Destination.EDITOR) {
+                return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
+            }
+            var formal = writing.commitDraft(actor, new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId()),
+                    target, base.draftId(), receipt.draftRevision(), base.articleVersion()).value();
+            return new Applied(target, formal.articleVersion(), formal.revisionNo(), null, null);
+        }
+        var formal = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
+                head.title(), document)).value();
+        return new Applied(target, formal.articleVersion(), formal.revisionNo(), null, null);
+    }
+
+    private String documentDigest(TrustedActor actor, Applied written) {
+        if (written.draftId() != null) {
+            return articles.draft(written.target(), written.draftId(), subject(actor), true)
+                    .map(draft -> ContentDigests.sha256(draft.document().canonicalJson()))
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        }
+        return articles.revision(written.target(), written.revision()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).digest();
+    }
+
+    private DocumentInput validated(DocumentInput document) {
+        return new DocumentInput(ArticleContracts.SCHEMA_VERSION, codec.validate(document).json());
+    }
+
+    private static String editorInstance(Apply input) {
+        if (input.editorInstance() == null) {
+            throw new IllegalArgumentException("Editor instance required for draft");
+        }
+        return input.editorInstance();
+    }
+
+    private Optional<StoredCommandReceipt> previous(TrustedActor actor, Target target, String key) {
+        return receipts.find(new CommandIdentity(subject(actor), scope(target), COMMAND, key));
+    }
+
+    @SuppressWarnings("unchecked")
+    private CommandReceipt<Adopted> visibleReceipt(TrustedActor actor, Target target, StoredCommandReceipt stored) {
+        if (!SCHEMA.equals(stored.resultSchema()) || !(stored.receipt().value() instanceof Adopted adopted)) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
+        requireReceiptTarget(actor, target, adopted, false);
+        return (CommandReceipt<Adopted>) stored.receipt();
+    }
+
+    private void requireReceiptTarget(TrustedActor actor, Target target, Adopted adopted, boolean current) {
+        if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        if (current) {
+            authorization.requireInCurrentTransaction(actor, read(target));
+            authorization.requireInCurrentTransaction(actor, read(adopted.target()));
+        } else {
+            authorization.require(actor, read(target));
+            authorization.require(actor, read(adopted.target()));
+        }
+    }
+
+    private static AccessRequest edit(Target target) {
+        return new AccessRequest(target.scope(), read(target).resource(), ARTICLE_EDIT, "article-ai-adoption");
+    }
+
+    private static CommandScope scope(Target target) {
+        return new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+    }
+
+    private static List<String> fields(Apply input) {
+        return List.of(CanonicalJson.digest(input));
+    }
+}

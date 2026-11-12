@@ -42,6 +42,17 @@ public final class DefaultAiActionService implements AiActionService {
     private static final List<AiActionDefinition> DEFINITIONS = List.of(
             definition("polish", "润色 TARGET，保留事实与原意，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, false),
             definition("rewrite", "按用户要求改写 TARGET，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, true),
+            definition("proofread", "纠正 TARGET 的错字、语法和标点，仅返回校对后的目标文本。", Target.RANGE_REQUIRED, false),
+            definition("translate", "根据用户指定语言翻译 TARGET，仅返回译文。", Target.RANGE_REQUIRED, true),
+            definition("continue", "从 TARGET 末尾接续，返回新增内容。", Target.RANGE_REQUIRED, false),
+            definition("expand", "扩写 TARGET，保留事实并仅返回替换文本。", Target.RANGE_REQUIRED, false),
+            definition("condense", "缩写 TARGET，保留要点并仅返回替换文本。", Target.RANGE_REQUIRED, false),
+            definition("title", "为 TARGET 提议一个标题，只返回标题文字。", Target.DOCUMENT_OR_RANGE, false),
+            definition("outline", "根据 TARGET 生成层次清晰的提纲。", Target.DOCUMENT_OR_RANGE, false),
+            definition("explain", "解释 TARGET 的主要内容和关键术语，标明不确定之处。", Target.DOCUMENT_OR_RANGE, false),
+            definition("compare", "比较 TARGET 与选入参考资料，区分共同点、差异和无法确认之处。", Target.DOCUMENT_OR_RANGE, false),
+            definition("review", "审阅 TARGET，区分原文事实、推断、风险和待核实事项。", Target.DOCUMENT_OR_RANGE, false),
+            definition("section-summary", "概括 TARGET 章节的要点，只返回该章节的摘要。", Target.RANGE_REQUIRED, false),
             definition("summarize", "概括 TARGET 中的主要事实与结论，返回摘要文本。", Target.DOCUMENT_OR_RANGE, false));
 
     private final AdmissionAuthorization authorization;

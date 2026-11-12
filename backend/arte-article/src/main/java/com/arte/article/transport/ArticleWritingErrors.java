@@ -1,5 +1,6 @@
 package com.arte.article.transport;
 
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.core.exception.platform.PlatformException;
@@ -16,13 +17,26 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
 
-@RestControllerAdvice(assignableTypes = {ArticleWritingController.class, ArticleOrganizationController.class, ArticleCollaborationController.class, ArticleSearchController.class})
+@RestControllerAdvice(assignableTypes = {ArticleWritingController.class, ArticleOrganizationController.class, ArticleCollaborationController.class, ArticleSearchController.class, ArticleAiController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ArticleWritingErrors {
 
     @ExceptionHandler(ArticleFailure.class)
     public ResponseEntity<?> failure(ArticleFailure error) {
         return response(error.code());
+    }
+
+    @ExceptionHandler(AdmissionException.class)
+    public ResponseEntity<?> ai(AdmissionException error) {
+        var code = error.getResultCode();
+        int status = switch (code) {
+            case AI_NOT_FOUND, AI_CONVERSATION_NOT_FOUND, AI_CONTEXT_NOT_FOUND -> 404;
+            case AI_IDEMPOTENCY_CONFLICT, AI_VERSION_CONFLICT, AI_CONVERSATION_BUSY, AI_CONTEXT_EXPIRED_OR_INVALID ->
+                    409;
+            case AI_DEADLINE_EXCEEDED -> 408;
+            default -> 422;
+        };
+        return ResponseEntity.status(status).body(ResultContext.fail(code.getDesc()).setCode(code.getCode()));
     }
 
     @ExceptionHandler(PlatformException.class)

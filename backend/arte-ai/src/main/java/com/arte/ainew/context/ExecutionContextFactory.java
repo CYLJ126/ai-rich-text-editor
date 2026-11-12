@@ -80,9 +80,17 @@ public final class ExecutionContextFactory {
      * 使用入口已捕获的认证身份准备当前配置和指定权限，适用于业务应用组合。
      */
     public <T> Mono<T> prepare(Authentication captured, ExecutionContextRequest request, Function<ExecutionContext, Mono<T>> work) {
+        return prepare(captured, request, null, work);
+    }
+
+    /**
+     * 重提原业务操作时复用最初的绝对截止时间，同时按当前身份重新授权。
+     */
+    public <T> Mono<T> prepare(Authentication captured, ExecutionContextRequest request, Instant fixedDeadline,
+                               Function<ExecutionContext, Mono<T>> work) {
         if (!(authorizationResolver instanceof ExecutionPreparationAuthorizationResolver preparations)
                 || captured == null || !captured.isAuthenticated() || captured instanceof AnonymousAuthenticationToken) {
-            return create(captured, request).flatMap(work).timeout(request.timeout());
+            return create(captured, request, fixedDeadline).flatMap(work).timeout(request.timeout());
         }
         String name = captured.getName();
         if (name == null || name.isBlank()) {
@@ -94,7 +102,7 @@ public final class ExecutionContextFactory {
                     preparations.prepare(authenticatedName, tenant, workspace, scopes)
                             .doOnNext(prepared::set)
                             .map(ExecutionPreparationAuthorizationResolver.Preparation::authorization), clock);
-            return scoped.create(UsernamePasswordAuthenticationToken.authenticated(name, null, List.of()), request)
+            return scoped.create(UsernamePasswordAuthenticationToken.authenticated(name, null, List.of()), request, fixedDeadline)
                     .flatMap(context -> ControlPreparation.use(context,
                             new AiControlConfigurationSource.PreparedConfiguration(
                                     prepared.get().configuration(), prepared.get().catalogRevision()), work));
@@ -150,6 +158,10 @@ public final class ExecutionContextFactory {
      * @return 执行上下文 Mono 流
      */
     public Mono<ExecutionContext> create(Authentication authentication, ExecutionContextRequest request) {
+        return create(authentication, request, null);
+    }
+
+    private Mono<ExecutionContext> create(Authentication authentication, ExecutionContextRequest request, Instant fixedDeadline) {
         Objects.requireNonNull(request, "request");
         if (authentication == null || !authentication.isAuthenticated() || authentication instanceof AnonymousAuthenticationToken) {
             return Mono.error(new AuthenticationCredentialsNotFoundException("Authenticated identity is required"));
@@ -161,7 +173,8 @@ public final class ExecutionContextFactory {
         }
         String executionId = UUID.randomUUID().toString();
         String traceId = request.traceId() == null ? UUID.randomUUID().toString().replace("-", "") : request.traceId();
-        Instant deadline = clock.instant().plus(request.timeout());
+        Instant maximum = clock.instant().plus(request.timeout());
+        Instant deadline = fixedDeadline == null || maximum.isBefore(fixedDeadline) ? maximum : fixedDeadline;
         // 先解析并验证授权引用，再创建执行上下文
         Mono<ExecutionAuthorization> authorized = RequestObservation.initialAuthorization(authorize(authenticatedName,
                 request.tenantId(), request.workspaceId(), request.scopes(), deadline));

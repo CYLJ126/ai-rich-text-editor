@@ -28,6 +28,8 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     INDEX_NOT_READY(503, "文章索引尚未就绪"),
     LIMIT_EXCEEDED(422, "超出文章限制"),
     OVERLOADED(429, "服务繁忙，请稍后重试"),
+    AI_OPERATION_EXPIRED(409, "原操作已到期，请重新确认后发起"),
+    AI_PROPOSAL_NOT_READY(409, "完整结果尚不可用"),
     OPERATION_PENDING(202, "操作结果待确认"),
     AUTHORITY_UNAVAILABLE(503, "无法确认当前授权");
 

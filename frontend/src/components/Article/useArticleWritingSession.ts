@@ -1,5 +1,6 @@
 import type {JSONContent} from '@tiptap/core';
 import {useCallback, useEffect, useRef, useState} from 'react';
+import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {ARTICLE_SCHEMA, articleRecoveryKey} from '@/services/arte-article/contract';
 import {
@@ -10,6 +11,7 @@ import {
   type DraftReceipt,
   getArticleWriteReceipt,
   getWritingArticle,
+  getWritingDraft,
   type PendingArticleWrite,
   type SaveReceipt,
   submitArticleWrite,
@@ -93,7 +95,7 @@ const frozenTransition = (pending?: Pending) => pending && !['save', 'draftSave'
 
 export function useArticleWritingSession(
   subjectId: string, detail: ArticleDetail, recovered: RecoveryEntry | undefined,
-  loadDocument: (json: JSONContent) => void,
+  loadDocument: (json: JSONContent, undoable?: boolean) => void,
 ) {
   const target: ArticleTarget = {scope: detail.article.scope, articleId: detail.article.articleId};
   const credential = useRef(currentAiCredential());
@@ -373,6 +375,32 @@ export function useArticleWritingSession(
     else void save();
   };
 
+  const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase) => {
+    const unchanged = () => isCurrent() && !state.dirty && !state.pending && !state.markdown && !inFlight.current
+      && (!base || state.articleVersion === base.articleVersion && state.revisionNo === base.revisionNo
+        && state.draft?.draftId === base.draftId && state.draft?.draftRevision === base.draftRevision);
+    if (!unchanged()) return false;
+    const [fresh, draft] = await Promise.all([
+      getWritingArticle(target), value.draftId ? getWritingDraft(target, value.draftId) : Promise.resolve(undefined),
+    ]);
+    if (!unchanged() || (draft ? draft.draft.draftRevision !== value.draftRevision
+      : fresh.article.articleVersion !== value.articleVersion || fresh.article.revisionNo !== value.revisionNo)) return false;
+    const next = JSON.parse((draft ?? fresh).document.canonicalJson) as JSONContent;
+    loadDocument(next, value.destination === 'EDITOR');
+    remoteDetail.current = fresh;
+    state.json = next;
+    state.title = fresh.article.title;
+    state.draft = draft?.draft;
+    state.instance = draft?.editorInstance ?? state.instance;
+    state.articleVersion = value.articleVersion;
+    state.revisionNo = value.revisionNo;
+    state.generation++;
+    setStatus('saved');
+    setError('');
+    publish();
+    return true;
+  };
+
   const acceptOrganizationVersion = (previous: number, next: number) => {
     if (next === previous) return;
     if (state.pending || state.draft || state.articleVersion !== previous) {
@@ -388,6 +416,6 @@ export function useArticleWritingSession(
   return {
     model, status, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
     retry, createDraft, openDraft, finishDraft, restore, updateMetadata, checkpoint, setMarkdownRecovery,
-    remoteDetail, startComposition, endComposition, acceptOrganizationVersion,
+    remoteDetail, startComposition, endComposition, acceptOrganizationVersion, acceptAiAdoption,
   };
 }

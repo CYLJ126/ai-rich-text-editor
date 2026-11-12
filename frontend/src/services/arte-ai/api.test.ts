@@ -541,3 +541,36 @@ describe('会话目录游标与元数据契约', () => {
     }));
   });
 });
+
+describe('文章会话的发送与恢复', () => {
+  it('保留固定章节、兼容预算、会话版本和原操作键', async () => {
+    const article = {
+      target: {scope, articleId: 'article-1'},
+      selection: {material: 'CHAPTER' as const, headingId: 'heading-1', base: {articleVersion: 5, revisionNo: 3}},
+    };
+    requestMock.mockResolvedValueOnce({
+      status: 202, data: {...metadata, data: {...accepted, key: 'article-send', selection: article.selection}},
+    });
+    expect((await turnsForChat({...submit, article}, 'article-send')).body.data).toEqual(accepted);
+    expect(requestMock).toHaveBeenLastCalledWith('/arte/article/ai/submit', expect.objectContaining({
+      data: expect.objectContaining({
+        ...article,
+        expectedVersion: 3,
+        conversationId: 'conversation-1',
+        generation: submit.generationOptions,
+        budgetRef: submit.budgetRef,
+      }),
+      headers: expect.objectContaining({'Idempotency-Key': 'article-send'}),
+    }));
+  });
+
+  it('拒绝还原到不同空间的文章发送', async () => {
+    await expect(turnsForChat({
+      ...submit, article: {
+        target: {scope: {...scope, workspaceId: 'elsewhere'}, articleId: 'article-1'},
+        selection: {material: 'NONE'},
+      }
+    }, 'article-send')).rejects.toMatchObject({code: 'ARTICLE_SCOPE_MISMATCH'});
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+});

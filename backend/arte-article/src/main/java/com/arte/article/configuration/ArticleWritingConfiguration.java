@@ -22,7 +22,7 @@ import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
-@Import({ArticleWritingErrors.class, ArticleOrganizationConfiguration.class})
+@Import({ArticleWritingErrors.class, ArticleOrganizationConfiguration.class, ArticleAiConfiguration.class})
 class ArticleWritingConfiguration {
 
     @Bean

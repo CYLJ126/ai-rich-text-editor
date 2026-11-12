@@ -184,6 +184,10 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     private static String rangeText(String canonical, String range) {
+        String chapter = ArticleSections.heading(range);
+        if (chapter != null) {
+            return ArticleSections.canonical(canonical, chapter);
+        }
         String[] parts = range.split(":", -1);
         if (parts.length != 3) {
             throw unavailable();

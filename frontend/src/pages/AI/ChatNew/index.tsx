@@ -42,14 +42,15 @@ import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import WorkspaceAiPreparation from '@/features/workspace/WorkspaceAiPreparation';
 import WorkspaceAiUsagePanel from '@/features/ainew/WorkspaceAiUsagePanel';
-import {aiLocation, useAiLeaveGuard} from '@/features/ainew/aiNavigation';
+import {aiLocation, useAiLeaveGuard, useAiRoute} from '@/features/ainew/aiNavigation';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import ModelManager from '@/features/ainew/ModelManager';
 import PreparedModelNotice, {useModelChatHandoff} from '@/features/ainew/PreparedModelNotice';
 import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
 import type {ModelChange} from '@/features/ainew/useModelManagement';
 import {registerWorkspaceGuard, useCurrentWorkspace} from '@/features/workspace/useWorkspace';
-import type {WorkspaceView} from '@/services/platform/workspace';
+import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
+import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ainew/ChatConfigurationForm';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
 import AssistantWorkspace from '@/features/ainew/AssistantWorkspace';
@@ -91,9 +92,11 @@ function WorkspaceChat({
                          workspaceManager,
                          workspaceRevision,
                          onConnect,
-                         onPlatformConfig
+                         onPlatformConfig,
+                         articleConversation
                        }: {
   userId: string;
+  articleConversation?: string;
   workspaceManager: React.ReactNode;
   workspaceRevision: number;
   onChooseWorkspace: () => void;
@@ -434,6 +437,58 @@ function WorkspaceChat({
     });
   }
 
+  const openedArticleConversation = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!articleConversation || openedArticleConversation.current === articleConversation) return;
+    openedArticleConversation.current = articleConversation;
+    void conversations.select(articleConversation).then(opened => {
+      if (opened) {
+        setLocation(null);
+        layout.open('chat');
+      }
+    });
+  }, [articleConversation, conversations.select, layout]);
+
+  const [articleOrigin, setArticleOrigin] = useState<ArticleAiLink | null>(null);
+  useEffect(() => {
+    setArticleOrigin(null);
+    if (!selectedId) return;
+    const controller = new AbortController();
+    const check = () => {
+      void articleConversationOrigin(context.scope, selectedId, {signal: controller.signal})
+        .then(({body}) => {
+          if (!controller.signal.aborted) setArticleOrigin(body.data.link);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setArticleOrigin(null);
+        });
+    };
+    check();
+    window.addEventListener('focus', check);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') check();
+    }, 15_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [context, selectedId]);
+
+  function returnToArticle(link: ArticleAiLink) {
+    guard(() => {
+      void articleConversationOrigin(context.scope, link.conversationId).then(({body}) => {
+        if (body.data.link?.target.articleId !== link.target.articleId) {
+          setArticleOrigin(null);
+          return;
+        }
+        history.push(`/Writing/BasicWriting?${new URLSearchParams({
+          articleId: link.target.articleId, aiConversation: link.conversationId,
+        })}`);
+      }).catch(() => setArticleOrigin(null));
+    });
+  }
+
   // 左侧会话列表
   const list = <ConversationDirectorySidebar
     directory={conversations} readBlocked={readBlocked}
@@ -695,6 +750,9 @@ function WorkspaceChat({
                    layout.open('settings');
                    setTab('models');
                  }}>查看模型设置</Button>}/>}
+    {articleOrigin?.conversationId === selectedId && <Button type="link" className="self-start"
+                                                             onClick={() => returnToArticle(articleOrigin)}>返回文章
+      · {articleOrigin.title}</Button>}
     {(workspace.state !== 0 && workspace.state !== null) && <Alert type="info" title="当前空间只读，历史仍按授权读取。"/>}
     {readBlocked && !conversations.selected ?
       <Flex vertical align="center" justify="center" gap={16} className="ainew-empty" aria-label="AI 访问提示">
@@ -871,11 +929,44 @@ export default function ChatNewPage() {
     const parsed = chatScopeSchema.safeParse(candidate);
     return parsed.success ? {userId, scope: parsed.data} : null;
   });
-  const workspace = legacy?.userId === userId ? {
+  const articleRoute = useAiRoute();
+  const articleIntent = useMemo(() => {
+    const params = new URLSearchParams(articleRoute);
+    const conversationId = params.get('articleConversation');
+    const parsed = chatScopeSchema.safeParse({
+      tenantId: params.get('tenantId'),
+      workspaceId: params.get('workspaceId')
+    });
+    if (!conversationId || conversationId.length > 256 || !parsed.success) return null;
+    return {conversationId, scope: parsed.data};
+  }, [articleRoute]);
+  const [articleWorkspace, setArticleWorkspace] = useState<{
+    id: string;
+    user: string;
+    workspace: WorkspaceView
+  } | null>(null);
+  const [articleLinkError, setArticleLinkError] = useState('');
+  useEffect(() => {
+    setArticleWorkspace(null);
+    setArticleLinkError('');
+    if (!articleIntent || !userId) return;
+    const controller = new AbortController();
+    void getWorkspace(articleIntent.scope, {signal: controller.signal}).then(({body}) => {
+      if (!controller.signal.aborted && sameScope(body.data.scope, articleIntent.scope)) {
+        setArticleWorkspace({id: articleIntent.conversationId, user: userId, workspace: body.data});
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setArticleLinkError('无法读取关联会话的工作空间');
+    });
+    return () => controller.abort();
+  }, [articleIntent, userId]);
+  const articleView = articleWorkspace && articleWorkspace.user === userId && articleWorkspace.id === articleIntent?.conversationId
+    ? articleWorkspace : null;
+  const workspace = articleView?.workspace ?? (legacy?.userId === userId ? {
     scope: legacy.scope,
     name: '手动连接的 AI 工作空间',
     state: null
-  } : current;
+  } : current);
   const previousAccount = useRef(userId);
   useEffect(() => registerWorkspaceGuard(userId, (_scope, proceed) => {
     if (workspaceDetailsUnsafe) {
@@ -890,6 +981,7 @@ export default function ChatNewPage() {
       if ((event as CustomEvent).detail.userId !== userId) return;
       removeValue(fixedScopeKey);
       setLegacy(null);
+      if (new URLSearchParams(history.location?.search ?? '').has('articleConversation')) history.replace('/AI/ChatNew');
     };
     window.addEventListener('arte-workspace-selected', selected);
     return () => window.removeEventListener('arte-workspace-selected', selected);
@@ -931,6 +1023,13 @@ export default function ChatNewPage() {
   </>;
   return <Flex component="main" vertical gap={12} ref={pageRef} className="ainew-page" style={{height: pageHeight}}
                aria-label="AI 聊天（新版）">
+    {articleLinkError && <Alert type="warning" title={articleLinkError}/>}
+    {articleView && !sameScope(current?.scope, articleView.workspace.scope) &&
+      <Alert type="info" title={`正在查看关联会话所在空间 · ${articleView.workspace.name}`}
+             action={<Button size="small" onClick={() => {
+               const proceed = () => history.replace('/AI/ChatNew');
+               if (protect.current) protect.current(proceed); else proceed();
+             }}>返回当前空间</Button>}/>}
     {workspaceDetailsWarning && workspaceDetailsUnsafe && <Alert type="info" title={workspaceDetailsWarning}/>}
     {catalogUnsafe && <Alert type="warning" title="平台配置操作尚未可靠保存，请确认原操作后再切换空间。"/>}
     {legacy?.userId === userId && <Alert type="info" title="当前使用手动指定的已有 AI scope" description={<>
@@ -947,7 +1046,8 @@ export default function ChatNewPage() {
         fallback={workspaceFallback} onOpenModels={openModelConfiguration}>
         {/* 页面主体内容：会话列表、聊天内容、右侧辅助栏 */}
         <WorkspaceChat
-          userId={userId} workspace={workspace} t={t} translate={translate} protectRef={protect}
+          userId={userId} workspace={workspace} articleConversation={articleView?.id} t={t} translate={translate}
+          protectRef={protect}
           onChooseWorkspace={() => setWorkspaceRevision(value => value + 1)}
           workspaceRevision={workspaceRevision}
           onConnect={() => setConnectionOpen(true)} onPlatformConfig={() => {

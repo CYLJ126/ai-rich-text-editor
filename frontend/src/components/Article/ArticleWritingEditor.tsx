@@ -12,6 +12,8 @@ import {
 } from '@/services/arte-article/collaboration';
 import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
+import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
+import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {ArticleDiscussionPanel, errorText, useArticleDiscussions} from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
@@ -46,12 +48,15 @@ import editorStyles from './components/editor/RichTextArea.less';
 export interface ArticleWritingEditorProps {
   detail: ArticleDetail;
   subjectId: string;
+  chatUserId?: string;
   onBackHome: () => void;
   onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
   headingId?: string;
   organization?: boolean;
   collaboration?: boolean;
   keywordSearch?: boolean;
+  aiWriting?: boolean;
+  aiConversationId?: string;
   onOpenArticle?: (articleId: string) => void;
 }
 
@@ -86,6 +91,7 @@ const labels = {
 function EditorSession({
                          detail,
                          subjectId,
+                         chatUserId,
                          onBackHome,
                          onOpenCopy,
                          headingId,
@@ -93,16 +99,24 @@ function EditorSession({
                          organization,
                          collaboration,
                          keywordSearch,
+                         aiWriting,
+                         aiConversationId,
                          onOpenArticle
                        }:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
   const [confirm, modalContext] = Modal.useModal();
   const editorRef = useRef<Editor | null>(null);
   const [derivedMarkdown, setMarkdown] = useState('');
-  const writing = useArticleWritingSession(subjectId, detail, recovered, json => {
+  const writing = useArticleWritingSession(subjectId, detail, recovered, (json, undoable) => {
     const instance = editorRef.current;
     if (instance) {
-      replaceEditingBranch(instance, json);
+      if (undoable) {
+        const next = instance.schema.nodeFromJSON(json);
+        next.check();
+        instance.commands.setContent(next, {emitUpdate: false, errorOnInvalidContent: true});
+      } else {
+        replaceEditingBranch(instance, json);
+      }
       setMarkdown(instance.getMarkdown());
     }
   });
@@ -334,6 +348,37 @@ function EditorSession({
 
   const clean = !model.dirty && !model.pending && !markdownDirty;
   const canWrite = editable && editing && !markdownDirty;
+  const [aiOpen, setAiOpen] = useState(!!aiConversationId);
+  const [aiVisited, setAiVisited] = useState(!!aiConversationId);
+  useEffect(() => {
+    if (aiConversationId) {
+      setAiVisited(true);
+      setAiOpen(true);
+    }
+  }, [aiConversationId]);
+  const aiBase: ArticleAiBase = {
+    articleVersion: model.articleVersion, revisionNo: model.revisionNo,
+    ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
+  };
+  const captureAiRange = (wholeBlock = false): CapturedRange => {
+    if (!clean || !editor || format === 'markdown') throw new Error('请在已同步的富文本正文中选取资料');
+    const {$from, $to} = editor.state.selection;
+    const node = $from.parent;
+    if (!$from.sameParent($to) || !['paragraph', 'heading'].includes(node.type.name) || typeof node.attrs.nodeId !== 'string') {
+      throw new Error('请在同一个正文段落或标题内选择文字');
+    }
+    const children = Array.from({length: node.childCount}, (_, i) => node.child(i));
+    if (children.some(child => !child.isText && child.type.name !== 'hardBreak')) throw new Error('此段落包含暂不支持的内联节点');
+    const leaf = (child: typeof node) => child.type.name === 'hardBreak' ? '\n' : '';
+    const text = node.textBetween(0, node.content.size, '', leaf);
+    const from = wholeBlock ? 0 : node.textBetween(0, $from.parentOffset, '', leaf).length;
+    const to = wholeBlock ? text.length : node.textBetween(0, $to.parentOffset, '', leaf).length;
+    if (from >= to || !text.slice(from, to).trim()) throw new Error('请先在正文中选中文字');
+    return {
+      range: {nodeId: node.attrs.nodeId, from, to}, base: aiBase,
+      text: text.slice(from, to), before: text.slice(0, from), after: text.slice(to)
+    };
+  };
   const [panel, setPanel] = useState<'discussion' | 'export' | 'publication' | 'sharing/links'>();
   const [anchor, setAnchor] = useState<Anchor>();
   const [uploading, setUploading] = useState(false);
@@ -483,6 +528,11 @@ function EditorSession({
       <Button onClick={leave}>返回主页</Button>
       <Button onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</Button>
       <Button onClick={() => setOutline(value => !value)}>大纲</Button>
+      {aiWriting && <Button onMouseDown={event => event.preventDefault()}
+                            onClick={() => {
+                              setAiVisited(true);
+                              setAiOpen(true);
+                            }}>文章 AI</Button>}
       <Button onClick={() => void showHistory()} loading={historyBusy}>历史版本</Button>
       {detail.editable &&
         <Button disabled={writing.blocked || markdownDirty} onClick={() => setEditing(value => !value)}>
@@ -568,6 +618,24 @@ function EditorSession({
         <ArticleDeliveryPanel key={panel} source={resource(target.scope, 'article', target.articleId)} channel={panel}
                               revisionNo={model.revisionNo} open close={() => setPanel(undefined)}/>}
     </>}
+    {aiWriting && aiVisited && <ArticleAiPanel open={aiOpen} close={() => setAiOpen(false)} target={target}
+                                               subjectId={subjectId} chatUserId={chatUserId} title={model.title}
+                                               initialConversationId={aiConversationId} base={aiBase}
+                                               instance={model.instance}
+                                               clean={clean} editable={editable} capture={captureAiRange}
+                                               chapters={(model.json.content ?? []).filter(node => node.type === 'heading' && typeof node.attrs?.nodeId === 'string')
+                                                 .map(node => ({
+                                                   id: node.attrs!.nodeId as string,
+                                                   title: (node.content ?? []).map(child => child.text ?? '').join('') || '未命名章节'
+                                                 }))}
+                                               documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
+                                               onAdopt={async (value, base) => {
+                                                 if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
+                                                   onOpenArticle?.(value.target.articleId);
+                                                 } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
+                                                   setUiError('采纳已保存，编辑区有更新。请核对远端版本后再切换。');
+                                                 }
+                                               }}/>}
     {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
       <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
              action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}

@@ -673,6 +673,7 @@ export default function BasicWritingLayout() {
   const [entry, setEntry] = useState<{
     credential: string | null;
     writing: boolean;
+    aiWriting?: boolean;
     organization?: boolean;
     collaboration?: boolean;
     keywordSearch?: boolean;
@@ -699,6 +700,7 @@ export default function BasicWritingLayout() {
           setEntry({
             credential,
             writing: true,
+            aiWriting: capabilities.data.capabilities.aiWriting,
             organization: capabilities.data.capabilities.organization,
             collaboration: capabilities.data.capabilities.collaboration,
             keywordSearch: capabilities.data.capabilities.keywordSearch,
@@ -719,7 +721,9 @@ export default function BasicWritingLayout() {
     <Button onClick={() => setAttempt(value => value + 1)}>重试</Button>
   </div>;
   return entry.writing && entry.subjectId
-    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId} organization={!!entry.organization}
+    ? <ArticleWritingPage key={entry.subjectId} subjectId={entry.subjectId}
+                          chatUserId={String(identity ?? initialState?.currentUser?.userid ?? entry.subjectId)}
+                          aiWriting={!!entry.aiWriting} organization={!!entry.organization}
                           collaboration={!!entry.collaboration} keywordSearch={!!entry.keywordSearch}
                           esProjection={!!entry.esProjection}/>
     : <LegacyBasicWritingLayout/>;

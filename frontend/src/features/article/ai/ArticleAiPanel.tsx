@@ -1,0 +1,1790 @@
+import {history} from '@umijs/max';
+import {Alert, Button, Drawer, Input, Select, Space, Tabs, Tag, Typography,} from 'antd';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  type ChatTestConfig,
+  DEFAULT_CHAT_CONFIG,
+  modelOptionKey,
+  selectedChatConfigSchema,
+} from '@/features/ainew/config';
+import MarkdownText from '@/features/ainew/MarkdownText';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import ToolChatRunPanel from '@/features/ainew/ToolChatRunPanel';
+import ToolChatSettings from '@/features/ainew/ToolChatSettings';
+import {hasAvailableBudget, HISTORY_PAGE_SIZE, isActive, useChatSession,} from '@/features/ainew/useChatSession';
+import {useToolChatCommand} from '@/features/ainew/useToolChatCommand';
+import {
+  AiApiError,
+  type AnswerCandidate,
+  cancelInvocation,
+  type ChatModelOption,
+  type ConversationResponse,
+  discoverChatOptions,
+  getConversation,
+  getInvocationSnapshot,
+  type InvocationSnapshotResponse,
+} from '@/services/arte-ai';
+import {type AssistantSummary, getConversationAssistant, listUsableAssistants,} from '@/services/arte-ai/assistant';
+import type {ToolChatChoice} from '@/services/arte-ai/toolChat';
+import {
+  adoptArticleAi,
+  articleAdoptionReceipt,
+  type ArticleAiAdopted,
+  type ArticleAiApply,
+  type ArticleAiBase,
+  type ArticleAiDestination,
+  type ArticleAiLink,
+  type ArticleAiOperation,
+  type ArticleAiProposal,
+  articleAiProposal,
+  type ArticleAiRange,
+  articleAiReceipt,
+  type ArticleAiSelection,
+  type ArticleAiSubmit,
+  type ArticleAiTask,
+  type ArticleChatContext,
+  type ArticleSectionSummary,
+  createArticleConversation,
+  getArticleSection,
+  listArticleAi,
+  listArticleConversations,
+  repeatArticleAi,
+  resumeArticleAi,
+  saveArticleSection,
+  submitArticleAi,
+} from '@/services/arte-article/ai';
+import {
+  type ArticleSummary,
+  type ArticleTarget,
+  getWritingArticle,
+  listWritingArticles,
+} from '@/services/arte-article/writing';
+
+const tasks: Record<ArticleAiTask, string> = {
+  POLISH: '润色',
+  PROOFREAD: '纠错',
+  TRANSLATE: '翻译',
+  REWRITE: '改写',
+  CONTINUE: '续写',
+  SUMMARIZE: '摘要',
+  TITLE: '标题建议',
+  EXPAND: '扩写',
+  CONDENSE: '缩写',
+  OUTLINE: '提纲',
+  EXPLAIN: '解读',
+  COMPARE: '比较',
+  REVIEW: '审阅',
+  SECTION_SUMMARY: '章节摘要',
+};
+
+const rangeTasks = new Set<ArticleAiTask>([
+  'POLISH',
+  'PROOFREAD',
+  'TRANSLATE',
+  'REWRITE',
+  'CONTINUE',
+  'EXPAND',
+  'CONDENSE',
+]);
+
+export interface CapturedRange {
+  range: ArticleAiRange;
+  text: string;
+  before: string;
+  after: string;
+  base: ArticleAiBase;
+}
+
+interface Props {
+  open: boolean;
+
+  close(): void;
+
+  target: ArticleTarget;
+  subjectId: string;
+  chatUserId?: string;
+  title: string;
+  initialConversationId?: string;
+  base: ArticleAiBase;
+  instance: string;
+  clean: boolean;
+  editable: boolean;
+  documentBytes: number;
+  chapters: Array<{ id: string; title: string }>;
+
+  capture(wholeBlock?: boolean): CapturedRange;
+
+  onAdopt(
+    value: ArticleAiAdopted,
+    original: ArticleAiBase | undefined,
+  ): Promise<void>;
+}
+
+type Pending<T> = { key: string; input: T; base?: ArticleAiBase };
+const description = (failure: unknown) =>
+  failure instanceof Error ? failure.message : '操作暂不可用';
+const explicitRejection = (failure: unknown) =>
+  failure instanceof AiApiError &&
+  failure.httpStatus >= 400 &&
+  failure.httpStatus < 500 &&
+  failure.httpStatus !== 408 &&
+  !['205027', 'IDEMPOTENCY_CONFLICT'].includes(failure.code ?? '');
+
+export default function ArticleAiPanel(props: Props) {
+  const {target, subjectId, base, open} = props;
+  const context = useMemo<BrowserContext>(
+    () => ({userId: subjectId, scope: target.scope}),
+    [subjectId, target.scope.tenantId, target.scope.workspaceId],
+  );
+  const chatContext = useMemo<BrowserContext>(
+    () => ({userId: props.chatUserId ?? subjectId, scope: context.scope}),
+    [props.chatUserId, context, subjectId],
+  );
+  const key = (kind: string) =>
+    storageKey(context, `article-ai-${kind}`, target.articleId);
+  const [links, setLinks] = useState<ArticleAiLink[]>([]);
+  const [recent, setRecent] = useState<ArticleAiOperation[]>([]);
+  const [models, setModels] = useState<ChatModelOption[]>([]);
+  const [assistants, setAssistants] = useState<AssistantSummary[]>([]);
+  const [assistant, setAssistant] = useState<string>();
+  const [conversation, setConversation] = useState<ConversationResponse>();
+  const [model, setModel] = useState('');
+  const [budget, setBudget] = useState('');
+  const [applied, setApplied] = useState<ChatTestConfig | null>(
+    () => readValue<ChatTestConfig>(key('config')).value,
+  );
+  const [workspaceArticles, setWorkspaceArticles] = useState<ArticleSummary[]>(
+    [],
+  );
+  const [referenceIds, setReferenceIds] = useState<string[]>([]);
+  const [heading, setHeading] = useState<string>();
+  const [section, setSection] = useState<ArticleSectionSummary | null>(null);
+  const [sectionDraft, setSectionDraft] = useState('');
+  const [sectionRevision, setSectionRevision] = useState(0);
+  const [existingId, setExistingId] = useState<string>();
+  const [material, setMaterial] =
+    useState<ArticleAiSelection['material']>('NONE');
+  const [range, setRange] = useState<CapturedRange>();
+  const [before, setBefore] = useState(false);
+  const [after, setAfter] = useState(false);
+  const [task, setTask] = useState<ArticleAiTask>('POLISH');
+  const [instruction, setInstruction] = useState(
+    () => readValue<string>(key('instruction')).value ?? '',
+  );
+  const [selectedOperation, setSelectedOperation] =
+    useState<ArticleAiOperation>();
+  const [preview, setPreview] = useState<ArticleAiProposal>();
+  const [edited, setEdited] = useState<string>();
+  const [destination, setDestination] =
+    useState<ArticleAiDestination>('EDITOR');
+  const [newTitle, setNewTitle] = useState('');
+  const [pendingTask, setPendingTask] = useState(
+    () => readValue<Pending<ArticleAiSubmit>>(key('task')).value,
+  );
+  const [pendingCreate, setPendingCreate] = useState(
+    () =>
+      readValue<
+        Pending<{
+          target: ArticleTarget;
+          chatProfile?: AssistantSummary['chatProfile'];
+        }>
+      >(key('create')).value,
+  );
+  const [pendingAdoption, setPendingAdoption] = useState(
+    () => readValue<Pending<ArticleAiApply>>(key('adopt')).value,
+  );
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const activeRequest = useRef<AbortController | undefined>(undefined);
+  const openRequest = useRef<AbortController | undefined>(undefined);
+
+  const selectedModel = models.find(
+    (option) => modelOptionKey(option) === model,
+  );
+  const appliedModel = models.find(
+    (option) =>
+      applied &&
+      modelOptionKey(option) ===
+      JSON.stringify([applied.bindingId, applied.bindingVersion]),
+  );
+  const config =
+    applied &&
+    appliedModel &&
+    selectedChatConfigSchema(appliedModel).safeParse(applied).success
+      ? applied
+      : null;
+  const currentRange =
+    range && JSON.stringify(range.base) === JSON.stringify(base)
+      ? range
+      : undefined;
+  const chosenHeading = props.chapters.find((item) => item.id === heading);
+  const materialReady =
+    material === 'NONE' ||
+    (props.clean &&
+      (material !== 'RANGE' || !!currentRange) &&
+      (material !== 'CHAPTER' || !!chosenHeading));
+  const references = workspaceArticles
+    .filter((item) => referenceIds.includes(item.articleId))
+    .map(({articleId, revisionNo}) => ({articleId, revisionNo}));
+  const taskSelection: ArticleAiSelection =
+    task === 'SECTION_SUMMARY'
+      ? {material: 'CHAPTER', base, headingId: heading}
+      : (rangeTasks.has(task) || material === 'RANGE') && currentRange
+        ? {material: 'RANGE', base, range: currentRange.range, before, after}
+        : rangeTasks.has(task) || material === 'RANGE'
+          ? {material: 'RANGE', base}
+          : material === 'CHAPTER'
+            ? {material, base, headingId: heading}
+            : {material: 'FULL', base};
+  const taskReady =
+    props.clean &&
+    !!config &&
+    (taskSelection.material !== 'RANGE' || !!currentRange) &&
+    (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
+    (task !== 'SECTION_SUMMARY' || !base.draftId) &&
+    (task !== 'COMPARE' || references.length > 0);
+  const selection: ArticleAiSelection = {
+    material,
+    base,
+    ...(material === 'RANGE' && currentRange
+      ? {range: currentRange.range}
+      : {}),
+    ...(material === 'CHAPTER' ? {headingId: heading} : {}),
+  };
+
+  useEffect(
+    () => () => {
+      activeRequest.current?.abort();
+      openRequest.current?.abort();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const options = {signal: controller.signal};
+    void listArticleConversations(target, options)
+      .then(({body}) => {
+        setLinks(body.data);
+        const id =
+          props.initialConversationId ??
+          readValue<string>(key('conversation')).value;
+        if (id && body.data.some((link) => link.conversationId === id)) {
+          return getConversation(
+            {scope: target.scope, conversationId: id},
+            options,
+          ).then((result) => setConversation(result.body.data));
+        }
+        return undefined;
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(description(failure));
+      });
+    void listArticleAi(target, options)
+      .then(({body}) => setRecent(body.data))
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(description(failure));
+      });
+    void discoverChatOptions({scope: target.scope}, options)
+      .then(({body}) => {
+        setModels(body.data.modelOptions);
+        const saved = readValue<ChatTestConfig>(key('config')).value;
+        if (saved) {
+          setModel(JSON.stringify([saved.bindingId, saved.bindingVersion]));
+          setBudget(saved.budgetRef);
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(description(failure));
+      });
+    void listWritingArticles(
+      {workspaceFilters: [target.scope], limit: 50},
+      controller.signal,
+    )
+      .then((result) => {
+        if (!controller.signal.aborted)
+          setWorkspaceArticles(
+            result.items.filter((item) => item.articleId !== target.articleId),
+          );
+      })
+      .catch(() => undefined);
+    void listUsableAssistants(
+      {scope: target.scope, cursor: null, limit: 50},
+      options,
+    )
+      .then((result) => setAssistants(result.items))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [
+    open,
+    target.articleId,
+    target.scope.tenantId,
+    target.scope.workspaceId,
+    props.initialConversationId,
+  ]);
+
+  useEffect(() => {
+    setSection(null);
+    setSectionDraft('');
+    if (!open || !heading || base.draftId || !props.clean) return;
+    const controller = new AbortController();
+    void getArticleSection(
+      {target, base, headingId: heading},
+      {signal: controller.signal},
+    )
+      .then(({body}) => {
+        if (!controller.signal.aborted) {
+          setSection(body.data.section);
+          setSectionDraft(body.data.section?.summary ?? '');
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [
+    open,
+    heading,
+    base.articleVersion,
+    base.revisionNo,
+    base.draftId,
+    props.clean,
+    sectionRevision,
+  ]);
+
+  function applyConfig() {
+    if (!selectedModel?.budgetRefs.includes(budget)) return;
+    const next: ChatTestConfig = {
+      ...target.scope,
+      capabilityId: selectedModel.capability.id,
+      capabilityVersion: selectedModel.capability.version,
+      bindingId: selectedModel.binding.id,
+      bindingVersion: selectedModel.binding.version,
+      budgetRef: budget,
+      ...selectedModel.defaults,
+      temperature: null,
+      topP: null,
+    };
+    if (!selectedChatConfigSchema(selectedModel).safeParse(next).success) {
+      setError('当前模型的默认容量或预算不可用');
+      return;
+    }
+    setApplied(next);
+    if (!writeValue(key('config'), next))
+      setError('浏览器无法记住配置，本次仍可使用');
+  }
+
+  async function chooseConversation(id: string) {
+    openRequest.current?.abort();
+    const request = new AbortController();
+    openRequest.current = request;
+    try {
+      const {body} = await getConversation(
+        {scope: target.scope, conversationId: id},
+        {signal: request.signal},
+      );
+      if (!request.signal.aborted) {
+        setConversation(body.data);
+        writeValue(key('conversation'), id);
+      }
+    } catch (failure) {
+      if (!request.signal.aborted) setError(description(failure));
+    }
+  }
+
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (activeRequest.current) return;
+    const request = new AbortController();
+    activeRequest.current = request;
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      await work(request.signal);
+    } catch (failure) {
+      if (!request.signal.aborted) setError(description(failure));
+    } finally {
+      activeRequest.current = undefined;
+      if (!request.signal.aborted) setWorking(false);
+    }
+  }
+
+  function create() {
+    void run(async (signal) => {
+      const next = pendingCreate ?? {
+        key: crypto.randomUUID(),
+        input: {
+          target,
+          chatProfile: assistants.find((item) => item.assistantId === assistant)
+            ?.chatProfile,
+        },
+      };
+      if (!writeValue(key('create'), next))
+        throw new Error('浏览器无法记录原操作键');
+      setPendingCreate(next);
+      try {
+        const {body} = await createArticleConversation(next.input, next.key, {
+          signal,
+        });
+        setLinks((items) => [
+          body.data,
+          ...items.filter(
+            (item) => item.conversationId !== body.data.conversationId,
+          ),
+        ]);
+        removeValue(key('create'));
+        setPendingCreate(null);
+        await chooseConversation(body.data.conversationId);
+      } catch (failure) {
+        if (explicitRejection(failure)) {
+          removeValue(key('create'));
+          setPendingCreate(null);
+        }
+        throw failure;
+      }
+    });
+  }
+
+  function capture(wholeBlock = false) {
+    try {
+      setRange(props.capture(wholeBlock));
+      setMaterial('RANGE');
+      setBefore(false);
+      setAfter(false);
+      setError('');
+    } catch (failure) {
+      setError(description(failure));
+    }
+  }
+
+  function runTask() {
+    void run(async (signal) => {
+      let next = pendingTask;
+      if (!next) {
+        if (!config || !taskReady) return;
+        next = {
+          key: crypto.randomUUID(),
+          input: {
+            target,
+            selection: taskSelection,
+            references,
+            task,
+            text: instruction.trim(),
+            capability: {
+              type: 'capability',
+              id: config.capabilityId,
+              version: config.capabilityVersion,
+            },
+            binding: {
+              type: 'binding',
+              id: config.bindingId,
+              version: config.bindingVersion,
+            },
+            budgetRef: config.budgetRef,
+            maxInputTokens: config.maxInputTokens,
+            generation: {
+              maxOutputTokens: Math.min(2048, config.maxOutputTokens),
+              stopSequences: [],
+            },
+            timeoutSeconds: config.timeoutSeconds,
+          },
+        };
+        if (!writeValue(key('task'), next))
+          throw new Error('浏览器无法记录原操作键');
+        setPendingTask(next);
+      }
+      try {
+        const confirmed = pendingTask
+          ? await articleAiReceipt(target, next.key, {signal})
+            .then((response) => response.body.data)
+            .catch((failure) => {
+              if (failure instanceof AiApiError && failure.httpStatus === 404)
+                return null;
+              throw failure;
+            })
+          : null;
+        const operation = confirmed?.invocationId
+          ? confirmed
+          : (await submitArticleAi(next.input, next.key, {signal})).body.data;
+        setSelectedOperation(operation);
+        setRecent((items) => [
+          operation,
+          ...items.filter((item) => item.key !== operation.key),
+        ]);
+        if (operation.invocationId) {
+          removeValue(key('task'));
+          setPendingTask(null);
+        }
+      } catch (failure) {
+        if (explicitRejection(failure)) {
+          removeValue(key('task'));
+          setPendingTask(null);
+        }
+        throw failure;
+      }
+    });
+  }
+
+  function recoverTask(operation: ArticleAiOperation) {
+    void run(async (signal) => {
+      const confirmed = (
+        await articleAiReceipt(target, operation.key, {signal})
+      ).body.data;
+      setRecent((items) =>
+        items.map((item) => (item.key === confirmed.key ? confirmed : item)),
+      );
+      setSelectedOperation(confirmed);
+      if (!confirmed.invocationId)
+        setNotice('尚无受理回执。可以用已登记的原请求恢复。');
+    });
+  }
+
+  function propose(id: string) {
+    void run(async (signal) => {
+      const result = await articleAiProposal(target, id, {signal});
+      setPreview(result.body.data);
+      setEdited(undefined);
+      setDestination(props.editable ? 'EDITOR' : 'NEW_ARTICLE');
+    });
+  }
+
+  function accept() {
+    void run(async (signal) => {
+      let next = pendingAdoption;
+      if (!next) {
+        if (
+          !preview ||
+          (destination === 'EXISTING_ARTICLE' && !existingId) ||
+          (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(destination) &&
+            (!props.editable || !props.clean))
+        )
+          return;
+        const existing =
+          destination === 'EXISTING_ARTICLE' && existingId
+            ? {scope: target.scope, articleId: existingId}
+            : undefined;
+        const chosen = existing
+          ? (await getWritingArticle(existing, signal)).article
+          : undefined;
+        next = {
+          key: crypto.randomUUID(),
+          base: preview.selection.base,
+          input: {
+            target,
+            invocationId: preview.invocationId,
+            resultDigest: preview.resultDigest,
+            destination,
+            edited,
+            title: newTitle.trim() || undefined,
+            editorInstance: props.instance,
+            existing,
+            existingBase: chosen
+              ? {
+                articleVersion: chosen.articleVersion,
+                revisionNo: chosen.revisionNo,
+              }
+              : undefined,
+          },
+        };
+      }
+      if (!writeValue(key('adopt'), next))
+        throw new Error('浏览器无法记录原采纳键');
+      setPendingAdoption(next);
+      let value: ArticleAiAdopted;
+      try {
+        const recovered = pendingAdoption
+          ? await articleAdoptionReceipt(target, next.key, {signal}).catch(
+            (failure) => {
+              if (failure instanceof AiApiError && failure.httpStatus === 404)
+                return null;
+              throw failure;
+            },
+          )
+          : null;
+        value = (
+          recovered ?? (await adoptArticleAi(next.input, next.key, {signal}))
+        ).body.data.value;
+      } catch (failure) {
+        if (explicitRejection(failure)) {
+          removeValue(key('adopt'));
+          setPendingAdoption(null);
+        }
+        throw failure;
+      }
+      removeValue(key('adopt'));
+      setPendingAdoption(null);
+      setPreview(undefined);
+      setSectionRevision((revision) => revision + 1);
+      setNotice(
+        value.destination === 'PRIVATE_DRAFT'
+          ? '已保存为私有草稿'
+          : value.destination === 'NEW_ARTICLE'
+            ? '已另存文章'
+            : '已采纳并同步',
+      );
+      await props.onAdopt(value, next.base);
+    });
+  }
+
+  const scopeLabel = base.draftId
+    ? `已同步草稿 v${base.draftRevision}`
+    : `正式修订 ${base.revisionNo}`;
+  const captureControls = (
+    <Space wrap>
+      <Button size="small" disabled={!props.clean} onClick={() => capture()}>
+        使用当前选区
+      </Button>
+      <Button
+        size="small"
+        disabled={!props.clean}
+        onClick={() => capture(true)}
+      >
+        使用当前段落
+      </Button>
+      {currentRange && (
+        <Button
+          size="small"
+          onClick={() => {
+            setRange(undefined);
+            setMaterial('NONE');
+          }}
+        >
+          清除选区
+        </Button>
+      )}
+    </Space>
+  );
+
+  const chapterChooser = (
+    <Select
+      aria-label="正文所在章节"
+      placeholder="选择固定章节"
+      value={heading}
+      onChange={setHeading}
+      options={props.chapters.map((item) => ({
+        value: item.id,
+        label: item.title,
+      }))}
+    />
+  );
+  const referenceChooser = (
+    <Select
+      aria-label="同空间参考文章"
+      mode="multiple"
+      maxCount={4}
+      placeholder="选择同空间参考文章（可选）"
+      value={referenceIds}
+      onChange={setReferenceIds}
+      options={workspaceArticles.map((item) => ({
+        value: item.articleId,
+        label: `${item.title} · 修订 ${item.revisionNo}`,
+      }))}
+    />
+  );
+
+  return (
+    <Drawer
+      title="文章 AI"
+      open={open}
+      onClose={props.close}
+      size="large"
+      mask={false}
+      focusable={{trap: false}}
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Typography.Text strong>{props.title}</Typography.Text>
+          <Tag>{target.scope.workspaceId}</Tag>
+          <Tag>{scopeLabel}</Tag>
+        </div>
+        {!props.clean && (
+          <Alert
+            type="warning"
+            title="请先同步编辑内容，再选取资料或应用提案。"
+          />
+        )}
+        {error && <Alert type="error" title={error} showIcon/>}
+        {notice && <Alert type="success" title={notice} showIcon/>}
+        <details open={!config || undefined}>
+          <summary>
+            执行配置
+            {appliedModel && config
+              ? ` · ${appliedModel.displayName} · ${config.budgetRef}`
+              : ''}
+          </summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <Select
+              aria-label="固定模型"
+              placeholder="选择固定模型"
+              value={model || undefined}
+              onChange={(value) => {
+                setModel(value);
+                setBudget('');
+              }}
+              options={models.map((option) => ({
+                value: modelOptionKey(option),
+                label: `${option.displayName} · ${option.binding.version}`,
+              }))}
+            />
+            <Select
+              aria-label="兼容预算"
+              placeholder="选择兼容预算"
+              value={budget || undefined}
+              onChange={setBudget}
+              options={
+                selectedModel?.budgetRefs.map((value) => ({
+                  value,
+                  label: value,
+                })) ?? []
+              }
+            />
+            <Button disabled={!selectedModel || !budget} onClick={applyConfig}>
+              应用模型和预算
+            </Button>
+            {config && (
+              <span className="text-xs opacity-75">
+                输入上限 {config.maxInputTokens} · 输出上限{' '}
+                {config.maxOutputTokens} tokens
+              </span>
+            )}
+          </div>
+        </details>
+        <Tabs
+          items={[
+            {
+              key: 'chat',
+              label: '对话',
+              children: (
+                <div className="space-y-3">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Select
+                      aria-label="本人会话"
+                      placeholder="选择本人会话"
+                      value={conversation?.conversationId}
+                      onChange={(value) => void chooseConversation(value)}
+                      options={links.map((link) => ({
+                        value: link.conversationId,
+                        label: link.title,
+                      }))}
+                    />
+                    <Select
+                      aria-label="新会话助手"
+                      allowClear
+                      placeholder="新会话可选固定助手"
+                      value={assistant}
+                      onChange={setAssistant}
+                      options={assistants.map((item) => ({
+                        value: item.assistantId,
+                        label: `${item.displayName} · v${item.chatProfile.version}`,
+                      }))}
+                    />
+                  </div>
+                  <Space wrap>
+                    <Button
+                      loading={working && !!pendingCreate}
+                      onClick={create}
+                    >
+                      {pendingCreate ? '恢复原会话创建' : '新建会话'}
+                    </Button>
+                    {conversation && (
+                      <Button
+                        onClick={() =>
+                          history.push(
+                            `/AI/ChatNew?${new URLSearchParams({
+                              articleConversation: conversation.conversationId,
+                              ...target.scope,
+                            })}`,
+                          )
+                        }
+                      >
+                        在 ChatNew 打开
+                      </Button>
+                    )}
+                  </Space>
+                  {conversation && (
+                    <>
+                      <Select
+                        aria-label="本次资料范围"
+                        value={material}
+                        onChange={setMaterial}
+                        options={[
+                          {value: 'NONE', label: '本次不附正文'},
+                          {
+                            value: 'FULL',
+                            label: base.draftId ? '整篇已同步草稿' : '整篇文章',
+                          },
+                          {value: 'RANGE', label: '选区或当前段落'},
+                          {value: 'CHAPTER', label: '固定章节'},
+                        ]}
+                      />
+                      {referenceChooser}
+                      {material === 'CHAPTER' && chapterChooser}
+                      {material === 'RANGE' && captureControls}
+                      {material === 'RANGE' && currentRange && (
+                        <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
+                          {currentRange.text}
+                        </blockquote>
+                      )}
+                      {material === 'FULL' && (
+                        <div className="text-xs opacity-75">
+                          {scopeLabel} · 正文约 {props.documentBytes} UTF-8 字节
+                          · 发送时核验完整容量与外发权限
+                        </div>
+                      )}
+                      {material === 'FULL' &&
+                        config &&
+                        props.documentBytes >= config.maxInputTokens && (
+                          <Alert
+                            type="info"
+                            title="全文可能超过模型容量，可改选段落、选区或本次不附正文。"
+                          />
+                        )}
+                      <ArticleChat
+                        key={conversation.conversationId}
+                        context={chatContext}
+                        conversation={conversation}
+                        config={config}
+                        maxInputBytes={appliedModel?.limits.maxInputBytes}
+                        modelSupportsTools={
+                          appliedModel?.toolCallsSupported === true
+                        }
+                        article={{target, selection, references}}
+                        ready={materialReady}
+                        onUpdated={setConversation}
+                        onProposal={propose}
+                      />
+                    </>
+                  )}
+                </div>
+              ),
+            },
+            {
+              key: 'tasks',
+              label: '写作任务',
+              children: (
+                <div className="space-y-3">
+                  <Select
+                    aria-label="写作动作"
+                    value={task}
+                    onChange={setTask}
+                    options={Object.entries(tasks).map(([value, label]) => ({
+                      value,
+                      label,
+                    }))}
+                  />
+                  {!rangeTasks.has(task) && task !== 'SECTION_SUMMARY' && (
+                    <Select
+                      aria-label="任务资料范围"
+                      value={taskSelection.material}
+                      onChange={setMaterial}
+                      options={[
+                        {value: 'FULL', label: '整篇当前版本'},
+                        {value: 'RANGE', label: '当前选区'},
+                        {value: 'CHAPTER', label: '固定章节'},
+                      ]}
+                    />
+                  )}
+                  {taskSelection.material === 'CHAPTER' && chapterChooser}
+                  {referenceChooser}
+                  {(rangeTasks.has(task) || material === 'RANGE') && (
+                    <div>{captureControls}</div>
+                  )}
+                  {taskSelection.material === 'RANGE' && currentRange ? (
+                    <div className="space-y-2">
+                      <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
+                        {currentRange.text}
+                      </blockquote>
+                      <Space wrap>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={before}
+                            disabled={!currentRange.before.trim()}
+                            onChange={(event) =>
+                              setBefore(event.target.checked)
+                            }
+                          />{' '}
+                          附前文
+                        </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={after}
+                            disabled={!currentRange.after.trim()}
+                            onChange={(event) => setAfter(event.target.checked)}
+                          />{' '}
+                          附后文
+                        </label>
+                      </Space>
+                      {before && (
+                        <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
+                          前文 {currentRange.before}
+                        </div>
+                      )}
+                      {after && (
+                        <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
+                          后文 {currentRange.after}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-xs opacity-75">
+                      {rangeTasks.has(task)
+                        ? '选择要处理的文字，续写在所选文字末尾插入。'
+                        : taskSelection.material === 'CHAPTER'
+                          ? (chosenHeading?.title ?? '请选择固定章节')
+                          : `将发送完整${scopeLabel}`}
+                    </div>
+                  )}
+                  {task === 'SECTION_SUMMARY' && heading && !base.draftId && (
+                    <div className="space-y-2 rounded border p-2">
+                      {section?.stale && (
+                        <Tag color="gold">原章节有更新 · 摘要待更新</Tag>
+                      )}
+                      <Input.TextArea
+                        aria-label="章节摘要"
+                        placeholder="手工维护章节摘要"
+                        value={sectionDraft}
+                        maxLength={4000}
+                        onChange={(event) =>
+                          setSectionDraft(event.target.value)
+                        }
+                      />
+                      <Button
+                        size="small"
+                        disabled={
+                          !props.clean ||
+                          !props.editable ||
+                          !sectionDraft.trim()
+                        }
+                        onClick={() =>
+                          void run(async (signal) => {
+                            const input = {
+                              target,
+                              base,
+                              headingId: heading,
+                              summary: sectionDraft.trim(),
+                            };
+                            const saved = await saveArticleSection(
+                              input,
+                              JSON.stringify(input) ===
+                              readValue<string>(key('section-input')).value
+                                ? (readValue<string>(key('section-key'))
+                                  .value ?? crypto.randomUUID())
+                                : (() => {
+                                  const operation = crypto.randomUUID();
+                                  if (
+                                    !writeValue(
+                                      key('section-input'),
+                                      JSON.stringify(input),
+                                    ) ||
+                                    !writeValue(key('section-key'), operation)
+                                  ) {
+                                    throw new Error(
+                                      '浏览器无法记录章节摘要的原操作键',
+                                    );
+                                  }
+                                  return operation;
+                                })(),
+                              {signal},
+                            );
+                            setSection(saved.body.data.value);
+                            setNotice('章节摘要已保存');
+                          })
+                        }
+                      >
+                        保存章节摘要
+                      </Button>
+                    </div>
+                  )}
+                  <Input.TextArea
+                    aria-label="任务要求"
+                    placeholder={
+                      task === 'TRANSLATE' ? '填写目标语言' : '写作要求'
+                    }
+                    maxLength={4096}
+                    value={instruction}
+                    onChange={(event) => {
+                      setInstruction(event.target.value);
+                      writeValue(key('instruction'), event.target.value);
+                    }}
+                  />
+                  <Button
+                    type="primary"
+                    loading={working && !!pendingTask}
+                    disabled={
+                      !pendingTask &&
+                      (!taskReady ||
+                        (['TRANSLATE', 'REWRITE'].includes(task) &&
+                          !instruction.trim()))
+                    }
+                    onClick={runTask}
+                  >
+                    {pendingTask ? '核对并恢复原任务' : '确认资料并执行'}
+                  </Button>
+                  <Select
+                    aria-label="最近写作任务"
+                    placeholder="恢复最近任务"
+                    value={selectedOperation?.key}
+                    options={recent.flatMap((item) =>
+                      item.task
+                        ? [
+                          {
+                            value: item.key,
+                            label: `${tasks[item.task]} · ${item.acceptedAt ? new Date(item.acceptedAt).toLocaleString() : '受理待确认'}`,
+                          },
+                        ]
+                        : [],
+                    )}
+                    onChange={(value) => {
+                      const operation = recent.find(
+                        (item) => item.key === value,
+                      );
+                      if (operation?.invocationId)
+                        setSelectedOperation(operation);
+                      else if (operation) recoverTask(operation);
+                    }}
+                  />
+                  {selectedOperation && !selectedOperation.invocationId && (
+                    <Button
+                      loading={working}
+                      onClick={() =>
+                        void run(async (signal) => {
+                          const restored = (
+                            await resumeArticleAi(
+                              target,
+                              selectedOperation.key,
+                              {signal},
+                            )
+                          ).body.data;
+                          setRecent((items) =>
+                            items.map((item) =>
+                              item.key === restored.key ? restored : item,
+                            ),
+                          );
+                          setSelectedOperation(restored);
+                        })
+                      }
+                    >
+                      核对并恢复已登记的原任务
+                    </Button>
+                  )}
+                  {selectedOperation?.invocationId && (
+                    <ArticleExecution
+                      key={selectedOperation.invocationId}
+                      context={context}
+                      invocationId={selectedOperation.invocationId}
+                      open={open}
+                      onProposal={propose}
+                      onRepeat={(id) =>
+                        void run(async (signal) => {
+                          const storage = key(`repeat-${id}`);
+                          const operationKey =
+                            readValue<string>(storage).value ??
+                            crypto.randomUUID();
+                          if (!writeValue(storage, operationKey))
+                            throw new Error('浏览器无法记录原操作键');
+                          const {body} = await repeatArticleAi(
+                            target,
+                            id,
+                            operationKey,
+                            {signal},
+                          );
+                          if (body.data.invocationId) removeValue(storage);
+                          setSelectedOperation(body.data);
+                          setRecent((items) => [
+                            body.data,
+                            ...items.filter(
+                              (item) => item.key !== body.data.key,
+                            ),
+                          ]);
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
+        {pendingAdoption && !preview && (
+          <Button loading={working} onClick={accept}>
+            核对原采纳操作
+          </Button>
+        )}
+        {preview && (
+          <section
+            className="space-y-2 rounded border p-3"
+            aria-label="提案预览"
+          >
+            <Typography.Text strong>提案预览</Typography.Text>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {preview.originalText && (
+                <div>
+                  <Typography.Text type="secondary">固定原文</Typography.Text>
+                  <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
+                    {preview.originalText}
+                  </div>
+                </div>
+              )}
+              <div>
+                <Typography.Text type="secondary">
+                  {preview.task === 'CONTINUE'
+                    ? '在选区末尾插入'
+                    : '最终确认片段'}
+                </Typography.Text>
+                <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
+                  {edited ?? preview.text}
+                </div>
+              </div>
+            </div>
+            {preview.selection.range && (
+              <div>
+                目标节点 {preview.selection.range.nodeId} ·{' '}
+                {preview.selection.range.from}–{preview.selection.range.to}
+              </div>
+            )}
+            {preview.sources.length > 0 && (
+              <details>
+                <summary>实际来源（{preview.sources.length}）</summary>
+                {preview.sources.map((source) => (
+                  <div key={`${source.citationId}:${source.excerptDigest}`}>
+                    {source.resource.draftId
+                      ? '私有草稿'
+                      : `修订 ${source.resource.version}`}{' '}
+                    · {source.resource.rangeRef ?? '完整正文'}
+                  </div>
+                ))}
+              </details>
+            )}
+            {preview.truncations.length > 0 && (
+              <Alert
+                type="info"
+                title={`参考资料省略 ${preview.truncations.reduce((sum, value) => sum + value.omittedCharacters, 0)} 个 UTF-16 单元`}
+              />
+            )}
+            {edited === undefined ? (
+              <Button size="small" onClick={() => setEdited(preview.text)}>
+                编辑建议
+              </Button>
+            ) : (
+              <Input.TextArea
+                aria-label="最终确认片段"
+                maxLength={128000}
+                rows={5}
+                value={edited}
+                onChange={(event) => setEdited(event.target.value)}
+              />
+            )}
+            <Select
+              aria-label="采纳去向"
+              value={destination}
+              onChange={setDestination}
+              options={[
+                {
+                  value: 'EDITOR',
+                  label: '采用到编辑区并同步',
+                  disabled: !props.editable,
+                },
+                {
+                  value: 'PRIVATE_DRAFT',
+                  label: '保存到私有草稿分支',
+                  disabled: !props.editable,
+                },
+                {
+                  value: 'FORMAL',
+                  label: '应用并立即保存正式版本',
+                  disabled: !props.editable,
+                },
+                {value: 'NEW_ARTICLE', label: '另存为私有文章'},
+                {
+                  value: 'EXISTING_ARTICLE',
+                  label: '追加到同空间已有文章',
+                  disabled: preview.sources.length > 0,
+                },
+              ]}
+            />
+            {destination === 'EXISTING_ARTICLE' && (
+              <Select
+                aria-label="选择已有文章"
+                placeholder="选择目标文章"
+                value={existingId}
+                onChange={setExistingId}
+                options={workspaceArticles.map((item) => ({
+                  value: item.articleId,
+                  label: item.title,
+                }))}
+              />
+            )}
+            {destination === 'NEW_ARTICLE' && (
+              <Input
+                aria-label="成果标题"
+                placeholder="AI 写作成果"
+                value={newTitle}
+                maxLength={500}
+                onChange={(event) => setNewTitle(event.target.value)}
+              />
+            )}
+            <Space wrap>
+              <Button
+                type="primary"
+                loading={working}
+                disabled={
+                  !pendingAdoption &&
+                  ((edited !== undefined && !edited.trim()) ||
+                    (destination === 'EXISTING_ARTICLE' && !existingId) ||
+                    (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(
+                        destination,
+                      ) &&
+                      (!props.clean || !props.editable)))
+                }
+                onClick={accept}
+              >
+                {pendingAdoption
+                  ? '核对原采纳操作'
+                  : edited === undefined
+                    ? '直接采纳'
+                    : '确认采纳编辑后的内容'}
+              </Button>
+              <Button disabled={working} onClick={() => setPreview(undefined)}>
+                关闭预览
+              </Button>
+            </Space>
+          </section>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function ArticleChat({
+                       context,
+                       conversation,
+                       config,
+                       article,
+                       ready,
+                       maxInputBytes,
+                       modelSupportsTools,
+                       onUpdated,
+                       onProposal,
+                     }: {
+  context: BrowserContext;
+  conversation: ConversationResponse;
+  config: ChatTestConfig | null;
+  article: ArticleChatContext;
+  ready: boolean;
+  maxInputBytes?: number;
+  modelSupportsTools: boolean;
+  onUpdated(value: ConversationResponse): void;
+  onProposal(id: string): void;
+}) {
+  const [assistantAvailable, setAssistantAvailable] = useState(
+    !conversation.chatProfile,
+  );
+  const [assistantExamples, setAssistantExamples] = useState<string[]>([]);
+  const [viewed, setViewed] = useState<Record<string, AnswerCandidate>>({});
+  const [toolSettings, setToolSettings] = useState(false);
+  const [tools, setTools] = useState<ToolChatChoice | null>(null);
+  useEffect(() => {
+    if (!conversation.chatProfile) return;
+    const controller = new AbortController();
+    void getConversationAssistant(
+      {scope: context.scope, conversationId: conversation.conversationId},
+      {signal: controller.signal},
+    )
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setAssistantAvailable(result?.available === true);
+          setAssistantExamples(
+            result?.available ? result.summary.examplePrompts : [],
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [conversation.conversationId, conversation.chatProfile, context]);
+  const reading = config ?? {
+    ...DEFAULT_CHAT_CONFIG,
+    ...context.scope,
+    temperature: null,
+    topP: null,
+  };
+  const chat = useChatSession(
+    reading,
+    conversation,
+    onUpdated,
+    maxInputBytes,
+    undefined,
+    context,
+    !!config && ready && assistantAvailable,
+    true,
+    undefined,
+    article,
+  );
+  const tool = useToolChatCommand(
+    context,
+    conversation.conversationId,
+    (_id, text) => {
+      chat.setDraft((previous) => (previous.trim() === text ? '' : previous));
+      chat.refreshAfterExternalExecution();
+    },
+  );
+  const activeRun = chat.executionState?.activeExecution;
+  const runId =
+    activeRun?.kind === 'RUN'
+      ? activeRun.executionId
+      : (tool.saved?.acceptedId ?? tool.stop?.runId);
+  const materialWithTools =
+    article.selection.material !== 'NONE' || !!article.references?.length;
+  const pendingTool = !!tool.saved && !tool.saved.acceptedId;
+  const toolBlocked =
+    tool.blocked ||
+    tool.storageError ||
+    tool.busy ||
+    !!tool.saved ||
+    !!tool.stop;
+  const toolReady =
+    !tools ||
+    (modelSupportsTools &&
+      !materialWithTools &&
+      tools.toolBindingIds.length > 0 &&
+      tools.budgetLimits.some(
+        (limit) => limit.currency === chat.budget?.currency,
+      ) &&
+      tools.budgetLimits.every((limit) =>
+        /^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(limit.amount),
+      ));
+  const canSend =
+    !!config &&
+    ready &&
+    assistantAvailable &&
+    !chat.unresolved &&
+    !chat.historyLoading &&
+    !chat.historyError &&
+    !!chat.budget &&
+    hasAvailableBudget(chat.budget.available) &&
+    !chat.submitting &&
+    !chat.recoveryBlocked &&
+    !chat.pendingRegeneration &&
+    !toolBlocked &&
+    toolReady;
+
+  function send() {
+    if (chat.pending || !tools) {
+      void chat.send();
+      return;
+    }
+    if (!canSend || !config || !chat.executionState) return;
+    void tool.send(
+      {
+        scope: context.scope,
+        conversationId: conversation.conversationId,
+        expectedVersion: chat.executionState.version,
+        text: chat.draft.trim(),
+        binding: {
+          type: 'binding',
+          id: config.bindingId,
+          version: config.bindingVersion,
+        },
+        capability: {
+          type: 'capability',
+          id: config.capabilityId,
+          version: config.capabilityVersion,
+        },
+        modelBudgetRef: config.budgetRef,
+        maxInputTokens: config.maxInputTokens,
+        generationOptions: {
+          maxOutputTokens: config.maxOutputTokens,
+          temperature: config.temperature,
+          topP: config.topP,
+          stopSequences: [],
+        },
+        timeoutSeconds: config.timeoutSeconds,
+        toolBindingIds: tools.toolBindingIds,
+        toolBudgetRefs: tools.toolBudgetRefs,
+        maxModelRounds: tools.maxModelRounds,
+        maxToolCalls: tools.maxToolCalls,
+        maxConcurrentTools: tools.maxConcurrentTools,
+        budgetLimits: tools.budgetLimits,
+      },
+      !!tools.readOnly,
+    );
+  }
+
+  function renderRun(id: string) {
+    return (
+      <ToolChatRunPanel
+        key={id}
+        context={context}
+        runId={id}
+        allowActions={false}
+        onStatus={(status) => {
+          if (status) tool.observed(status);
+        }}
+        onSettled={() => {
+          if (id === runId) chat.refreshAfterExternalExecution();
+        }}
+        onStop={() => void tool.cancel(id)}
+        stopPending={tool.stop?.runId === id}
+        disabled
+        onPrepare={() => undefined}
+      />
+    );
+  }
+
+  const activeRunTurn =
+    runId &&
+    chat.turns.find((turn) =>
+      turn.candidates?.some((candidate) => candidate.executionId === runId),
+    );
+  const lastPage = Math.max(1, Math.ceil(chat.total / HISTORY_PAGE_SIZE));
+  return (
+    <div className="space-y-3">
+      {!assistantAvailable && (
+        <Alert type="info" title="固定助手版本暂不可用于新消息"/>
+      )}
+      {!!chat.historyError && (
+        <Button size="small" onClick={() => chat.resume()}>
+          恢复历史读取
+        </Button>
+      )}
+      {!!chat.submitError && (
+        <Alert type="warning" title={description(chat.submitError)}/>
+      )}
+      {!!tool.error && <Alert type="warning" title={description(tool.error)}/>}
+      {tool.storageError && (
+        <Button onClick={tool.recheckStorage}>检查工具聊天恢复记录</Button>
+      )}
+      {pendingTool && (
+        <Button loading={tool.busy} onClick={() => void tool.send()}>
+          核对原工具聊天提交
+        </Button>
+      )}
+      {tool.stop && (
+        <Button loading={tool.busy} onClick={() => void tool.cancel()}>
+          核对原工具停止请求
+        </Button>
+      )}
+      {chat.pendingRegeneration && (
+        <Button
+          loading={chat.submitting}
+          onClick={() => void chat.regenerate()}
+        >
+          核对原重新生成请求
+        </Button>
+      )}
+      <section
+        className="max-h-80 space-y-3 overflow-auto"
+        aria-label="文章会话消息"
+      >
+        {chat.turns.map((turn) => {
+          const candidates: AnswerCandidate[] =
+            turn.candidates ??
+            turn.invocationIds.map((executionId) => ({
+              kind: 'INVOCATION',
+              executionId,
+            }));
+          const active = candidates.find(
+            (candidate) =>
+              candidate.executionId === runId ||
+              chat.activeIds.includes(candidate.executionId),
+          );
+          const selected =
+            active ??
+            candidates.find(
+              (candidate) =>
+                candidate.executionId === viewed[turn.turnId]?.executionId,
+            ) ??
+            turn.selectedCandidate ??
+            candidates.find(
+              (candidate) =>
+                candidate.executionId === turn.selectedInvocationId,
+            ) ??
+            candidates.at(-1);
+          const id =
+            selected?.kind === 'INVOCATION' ? selected.executionId : undefined;
+          const view = id ? chat.invocations[id] : undefined;
+          const result = view?.result;
+          const text =
+            result?.kind === 'GENERATION'
+              ? result.result.value.outputs
+                .flatMap((message) => message.content)
+                .map((part) => ('text' in part ? part.text : ''))
+                .join('\n')
+              : view?.streamText;
+          return (
+            <div key={turn.turnId} className="space-y-2 rounded border p-2">
+              <div className="whitespace-pre-wrap font-medium">
+                {turn.userMessage.content
+                  .map((part) => ('text' in part ? part.text : ''))
+                  .join('\n')}
+              </div>
+              {candidates.length > 1 && (
+                <Select
+                  aria-label={`第 ${turn.sequence} 轮回答候选`}
+                  size="small"
+                  disabled={!!active}
+                  value={selected?.executionId}
+                  options={candidates.map((candidate, index) => ({
+                    value: candidate.executionId,
+                    label: `回答 ${index + 1}`,
+                  }))}
+                  onChange={(candidateId) => {
+                    const candidate = candidates.find(
+                      (item) => item.executionId === candidateId,
+                    );
+                    if (!candidate) return;
+                    setViewed((previous) => ({
+                      ...previous,
+                      [turn.turnId]: candidate,
+                    }));
+                    if (candidate.kind === 'INVOCATION')
+                      void chat.inspectCandidate(candidateId);
+                  }}
+                />
+              )}
+              {selected?.kind === 'TOOL_CHAT_RUN' &&
+                renderRun(selected.executionId)}
+              {text && <MarkdownText text={text} invocationId={id}/>}
+              {view?.status && (
+                <Space wrap>
+                  <Tag>{view.status.state}</Tag>
+                  {view.status.budgetState && (
+                    <Tag>
+                      {view.status.budgetState === 'PENDING_RECONCILIATION'
+                        ? '费用待核对'
+                        : view.status.budgetState}
+                    </Tag>
+                  )}
+                  {id && isActive(view.status) && (
+                    <Button size="small" onClick={() => void chat.stop(id)}>
+                      请求停止
+                    </Button>
+                  )}
+                  {id && view.status.state === 'SUCCEEDED' && (
+                    <Button size="small" onClick={() => onProposal(id)}>
+                      查看提案
+                    </Button>
+                  )}
+                  {id &&
+                    !isActive(view.status) &&
+                    turn === chat.turns.at(-1) && (
+                      <Button
+                        size="small"
+                        disabled={
+                          !config ||
+                          chat.unresolved ||
+                          toolBlocked ||
+                          chat.page !== lastPage
+                        }
+                        onClick={() => void chat.regenerate(id)}
+                      >
+                        重新生成
+                      </Button>
+                    )}
+                </Space>
+              )}
+            </div>
+          );
+        })}
+      </section>
+      {runId && !activeRunTurn && renderRun(runId)}
+      {lastPage > 1 && (
+        <Space>
+          <Button
+            size="small"
+            disabled={chat.page <= 1 || chat.historyLoading}
+            onClick={() => void chat.loadHistory(chat.page - 1)}
+          >
+            更早消息
+          </Button>
+          <Button
+            size="small"
+            disabled={chat.page >= lastPage || chat.historyLoading}
+            onClick={() => void chat.loadHistory(chat.page + 1)}
+          >
+            更新消息
+          </Button>
+        </Space>
+      )}
+      {assistantExamples.length > 0 && (
+        <Space wrap>
+          {assistantExamples.map((example) => (
+            <Button
+              key={example}
+              size="small"
+              onClick={() => chat.setDraft(example)}
+            >
+              {example}
+            </Button>
+          ))}
+        </Space>
+      )}
+      {!conversation.chatProfile && (
+        <>
+          <Button
+            size="small"
+            onClick={() => setToolSettings((value) => !value)}
+          >
+            {toolSettings ? '收起工具设置' : '工具设置'}
+          </Button>
+          {toolSettings && (
+            <ToolChatSettings
+              context={context}
+              active
+              value={tools}
+              onChange={setTools}
+              disabled={toolBlocked || chat.unresolved || !!chat.pending}
+              currency={chat.budget?.currency}
+              modelSupportsTools={modelSupportsTools}
+            />
+          )}
+          {tools && materialWithTools && (
+            <Alert
+              type="info"
+              title="工具聊天只接受本次不附正文且没有参考文章的消息。可清除资料选择，或关闭工具后发送。"
+            />
+          )}
+        </>
+      )}
+      <Input.TextArea
+        aria-label="文章 AI 问题"
+        value={chat.draft}
+        onChange={(event) => chat.setDraft(event.target.value)}
+        placeholder="输入问题或追问"
+        autoSize={{minRows: 2, maxRows: 6}}
+      />
+      <Space wrap>
+        <Button
+          type="primary"
+          loading={chat.submitting || tool.busy}
+          disabled={!chat.pending && (!canSend || !chat.draft.trim())}
+          onClick={send}
+        >
+          {chat.pending
+            ? '核对或恢复原发送'
+            : tools
+              ? '确认并发送工具聊天'
+              : '确认并发送'}
+        </Button>
+        <Button size="small" onClick={() => chat.resume()}>
+          刷新执行与预算
+        </Button>
+        {chat.budget && (
+          <Tag>
+            可用 {chat.budget.available} {chat.budget.currency}
+          </Tag>
+        )}
+      </Space>
+    </div>
+  );
+}
+
+function ArticleExecution({
+                            context,
+                            invocationId,
+                            open,
+                            onProposal,
+                            onRepeat,
+                          }: {
+  context: BrowserContext;
+  invocationId: string;
+  open: boolean;
+  onProposal(id: string): void;
+  onRepeat(id: string): void;
+}) {
+  const [snapshot, setSnapshot] = useState<InvocationSnapshotResponse>();
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const stopKey = storageKey(context, 'article-ai-stop', invocationId);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const read = () => {
+      void getInvocationSnapshot(
+        {scope: context.scope, invocationId},
+        {signal: controller.signal},
+      )
+        .then((value) => {
+          if (controller.signal.aborted) return;
+          setSnapshot(value);
+          setError(value.missing ? '当前结果不可读' : '');
+          if (
+            value.status &&
+            (isActive(value.status) || value.status.budgetState === 'RESERVED')
+          )
+            timer = window.setTimeout(read, 3000);
+        })
+        .catch((failure) => {
+          if (!controller.signal.aborted) {
+            setSnapshot(undefined);
+            setError(description(failure));
+          }
+        });
+    };
+    read();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [context, invocationId, open, reload]);
+  const status = snapshot?.status;
+  const result =
+    snapshot?.result?.kind === 'GENERATION'
+      ? snapshot.result.result.value
+      : undefined;
+  const text = result?.outputs
+    .flatMap((message) => message.content)
+    .map((part) => ('text' in part ? part.text : ''))
+    .join('\n');
+  return (
+    <div className="space-y-2 rounded border p-3">
+      {error && <Alert type="warning" title={error}/>}
+      <Space wrap>
+        <Tag>{status?.state ?? '读取执行状态'}</Tag>
+        {status?.budgetState && (
+          <Tag>
+            {status.budgetState === 'PENDING_RECONCILIATION'
+              ? '费用待核对'
+              : status.budgetState}
+          </Tag>
+        )}
+        <Button size="small" onClick={() => setReload((value) => value + 1)}>
+          刷新
+        </Button>
+        {status && isActive(status) && (
+          <Button
+            size="small"
+            onClick={() => {
+              const key =
+                readValue<string>(stopKey).value ?? crypto.randomUUID();
+              if (!writeValue(stopKey, key))
+                return setError('浏览器无法记录原停止键');
+              void cancelInvocation({scope: context.scope, invocationId}, key)
+                .then(() => setReload((value) => value + 1))
+                .catch((failure) => setError(description(failure)));
+            }}
+          >
+            请求停止
+          </Button>
+        )}
+        {status && !isActive(status) && status.state !== 'UNKNOWN' && (
+          <Button size="small" onClick={() => onRepeat(invocationId)}>
+            按原输入重新执行（新调用）
+          </Button>
+        )}
+        {status?.state === 'SUCCEEDED' && result?.complete && (
+          <Button
+            size="small"
+            type="primary"
+            onClick={() => onProposal(invocationId)}
+          >
+            查看提案
+          </Button>
+        )}
+      </Space>
+      {text && <MarkdownText text={text} invocationId={invocationId}/>}
+    </div>
+  );
+}

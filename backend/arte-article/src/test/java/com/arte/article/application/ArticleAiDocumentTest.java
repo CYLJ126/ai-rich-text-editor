@@ -1,0 +1,75 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleAi.Range;
+import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.pojo.ArticleContentLimits;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ArticleAiDocumentTest {
+
+    private final ArticleDocumentCodec codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
+    private final JsonMapper json = JsonMapper.builder().build();
+    private static final String DOCUMENT = """
+            {"type":"doc","content":[
+              {"type":"heading","attrs":{"nodeId":"first","level":1},"content":[{"type":"text","text":"第一章"}]},
+              {"type":"paragraph","attrs":{"nodeId":"paragraph"},"content":[
+                {"type":"text","marks":[{"type":"bold"}],"text":"前🙂目"},
+                {"type":"text","text":"标后"}
+              ]},
+              {"type":"heading","attrs":{"nodeId":"nested","level":2},"content":[{"type":"text","text":"一节"}]},
+              {"type":"paragraph","attrs":{"nodeId":"body"},"content":[{"type":"text","text":"章节正文"}]},
+              {"type":"heading","attrs":{"nodeId":"other","level":1},"content":[{"type":"text","text":"第二章"}]}
+            ]}
+            """;
+
+    @Test
+    void replacesOnlyTheConfirmedUtf16RangeAndRetainsSurroundingNodesAndMarks() {
+        var range = new Range("paragraph", 3, 5);
+        assertEquals("目标", ArticleAnchors.rangeText(DOCUMENT, range.nodeId(), range.from(), range.to()));
+        var changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, range, false, "人工修改\n第二行"));
+        JsonNode original = json.readTree(codec.validate(new DocumentInput(ArticleContracts.SCHEMA_VERSION, DOCUMENT)).json()).path("content");
+        JsonNode blocks = json.readTree(changed.json()).path("content");
+        assertEquals(original.get(0), blocks.get(0));
+        assertEquals(original.get(2), blocks.get(2));
+        var content = blocks.get(1).path("content");
+        assertEquals("前🙂", content.get(0).path("text").asString());
+        assertEquals("bold", content.get(0).path("marks").get(0).path("type").asString());
+        assertEquals("人工修改", content.get(1).path("text").asString());
+        assertEquals("hardBreak", content.get(2).path("type").asString());
+        assertEquals("第二行", content.get(3).path("text").asString());
+        assertEquals("后", content.get(4).path("text").asString());
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 2, 5), false, "损坏"));
+    }
+
+    @Test
+    void continuationOnlyInsertsAtTheConfirmedEnd() {
+        var changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写"));
+        assertEquals("前🙂目标续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
+    }
+
+    @Test
+    void parsesApprovedMarkdownBlocksWithoutCreatingArbitraryHtmlOrUrlNodes() {
+        var result = codec.validate(ArticleAiDocument.fresh("## 提纲\n- 第一项\n- 第二项\n\n<img src=x>"));
+        JsonNode blocks = json.readTree(result.json()).path("content");
+        assertEquals("heading", blocks.get(0).path("type").asString());
+        assertEquals(2, blocks.get(0).path("attrs").path("level").asInt());
+        assertEquals("bulletList", blocks.get(1).path("type").asString());
+        assertEquals(2, blocks.get(1).path("content").size());
+        assertEquals("<img src=x>", blocks.get(2).path("content").get(0).path("text").asString());
+    }
+
+    @Test
+    void chapterContainsNestedHeadingsAndStopsAtTheNextPeer() {
+        var section = ArticleSections.canonical(DOCUMENT, "first");
+        assertTrue(section.contains("章节正文"));
+        assertTrue(section.contains("一节"));
+        assertFalse(section.contains("第二章"));
+        assertNull(ArticleSections.canonical(DOCUMENT, "paragraph"));
+    }
+}

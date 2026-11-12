@@ -1,0 +1,513 @@
+package com.arte.article.application;
+
+import com.arte.ainew.api.context.ContextService;
+import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.AiActionService;
+import com.arte.ainew.api.entry.ChatService;
+import com.arte.ainew.api.entry.ExecutionReceiptService;
+import com.arte.ainew.api.execution.ExecutionControl;
+import com.arte.ainew.api.execution.ExecutionEventService;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ContextRequest;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.entry.EntryRequests;
+import com.arte.ainew.pojo.execution.ExecutionOptions;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationResult;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAiStore;
+import com.arte.article.infrastructure.ArticleAiStore.Plan;
+import com.arte.article.infrastructure.ArticleAiStore.Row;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.pojo.value.StructuredValue;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+
+/**
+ * 固定文章场景，使用 AI 公共受理、结果和回执接口。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/12 16:38 ✾
+ */
+public final class ArticleAiService {
+
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(12);
+
+    private final ArticleAiStore operations;
+    private final ArticleJdbcStore articles;
+    private final ArticleWritingService writing;
+    private final AuthorizationService authorization;
+    private final WorkspaceWriteGuard guard;
+    private final PublicTransactionRunner tx;
+    private final ArticleAiExecutionContext contexts;
+    private final ConversationService conversations;
+    private final ChatService chat;
+    private final AiActionService actions;
+    private final BindingManager bindings;
+    private final ExecutionReceiptService receipts;
+    private final ExecutionControl execution;
+    private final ExecutionEventService events;
+    private final ContextService snapshots;
+    private final NewAiProperties properties;
+    private final Clock clock;
+
+    public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
+                            AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
+                            ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
+                            BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
+                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock) {
+        this.operations = operations;
+        this.articles = articles;
+        this.writing = writing;
+        this.authorization = authorization;
+        this.guard = guard;
+        this.tx = tx;
+        this.contexts = contexts;
+        this.conversations = conversations;
+        this.chat = chat;
+        this.actions = actions;
+        this.bindings = bindings;
+        this.receipts = receipts;
+        this.execution = execution;
+        this.events = events;
+        this.snapshots = snapshots;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    public Mono<ConversationLink> createConversation(TrustedActor actor, Authentication auth, CreateConversation request, String key) {
+        ContractChecks.id(key, "operationKey");
+        Target target = request.target();
+        String aiKey = ContentDigests.key("article-conversation", target.articleId(), key);
+        return database(() -> writing.get(actor, target)).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
+                READ_TIMEOUT, null, properties.releaseRef(), aiKey, current ->
+                        conversations.create("文章会话", request.chatProfile(), List.of(), current).flatMap(conversation ->
+                                database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
+                                    sameActor(actor, current);
+                                    operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
+                                    return new ConversationLink(conversation.conversationId(), target, conversation.title(), conversation.chatProfile());
+                                }))))));
+    }
+
+    public Mono<List<ConversationLink>> conversations(TrustedActor actor, Authentication auth, Target target) {
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.conversations(subject(actor), target);
+        }).flatMap(ids -> readContext(auth, target, true, current -> {
+            sameActor(actor, current);
+            return Flux.fromIterable(ids).concatMap(id -> conversations.find(id, current)
+                    .map(value -> new ConversationLink(id, target, value.title(), value.chatProfile()))
+                    .onErrorResume(AdmissionException.class, error ->
+                            error.getResultCode() == ResultCodeEnum.AI_CONVERSATION_NOT_FOUND ? Mono.empty() : Mono.error(error))).collectList();
+        }));
+    }
+
+    public Mono<ConversationLink> origin(TrustedActor actor, Authentication auth, Scope scope, String id) {
+        ContractChecks.id(id, "conversationId");
+        return database(() -> operations.linkedArticle(subject(actor), scope, id, false))
+                .flatMap(Mono::justOrEmpty).flatMap(articleId -> {
+                    Target target = new Target(scope, articleId);
+                    return readContext(auth, target, true, current -> {
+                        sameActor(actor, current);
+                        return conversations.find(id, current).flatMap(conversation -> database(() -> {
+                            var article = writing.get(actor, target);
+                            return new ConversationLink(id, target, article.article().title(), conversation.chatProfile());
+                        }));
+                    });
+                }).onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND || error.code() == ACCESS_DENIED
+                        ? Mono.empty() : Mono.error(error));
+    }
+
+    public Mono<List<Operation>> recent(TrustedActor actor, Target target) {
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.operations(subject(actor), target).stream().map(Row::view).toList();
+        });
+    }
+
+    public Mono<Operation> submit(TrustedActor actor, Authentication auth, Submit request, String key) {
+        ContractChecks.id(key, "operationKey");
+        if (Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
+            throw new IllegalArgumentException("Invalid timeout");
+        }
+        String digest = CanonicalJson.digest(request);
+        return database(() -> {
+            writing.get(actor, request.target());
+            return operations.operation(subject(actor), request.target().scope(), key, false);
+        }).flatMap(existing -> {
+            if (existing.isPresent()) {
+                Row row = existing.get();
+                if (!row.digest().equals(digest)) {
+                    return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
+                }
+                return recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row)));
+            }
+            return prepare(actor, auth, request, key, digest);
+        });
+    }
+
+    private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest) {
+        return database(() -> selections(actor, request)).flatMap(fixed ->
+                executionContext(auth, request, key, null, current -> {
+                    sameActor(actor, current);
+                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null, current.executionId(), current.deadline());
+                    return requestDigest(plan, current).flatMap(hash ->
+                            database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
+                                Optional<Row> existing = operations.operation(subject(actor), request.target().scope(), key, true);
+                                if (existing.isPresent()) {
+                                    if (!existing.get().digest().equals(digest)) {
+                                        throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
+                                    }
+                                    return existing.get();
+                                }
+                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash, current.executionId(), current.deadline());
+                                operations.insert(subject(actor), key, digest, recorded, clock.instant());
+                                return new Row(key, digest, recorded, null, null);
+                            }))).flatMap(row -> current.executionId().equals(row.plan().preparedExecutionId())
+                                    ? execute(actor, row, current)
+                                    : recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row)))));
+                }));
+    }
+
+    public Mono<Operation> lookup(TrustedActor actor, Authentication auth, Target target, String key) {
+        ContractChecks.id(key, "operationKey");
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.operation(subject(actor), target.scope(), key, false).filter(row -> row.plan().request().target().equals(target))
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        }).flatMap(row -> recover(actor, auth, target, row).defaultIfEmpty(row.view()));
+    }
+
+    public Mono<Operation> resume(TrustedActor actor, Authentication auth, Target target, String key) {
+        ContractChecks.id(key, "operationKey");
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.operation(subject(actor), target.scope(), key, false)
+                    .filter(row -> row.plan().request().target().equals(target)).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        }).flatMap(row -> recover(actor, auth, target, row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row))));
+    }
+
+    public Mono<Operation> repeat(TrustedActor actor, Authentication auth, Target target, String invocationId, String key) {
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.invocation(subject(actor), target, invocationId).filter(row -> row.plan().request().task() != null)
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        }).flatMap(row -> readContext(auth, target, false, current -> {
+            sameActor(actor, current);
+            return execution.status(invocationId, current).map(value -> {
+                if (!value.state().terminal() || value.state() == Invocation.State.UNKNOWN) {
+                    throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+                }
+                return row.plan().request();
+            });
+        })).flatMap(request -> submit(actor, auth, request, key));
+    }
+
+    private Mono<Operation> recover(TrustedActor actor, Authentication auth, Target target, Row row) {
+        Submit request = row.plan().request();
+        return readContext(auth, target, request.conversationId() != null, current -> {
+            sameActor(actor, current);
+            return receipts.find(new ExecutionReceiptService.Query(request.capability(), request.task() == null ? null : request.task().action(),
+                            request.conversationId(), aiKey(row.key()), row.plan().requestDigest()), current)
+                    .flatMap(accepted -> associate(actor, row, accepted));
+        });
+    }
+
+    private Mono<Operation> dispatch(TrustedActor actor, Authentication auth, Row row) {
+        if (!row.plan().deadline().isAfter(clock.instant())) {
+            return Mono.error(new ArticleFailure(AI_OPERATION_EXPIRED));
+        }
+        return executionContext(auth, row.plan().request(), row.key(), row.plan().deadline(), current -> execute(actor, row, current));
+    }
+
+    private Mono<Operation> execute(TrustedActor actor, Row row, ExecutionContext current) {
+        sameActor(actor, current);
+        Plan plan = row.plan();
+        if (!plan.deadline().isAfter(clock.instant())) {
+            return Mono.error(new ArticleFailure(AI_OPERATION_EXPIRED));
+        }
+        // 重算语义摘要以拒绝历史、政策或固定资料在原操作登记后变化。
+        return requestDigest(plan, current).flatMap(digest -> {
+            if (!plan.requestDigest().equals(digest)) {
+                return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
+            }
+            Mono<AcceptedExecution> accepted = plan.request().task() == null
+                    ? chatRequest(plan, current).flatMap(request -> chat.submit(request, current))
+                    : actions.execute(actionRequest(plan, current), current);
+            return accepted.flatMap(value -> associate(actor, row, value));
+        });
+    }
+
+    private Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted) {
+        Target target = row.plan().request().target();
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
+            operations.associate(subject(actor), target.scope(), row.key(), accepted.executionId(), accepted.acceptedAt());
+            return new Row(row.key(), row.digest(), row.plan(), accepted.executionId(), accepted.acceptedAt()).view();
+        })));
+    }
+
+    private Mono<String> requestDigest(Plan plan, ExecutionContext current) {
+        return plan.request().task() == null
+                ? chatRequest(plan, current).flatMap(request -> chat.requestDigest(request, current))
+                : actions.requestDigest(actionRequest(plan, current), current);
+    }
+
+    private Mono<EntryRequests.Chat> chatRequest(Plan plan, ExecutionContext current) {
+        Submit request = plan.request();
+        return bindings.resolve(request.binding(), request.capability(), current).map(binding -> {
+            int output = request.generation().maxOutputTokens();
+            if (request.maxInputTokens() > binding.contextWindowTokens() - output) {
+                throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+            }
+            ChatMessage message = new ChatMessage(ContentDigests.key(current.idempotencyKey(), "user"), ChatMessage.Role.USER,
+                    List.of(new ChatMessage.Text(request.text())), List.of(), null);
+            ContextRequest context = new ContextRequest(List.of(message), null, List.of(), plan.references(), plan.target(),
+                    new ContextBudget(binding.contextWindowTokens(), request.maxInputTokens(), output, 0));
+            return new EntryRequests.Chat(request.conversationId(), request.expectedVersion(), null, null, context,
+                    request.capability(), request.binding(), request.generation(), options(request, current));
+        });
+    }
+
+    private EntryRequests.Action actionRequest(Plan plan, ExecutionContext current) {
+        Submit request = plan.request();
+        var input = new StructuredValue.ObjectValue(request.text().isEmpty() ? Map.of()
+                : Map.of("instruction", new StructuredValue.StringValue(request.text())));
+        return new EntryRequests.Action(request.task().action(), input, plan.target(), plan.references(), request.capability(),
+                request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens(), options(request, current));
+    }
+
+    private ExecutionOptions options(Submit request, ExecutionContext current) {
+        return new ExecutionOptions(current.deadline(), 1, properties.limits().maxOutputBytes(), 0, 0,
+                Duration.ofSeconds(request.timeoutSeconds()));
+    }
+
+    private record Fixed(ResourceVersionRef target, List<ResourceVersionRef> references) {
+    }
+
+    private Fixed selections(TrustedActor actor, Submit request) {
+        return tx.readOnly(() -> {
+            Target target = request.target();
+            authorization.require(actor, read(target));
+            if (request.conversationId() != null && operations.linkedArticle(subject(actor), target.scope(), request.conversationId(), false)
+                    .filter(target.articleId()::equals).isEmpty()) {
+                throw new ArticleFailure(NOT_FOUND);
+            }
+            Selection selection = request.selection();
+            ArrayList<ResourceVersionRef> refs = new ArrayList<>();
+            for (Reference reference : request.references()) {
+                Target other = new Target(target.scope(), reference.articleId());
+                if (target.articleId().equals(other.articleId()) && selection.material() == Material.NONE) {
+                    throw new ArticleFailure(SOURCE_UNAVAILABLE);
+                }
+                authorization.require(actor, read(other));
+                var revision = articles.revision(other, reference.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                refs.add(new ResourceVersionRef(ARTICLE.value(), other.articleId(), Long.toString(reference.revisionNo()), null, null, revision.digest()));
+            }
+            if (selection.material() == Material.NONE) {
+                return new Fixed(null, List.copyOf(refs));
+            }
+            String canonical = base(actor, target, selection.base(), false);
+            String digest = ContentDigests.sha256(canonical);
+            Range range = selection.range();
+            if (selection.material() == Material.CHAPTER) {
+                if (ArticleSections.canonical(canonical, selection.headingId()) == null) {
+                    throw new ArticleFailure(STALE_ANCHOR);
+                }
+                ResourceVersionRef chapter = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
+                        selection.base().draftId(), ArticleSections.reference(selection.headingId()), digest);
+                return new Fixed(chapter, List.copyOf(refs));
+            }
+            if (range == null) {
+                ResourceVersionRef fixed = reference(target, selection.base(), null, digest);
+                return new Fixed(fixed, refs.stream().filter(ref -> !fixed.equals(ref)).toList());
+            }
+            if (request.task() != null && request.task().editsRange() && !ArticleAiDocument.supportsRange(canonical, range.nodeId())) {
+                throw new ArticleFailure(STALE_ANCHOR);
+            }
+            String text = ArticleAnchors.nodeText(canonical, range.nodeId());
+            String selected = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
+            if (selected == null || selected.isBlank()) {
+                throw new ArticleFailure(STALE_ANCHOR);
+            }
+            if (selection.before() && range.from() > 0 && !text.substring(0, range.from()).isBlank()) {
+                refs.add(reference(target, selection.base(), new Range(range.nodeId(), 0, range.from()), digest));
+            }
+            if (selection.after() && range.to() < text.length() && !text.substring(range.to()).isBlank()) {
+                refs.add(reference(target, selection.base(), new Range(range.nodeId(), range.to(), text.length()), digest));
+            }
+            return new Fixed(reference(target, selection.base(), range, digest), List.copyOf(refs));
+        });
+    }
+
+    String base(TrustedActor actor, Target target, Base base, boolean current) {
+        if (base == null) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        var head = articles.head(target.scope().tenantId(), target.articleId(), current)
+                .filter(value -> value.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        if ((current || base.draftId() == null) && (head.articleVersion() != base.articleVersion() || head.revisionNo() != base.revisionNo())) {
+            throw new ArticleFailure(VERSION_CONFLICT);
+        }
+        if (base.draftId() == null) {
+            return articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().document().canonicalJson();
+        }
+        var draft = articles.draft(target, base.draftId(), subject(actor), current)
+                .filter(value -> "EDITING".equals(value.draft().state()) && value.draft().draftRevision() == base.draftRevision()
+                        && value.draft().baseArticleVersion() == base.articleVersion() && value.draft().baseRevision() == base.revisionNo())
+                .orElseThrow(() -> new ArticleFailure(DRAFT_CONFLICT));
+        return draft.document().canonicalJson();
+    }
+
+    public record Proposal(String invocationId, long resultVersion, String resultDigest, String text,
+                           String originalText,
+                           Selection selection, Task task, List<SourceRef> sources,
+                           List<ContextSnapshot.Truncation> truncations) {
+    }
+
+    record Evidence(Proposal proposal, Row row, ExecutionContext context) {
+    }
+
+    public Mono<Proposal> proposal(TrustedActor actor, Authentication auth, Target target, String id) {
+        return evidence(actor, auth, target, id).map(Evidence::proposal);
+    }
+
+    Mono<Evidence> evidence(TrustedActor actor, Authentication auth, Target target, String id) {
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.invocation(subject(actor), target, id);
+        }).flatMap(registered -> readContext(auth, target,
+                registered.map(row -> row.plan().request().conversationId() != null).orElse(true), current -> {
+                    sameActor(actor, current);
+                    return execution.status(id, current).flatMap(value -> registered
+                            .map(row -> value.requestDigest().equals(row.plan().requestDigest()) ? Mono.just(row) : Mono.<Row>empty())
+                            .orElseGet(() -> regenerationPlan(actor, target, value, current))
+                            .switchIfEmpty(Mono.error(new ArticleFailure(AI_PROPOSAL_NOT_READY)))
+                            .flatMap(row -> {
+                                if (value.state() != Invocation.State.SUCCEEDED || value.result() == null || value.result().partial()
+                                        || !(value.request().input() instanceof GenerationRequest generation)
+                                        || !Objects.equals(generation.action(), row.plan().request().task() == null ? null : row.plan().request().task().action())) {
+                                    return Mono.error(new ArticleFailure(AI_PROPOSAL_NOT_READY));
+                                }
+                                return proposalResult(id, value, row, current);
+                            }));
+                }));
+    }
+
+    /**
+     * 同一轮的重新生成候选沿用首个文章调用的固定基准，并核对实际输入。
+     */
+    private Mono<Row> regenerationPlan(TrustedActor actor, Target target, Invocation candidate, ExecutionContext current) {
+        Invocation.ConversationLink link = candidate.conversation();
+        if (link == null || candidate.replacesInvocationId() == null) {
+            return Mono.empty();
+        }
+        return conversations.turn(link.conversationId(), link.turnId(), current)
+                .flatMap(turn -> Mono.justOrEmpty(turn.invocationIds().stream().findFirst()))
+                .flatMap(originalId -> database(() -> operations.invocation(subject(actor), target, originalId)))
+                .flatMap(Mono::justOrEmpty)
+                .filter(row -> link.conversationId().equals(row.plan().request().conversationId()))
+                .flatMap(row -> execution.status(row.invocationId(), current)
+                        .filter(original -> original.requestDigest().equals(row.plan().requestDigest())
+                                && candidate.request().input().equals(original.request().input()))
+                        .map(original -> row));
+    }
+
+    private Mono<Evidence> proposalResult(String id, Invocation value, Row row, ExecutionContext current) {
+        return events.result(id, current).zipWith(snapshots.find(value.contextSnapshotId(), current)).map(pair -> {
+            if (!(pair.getT1() instanceof InvocationResult.Generation result) || !result.value().complete()
+                    || result.value().structuredOutput() != null || result.value().finishReason() != ModelResult.FinishReason.STOP) {
+                throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+            }
+            String text = result.value().outputs().stream().flatMap(message -> message.content().stream())
+                    .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
+                    .map(ChatMessage.Text::text).collect(Collectors.joining("\n"));
+            if (text.isBlank() || text.length() > 128_000) {
+                throw new ArticleFailure(LIMIT_EXCEEDED);
+            }
+            ContextSnapshot snapshot = pair.getT2();
+            String originalText = row.plan().request().selection().material() != Material.RANGE ? null
+                    : snapshot.fragments().stream().filter(fragment -> fragment.source().resource().equals(row.plan().target()))
+                    .findFirst().map(ContextSnapshot.Fragment::text).orElse(null);
+            Proposal proposal = new Proposal(id, value.version(), value.result().contentDigest(), text, originalText, row.plan().request().selection(),
+                    row.plan().request().task(), snapshot.sources(), snapshot.truncations());
+            return new Evidence(proposal, row, current);
+        });
+    }
+
+    static AccessRequest read(Target target) {
+        return new AccessRequest(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()),
+                ARTICLE_READ, "article-ai-writing");
+    }
+
+    private static ResourceVersionRef reference(Target target, Base base, Range range, String digest) {
+        return new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(base.revisionNo()), base.draftId(),
+                range == null ? null : ArticleAiContextAdapter.range(range.nodeId(), range.from(), range.to()), digest);
+    }
+
+    private <T> Mono<T> executionContext(Authentication auth, Submit request, String key, Instant deadline,
+                                         java.util.function.Function<ExecutionContext, Mono<T>> work) {
+        var operation = request.task() == null ? ArticleAiExecutionContext.Operation.CHAT : ArticleAiExecutionContext.Operation.ACTION;
+        return contexts.prepare(auth, request.target(), operation, Duration.ofSeconds(request.timeoutSeconds()), request.budgetRef(),
+                properties.releaseRef(), aiKey(key), deadline, work);
+    }
+
+    private <T> Mono<T> readContext(Authentication auth, Target target, boolean conversation,
+                                    java.util.function.Function<ExecutionContext, Mono<T>> work) {
+        var operation = conversation ? ArticleAiExecutionContext.Operation.CHAT_RECEIPT : ArticleAiExecutionContext.Operation.ACTION_RECEIPT;
+        return contexts.prepare(auth, target, operation, READ_TIMEOUT, null, properties.releaseRef(), null, work);
+    }
+
+    private static String aiKey(String key) {
+        return ContentDigests.key("article-ai-operation", key);
+    }
+
+    static String subject(TrustedActor actor) {
+        return actor.principal().subjectId();
+    }
+
+    private static void sameActor(TrustedActor actor, ExecutionContext current) {
+        if (!Objects.equals(subject(actor), current.authorization().principal().subjectId())) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+    }
+
+    static <T> Mono<T> database(Supplier<T> work) {
+        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+}

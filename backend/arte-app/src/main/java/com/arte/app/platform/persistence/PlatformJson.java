@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
+import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleCollectionService;
 import com.arte.article.contract.*;
 import com.arte.article.spi.ArticleDeliveryPolicy;
@@ -37,6 +38,8 @@ public final class PlatformJson {
 
     private static final Map<String, Class<?>> RESULTS =
             Map.ofEntries(
+                    Map.entry(ArticleAiAdoptionService.SCHEMA, ArticleAi.Adopted.class),
+                    Map.entry(ArticleAiAdoptionService.SECTION_SCHEMA, ArticleAi.SectionSummary.class),
                     Map.entry(ArticleWriting.SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class),
                     Map.entry(ArticleWriting.DRAFT_RESULT_SCHEMA, ArticleWriting.DraftReceipt.class),
                     Map.entry(ArticleWriting.CHECKPOINT_RESULT_SCHEMA, ArticleWriting.Checkpoint.class),

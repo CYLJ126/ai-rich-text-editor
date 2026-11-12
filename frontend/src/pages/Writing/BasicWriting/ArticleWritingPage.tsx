@@ -4,7 +4,7 @@ import {useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
 import ArticleHome from '@/components/Article/ArticleHome';
 import type {ArticleFeedBookmark} from '@/components/Article/ArticleWritingHome';
-import RichTextEditor from '@/components/Article/RichTextEditor';
+import {ArticleWritingEditor} from '@/components/Article/ArticleWritingEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import type {SearchMode} from '@/services/arte-article/search';
@@ -13,9 +13,19 @@ import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import styles from './index.less';
 
-export default function ArticleWritingPage({subjectId, organization, collaboration, keywordSearch, esProjection}: {
+export default function ArticleWritingPage({
+                                             subjectId,
+                                             chatUserId,
+                                             organization,
+                                             collaboration,
+                                             keywordSearch,
+                                             esProjection,
+                                             aiWriting
+                                           }: {
   subjectId: string;
+  chatUserId: string;
   organization: boolean;
+  aiWriting?: boolean;
   collaboration: boolean;
   keywordSearch: boolean;
   esProjection: boolean;
@@ -56,6 +66,7 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
   const open = (id: string, nodeId?: string) => {
     const next = new URLSearchParams(params);
     next.set('articleId', id);
+    if (id !== articleId) next.delete('aiConversation');
     if (nodeId) next.set('node', nodeId);
     else next.delete('node');
     setParams(next);
@@ -63,6 +74,7 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
   const close = () => {
     const next = new URLSearchParams(params);
     next.delete('articleId');
+    next.delete('aiConversation');
     next.delete('node');
     setParams(next);
   };
@@ -92,10 +104,13 @@ export default function ArticleWritingPage({subjectId, organization, collaborati
             bookmark,
             onBookmark: setBookmark
           }}/>
-          : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
+          : detail?.article.articleId === articleId ? <ArticleWritingEditor key={`${subjectId}:${articleId}`} {...{
               detail,
               subjectId,
+              chatUserId,
               headingId,
+              aiWriting,
+              aiConversationId: params.get('aiConversation') ?? undefined,
               onBackHome: close,
               organization,
               collaboration,

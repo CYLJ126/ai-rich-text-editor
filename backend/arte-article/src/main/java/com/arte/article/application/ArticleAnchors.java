@@ -28,16 +28,21 @@ final class ArticleAnchors {
     }
 
     static String rangeText(String canonical, String nodeId, int start, int end) {
+        String text = nodeText(canonical, nodeId);
+        if (text == null || start < 0 || end <= start || end > text.length() || !boundary(text, start) || !boundary(text, end)) {
+            return null;
+        }
+        return text.substring(start, end);
+    }
+
+    static String nodeText(String canonical, String nodeId) {
         JsonNode node = find(JSON.readTree(canonical), nodeId);
         if (node == null) {
             return null;
         }
         StringBuilder text = new StringBuilder();
         text(node, text);
-        if (start < 0 || end <= start || end > text.length() || !boundary(text, start) || !boundary(text, end)) {
-            return null;
-        }
-        return text.substring(start, end);
+        return text.toString();
     }
 
     static String digest(byte[] bytes) {

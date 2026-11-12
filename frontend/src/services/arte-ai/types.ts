@@ -1,3 +1,5 @@
+import type {ArticleChatContext} from '@/services/arte-article/ai';
+
 /** 新 AI HTTP 契约；与旧版 AI 接口及数据库实体类型分开。 */
 export interface AiScope {
   tenantId: string;
@@ -245,6 +247,7 @@ export interface GenerationOptions {
 }
 
 export interface SubmitChatRequest extends GetConversationRequest {
+  article?: ArticleChatContext;
   expectedVersion: number;
   text: string;
   capability: DefinitionRef<'capability'>;

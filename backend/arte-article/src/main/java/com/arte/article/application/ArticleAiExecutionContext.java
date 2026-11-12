@@ -9,6 +9,7 @@ import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -44,10 +45,16 @@ public final class ArticleAiExecutionContext {
      */
     public <T> Mono<T> prepare(Authentication authentication, Target actual, Operation operation, Duration timeout,
                                String budgetRef, String releaseRef, String operationKey, Function<ExecutionContext, Mono<T>> work) {
+        return prepare(authentication, actual, operation, timeout, budgetRef, releaseRef, operationKey, null, work);
+    }
+
+    public <T> Mono<T> prepare(Authentication authentication, Target actual, Operation operation, Duration timeout,
+                               String budgetRef, String releaseRef, String operationKey, Instant deadline,
+                               Function<ExecutionContext, Mono<T>> work) {
         ExecutionContextRequest request = new ExecutionContextRequest(actual.scope().tenantId(), actual.scope().workspaceId(),
                 operation.scopes, timeout, null, budgetRef, releaseRef, operationKey);
         return switch (operation) {
-            case ACTION, CHAT -> factory.prepare(authentication, request, work);
+            case ACTION, CHAT -> factory.prepare(authentication, request, deadline, work);
             case ACTION_RECEIPT, CHAT_RECEIPT -> factory.read(authentication, request, false, work);
         };
     }

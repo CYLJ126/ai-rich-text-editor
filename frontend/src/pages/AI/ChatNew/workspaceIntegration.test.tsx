@@ -1,4 +1,6 @@
 import React from 'react';
+import {history} from '@umijs/max';
+import {articleConversationOrigin} from '@/services/arte-article/ai';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import * as api from '@/services/arte-ai';
@@ -26,6 +28,10 @@ vi.mock('@umijs/max', () => ({
   })
 }));
 
+vi.mock('@/services/arte-article/ai', async original => ({
+  ...(await original<typeof import('@/services/arte-article/ai')>()),
+  articleConversationOrigin: vi.fn(),
+}));
 vi.mock('@/services/platform/workspace', async original => ({
   ...(await original<typeof import('@/services/platform/workspace')>()),
   getWorkspacePreference: vi.fn(), browseAccessibleWorkspaces: vi.fn(), getWorkspace: vi.fn(),
@@ -105,6 +111,7 @@ const windowReply = (records: api.ConversationResponse[] = []) => reply({
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link: null}));
   state.userId = `workspace-integration-${++userSequence}`;
   const preference = {defaultScope: scope, startupScope: null, lastScope: null, favorites: [], version: 0};
   vi.mocked(platform.getWorkspacePreference).mockResolvedValue(reply(preference));
@@ -176,7 +183,10 @@ beforeEach(() => {
     options?.signal?.addEventListener('abort', () => resolve(), {once: true});
   }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 async function chooseConversation() {
   await waitFor(() => expect(screen.queryByRole('button', {name: '收起会话列表'})
@@ -576,4 +586,31 @@ it('reveals a failed quick workspace selection beside the selector while retaini
   expect(screen.getByLabelText('输入问题')).toBe(composer);
   expect(composer).toHaveValue('切换失败不能丢稿');
   expect(api.queryConversationWindow).toHaveBeenCalledTimes(reads);
+});
+
+it('opens the same article conversation and rechecks the origin before returning', async () => {
+  const linked = {...conversation, conversationId: 'article-conversation'};
+  vi.mocked(api.getConversation).mockResolvedValue(reply(linked));
+  vi.mocked(api.queryConversationWindow).mockResolvedValue(windowReply([linked]));
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({
+    link: {
+      conversationId: linked.conversationId,
+      target: {scope: otherScope, articleId: 'article'},
+      title: '关联文章',
+      chatProfile: null,
+    }
+  }));
+  window.history.replaceState(null, '', `/AI/ChatNew?${new URLSearchParams({articleConversation: linked.conversationId, ...otherScope})}`);
+  render(<ChatNewPage/>);
+  const back = await screen.findByRole('button', {name: '返回文章 · 关联文章'});
+  expect(api.getConversation).toHaveBeenCalledWith({
+    scope: otherScope,
+    conversationId: linked.conversationId
+  }, expect.any(Object));
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+  expect(platform.updateWorkspacePreference).not.toHaveBeenCalled();
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link: null}));
+  fireEvent.click(back);
+  await waitFor(() => expect(screen.queryByRole('button', {name: '返回文章 · 关联文章'})).toBeNull());
+  expect(history.push).not.toHaveBeenCalled();
 });
