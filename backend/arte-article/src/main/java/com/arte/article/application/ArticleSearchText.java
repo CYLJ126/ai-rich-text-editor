@@ -5,12 +5,21 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Locale;
 
+/**
+ * 提取检索文本并将命中映射回正文节点。
+ */
 final class ArticleSearchText {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private ArticleSearchText() {
     }
 
+    /**
+     * 检索命中在正文中的位置和片段。
+     *
+     * @param excerpt 命中位置附近的正文片段
+     * @param nodeId  正文中稳定的节点标识
+     */
     record Location(String excerpt, String nodeId) {
     }
 

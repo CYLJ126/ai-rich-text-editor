@@ -38,16 +38,23 @@ public class ArticleKnowledgeController {
         this.transactions = transactions;
     }
 
+    /**
+     * 读取经授权的固定文章资料。
+     */
     @PostMapping("/source")
     public ResultContext<ArticleAiContextAdapter.Excerpt> source(@RequestBody Source query) {
         return ResultContext.success(knowledge.source(actors.currentActor(), query.scope(), query.reference()));
     }
 
+    /**
+     * 预览编辑计划对正文的影响。
+     */
     @PostMapping("/edit/preview")
     public ResultContext<ArticleEditPlan.Preview> preview(@RequestBody ArticleEditPlan plan) {
         return ResultContext.success(knowledge.preview(actors.currentActor(), plan));
     }
 
+    /** 应用用户确认的正文修改。 */
     @PostMapping("/edit/apply")
     public ResultContext<CommandReceipt<ArticleEditPlan.Applied>> apply(@RequestBody ConfirmedEdit input,
                                                                         @RequestHeader("Idempotency-Key") String key) {
@@ -56,9 +63,21 @@ public class ArticleKnowledgeController {
                 knowledge.apply(actors.currentActorInTransaction(), input.plan(), input.confirmationDigest(), meta)));
     }
 
+    /**
+     * 读取固定文章片段的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param reference 本次引用的固定文章资料
+     */
     public record Source(Scope scope, ResourceVersionRef reference) {
     }
 
+    /**
+     * 提交用户已确认的编辑计划。
+     *
+     * @param plan 已固定的编辑、调用或维护计划
+     * @param confirmationDigest 用户确认的预览内容摘要
+     */
     public record ConfirmedEdit(ArticleEditPlan plan, String confirmationDigest) {
     }
 }

@@ -33,6 +33,9 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
+/**
+ * 提供文章目录、集合、收藏和共享接口。
+ */
 @RestController
 @RequestMapping(HTTP_PREFIX)
 @PreAuthorize("isAuthenticated()")
@@ -58,16 +61,21 @@ public class ArticleOrganizationController {
         this.tx = tx;
     }
 
+    /**
+     * 分页读取文章首页列表。
+     */
     @PostMapping("/articles/organized")
     public ResultContext<?> feed(@RequestBody FeedInput body) {
         return feed(body, body.view() == null ? FeedView.ALL : body.view());
     }
 
+    /** 分页读取最近阅读的文章。 */
     @PostMapping("/articles/recent")
     public ResultContext<?> recent(@RequestBody FeedInput body) {
         return feed(body, FeedView.RECENT);
     }
 
+    /** 分页读取已收藏的文章。 */
     @PostMapping("/articles/favorites")
     public ResultContext<?> favorites(@RequestBody FeedInput body) {
         return feed(body, FeedView.FAVORITES);
@@ -79,16 +87,19 @@ public class ArticleOrganizationController {
         return ResultContext.success(writing.list(actors.currentActor(), query, view, tag));
     }
 
+    /** 读取文章的个人阅读和收藏状态。 */
     @PostMapping("/reading/get")
     public ResultContext<?> personal(@RequestBody Target target) {
         return ResultContext.success(organization.personal(actors.currentActor(), target));
     }
 
+    /** 记录当前用户阅读了文章。 */
     @PostMapping("/reading/update")
     public ResultContext<?> reading(@RequestHeader("Idempotency-Key") String key, @RequestBody Target target) {
         return mutate(actor -> organization.personal(actor, target, meta(key), null));
     }
 
+    /** 更新文章的收藏状态。 */
     @PostMapping("/favorites/set")
     public ResultContext<?> favorite(@RequestHeader("Idempotency-Key") String key, @RequestBody FavoriteInput body) {
         if (body.favorite() == null) {
@@ -97,48 +108,57 @@ public class ArticleOrganizationController {
         return mutate(actor -> organization.personal(actor, body.target(), meta(key), body.favorite()));
     }
 
+    /** 读取文章标签。 */
     @PostMapping("/tags/get")
     public ResultContext<?> tags(@RequestBody Target target) {
         return ResultContext.success(organization.tags(actors.currentActor(), target));
     }
 
+    /** 替换文章标签。 */
     @PostMapping("/tags/set")
     public ResultContext<?> tags(@RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
         return mutate(actor -> organization.setTags(actor, body.target(), meta(key), required(body.expectedVersion()), list(body.names())));
     }
 
+    /** 读取指定目录及其可见内容。 */
     @PostMapping("/folders/get")
     public ResultContext<?> folder(@RequestBody FolderInput body) {
         return ResultContext.success(organization.folder(actors.currentActor(), body.scope(), body.id()));
     }
 
+    /** 分页列出空间根目录的内容。 */
     @PostMapping("/folders/list")
     public ResultContext<?> folders(@RequestBody FolderList body) {
         return ResultContext.success(organization.folderContents(actors.currentActor(), body.scope(), body.parentId(), page(body.page())));
     }
 
+    /** 列出可作为目标的目录。 */
     @PostMapping("/folders/destinations")
     public ResultContext<?> destinations(@RequestBody FolderDestination body) {
         return ResultContext.success(writing.destinationFolders(actors.currentActor(), body.scope(), body.cursor(), false));
     }
 
+    /** 在指定空间或上级目录下创建目录。 */
     @PostMapping("/folders/create")
     public ResultContext<?> createFolder(@RequestHeader("Idempotency-Key") String key, @RequestBody FolderCreate body) {
         return mutate(actor -> organization.createFolder(actor, body.scope(), meta(key), body.name(), body.parentId(),
                 body.rank() == null ? 0 : body.rank()));
     }
 
+    /** 列出回收站中的目录。 */
     @PostMapping("/folders/trashed")
     public ResultContext<?> trashedFolders(@RequestBody CollectionList body) {
         return ResultContext.success(organization.trashedFolders(actors.currentActor(), body.scope(), page(body.page())));
     }
 
+    /** 复制目录及明确选中的文章。 */
     @PostMapping("/folders/copy")
     public ResultContext<?> copyFolder(@RequestHeader("Idempotency-Key") String key, @RequestBody FolderCopy body) {
         return mutate(actor -> organization.copyFolder(actor, body.scope(), meta(key), body.id(), required(body.expectedVersion()),
                 body.parentId(), body.name(), list(body.articles())));
     }
 
+    /** 重命名、移动、回收或恢复目录。 */
     @PostMapping("/folders/{operation:rename|move|reorder|trash|restore}")
     public ResultContext<?> changeFolder(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                          @RequestBody FolderChange body) {
@@ -146,11 +166,13 @@ public class ArticleOrganizationController {
                 operation, body.name(), body.parentId(), body.rank()));
     }
 
+    /** 读取文章的当前目录位置。 */
     @PostMapping("/articles/position")
     public ResultContext<?> position(@RequestBody Target target) {
         return ResultContext.success(organization.position(actors.currentActor(), target));
     }
 
+    /** 移动文章或变更目录排序。 */
     @PostMapping("/articles/{operation:move|reorder}")
     public ResultContext<?> move(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                  @RequestBody MoveInput body) {
@@ -159,44 +181,52 @@ public class ArticleOrganizationController {
                 body.sharingConfirmation()));
     }
 
+    /** 复制指定文章修订。 */
     @PostMapping("/articles/copy")
     public ResultContext<?> copy(@RequestHeader("Idempotency-Key") String key, @RequestBody CopyInput body) {
         return mutate(actor -> organization.copy(actor, body.source(), meta(key), required(body.revisionNo()),
                 body.folderId(), body.title(), body.sharingConfirmation()));
     }
 
+    /** 批量调整文章的目录位置。 */
     @PostMapping("/articles/batchMove")
     public ResultContext<?> moveBatch(@RequestHeader("Idempotency-Key") String key, @RequestBody BatchMove body) {
         return mutate(actor -> organization.moveBatch(actor, body.scope(), meta(key), list(body.items()),
                 body.folderId(), body.sharingConfirmation()));
     }
 
+    /** 读取指定集合。 */
     @PostMapping("/collections/get")
     public ResultContext<?> collection(@RequestBody Container target) {
         return ResultContext.success(collections.getView(actors.currentActor(), target.scope(), target.resource()));
     }
 
+    /** 分页列出空间中的集合。 */
     @PostMapping("/collections/list")
     public ResultContext<?> collections(@RequestBody CollectionList body) {
         return ResultContext.success(collections.list(actors.currentActor(), body.scope(), page(body.page())));
     }
 
+    /** 创建空的文章集合。 */
     @PostMapping("/collections/create")
     public ResultContext<?> createCollection(@RequestHeader("Idempotency-Key") String key, @RequestBody CollectionCreate body) {
         return mutate(actor -> collections.create(actor, body.scope(), meta(key), body.name(), body.description(), body.cover()));
     }
 
+    /** 列出回收站中的集合。 */
     @PostMapping("/collections/trashed")
     public ResultContext<?> trashedCollections(@RequestBody CollectionList body) {
         return ResultContext.success(collections.list(actors.currentActor(), body.scope(), page(body.page()), true));
     }
 
+    /** 复制文章集合。 */
     @PostMapping("/collections/copy")
     public ResultContext<?> copyCollection(@RequestHeader("Idempotency-Key") String key, @RequestBody CollectionCopy body) {
         return mutate(actor -> collections.copy(actor, body.target(), meta(key), required(body.expectedVersion()),
                 required(body.expectedMembershipVersion()), body.name(), body.description(), body.cover(), list(body.articleIds())));
     }
 
+    /** 重命名、回收或恢复集合。 */
     @PostMapping("/collections/{operation:update|trash|restore}")
     public ResultContext<?> updateCollection(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                              @RequestBody CollectionChange body) {
@@ -204,12 +234,14 @@ public class ArticleOrganizationController {
                 body.description(), body.cover(), operation));
     }
 
+    /** 分页读取集合中的可见成员。 */
     @PostMapping("/collections/items")
     public ResultContext<?> collectionItems(@RequestBody CollectionItems body) {
         return ResultContext.success(collections.listMembers(actors.currentActor(), body.target().scope(),
                 body.target().resource(), page(body.page())));
     }
 
+    /** 读取指定集合成员的文章标题。 */
     @PostMapping("/collections/memberTitles")
     public ResultContext<?> memberTitles(@RequestBody CollectionItems body) {
         TrustedActor actor = actors.currentActor();
@@ -218,6 +250,7 @@ public class ArticleOrganizationController {
         return ResultContext.success(organization.titles(actor, scope, members));
     }
 
+    /** 添加、删除或重排集合成员。 */
     @PostMapping("/collections/{operation:addItems|removeItems|reorder}")
     public ResultContext<?> changeItems(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                         @RequestBody CollectionItemsChange body) {
@@ -237,30 +270,35 @@ public class ArticleOrganizationController {
                 body.target().resource(), required(body.expectedMembershipVersion()), action, members), body.sharingConfirmation()));
     }
 
+    /** 读取文章当前的访问范围。 */
     @PostMapping("/sharing/access")
     public ResultContext<?> access(@RequestBody Container target) {
         target = checked(target);
         return ResultContext.success(acl.getShareAccess(actors.currentActor(), target.scope(), target.resource()));
     }
 
+    /** 分页读取可管理的文章授权。 */
     @PostMapping("/sharing/list")
     public ResultContext<?> grants(@RequestBody GrantList body) {
         Container target = checked(body.target());
         return ResultContext.success(acl.listGrants(actors.currentActor(), target.scope(), target.resource(), page(body.page())));
     }
 
+    /** 查看当前用户自己的文章授权。 */
     @PostMapping("/sharing/mine")
     public ResultContext<?> ownGrants(@RequestBody Container target) {
         target = checked(target);
         return ResultContext.success(acl.ownGrants(actors.currentActor(), target.scope(), target.resource()));
     }
 
+    /** 列出当前用户签发的授权。 */
     @PostMapping("/sharing/issued")
     public ResultContext<?> issued(@RequestBody GrantList body) {
         Container target = checked(body.target());
         return ResultContext.success(acl.listIssuedGrants(actors.currentActor(), target.scope(), target.resource(), page(body.page())));
     }
 
+    /** 给选定接收对象授予文章权限。 */
     @PostMapping("/sharing/grant")
     public ResultContext<?> grant(@RequestHeader("Idempotency-Key") String key, @RequestBody DirectGrant body) {
         Container target = checked(body.target());
@@ -269,6 +307,7 @@ public class ArticleOrganizationController {
                 body.expiresAt())));
     }
 
+    /** 撤销指定文章授权。 */
     @PostMapping("/sharing/{operation:revoke|leave}")
     public ResultContext<?> revoke(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                    @RequestBody DirectRevoke body) {
@@ -278,6 +317,7 @@ public class ArticleOrganizationController {
         return mutate(actor -> operation.equals("leave") ? acl.leave(actor, command) : acl.revoke(actor, command));
     }
 
+    /** 批量调整文章可见范围。 */
     @PostMapping("/sharing/visibility")
     public ResultContext<?> visibility(@RequestHeader("Idempotency-Key") String key, @RequestBody VisibilityInput body) {
         Container target = checked(body.target());
@@ -288,50 +328,59 @@ public class ArticleOrganizationController {
                 target.resource(), required(body.expectedAclVersion()), ResourceVisibilityEnum.valueOf(body.visibility()), shared)));
     }
 
+    /** 读取文章当前的访问限制。 */
     @PostMapping("/sharing/restrictions/preview")
     public ResultContext<?> restriction(@RequestBody Target target) {
         return ResultContext.success(organization.restriction(actors.currentActor(), target));
     }
 
+    /** 设置或取消文章访问限制。 */
     @PostMapping("/sharing/restrictions/update")
     public ResultContext<?> restrict(@RequestHeader("Idempotency-Key") String key, @RequestBody RestrictionInput body) {
         return mutate(actor -> organization.restrict(actor, body.target(), meta(key), body.mode(), list(body.subjects()),
                 required(body.expectedArticleVersion()), required(body.expectedAclVersion())));
     }
 
+    /** 预览共享规则会影响的文章和接收对象。 */
     @PostMapping({"/sharing/preview", "/sharing/rules/preview"})
     public ResultContext<?> preview(@RequestBody RulePreview body) {
         return ResultContext.success(sharing.preview(actors.currentActor(), body.container(), body.page() == null ? 1 : body.page(),
                 body.recipient(), body.expiresAt()));
     }
 
+    /** 为目录或集合建立共享规则。 */
     @PostMapping({"/sharing/batch", "/sharing/rules/create"})
     public ResultContext<?> share(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleCreate body) {
         return mutate(actor -> sharing.create(actor, meta(key), body.container(), body.recipient(), body.mode(), body.expiresAt(),
                 required(body.expectedContainerVersion()), list(body.selected()), list(body.exclusions())));
     }
 
+    /** 列出目录或集合上的共享规则。 */
     @PostMapping("/sharing/rules/list")
     public ResultContext<?> rules(@RequestBody Container container) {
         return ResultContext.success(sharing.rules(actors.currentActor(), container));
     }
 
+    /** 预览加入共享容器后新增的阅读权限。 */
     @PostMapping("/sharing/rules/joinPreview")
     public ResultContext<?> joinPreview(@RequestBody Container container) {
         return ResultContext.success(sharing.joinPreview(actors.currentActor(), container));
     }
 
+    /** 查询共享规则及后台处理状态。 */
     @PostMapping("/sharing/rules/status")
     public ResultContext<?> rule(@RequestBody RuleStatus body) {
         return ResultContext.success(sharing.status(actors.currentActor(), body.scope(), body.id()));
     }
 
+    /** 更新或撤回共享规则。 */
     @PostMapping("/sharing/rules/update")
     public ResultContext<?> updateRule(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleUpdate body) {
         return mutate(actor -> sharing.update(actor, meta(key), body.container(), body.id(), required(body.expectedVersion()),
                 body.mode(), body.exclusions()));
     }
 
+    /** 重新提交失败的共享规则任务。 */
     @PostMapping("/sharing/rules/retry")
     public ResultContext<?> retryRule(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleRetry body) {
         return mutate(actor -> sharing.retry(actor, meta(key), body.container(), body.id(), required(body.expectedVersion()),
@@ -376,103 +425,336 @@ public class ArticleOrganizationController {
         return value == null ? List.of() : List.copyOf(value);
     }
 
+    /**
+     * 文章首页列表的分页和筛选条件。
+     *
+     * @param workspaceFilters 选定的工作空间范围
+     * @param cursor 继续读取下一页使用的游标
+     * @param limit 本次最多返回的条数
+     * @param view 当前记录对调用方可见的业务信息
+     * @param tag 用于筛选的文章标签
+     */
     public record FeedInput(List<Scope> workspaceFilters, String cursor, Integer limit, FeedView view, String tag) {
     }
 
+    /**
+     * 更新文章收藏状态的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param favorite 当前是否已收藏
+     */
     public record FavoriteInput(Target target, Boolean favorite) {
     }
 
+    /**
+     * 替换文章标签的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param names 名称列表
+     */
     public record TagsInput(Target target, Long expectedVersion, List<String> names) {
     }
 
+    /**
+     * 定位一个目录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     */
     public record FolderInput(Scope scope, String id) {
     }
 
+    /**
+     * 列出可用目标目录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param cursor 继续读取下一页使用的游标
+     */
     public record FolderDestination(Scope scope, String cursor) {
     }
 
+    /**
+     * 查询目录内容的分页条件。
+     *
+     * @param scope 所属租户和工作空间
+     * @param parentId 上一级目录标识
+     * @param page 页码、页大小等分页条件
+     */
     public record FolderList(Scope scope, String parentId, PageQuery page) {
     }
 
+    /**
+     * 创建文章目录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param parentId 上一级目录标识
+     * @param name 用于显示的名称
+     * @param rank 条目在所属列表中的排序值
+     */
     public record FolderCreate(Scope scope, String parentId, String name, Long rank) {
     }
 
+    /**
+     * 修改、移动、回收或恢复目录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param name 用于显示的名称
+     * @param parentId 上一级目录标识
+     * @param rank 条目在所属列表中的排序值
+     */
     public record FolderChange(Scope scope, String id, Long expectedVersion, String name, String parentId, Long rank) {
     }
 
+    /**
+     * 复制目录及其选中内容的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param name 用于显示的名称
+     * @param parentId 上一级目录标识
+     * @param articles 当前可见或选中的文章列表
+     */
     public record FolderCopy(Scope scope, String id, Long expectedVersion, String name, String parentId,
                              List<ArticleOrganizationService.CopyArticle> articles) {
     }
 
+    /**
+     * 移动文章或调整排序的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedArticleVersion 调用方预期的正式文章版本
+     * @param expectedPositionVersion 调用方预期的目录位置版本
+     * @param folderId 目录标识
+     * @param rank 条目在所属列表中的排序值
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
+     */
     public record MoveInput(Target target, Long expectedArticleVersion, Long expectedPositionVersion, String folderId,
                             Long rank,
                             String sharingConfirmation) {
     }
 
+    /**
+     * 将固定修订复制为新文章的请求。
+     *
+     * @param source 原始文章、引用资料或交付资源
+     * @param revisionNo 文章正文修订号
+     * @param folderId 目录标识
+     * @param title 文章标题或目标副本标题
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
+     */
     public record CopyInput(Target source, Long revisionNo, String folderId, String title, String sharingConfirmation) {
     }
 
+    /**
+     * 批量移动文章的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param items 本页或本次操作包含的条目
+     * @param folderId 目录标识
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
+     */
     public record BatchMove(Scope scope, List<ArticleOrganizationService.MoveItem> items,
                             String folderId, String sharingConfirmation) {
     }
 
+    /**
+     * 列出当前空间集合的分页条件。
+     *
+     * @param scope 所属租户和工作空间
+     * @param page 页码、页大小等分页条件
+     */
     public record CollectionList(Scope scope, PageQuery page) {
     }
 
+    /**
+     * 创建文章集合的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param name 用于显示的名称
+     * @param description 用于展示的简短说明
+     * @param cover 文章封面
+     */
     public record CollectionCreate(Scope scope, String name, String description, String cover) {
     }
 
+    /**
+     * 修改或变更集合状态的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param name 用于显示的名称
+     * @param description 用于展示的简短说明
+     * @param cover 文章封面
+     */
     public record CollectionChange(Container target, Long expectedVersion, String name, String description,
                                    String cover) {
     }
 
+    /**
+     * 复制文章集合的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param expectedMembershipVersion 调用方预期的集合成员版本
+     * @param name 用于显示的名称
+     * @param description 用于展示的简短说明
+     * @param cover 文章封面
+     * @param articleIds 参与本次操作的文章标识
+     */
     public record CollectionCopy(Container target, Long expectedVersion, Long expectedMembershipVersion, String name,
                                  String description, String cover, List<String> articleIds) {
     }
 
+    /**
+     * 读取集合成员的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param page 页码、页大小等分页条件
+     */
     public record CollectionItems(Container target, PageQuery page) {
     }
 
+    /**
+     * 变更集合成员和排序的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedMembershipVersion 调用方预期的集合成员版本
+     * @param articleIds 参与本次操作的文章标识
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
+     */
     public record CollectionItemsChange(Container target, Long expectedMembershipVersion, List<String> articleIds,
                                         String sharingConfirmation) {
     }
 
+    /**
+     * 分页列出文章授权的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param page 页码、页大小等分页条件
+     */
     public record GrantList(Container target, PageQuery page) {
     }
 
+    /**
+     * 向指定接收对象授予文章权限的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedAclVersion 调用方预期的授权版本
+     * @param recipient 接收共享或通知的主体
+     * @param actions 可用或申请授予的权限动作
+     * @param expiresAt 到期时间
+     */
     public record DirectGrant(Container target, Long expectedAclVersion, Recipient recipient, Set<Action> actions,
                               Instant expiresAt) {
     }
 
+    /**
+     * 撤销一条文章授权的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedAclVersion 调用方预期的授权版本
+     * @param grantId 授权记录标识
+     * @param expectedGrantVersion 调用方预期的授权记录版本
+     */
     public record DirectRevoke(Container target, Long expectedAclVersion, String grantId, Long expectedGrantVersion) {
     }
 
+    /**
+     * 批量变更可见性的一篇文章。
+     *
+     * @param recipient 接收共享或通知的主体
+     * @param actions 可用或申请授予的权限动作
+     * @param expiresAt 到期时间
+     */
     public record VisibilityItem(Recipient recipient, Set<Action> actions, Instant expiresAt) {
     }
 
+    /**
+     * 批量调整文章可见范围的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedAclVersion 调用方预期的授权版本
+     * @param visibility 文章或授权的可见范围
+     * @param grants 本次读取或操作涉及的授权
+     */
     public record VisibilityInput(Container target, Long expectedAclVersion, String visibility,
                                   List<VisibilityItem> grants) {
     }
 
+    /**
+     * 更新文章访问限制的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param mode 本次操作采用的处理方式
+     * @param subjects 当前处理的主体列表
+     * @param expectedArticleVersion 调用方预期的正式文章版本
+     * @param expectedAclVersion 调用方预期的授权版本
+     */
     public record RestrictionInput(Target target, RestrictionMode mode, List<String> subjects,
                                    Long expectedArticleVersion, Long expectedAclVersion) {
     }
 
+    /**
+     * 预览共享规则影响的请求。
+     *
+     * @param container 共享或交付对应的资源容器
+     * @param page 页码、页大小等分页条件
+     * @param recipient 接收共享或通知的主体
+     * @param expiresAt 到期时间
+     */
     public record RulePreview(Container container, Long page, Recipient recipient, Instant expiresAt) {
     }
 
+    /**
+     * 为目录或集合创建共享规则的请求。
+     *
+     * @param container 共享或交付对应的资源容器
+     * @param recipient 接收共享或通知的主体
+     * @param mode 本次操作采用的处理方式
+     * @param expiresAt 到期时间
+     * @param expectedContainerVersion 调用方预期的目录或集合版本
+     * @param selected 是否选择该条目或已选中的条目
+     * @param exclusions 不包含在本次规则中的文章或主体
+     */
     public record RuleCreate(Container container, Recipient recipient, ShareMode mode, Instant expiresAt,
                              Long expectedContainerVersion, List<ArticleSharingService.Selection> selected,
                              List<Exclusion> exclusions) {
     }
 
+    /**
+     * 查询共享规则执行状态的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     */
     public record RuleStatus(Scope scope, String id) {
     }
 
+    /**
+     * 更新或撤回共享规则的请求。
+     *
+     * @param container 共享或交付对应的资源容器
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param mode 本次操作采用的处理方式
+     * @param exclusions 不包含在本次规则中的文章或主体
+     */
     public record RuleUpdate(Container container, String id, Long expectedVersion, ShareMode mode,
                              List<Exclusion> exclusions) {
     }
 
+    /**
+     * 重试共享规则任务的请求。
+     *
+     * @param container 共享或交付对应的资源容器
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param articleId 文章标识
+     */
     public record RuleRetry(Container container, String id, Long expectedVersion, String articleId) {
     }
 }

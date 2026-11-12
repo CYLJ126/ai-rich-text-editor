@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 文章集合持久化层操作
+ * 保存批注线程、评论和文章生命周期记录。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾

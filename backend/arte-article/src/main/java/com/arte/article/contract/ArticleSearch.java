@@ -22,10 +22,37 @@ public final class ArticleSearch {
     private ArticleSearch() {
     }
 
-    public enum Mode {SQL, INDEXED}
+    /**
+     * 文章检索使用的查询后端。
+     */
+    public enum Mode {
+        // 通过数据库关键词匹配
+        SQL,
+        // 使用已就绪的搜索索引
+        INDEXED
+    }
 
-    public enum Kind {PRIVATE, PUBLIC}
+    /**
+     * 搜索结果所属的阅读范围。
+     */
+    public enum Kind {
+        // 站内可读的正式文章
+        PRIVATE,
+        // 可公开阅读的发布快照
+        PUBLIC
+    }
 
+    /**
+     * 站内文章检索条件。
+     *
+     * @param workspaceFilters 选定的工作空间范围
+     * @param keyword          用于检索的关键词
+     * @param cursor           继续读取下一页使用的游标
+     * @param limit            本次最多返回的条数
+     * @param mode             本次操作采用的处理方式
+     * @param view             当前记录对调用方可见的业务信息
+     * @param tag              用于筛选的文章标签
+     */
     public record Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
                         FeedView view, String tag) {
         public Query {
@@ -40,29 +67,95 @@ public final class ArticleSearch {
         }
     }
 
+    /**
+     * 站内检索命中的文章及正文片段。
+     *
+     * @param article 文章摘要和版本信息
+     * @param excerpt 命中位置附近的正文片段
+     * @param nodeId 正文中稳定的节点标识
+     */
     public record Match(Summary article, String excerpt, String nodeId) {
     }
 
+    /**
+     * 站内检索的分页结果和实际查询方式。
+     *
+     * @param items 本页或本次操作包含的条目
+     * @param nextCursor 存在下一页时使用的游标
+     * @param scanLimited 是否因候选扫描上限而未读取完整结果
+     * @param mode 本次操作采用的处理方式
+     */
     public record Results(List<Match> items, String nextCursor, boolean scanLimited, Mode mode) {
     }
 
+    /**
+     * 公开检索可交付的文章命中。
+     *
+     * @param publicationId 公开发布记录标识
+     * @param articleId 文章标识
+     * @param revisionNo 文章正文修订号
+     * @param title 文章标题或目标副本标题
+     * @param excerpt 命中位置附近的正文片段
+     */
     public record PublicMatch(String publicationId, String articleId, long revisionNo, String title, String excerpt) {
     }
 
+    /**
+     * 公开检索的分页结果。
+     *
+     * @param items 本页或本次操作包含的条目
+     * @param nextCursor 存在下一页时使用的游标
+     * @param scanLimited 是否因候选扫描上限而未读取完整结果
+     */
     public record PublicResults(List<PublicMatch> items, String nextCursor, boolean scanLimited) {
     }
 
+    /**
+     * 文章索引重建任务的处理结果。
+     *
+     * @param scope 所属租户和工作空间
+     * @param state 当前处理状态
+     * @param activeGeneration 当前用于查询的索引代次
+     * @param buildGeneration 正在构建的索引代次
+     * @param version 当前记录的版本
+     * @param phase 后台任务或索引构建阶段
+     * @param indexedCount 已完成索引写入的记录数
+     * @param errorCode 失败原因对应的错误码
+     */
     public record Rebuild(Scope scope, String state, String activeGeneration, String buildGeneration, long version,
                           String phase, long indexedCount, String errorCode) {
     }
 
+    /**
+     * 文章索引当前的构建和同步状态。
+     *
+     * @param rebuild 当前索引重建任务
+     * @param pending 尚未完成的条目或任务
+     * @param failed 本次未成功处理的条目
+     * @param indexed 本次是否使用索引查询
+     * @param oldestPendingAt 最早待处理任务的登记时间
+     * @param indexAvailable 检索索引当前是否可用
+     */
     public record Status(Rebuild rebuild, long pending, long failed, long indexed, Instant oldestPendingAt,
                          boolean indexAvailable) {
     }
 
+    /**
+     * 正文修订或搜索状态变更的通知。
+     *
+     * @param sequence 事件或通知的递增序号
+     * @param kind 记录、请求或结果的类型
+     * @param createdAt 创建时间
+     */
     public record Notice(long sequence, String kind, Instant createdAt) {
     }
 
+    /**
+     * 按顺序返回的一批文章变更通知。
+     *
+     * @param items 本页或本次操作包含的条目
+     * @param next 后续处理位置或变更后的状态
+     */
     public record Notices(List<Notice> items, long next) {
     }
 

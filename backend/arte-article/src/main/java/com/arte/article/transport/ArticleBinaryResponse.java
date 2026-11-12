@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 文章字节响应
+ * 构造文章文件和附件下载响应。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾

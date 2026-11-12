@@ -33,6 +33,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -54,7 +55,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 固定快照、免登录凭据与后台跟随交付。
+ * 管理公开发布、免登录分享和修订跟随。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -104,15 +105,41 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         this.governance = governance;
     }
 
+    /**
+     * 创建或更新交付后返回的回执和一次性密钥。
+     *
+     * @param receipt 原操作的确认回执
+     * @param secret  本次交换或签发的原始分享密钥
+     */
     public record Issued(CommandReceipt<Delivery> receipt, String secret) {
     }
 
+    /**
+     * 租户、工作空间和最终生效的交付规则。
+     *
+     * @param tenant    租户规则或是否操作租户层级
+     * @param workspace 空间规则或是否操作空间层级
+     * @param effective 当前实际生效的规则
+     */
     public record PolicyView(Rule tenant, Rule workspace, EffectiveRules effective) {
     }
 
+    /**
+     * 创建交付前可见的文章内容和政策版本。
+     *
+     * @param items 本页或本次操作包含的条目
+     * @param tenantPolicyVersion 本次预览使用的租户政策版本
+     * @param workspacePolicyVersion 本次预览使用的空间政策版本
+     */
     public record Preview(List<DeliveredArticle> items, long tenantPolicyVersion, long workspacePolicyVersion) {
     }
 
+    /**
+     * 验证分享密钥后签发的阅读会话。
+     *
+     * @param value 当前版本对应的业务数据
+     * @param age 会话可用时长
+     */
     public record SessionToken(String value, Duration age) {
     }
 
@@ -198,6 +225,15 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         });
     }
 
+    /**
+     * 可选入本次交付的文章及其固定修订。
+     *
+     * @param articleId 文章标识
+     * @param revisionNo 文章正文修订号
+     * @param relationGeneration 文章成员关系的代次
+     * @param title 文章标题或目标副本标题
+     * @param eligible 当前是否满足处理或交付条件
+     */
     public record DeliveryOption(String articleId, long revisionNo, long relationGeneration, String title,
                                  boolean eligible) {
     }
@@ -671,7 +707,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
         }
         try {
-            var image = ImageIO.read(new ByteArrayInputStream(original.bytes()));
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(original.bytes()));
             ByteArrayOutputStream encoded = new ByteArrayOutputStream();
             if (image == null || !ImageIO.write(image, "png", encoded)) {
                 throw new ArticleFailure(INVALID_DOCUMENT);

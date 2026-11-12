@@ -28,26 +28,29 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+/**
+ * 验证集合资料选择和 AI 外发权限。
+ */
 class ArticleCollectionQaTest {
 
     @Test
     void fixesMemberAndRevisionVersionsAndSkipsMembersDeniedEgress() {
-        var actor = mock(TrustedActor.class);
-        var scope = new Scope("tenant", "space");
-        var collection = new ResourceRef("tenant", COLLECTION, "collection");
-        var allowed = new ResourceRef("tenant", ARTICLE, "visible");
-        var denied = new ResourceRef("tenant", ARTICLE, "restricted");
-        var target = new Target(scope, "visible");
-        var collections = mock(ArticleCollectionService.class);
-        var articles = mock(ArticleJdbcStore.class);
-        var authorization = mock(AuthorizationService.class);
+        TrustedActor actor = mock(TrustedActor.class);
+        Scope scope = new Scope("tenant", "space");
+        ResourceRef collection = new ResourceRef("tenant", COLLECTION, "collection");
+        ResourceRef allowed = new ResourceRef("tenant", ARTICLE, "visible");
+        ResourceRef denied = new ResourceRef("tenant", ARTICLE, "restricted");
+        Target target = new Target(scope, "visible");
+        ArticleCollectionService collections = mock(ArticleCollectionService.class);
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
         when(collections.listMembersInReadSnapshot(actor, scope, collection, new PageQuery(1, 100)))
                 .thenReturn(new MemberPage(7, new PageResult<>(1, 100, 2, List.of(denied, allowed))));
         assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
                 ArticleCollectionQa.select(actor, scope, new CollectionInput("collection", 6), collections, articles, authorization)).code());
         verifyNoInteractions(articles);
 
-        var egressAllowed = mock(AccessDecision.class);
+        AccessDecision egressAllowed = mock(AccessDecision.class);
         when(egressAllowed.allowed()).thenReturn(true);
         when(authorization.batchCheck(eq(actor), anyList())).thenReturn(List.of(mock(AccessDecision.class), egressAllowed));
         when(articles.head("tenant", "visible", false)).thenReturn(Optional.of(new ArticleJdbcStore.Head(

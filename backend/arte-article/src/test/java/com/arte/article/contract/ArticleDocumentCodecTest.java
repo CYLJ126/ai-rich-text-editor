@@ -8,6 +8,9 @@ import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * 验证正文校验、规范化和节点标识。
+ */
 class ArticleDocumentCodecTest {
 
     private final ArticleDocumentCodec codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());

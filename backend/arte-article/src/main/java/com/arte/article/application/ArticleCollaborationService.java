@@ -31,7 +31,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 正式文章上的批注及软删除。正文修订保持不可变。
+ * 处理文章批注、回复及回收恢复。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -211,6 +211,12 @@ public final class ArticleCollaborationService {
         });
     }
 
+    /**
+     * 回收站中可查看的文章及其回收状态。
+     *
+     * @param articleId       文章标识
+     * @param expectedVersion 调用方预期的资源版本
+     */
     public record TrashItem(String articleId, long expectedVersion) {
         public TrashItem {
             ArticleContracts.resourceId(articleId);

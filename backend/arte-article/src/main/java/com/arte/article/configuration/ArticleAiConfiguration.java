@@ -27,6 +27,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -37,7 +38,7 @@ import reactor.core.scheduler.Scheduler;
 import java.time.Clock;
 
 /**
- * 文章 AI 相关配置
+ * 装配文章 AI 上下文、提案采纳和写作自动化。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
@@ -71,8 +72,8 @@ class ArticleAiConfiguration {
                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
                                                       IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids) {
-        var tx = persistence.transactions();
-        var commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
+        PublicTransactionRunner tx = persistence.transactions();
+        DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         return new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts);
     }
 
@@ -99,8 +100,8 @@ class ArticleAiConfiguration {
                                                     WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
                                                     IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
                                                     ObjectProvider<ArticleSearchService> search, ObjectProvider<ArticleCollectionService> collections) {
-        var tx = persistence.transactions();
-        var commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
+        PublicTransactionRunner tx = persistence.transactions();
+        DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         return new ArticleKnowledgeService(articles, sources, writing, codec, authorization, guard, tx, commands, search, collections);
     }
 

@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 文章侧耐久关联，不存储模型状态、结果正文或费用。
+ * 保存文章与 AI 会话、调用和采纳操作的关联。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
@@ -29,6 +29,17 @@ public final class ArticleAiStore {
     private final JdbcTemplate jdbc;
     private final JsonMapper json = JsonMapper.builder().build();
 
+    /**
+     * 恢复 AI 操作所需的固定请求和输入版本。
+     *
+     * @param request             恢复原操作使用的固定请求
+     * @param target              本次操作的目标文章或资源
+     * @param references          参与本次操作的固定资料引用
+     * @param requestDigest       用于校验重试内容的请求摘要
+     * @param preparedExecutionId 准备阶段绑定的 AI 执行标识
+     * @param deadline            操作的截止时间
+     * @param writingGuidance     原调用固定的写作约定
+     */
     public record Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
                        String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance) {
         public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
@@ -37,6 +48,15 @@ public final class ArticleAiStore {
         }
     }
 
+    /**
+     * 持久化的文章 AI 操作及其受理状态。
+     *
+     * @param key          定位记录或恢复原操作所用的键
+     * @param digest       内容或原操作的校验摘要
+     * @param plan         已固定的编辑、调用或维护计划
+     * @param invocationId AI 调用标识
+     * @param acceptedAt   操作受理时间
+     */
     public record Row(String key, String digest, Plan plan, String invocationId, Instant acceptedAt) {
         public Operation view() {
             return new Operation(key, invocationId, acceptedAt, plan.request().conversationId(), plan.request().task(), plan.request().selection());

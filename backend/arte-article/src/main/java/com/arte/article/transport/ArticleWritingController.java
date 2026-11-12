@@ -27,6 +27,9 @@ import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
+/**
+ * 提供文章编辑、修订历史和私有草稿接口。
+ */
 @RestController
 @RequestMapping(ArticleContracts.HTTP_PREFIX)
 @PreAuthorize("isAuthenticated()")
@@ -50,11 +53,15 @@ public class ArticleWritingController {
         this.tx = tx;
     }
 
+    /**
+     * 返回当前文章写作用户标识。
+     */
     @GetMapping("/session")
     public ResultContext<?> session() {
         return ResultContext.success(new Session(actors.currentActor().principal().subjectId()));
     }
 
+    /** 按空间和游标分页列出可读文章。 */
     @PostMapping("/articles/list")
     public ResultContext<?> list(@RequestBody FeedInput body) {
         return ResultContext.success(service.list(actors.currentActor(), new HomeQuery(
@@ -62,109 +69,126 @@ public class ArticleWritingController {
                 body.cursor(), body.limit() == null ? 20 : body.limit())));
     }
 
+    /** 读取指定文章的正文和元数据。 */
     @PostMapping("/articles/get")
     public ResultContext<?> get(@RequestBody Target target) {
         return ResultContext.success(service.get(actors.currentActor(), target));
     }
 
+    /** 通过文章标识定位当前可读的文章。 */
     @PostMapping("/articles/locate")
     public ResultContext<?> locate(@RequestBody LocateInput body) {
         return ResultContext.success(service.locate(actors.currentActor(), body.articleId()));
     }
 
+    /** 新建文章并保存初始正文。 */
     @PostMapping("/articles/create")
     public ResultContext<?> create(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
-        var body = read(raw, CreateInput.class);
-        var command = new Create(meta(key), body.scope(), body.folderId(), body.title(), document(body.document()),
+        CreateInput body = read(raw, CreateInput.class);
+        Create command = new Create(meta(key), body.scope(), body.folderId(), body.title(), document(body.document()),
                 body.sharingConfirmation());
         return mutate(actor -> service.create(actor, command));
     }
 
+    /** 分页列出可用于新建文章的目录。 */
     @PostMapping("/folders/creationOptions")
     public ResultContext<?> creationFolders(@RequestBody FolderOptionsInput body) {
         return ResultContext.success(service.creationFolders(actors.currentActor(), body.scope(), body.cursor()));
     }
 
+    /** 按当前基准版本保存正式正文。 */
     @PostMapping("/articles/save")
     public ResultContext<?> save(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
-        var body = read(raw, SaveInput.class);
-        var command = new Save(meta(key), body.scope(), body.articleId(), required(body.expectedVersion()),
+        SaveInput body = read(raw, SaveInput.class);
+        Save command = new Save(meta(key), body.scope(), body.articleId(), required(body.expectedVersion()),
                 body.reason(), body.title(), document(body.document()));
         return mutate(actor -> service.save(actor, command));
     }
 
+    /** 更新文章标题和元数据。 */
     @PostMapping("/articles/updateMetadata")
     public ResultContext<?> metadata(@RequestHeader("Idempotency-Key") String key, @RequestBody MetadataInput body) {
-        var command = meta(key);
+        CommandMeta command = meta(key);
         return mutate(actor -> service.updateMetadata(actor, command, body.target(), required(body.expectedVersion()),
                 body.title(), body.metadata()));
     }
 
+    /** 分页查询文章修订历史。 */
     @PostMapping("/revisions/list")
     public ResultContext<?> history(@RequestBody HistoryInput body) {
         return ResultContext.success(service.history(actors.currentActor(), body.target(), body.before()));
     }
 
+    /** 读取一份固定的历史修订。 */
     @PostMapping("/revisions/get")
     public ResultContext<?> revision(@RequestBody RevisionInput body) {
         return ResultContext.success(service.revision(actors.currentActor(), body.target(), required(body.revisionNo())));
     }
 
+    /** 将历史内容恢复为新的正式修订。 */
     @PostMapping("/revisions/restore")
     public ResultContext<?> restore(@RequestHeader("Idempotency-Key") String key, @RequestBody RestoreInput body) {
-        var command = meta(key);
+        CommandMeta command = meta(key);
         return mutate(actor -> service.restore(actor, command, body.target(), required(body.expectedVersion()),
                 required(body.revisionNo())));
     }
 
+    /** 为固定修订创建命名检查点。 */
     @PostMapping("/revisions/checkpoint")
     public ResultContext<?> checkpoint(@RequestHeader("Idempotency-Key") String key, @RequestBody CheckpointInput body) {
-        var command = meta(key);
+        CommandMeta command = meta(key);
         return mutate(actor -> service.checkpoint(actor, command, body.target(), required(body.revisionNo()), body.name()));
     }
 
+    /** 基于当前正式修订创建私有草稿。 */
     @PostMapping("/drafts/create")
     public ResultContext<?> createDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
-        var body = read(raw, CreateDraftInput.class);
-        var command = meta(key);
-        var document = document(body.document());
+        CreateDraftInput body = read(raw, CreateDraftInput.class);
+        CommandMeta command = meta(key);
+        DocumentInput document = document(body.document());
         return mutate(actor -> service.createDraft(actor, command, body.target(), body.editorInstance(),
                 required(body.baseArticleVersion()), required(body.baseRevision()), document));
     }
 
+    /** 读取本人指定的私有草稿。 */
     @PostMapping("/drafts/get")
     public ResultContext<?> draft(@RequestBody DraftInput body) {
         return ResultContext.success(service.draft(actors.currentActor(), body.target(), body.draftId()));
     }
 
+    /** 列出本人在当前文章中的私有草稿。 */
     @PostMapping("/drafts/list")
     public ResultContext<?> drafts(@RequestBody Target target) {
         return ResultContext.success(service.drafts(actors.currentActor(), target));
     }
 
+    /** 按草稿版本同步私有正文。 */
     @PostMapping("/drafts/save")
     public ResultContext<?> saveDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
-        var body = read(raw, SaveDraftInput.class);
-        var command = new SyncDraft(meta(key), body.target().scope(), body.target().articleId(), body.draftId(),
+        SaveDraftInput body = read(raw, SaveDraftInput.class);
+        SyncDraft command = new SyncDraft(meta(key), body.target().scope(), body.target().articleId(), body.draftId(),
                 body.editorInstance(), required(body.expectedDraftRevision()), required(body.baseArticleVersion()),
                 required(body.baseRevision()), document(body.document()));
         return mutate(actor -> service.syncDraft(actor, command));
     }
 
+    /** 放弃指定的私有草稿。 */
     @PostMapping("/drafts/discard")
     public ResultContext<?> discard(@RequestHeader("Idempotency-Key") String key, @RequestBody FinishDraftInput body) {
-        var command = meta(key);
+        CommandMeta command = meta(key);
         return mutate(actor -> service.discardDraft(actor, command, body.target(), body.draftId(),
                 required(body.expectedDraftRevision())));
     }
 
+    /** 将私有草稿提交为正式正文。 */
     @PostMapping("/drafts/commit")
     public ResultContext<?> commit(@RequestHeader("Idempotency-Key") String key, @RequestBody FinishDraftInput body) {
-        var command = meta(key);
+        CommandMeta command = meta(key);
         return mutate(actor -> service.commitDraft(actor, command, body.target(), body.draftId(),
                 required(body.expectedDraftRevision()), required(body.expectedArticleVersion())));
     }
 
+    /** 按原操作键核对写作回执。 */
     @PostMapping("/operations/receipt")
     public ResultContext<?> receipt(@RequestBody ReceiptInput body) {
         return ResultContext.success(service.receipt(actors.currentActor(), body.scope(), body.type(), body.operationKey()));
@@ -176,17 +200,23 @@ public class ArticleWritingController {
     }
 
     private <T> T read(String raw, Class<T> type) {
-        if (raw.length() > 2 * 1024 * 1024 + 64 * 1024) throw new ArticleFailure(LIMIT_EXCEEDED);
+        if (raw.length() > 2 * 1024 * 1024 + 64 * 1024) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
         return json.readValue(raw, type);
     }
 
     private static DocumentInput document(DocumentBody body) {
-        if (body == null || body.json() == null) throw new IllegalArgumentException("missing article document");
+        if (body == null || body.json() == null) {
+            throw new IllegalArgumentException("missing article document");
+        }
         return new DocumentInput(body.schemaVersion(), body.json().toString());
     }
 
     private static long required(Long value) {
-        if (value == null) throw new IllegalArgumentException("missing version");
+        if (value == null) {
+            throw new IllegalArgumentException("missing version");
+        }
         return value;
     }
 
@@ -194,59 +224,182 @@ public class ArticleWritingController {
         return new CommandMeta(key, UUID.randomUUID().toString());
     }
 
+    /**
+     * 当前登录用户的文章写作身份。
+     *
+     * @param subjectId 稳定主体标识
+     */
     public record Session(String subjectId) {
     }
 
+    /**
+     * 提交给写作接口的正文和结构版本。
+     *
+     * @param schemaVersion 正文或协议采用的结构版本
+     * @param json 客户端提交的正文 JSON 树
+     */
     public record DocumentBody(String schemaVersion, JsonNode json) {
     }
 
+    /**
+     * 筛选和分页读取文章的请求。
+     *
+     * @param workspaceFilters 选定的工作空间范围
+     * @param cursor 继续读取下一页使用的游标
+     * @param limit 本次最多返回的条数
+     */
     public record FeedInput(List<Scope> workspaceFilters, String cursor, Integer limit) {
     }
 
+    /**
+     * 凭文章标识查找可读文章的请求。
+     *
+     * @param articleId 文章标识
+     */
     public record LocateInput(String articleId) {
     }
 
+    /**
+     * 创建文章并保存初始正文的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param folderId 目录标识
+     * @param title 文章标题或目标副本标题
+     * @param document 正文结构及其内容
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
+     */
     public record CreateInput(Scope scope, String folderId, String title, DocumentBody document,
                               String sharingConfirmation) {
     }
 
+    /**
+     * 基于已有版本保存正式正文的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param articleId 文章标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param reason 保存、状态变更或未处理的原因
+     * @param title 文章标题或目标副本标题
+     * @param document 正文结构及其内容
+     */
     public record SaveInput(Scope scope, String articleId, Long expectedVersion, SaveReason reason, String title,
                             DocumentBody document) {
     }
 
+    /**
+     * 更新文章标题和元数据的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param title 文章标题或目标副本标题
+     * @param metadata 文章标题之外的元数据
+     */
     public record MetadataInput(Target target, Long expectedVersion, String title, Metadata metadata) {
     }
 
+    /**
+     * 分页查询文章修订历史的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param before 向前分页的起始位置
+     */
     public record HistoryInput(Target target, Long before) {
     }
 
+    /**
+     * 读取固定文章修订的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param revisionNo 文章正文修订号
+     */
     public record RevisionInput(Target target, Long revisionNo) {
     }
 
+    /**
+     * 查询可用创建目录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param cursor 继续读取下一页使用的游标
+     */
     public record FolderOptionsInput(Scope scope, String cursor) {
     }
 
+    /**
+     * 将历史正文恢复成新正式修订的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param revisionNo 文章正文修订号
+     */
     public record RestoreInput(Target target, Long expectedVersion, Long revisionNo) {
     }
 
+    /**
+     * 为固定修订创建命名检查点的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param revisionNo 文章正文修订号
+     * @param name 用于显示的名称
+     */
     public record CheckpointInput(Target target, Long revisionNo, String name) {
     }
 
+    /**
+     * 基于正式修订建立私有草稿的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param editorInstance 编辑器实例标识
+     * @param baseArticleVersion 草稿所依据的正式文章版本
+     * @param baseRevision 草稿或编辑所依据的正式修订号
+     * @param document 正文结构及其内容
+     */
     public record CreateDraftInput(Target target, String editorInstance, Long baseArticleVersion, Long baseRevision,
                                    DocumentBody document) {
     }
 
+    /**
+     * 读取指定私有草稿的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param draftId 私有草稿标识
+     */
     public record DraftInput(Target target, String draftId) {
     }
 
+    /**
+     * 同步私有草稿正文的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param draftId 私有草稿标识
+     * @param editorInstance 编辑器实例标识
+     * @param expectedDraftRevision 调用方预期的草稿修订号
+     * @param baseArticleVersion 草稿所依据的正式文章版本
+     * @param baseRevision 草稿或编辑所依据的正式修订号
+     * @param document 正文结构及其内容
+     */
     public record SaveDraftInput(Target target, String draftId, String editorInstance, Long expectedDraftRevision,
                                  Long baseArticleVersion, Long baseRevision, DocumentBody document) {
     }
 
+    /**
+     * 提交或放弃私有草稿的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param draftId 私有草稿标识
+     * @param expectedDraftRevision 调用方预期的草稿修订号
+     * @param expectedArticleVersion 调用方预期的正式文章版本
+     */
     public record FinishDraftInput(Target target, String draftId, Long expectedDraftRevision,
                                    Long expectedArticleVersion) {
     }
 
+    /**
+     * 按原操作键查询写作回执的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param type 事件、资源或记录的类型
+     * @param operationKey 用于重试和查回执的原操作键
+     */
     public record ReceiptInput(Scope scope, String type, String operationKey) {
     }
 }

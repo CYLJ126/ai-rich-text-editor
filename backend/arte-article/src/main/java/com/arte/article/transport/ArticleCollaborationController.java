@@ -32,7 +32,7 @@ import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 /**
- * 文章集合接口 Controller
+ * 提供文章批注、附件、回收站和发布管理接口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -62,70 +62,176 @@ public class ArticleCollaborationController {
         this.tx = tx;
     }
 
+    /**
+     * 查询批注线程或回复的分页条件。
+     *
+     * @param target   本次操作的目标文章或资源
+     * @param threadId 批注线程标识
+     * @param page     页码、页大小等分页条件
+     */
     public record DiscussionPage(Target target, String threadId, PageQuery page) {
     }
 
+    /**
+     * 提交评论、回复或更新线程的请求。
+     *
+     * @param target          本次操作的目标文章或资源
+     * @param threadId        批注线程标识
+     * @param commentId       评论标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param anchor          批注所在的修订及选区
+     * @param body            提交或返回的正文、评论或通知内容
+     */
     public record CommentCommand(Target target, String threadId, String commentId, long expectedVersion, Anchor anchor,
                                  String body) {
     }
 
+    /**
+     * 将一批文章移入回收站的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param items 本页或本次操作包含的条目
+     */
     public record TrashCommand(Scope scope, List<TrashItem> items) {
     }
 
+    /**
+     * 恢复回收站文章的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param expectedVersion 调用方预期的资源版本
+     * @param folderId 目录标识
+     */
     public record RestoreCommand(Target target, long expectedVersion, String folderId) {
     }
 
+    /**
+     * 在指定空间内分页查询的条件。
+     *
+     * @param scope 所属租户和工作空间
+     * @param page 页码、页大小等分页条件
+     */
     public record ScopedPage(Scope scope, PageQuery page) {
     }
 
+    /**
+     * 申请私有附件上传凭据的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param name 用于显示的名称
+     * @param mediaType 附件或导出产物的媒体类型
+     * @param size 每页条数或文件字节大小
+     * @param digest 内容或原操作的校验摘要
+     */
     public record UploadTicket(Scope scope, String name, String mediaType, long size, String digest) {
     }
 
+    /**
+     * 从远程地址导入图片的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param url 待校验的远程图片地址
+     */
     public record RemoteImage(Scope scope, String url) {
     }
 
+    /**
+     * 在指定空间内定位记录的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     */
     public record ScopedId(Scope scope, String id) {
     }
 
+    /**
+     * 停用文章附件的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     */
     public record RetireAttachment(Scope scope, String id, long expectedVersion) {
     }
 
+    /**
+     * 为固定修订登记导出任务的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param revisionNo 文章正文修订号
+     * @param format 输入、输出或导出的格式
+     */
     public record ExportCommand(Target target, long revisionNo, ExportFormat format) {
     }
 
+    /**
+     * 创建或预览交付的文章选择和范围。
+     *
+     * @param source 原始文章、引用资料或交付资源
+     * @param mode 本次操作采用的处理方式
+     * @param expiresAt 到期时间
+     * @param items 本页或本次操作包含的条目
+     * @param label 用于显示的标签
+     */
     public record DeliveryRequest(Container source, DeliveryMode mode, Instant expiresAt, List<ItemSelection> items,
                                   String label) {
     }
 
+    /**
+     * 更新交付模式、凭据或成员的请求。
+     *
+     * @param source 原始文章、引用资料或交付资源
+     * @param id 当前记录的标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param mode 本次操作采用的处理方式
+     * @param items 本页或本次操作包含的条目
+     * @param itemId 当前处理的条目标识
+     */
     public record DeliveryChange(Container source, String id, long expectedVersion, DeliveryMode mode,
                                  List<ItemSelection> items,
                                  String itemId) {
     }
 
+    /**
+     * 修改租户或空间交付规则的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param tenant 租户规则或是否操作租户层级
+     * @param expectedVersion 调用方预期的资源版本
+     * @param publicPublication 是否允许公开发布
+     * @param publicFollowLatest 是否允许公开发布跟随最新修订
+     * @param shareLinks 免登录分享链接规则
+     * @param remoteImageHosts 允许导入图片的远程主机
+     */
     public record PolicyCommand(Scope scope, boolean tenant, long expectedVersion, boolean publicPublication,
                                 boolean publicFollowLatest, LinkRules shareLinks, Set<String> remoteImageHosts) {
     }
 
+    /** 分页读取文章的批注线程。 */
     @PostMapping("/comments/listThreads")
     public ResultContext<?> threads(@RequestBody DiscussionPage body) {
         return ResultContext.success(collaboration.threads(actors.currentActor(), body.target(), page(body.page())));
     }
 
+    /** 分页读取指定线程中的评论。 */
     @PostMapping("/comments/listReplies")
     public ResultContext<?> replies(@RequestBody DiscussionPage body) {
         return ResultContext.success(collaboration.replies(actors.currentActor(), body.target(), body.threadId(), page(body.page())));
     }
 
+    /** 在固定修订的选区创建批注。 */
     @PostMapping("/comments/createThread")
     public ResultContext<?> createThread(@RequestHeader("Idempotency-Key") String key, @RequestBody CommentCommand body) {
         return mutate(actor -> collaboration.create(actor, body.target(), meta(key), body.anchor(), body.body()));
     }
 
+    /** 向指定线程提交回复。 */
     @PostMapping("/comments/reply")
     public ResultContext<?> reply(@RequestHeader("Idempotency-Key") String key, @RequestBody CommentCommand body) {
         return mutate(actor -> collaboration.reply(actor, body.target(), meta(key), body.threadId(), body.expectedVersion(), body.body()));
     }
 
+    /** 修改或删除评论。 */
     @PostMapping("/comments/{operation:edit|delete}")
     public ResultContext<?> edit(@RequestHeader("Idempotency-Key") String key, @PathVariable String operation,
                                  @RequestBody CommentCommand body) {
@@ -133,6 +239,7 @@ public class ArticleCollaborationController {
                 body.expectedVersion(), body.body(), operation.equals("delete")));
     }
 
+    /** 解决、重开或重新定位批注线程。 */
     @PostMapping("/comments/{operation:resolve|reopen|reanchor}")
     public ResultContext<?> transition(@RequestHeader("Idempotency-Key") String key, @PathVariable String operation,
                                        @RequestBody CommentCommand body) {
@@ -140,26 +247,31 @@ public class ArticleCollaborationController {
                 operation, body.anchor()));
     }
 
+    /** 将指定文章移入回收站。 */
     @PostMapping("/articles/{operation:trash|batchTrash}")
     public ResultContext<?> trash(@RequestHeader("Idempotency-Key") String key, @RequestBody TrashCommand body) {
         return mutate(actor -> collaboration.trash(actor, body.scope(), meta(key), list(body.items())));
     }
 
+    /** 分页查询回收站中可管理的文章。 */
     @PostMapping("/articles/trashed")
     public ResultContext<?> trashed(@RequestBody ScopedPage body) {
         return ResultContext.success(collaboration.trash(actors.currentActor(), body.scope(), page(body.page())));
     }
 
+    /** 将指定文章恢复到正式列表。 */
     @PostMapping("/articles/restore")
     public ResultContext<?> restore(@RequestHeader("Idempotency-Key") String key, @RequestBody RestoreCommand body) {
         return mutate(actor -> collaboration.restore(actor, body.target(), meta(key), body.expectedVersion(), body.folderId()));
     }
 
+    /** 申请私有附件上传凭据。 */
     @PostMapping("/attachments/createUpload")
     public ResultContext<?> uploadTicket(@RequestHeader("Idempotency-Key") String key, @RequestBody UploadTicket body) {
         return mutate(actor -> attachments.ticket(actor, body.scope(), meta(key), body.name(), body.mediaType(), body.size(), body.digest()));
     }
 
+    /** 上传字节并确认附件元数据。 */
     @PostMapping(path = "/attachments/completeUpload", consumes = "application/octet-stream")
     public ResultContext<?> completeUpload(@RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
                                            @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) {
@@ -167,6 +279,7 @@ public class ArticleCollaborationController {
         return mutate(actor -> attachments.complete(actor, new Scope(tenantId, workspaceId), meta(key), id, bytes));
     }
 
+    /** 从经校验的远程地址导入图片。 */
     @PostMapping("/attachments/importRemoteImage")
     public ResultContext<?> remoteImage(@RequestHeader("Idempotency-Key") String key, @RequestBody RemoteImage body) {
         CommandMeta command = meta(key);
@@ -174,11 +287,13 @@ public class ArticleCollaborationController {
         return mutate(actor -> remote.accept(actor, body.scope(), command, body.url(), image));
     }
 
+    /** 停用指定文章附件。 */
     @PostMapping("/attachments/retire")
     public ResultContext<?> retire(@RequestHeader("Idempotency-Key") String key, @RequestBody RetireAttachment body) {
         return mutate(actor -> attachments.retire(actor, body.scope(), meta(key), body.id(), body.expectedVersion()));
     }
 
+    /** 按正文引用读取授权附件。 */
     @GetMapping("/attachments/read")
     public ResponseEntity<byte[]> attachment(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
                                              @RequestParam(required = false) String articleId, @RequestParam(required = false) Long revision,
@@ -197,6 +312,7 @@ public class ArticleCollaborationController {
         return ArticleBinaryResponse.file(binary, range, false);
     }
 
+    /** 预览导入内容及格式提示。 */
     @PostMapping(path = "/imports/preview", consumes = "application/octet-stream")
     public ResultContext<?> importPreview(@RequestParam String tenantId, @RequestParam String workspaceId,
                                           @RequestParam ExportFormat format, HttpServletRequest request) {
@@ -204,6 +320,7 @@ public class ArticleCollaborationController {
                 format, read(request, ArticleFileExchangeService.MAX_BYTES)));
     }
 
+    /** 核对预览摘要并将导入内容保存为文章。 */
     @PostMapping(path = "/imports/commit", consumes = "application/octet-stream")
     public ResultContext<?> importCommit(@RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
                                          @RequestParam String workspaceId, @RequestParam ExportFormat format, @RequestParam String digest,
@@ -215,37 +332,44 @@ public class ArticleCollaborationController {
                 digest, title, folderId, sharingConfirmation));
     }
 
+    /** 为固定修订登记导出任务。 */
     @PostMapping("/exports/create")
     public ResultContext<?> export(@RequestHeader("Idempotency-Key") String key, @RequestBody ExportCommand body) {
         return mutate(actor -> files.create(actor, body.target(), meta(key), body.revisionNo(), body.format()));
     }
 
+    /** 查询导出任务的生成状态。 */
     @PostMapping("/exports/status")
     public ResultContext<?> exportStatus(@RequestBody ScopedId body) {
         return ResultContext.success(files.status(actors.currentActor(), body.scope(), body.id()));
     }
 
+    /** 下载已生成的文章导出文件。 */
     @GetMapping("/exports/download")
     public ResponseEntity<byte[]> download(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id) {
         return ArticleBinaryResponse.file(files.download(actors.currentActor(), new Scope(tenantId, workspaceId), id), null, true);
     }
 
+    /** 预览发布或链接分享的实际内容。 */
     @PostMapping({"/{channel:publication}/preview", "/sharing/{channel:links}/preview"})
     public ResultContext<?> preview(@PathVariable String channel, @RequestBody DeliveryRequest body) {
         return ResultContext.success(deliveries.preview(actors.currentActor(), body.source(), kind(channel), body.mode(),
                 body.expiresAt(), list(body.items())));
     }
 
+    /** 列出容器已有的公开发布或分享链接。 */
     @PostMapping({"/{channel:publication}/list", "/sharing/{channel:links}/list"})
     public ResultContext<?> list(@PathVariable String channel, @RequestBody Container source) {
         return ResultContext.success(deliveries.list(actors.currentActor(), source, kind(channel)));
     }
 
+    /** 列出可用于交付的固定文章修订。 */
     @PostMapping({"/{channel:publication}/options", "/sharing/{channel:links}/options"})
     public ResultContext<?> deliveryOptions(@PathVariable String channel, @RequestBody Container source) {
         return ResultContext.success(deliveries.options(actors.currentActor(), source, kind(channel)));
     }
 
+    /** 创建公开发布或免登录分享。 */
     @PostMapping({"/{channel:publication}/publish", "/sharing/{channel:links}/create"})
     public ResponseEntity<ResultContext<?>> createDelivery(@PathVariable String channel, @RequestHeader("Idempotency-Key") String key,
                                                            @RequestBody DeliveryRequest body) {
@@ -254,6 +378,7 @@ public class ArticleCollaborationController {
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
     }
 
+    /** 更新交付内容、凭据或状态。 */
     @PostMapping({"/{channel:publication}/{operation:update|setMode|withdraw|revokeItem}",
             "/sharing/{channel:links}/{operation:update|setMode|rotate|revoke|revokeItem}"})
     public ResponseEntity<ResultContext<?>> changeDelivery(@PathVariable String channel, @PathVariable String operation,
@@ -263,11 +388,13 @@ public class ArticleCollaborationController {
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
     }
 
+    /** 查询当前租户及空间交付规则。 */
     @PostMapping("/delivery/policy/get")
     public ResultContext<?> policy(@RequestBody Scope scope) {
         return ResultContext.success(deliveries.policy(actors.currentActor(), scope));
     }
 
+    /** 修改租户或空间的交付规则。 */
     @PostMapping("/delivery/policy/update")
     public ResultContext<?> changePolicy(@RequestHeader("Idempotency-Key") String key, @RequestBody PolicyCommand body) {
         return mutate(actor -> deliveries.changePolicy(actor, body.scope(), meta(key), body.tenant(), body.expectedVersion(),

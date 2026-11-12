@@ -6,6 +6,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.ResultSet;
@@ -16,7 +17,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 文章知识治理持久化，正文仍由固定修订持有。
+ * 保存模板、引用、审阅、维护和站内通知。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 17:50 ✾
@@ -213,13 +214,19 @@ public final class ArticleGovernanceStore {
                 """, time(now), scope.tenantId(), scope.workspaceId(), subject, id);
     }
 
+    /**
+     * 附带并发版本的治理记录。
+     *
+     * @param version 当前记录的版本
+     * @param value   当前版本对应的业务数据
+     */
     public record Versioned<T>(long version, T value) {
     }
 
     public <T> Optional<Versioned<T>> profile(Scope scope, String subject, Class<T> type, boolean lock) {
         return jdbc.query("select version,profile_json from arte_article_writing_profile where id=?" + locking(lock),
                         (row, index) -> {
-                            var value = JSON.readTree(row.getString("profile_json"));
+                            JsonNode value = JSON.readTree(row.getString("profile_json"));
                             T profile = value.isString() ? JSON.readValue(value.asString(), type) : JSON.treeToValue(value, type);
                             return new Versioned<>(row.getLong("version"), profile);
                         }, profileId(scope, subject))

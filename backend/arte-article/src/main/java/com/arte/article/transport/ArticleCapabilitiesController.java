@@ -13,9 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /**
- * 文章能力相关接口控制器
- * <p>
- * 仅声明本构建已实现的能力，不探测私有文章，不假设 AI 或数据库已经就绪。
+ * 向客户端报告当前可用的文章功能。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
@@ -24,6 +22,13 @@ import java.util.Map;
 @PreAuthorize("isAuthenticated()")
 public class ArticleCapabilitiesController {
 
+    /**
+     * 前端可查询的文章协议版本和已装配能力。
+     *
+     * @param contractVersion     对外协议版本
+     * @param implementationStage 当前应用装配达到的实现阶段
+     * @param capabilities        功能名称及其可用状态
+     */
     public record Capabilities(String contractVersion, String implementationStage, Map<String, Boolean> capabilities) {
     }
 
@@ -52,6 +57,9 @@ public class ArticleCapabilitiesController {
         this.agents = agents;
     }
 
+    /**
+     * 返回当前应用可用的文章能力。
+     */
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
     public ResultContext<Capabilities> capabilities() {
         boolean writing = commands.getIfAvailable() != null;

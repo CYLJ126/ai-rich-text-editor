@@ -20,6 +20,9 @@ import org.springframework.context.annotation.Import;
 
 import java.time.Clock;
 
+/**
+ * 装配文章目录、集合、共享和治理服务。
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.organization", name = "enabled", havingValue = "true")
 @Import({ArticleCollaborationConfiguration.class, ArticleGovernanceConfiguration.class})

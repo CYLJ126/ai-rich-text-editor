@@ -17,6 +17,9 @@ import java.util.Optional;
 
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 
+/**
+ * 保存自动共享规则、授权来源和处理任务。
+ */
 public final class ArticleSharingStore {
 
     private static final String SCOPE = "tenant_id=? AND workspace_id=? AND ";
@@ -38,9 +41,32 @@ public final class ArticleSharingStore {
         jdbc.queryForList("SELECT id FROM arte_article_share_job WHERE 1=0");
     }
 
+    /**
+     * 共享授权对应的规则和成员来源。
+     *
+     * @param grantId    授权记录标识
+     * @param articleId  文章标识
+     * @param generation 当前处理或使用的代次
+     * @param enabled    当前是否启用
+     */
     public record Source(String grantId, String articleId, long generation, boolean enabled) {
     }
 
+    /**
+     * 自动共享后台任务的处理进度。
+     *
+     * @param id          当前记录的标识
+     * @param scope       所属租户和工作空间
+     * @param ruleId      共享规则标识
+     * @param articleId   文章标识
+     * @param generation  当前处理或使用的代次
+     * @param ruleVersion 共享规则版本
+     * @param actor       执行操作的可信身份
+     * @param acceptedAt  操作受理时间
+     * @param attempts    后台任务已尝试次数
+     * @param state       当前处理状态
+     * @param reason      保存、状态变更或未处理的原因
+     */
     public record Job(String id, Scope scope, String ruleId, String articleId, long generation, long ruleVersion,
                       String actor, Instant acceptedAt, int attempts, String state, String reason) {
     }

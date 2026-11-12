@@ -27,6 +27,7 @@ import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
@@ -60,7 +61,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
- * 固定文章场景，使用 AI 公共受理、结果和回执接口。
+ * 发起文章 AI 调用、恢复原操作并读取写作提案。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
@@ -161,7 +162,7 @@ public final class ArticleAiService {
                     return readContext(auth, target, true, current -> {
                         sameActor(actor, current);
                         return conversations.find(id, current).flatMap(conversation -> database(() -> {
-                            var article = writing.get(actor, target);
+                            ArticleWriting.Detail article = writing.get(actor, target);
                             return new ConversationLink(id, target, article.article().title(), conversation.chatProfile());
                         }));
                     });
@@ -333,7 +334,7 @@ public final class ArticleAiService {
         if (request.text().isEmpty() && (request.task() == Task.REWRITE || request.task() == Task.TRANSLATE)) {
             throw new IllegalArgumentException("Task instruction required");
         }
-        var input = new StructuredValue.ObjectValue(instruction.isEmpty() ? Map.of()
+        StructuredValue.ObjectValue input = new StructuredValue.ObjectValue(instruction.isEmpty() ? Map.of()
                 : Map.of("instruction", new StructuredValue.StringValue(instruction)));
         return new EntryRequests.Action(request.task().action(), input, plan.target(), plan.references(), request.capability(),
                 request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens(), options(request, current));
@@ -356,6 +357,13 @@ public final class ArticleAiService {
                 Duration.ofSeconds(request.timeoutSeconds()));
     }
 
+    /**
+     * 本次调用选定的固定目标、资料和写作约定。
+     *
+     * @param target     本次操作的目标文章或资源
+     * @param references 参与本次操作的固定资料引用
+     * @param guidance   本次采用的写作约定
+     */
     private record Fixed(ResourceVersionRef target, List<ResourceVersionRef> references, String guidance) {
         private Fixed(ResourceVersionRef target, List<ResourceVersionRef> references) {
             this(target, references, null);
@@ -384,7 +392,7 @@ public final class ArticleAiService {
                     throw new ArticleFailure(SOURCE_UNAVAILABLE);
                 }
                 authorization.require(actor, read(other));
-                var revision = articles.revision(other, reference.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                ArticleJdbcStore.RevisionData revision = articles.revision(other, reference.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                 refs.add(new ResourceVersionRef(ARTICLE.value(), other.articleId(), Long.toString(reference.revisionNo()), null, null, revision.digest()));
             }
             if (selection.material() == Material.NONE) {
@@ -431,7 +439,7 @@ public final class ArticleAiService {
         if (base == null) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
-        var head = articles.head(target.scope().tenantId(), target.articleId(), current)
+        ArticleWriting.Summary head = articles.head(target.scope().tenantId(), target.articleId(), current)
                 .filter(value -> value.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
         if ((current || base.draftId() == null) && (head.articleVersion() != base.articleVersion() || head.revisionNo() != base.revisionNo())) {
             throw new ArticleFailure(VERSION_CONFLICT);
@@ -439,22 +447,49 @@ public final class ArticleAiService {
         if (base.draftId() == null) {
             return articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().document().canonicalJson();
         }
-        var draft = articles.draft(target, base.draftId(), subject(actor), current)
+        ArticleWriting.Draft draft = articles.draft(target, base.draftId(), subject(actor), current)
                 .filter(value -> "EDITING".equals(value.draft().state()) && value.draft().draftRevision() == base.draftRevision()
                         && value.draft().baseArticleVersion() == base.articleVersion() && value.draft().baseRevision() == base.revisionNo())
                 .orElseThrow(() -> new ArticleFailure(DRAFT_CONFLICT));
         return draft.document().canonicalJson();
     }
 
+    /**
+     * 可预览并采纳的 AI 写作结果。
+     *
+     * @param invocationId       AI 调用标识
+     * @param resultVersion      本次提案或步骤结果的版本
+     * @param resultDigest       用于确认提案或步骤结果的摘要
+     * @param text               正文、选区或模型输出的文本
+     * @param originalText       目标选区修改前的文本
+     * @param selection          本次固定的文章、范围或资料选择
+     * @param task               本次执行的写作任务类型
+     * @param sources            本次涉及的来源引用
+     * @param truncations        本次调用中资料被截断或省略的记录
+     * @param collectionCoverage 集合资料实际选入情况
+     */
     public record Proposal(String invocationId, long resultVersion, String resultDigest, String text,
                            String originalText,
                            Selection selection, Task task, List<SourceRef> sources,
                            List<ContextSnapshot.Truncation> truncations, CollectionCoverage collectionCoverage) {
     }
 
+    /**
+     * 集合资料实际进入本次调用的情况。
+     *
+     * @param membershipVersion 集合成员关系的版本
+     * @param articlesIncluded 选入本次处理的文章数
+     */
     public record CollectionCoverage(long membershipVersion, int articlesIncluded) {
     }
 
+    /**
+     * 采纳 AI 提案时需要核对的原调用和上下文。
+     *
+     * @param proposal 可预览和确认的 AI 写作结果
+     * @param row 与当前业务对象对应的持久化记录
+     * @param context 操作使用的可信上下文
+     */
     record Evidence(Proposal proposal, Row row, ExecutionContext context) {
     }
 
@@ -543,14 +578,14 @@ public final class ArticleAiService {
 
     private <T> Mono<T> executionContext(Authentication auth, Submit request, String key, Instant deadline,
                                          java.util.function.Function<ExecutionContext, Mono<T>> work) {
-        var operation = request.task() == null ? ArticleAiExecutionContext.Operation.CHAT : ArticleAiExecutionContext.Operation.ACTION;
+        ArticleAiExecutionContext.Operation operation = request.task() == null ? ArticleAiExecutionContext.Operation.CHAT : ArticleAiExecutionContext.Operation.ACTION;
         return contexts.prepare(auth, request.target(), operation, Duration.ofSeconds(request.timeoutSeconds()), request.budgetRef(),
                 properties.releaseRef(), aiKey(key), deadline, work);
     }
 
     private <T> Mono<T> readContext(Authentication auth, Target target, boolean conversation,
                                     java.util.function.Function<ExecutionContext, Mono<T>> work) {
-        var operation = conversation ? ArticleAiExecutionContext.Operation.CHAT_RECEIPT : ArticleAiExecutionContext.Operation.ACTION_RECEIPT;
+        ArticleAiExecutionContext.Operation operation = conversation ? ArticleAiExecutionContext.Operation.CHAT_RECEIPT : ArticleAiExecutionContext.Operation.ACTION_RECEIPT;
         return contexts.prepare(auth, target, operation, READ_TIMEOUT, null, properties.releaseRef(), null, work);
     }
 

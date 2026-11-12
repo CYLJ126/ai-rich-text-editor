@@ -16,6 +16,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * 装配文章检索服务及可选的索引投影。
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.search", name = "enabled", havingValue = "true")
 class ArticleSearchConfiguration {

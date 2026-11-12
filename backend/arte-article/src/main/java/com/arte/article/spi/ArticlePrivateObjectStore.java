@@ -8,9 +8,18 @@ package com.arte.article.spi;
  */
 public interface ArticlePrivateObjectStore {
 
+    /**
+     * 写入私有附件字节。
+     */
     void write(String key, byte[] payload);
 
+    /**
+     * 按预期大小读取私有对象。
+     */
     byte[] read(String key, long expectedSize);
 
+    /**
+     * 删除指定的私有对象。
+     */
     void delete(String key);
 }

@@ -10,6 +10,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -17,7 +18,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * H2 验证业务约束及脚本隔离；MySQL 的索引字节、CHECK 和行锁必须再在目标引擎验证。
+ * 在 H2 上验证文章建表脚本的约束和隔离。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
@@ -28,11 +29,12 @@ class ArticleDdlTest {
     void appliesOnlyNewTablesAndRejectsCrossScopeReferencesAndInvalidVersions() throws Exception {
         String ddl = Files.readString(Path.of("scripts/arte-article-ac0-ddl-mysql.sql"));
         String schema = ddl.replaceAll("(?im)^--.*$", "");
-        var statements = schema.split(";");
+        String[] statements = schema.split(";");
         for (String statement : statements) {
-            if (!statement.isBlank())
+            if (!statement.isBlank()) {
                 assertTrue(statement.stripLeading().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
                         .startsWith("create table if not exists arte_article_"), statement);
+            }
         }
         assertFalse(schema.toLowerCase(Locale.ROOT).contains("on delete cascade"));
         assertFalse(schema.toLowerCase(Locale.ROOT).contains("references arte_rt_"));
@@ -40,18 +42,18 @@ class ArticleDdlTest {
         String h2Ddl = ddl.replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
                 .replace("json_valid(canonical_json)", "canonical_json is json");
-        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID()
+        try (SingleConnectionDataSource source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID()
                 + ";MODE=MySQL", "sa", "", true)) {
             verifyConstraints(h2Ddl, source);
         }
     }
 
     private static void verifyConstraints(String h2Ddl, SingleConnectionDataSource source) throws Exception {
-        var jdbc = new JdbcTemplate(source);
+        JdbcTemplate jdbc = new JdbcTemplate(source);
         jdbc.execute("CREATE TABLE arte_rt_guard(id int PRIMARY KEY)");
         jdbc.update("INSERT INTO arte_rt_guard VALUES (7)");
-        try (var connection = source.getConnection()) {
-            var script = new ByteArrayResource(h2Ddl.getBytes(StandardCharsets.UTF_8));
+        try (Connection connection = source.getConnection()) {
+            ByteArrayResource script = new ByteArrayResource(h2Ddl.getBytes(StandardCharsets.UTF_8));
             ScriptUtils.executeSqlScript(connection, script);
             ScriptUtils.executeSqlScript(connection, script);
         }
@@ -80,7 +82,7 @@ class ArticleDdlTest {
         String upgrade = Files.readString(Path.of("scripts/arte-article-ac0-v2.11-upgrade-mysql.sql"))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceFirst("(?i),\\s+add constraint", ";\nALTER TABLE arte_article_document ADD CONSTRAINT");
-        try (var connection = source.getConnection()) {
+        try (Connection connection = source.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new ByteArrayResource(upgrade.getBytes(StandardCharsets.UTF_8)));
         }
         assertRestrictionMode(jdbc);

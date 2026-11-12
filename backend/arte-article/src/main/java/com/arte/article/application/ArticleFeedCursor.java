@@ -18,7 +18,7 @@ import java.util.Base64;
 import java.util.List;
 
 /**
- * 短期、绑定查询与操作者的全局候选扫描位置。每次交付重新检查 ACL。
+ * 记录跨空间文章列表的续读位置。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 20:44 ✾

@@ -2,10 +2,13 @@ package com.arte.article.contract;
 
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleDeliveryPolicy;
+import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -13,13 +16,16 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * 验证正文结构版本、交付规则和修订事件契约。
+ */
 class ArticleContractTest {
     @Test
     void javaBoundaryMatchesTheSharedEditorSchema() throws Exception {
-        try (var stream = getClass().getResourceAsStream("/com/arte/article/contract/article-schema-v1.json")) {
+        try (InputStream stream = getClass().getResourceAsStream("/com/arte/article/contract/article-schema-v1.json")) {
             assertNotNull(stream);
-            var schema = JsonMapper.builder().build().readTree(stream);
-            var limits = schema.path("limits");
+            JsonNode schema = JsonMapper.builder().build().readTree(stream);
+            JsonNode limits = schema.path("limits");
             assertEquals(ArticleContracts.SCHEMA_VERSION, schema.path("schemaVersion").asString());
             assertEquals(ArticleContentLimits.defaults(), new ArticleContentLimits(
                     limits.path("maxUtf8Bytes").asInt(), limits.path("maxNodes").asInt(), limits.path("maxDepth").asInt()));
@@ -32,9 +38,9 @@ class ArticleContractTest {
 
     @Test
     void deliveryPolicyCanOnlyNarrowExplicitTenantAndWorkspaceRules() {
-        var tenant = new ArticleDeliveryPolicy.Rule(1, true, Set.of("media.example", "internal.example"));
-        var workspace = new ArticleDeliveryPolicy.Rule(3, false, Set.of("media.example", "extra.example"));
-        var applied = ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, workspace);
+        ArticleDeliveryPolicy.Rule tenant = new ArticleDeliveryPolicy.Rule(1, true, Set.of("media.example", "internal.example"));
+        ArticleDeliveryPolicy.Rule workspace = new ArticleDeliveryPolicy.Rule(3, false, Set.of("media.example", "extra.example"));
+        ArticleDeliveryPolicy.EffectiveRules applied = ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, workspace);
         assertFalse(applied.publicPublication());
         assertEquals(Set.of("media.example"), applied.remoteImageHosts());
         assertEquals(3, applied.workspaceVersion());
@@ -44,17 +50,17 @@ class ArticleContractTest {
 
     @Test
     void linksAndPublicFollowRequireTheirOwnPoliciesAtBothLevels() {
-        var tenantLinks = new ArticleDeliveryPolicy.LinkRules(Duration.ofDays(7), true, false);
-        var workspaceLinks = new ArticleDeliveryPolicy.LinkRules(Duration.ofHours(12), false, true);
-        var tenant = new ArticleDeliveryPolicy.Rule(1, true, true, tenantLinks, Set.of());
-        var workspace = new ArticleDeliveryPolicy.Rule(2, false, false, workspaceLinks, Set.of());
-        var applied = ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, workspace);
+        ArticleDeliveryPolicy.LinkRules tenantLinks = new ArticleDeliveryPolicy.LinkRules(Duration.ofDays(7), true, false);
+        ArticleDeliveryPolicy.LinkRules workspaceLinks = new ArticleDeliveryPolicy.LinkRules(Duration.ofHours(12), false, true);
+        ArticleDeliveryPolicy.Rule tenant = new ArticleDeliveryPolicy.Rule(1, true, true, tenantLinks, Set.of());
+        ArticleDeliveryPolicy.Rule workspace = new ArticleDeliveryPolicy.Rule(2, false, false, workspaceLinks, Set.of());
+        ArticleDeliveryPolicy.EffectiveRules applied = ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, workspace);
 
         assertFalse(applied.publicPublication());
         assertFalse(applied.publicFollowLatest());
         assertEquals(new ArticleDeliveryPolicy.LinkRules(Duration.ofHours(12), false, false), applied.shareLinks());
         assertNull(ArticleDeliveryPolicy.EffectiveRules.intersect(null, workspace).shareLinks());
-        var publicationOnly = new ArticleDeliveryPolicy.Rule(3, true, Set.of());
+        ArticleDeliveryPolicy.Rule publicationOnly = new ArticleDeliveryPolicy.Rule(3, true, Set.of());
         applied = ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, publicationOnly);
         assertTrue(applied.publicPublication());
         assertFalse(applied.publicFollowLatest());
@@ -65,8 +71,8 @@ class ArticleContractTest {
 
     @Test
     void revisionEventCarriesOnlyFixedScopeAndVersionReferences() {
-        var scope = new Scope("tenant", "workspace");
-        var event = new ArticleRevisionCommitted(scope, "doc-1", 8, 3)
+        Scope scope = new Scope("tenant", "workspace");
+        PublicEvent event = new ArticleRevisionCommitted(scope, "doc-1", 8, 3)
                 .toPublicEvent("event-1", Instant.EPOCH);
         assertEquals(scope.tenantId(), event.scope().tenantId());
         assertEquals(scope.workspaceId(), event.scope().workspaceId());

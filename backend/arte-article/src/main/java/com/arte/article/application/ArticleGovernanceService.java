@@ -49,7 +49,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
- * 知识治理用同一文章事务和公共授权，版本与通知分别记录。
+ * 管理写作模板、文章引用、审阅、维护和通知。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 17:50 ✾
@@ -152,8 +152,8 @@ public final class ArticleGovernanceService {
                     expect(template.active() && template.version() == input.version());
                     RevisionData original = requireReusable(template.source());
                     String title = input.title() == null || input.title().isBlank() ? template.name() : text(input.title(), 500, true);
-                    var copy = codec.copy(original.view().document());
-                    var receipt = writing.create(actor, new Create(new CommandMeta(ContentDigests.key("template-create", operation), meta.traceId()),
+                    ArticleDocumentCodec.Document copy = codec.copy(original.view().document());
+                    SaveReceipt receipt = writing.create(actor, new Create(new CommandMeta(ContentDigests.key("template-create", operation), meta.traceId()),
                             input.scope(), null, title, new DocumentInput(original.view().document().schemaVersion(), copy.json()))).value();
                     store.copyDecision(receipt.articleId(), template, original.digest(), subject(actor), commands.now());
                     commands.changed(actor, input.scope(), "article:template:copied", operation, receipt.articleId(), receipt.articleVersion());

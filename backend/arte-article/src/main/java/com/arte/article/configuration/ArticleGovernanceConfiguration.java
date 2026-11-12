@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 文章治理配置
+ * 装配文章治理存储和 HTTP 入口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 17:50 ✾

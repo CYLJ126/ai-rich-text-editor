@@ -2,16 +2,14 @@ package com.arte.article.application;
 
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReason;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
-import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleEditPlan.Applied;
 import com.arte.article.contract.ArticleEditPlan.Preview;
-import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
-import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
@@ -32,7 +30,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
- * 受权知识读取及确定性文章编辑，正文提交复用文章写命令。
+ * 查询文章资料并预览和应用用户确认的正文修改。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:59 ✾
@@ -66,9 +64,23 @@ public final class ArticleKnowledgeService {
         this.collections = collections;
     }
 
+    /**
+     * 文章资料查询命中的固定修订或段落。
+     *
+     * @param title     文章标题或目标副本标题
+     * @param reference 本次引用的固定文章资料
+     * @param excerpt   命中位置附近的正文片段
+     */
     public record SearchHit(String title, ResourceVersionRef reference, String excerpt) {
     }
 
+    /**
+     * 本次资料查询的命中列表和扫描状态。
+     *
+     * @param items       本页或本次操作包含的条目
+     * @param nextCursor  存在下一页时使用的游标
+     * @param scanLimited 是否因候选扫描上限而未读取完整结果
+     */
     public record SearchResults(List<SearchHit> items, String nextCursor, boolean scanLimited) {
     }
 
@@ -84,7 +96,7 @@ public final class ArticleKnowledgeService {
         return tx.readOnly(() -> {
             List<SearchHit> hits = new ArrayList<>();
             for (ArticleSearch.Match match : result.items()) {
-                var article = match.article();
+                ArticleWriting.Summary article = match.article();
                 Target target = new Target(scope, article.articleId());
                 if (!authorization.check(actor, ArticleAiService.read(target)).allowed()) {
                     continue;
@@ -165,15 +177,15 @@ public final class ArticleKnowledgeService {
 
     private Applied save(TrustedActor actor, ArticleEditPlan plan, Preview candidate, CommandMeta meta) {
         Target target = plan.target();
-        var base = plan.base();
+        ArticleAi.Base base = plan.base();
         if (base.draftId() != null) {
-            var draft = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), plan.editorInstance(),
+            ArticleWriting.DraftReceipt draft = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), plan.editorInstance(),
                     base.draftRevision(), base.articleVersion(), base.revisionNo(), candidate.candidate())).value();
             return new Applied(target, draft.baseArticleVersion(), draft.baseRevision(), draft.draftId(), draft.draftRevision(), candidate.candidateDigest());
         }
         String title = articles.head(target.scope().tenantId(), target.articleId(), true)
                 .filter(head -> head.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().title();
-        var saved = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
+        ArticleContracts.SaveReceipt saved = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
                 title, candidate.candidate())).value();
         return new Applied(target, saved.articleVersion(), saved.revisionNo(), null, null, saved.contentDigest());
     }

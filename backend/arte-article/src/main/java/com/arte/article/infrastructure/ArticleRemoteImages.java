@@ -28,6 +28,13 @@ public final class ArticleRemoteImages implements AutoCloseable {
             .connectTimeout(2, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).callTimeout(4, TimeUnit.SECONDS)
             .connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS)).build();
 
+    /**
+     * 从远程地址取得并校验的图片。
+     *
+     * @param mediaType 附件或导出产物的媒体类型
+     * @param payload   本次处理的原始正文或文件数据
+     * @param hosts     允许访问的远程主机
+     */
     public record Image(String mediaType, byte[] payload, Set<String> hosts) {
     }
 

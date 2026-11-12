@@ -23,7 +23,7 @@ import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 
 /**
- * 只在固定树和稳定节点上构造候选，生成的节点标识可重放。
+ * 按稳定节点和固定基准预览文章修改。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:59 ✾

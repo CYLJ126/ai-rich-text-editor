@@ -11,6 +11,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import static com.arte.article.contract.ArticleContracts.PUBLIC_HTTP_PREFIX;
 
+/**
+ * 提供匿名读者可访问的公开文章检索。
+ */
 @RestController
 @RequestMapping(PUBLIC_HTTP_PREFIX)
 public class ArticlePublicSearchController {
@@ -20,6 +23,9 @@ public class ArticlePublicSearchController {
         this.search = search;
     }
 
+    /**
+     * 检索可匿名阅读的已发布文章。
+     */
     @AnonymousAccess
     @GetMapping("/search")
     public ResponseEntity<?> search(@RequestParam String keyword, @RequestParam(required = false) String cursor,

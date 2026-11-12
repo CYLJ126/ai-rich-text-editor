@@ -8,10 +8,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * AC0 冻结的写作边界
- * <p>
- * 所有输入仍须经过应用服务的当前授权和正文验证。
- * 不接受 actor、owner、ACL 或客户端派生的 Markdown／纯文本作为正文权威。
+ * 定义创建、保存、列出文章和同步私有草稿的契约。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
@@ -46,7 +43,10 @@ public final class ArticleContracts {
     }
 
     /**
-     * schemaVersion 位于信封中；canonicalJson 的根仍为原生 ProseMirror doc。
+     * 写入时提供的正文及其结构版本。
+     *
+     * @param schemaVersion 正文或协议采用的结构版本
+     * @param canonicalJson 规范化后的正文 JSON
      */
     public record DocumentInput(String schemaVersion, String canonicalJson) {
         public DocumentInput {
@@ -56,7 +56,14 @@ public final class ArticleContracts {
     }
 
     /**
-     * 默认私有；父目录为空表示根目录，不能借目录继承权限。
+     * 创建文章并保存初始正文的命令。
+     *
+     * @param meta 包含幂等键和追踪标识的命令元数据
+     * @param scope 所属租户和工作空间
+     * @param folderId 目录标识
+     * @param title 文章标题或目标副本标题
+     * @param document 正文结构及其内容
+     * @param sharingConfirmation 对目标位置共享影响的确认凭据
      */
     public record Create(CommandMeta meta, Scope scope, String folderId, String title, DocumentInput document,
                          String sharingConfirmation) {
@@ -69,14 +76,32 @@ public final class ArticleContracts {
             Objects.requireNonNull(scope);
             Objects.requireNonNull(document);
             title = checkedTitle(title);
-            if (folderId != null) resourceId(folderId);
+            if (folderId != null) {
+                resourceId(folderId);
+            }
         }
     }
 
-    public enum SaveReason {AUTO_SAVE, MANUAL_SAVE}
+    /**
+     * 创建正式修订时的保存来源。
+     */
+    public enum SaveReason {
+        // 编辑器自动保存
+        AUTO_SAVE,
+        // 用户主动保存
+        MANUAL_SAVE
+    }
 
     /**
-     * 自动和手动保存共用此命令；响应未知时冻结原键、基准及载荷。
+     * 基于当前版本保存正式正文的命令。
+     *
+     * @param meta 包含幂等键和追踪标识的命令元数据
+     * @param scope 所属租户和工作空间
+     * @param articleId 文章标识
+     * @param expectedVersion 调用方预期的资源版本
+     * @param reason 保存、状态变更或未处理的原因
+     * @param title 文章标题或目标副本标题
+     * @param document 正文结构及其内容
      */
     public record Save(CommandMeta meta, Scope scope, String articleId, long expectedVersion,
                        SaveReason reason, String title, DocumentInput document) {
@@ -92,7 +117,17 @@ public final class ArticleContracts {
     }
 
     /**
-     * 私有分支的同步仅推进 draftRevision，不推进正式 articleVersion。
+     * 同步私有草稿正文的命令。
+     *
+     * @param meta 包含幂等键和追踪标识的命令元数据
+     * @param scope 所属租户和工作空间
+     * @param articleId 文章标识
+     * @param draftId 私有草稿标识
+     * @param editorInstance 编辑器实例标识
+     * @param expectedDraftRevision 调用方预期的草稿修订号
+     * @param baseArticleVersion 草稿所依据的正式文章版本
+     * @param baseRevision 草稿或编辑所依据的正式修订号
+     * @param document 正文结构及其内容
      */
     public record SyncDraft(CommandMeta meta, Scope scope, String articleId, String draftId,
                             String editorInstance, long expectedDraftRevision, long baseArticleVersion,
@@ -111,7 +146,11 @@ public final class ArticleContracts {
     }
 
     /**
-     * 为空明确表示全部可访问空间；游标必须绑定主体和完整查询摘要，不能充当授权。
+     * 文章首页的空间筛选和分页条件。
+     *
+     * @param workspaceFilters 选定的工作空间范围
+     * @param cursor 继续读取下一页使用的游标
+     * @param limit 本次最多返回的条数
      */
     public record HomeQuery(List<Scope> workspaceFilters, String cursor, int limit) {
         public HomeQuery {
@@ -128,7 +167,13 @@ public final class ArticleContracts {
     }
 
     /**
-     * 正文修订与资源 CAS 分别返回；回执只保存摘要及引用，不复制正文。
+     * 保存文章后确认的资源版本和正文摘要。
+     *
+     * @param articleId 文章标识
+     * @param articleVersion 文章资源版本
+     * @param revisionNo 文章正文修订号
+     * @param contentDigest 规范化内容的摘要
+     * @param noChange 本次保存是否未改变内容
      */
     public record SaveReceipt(String articleId, long articleVersion, long revisionNo, String contentDigest,
                               boolean noChange) {

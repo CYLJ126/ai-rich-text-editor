@@ -11,6 +11,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * 验证 AI 文本转换和固定选区修改。
+ */
 class ArticleAiDocumentTest {
 
     private final ArticleDocumentCodec codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
@@ -30,14 +33,14 @@ class ArticleAiDocumentTest {
 
     @Test
     void replacesOnlyTheConfirmedUtf16RangeAndRetainsSurroundingNodesAndMarks() {
-        var range = new Range("paragraph", 3, 5);
+        Range range = new Range("paragraph", 3, 5);
         assertEquals("目标", ArticleAnchors.rangeText(DOCUMENT, range.nodeId(), range.from(), range.to()));
-        var changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, range, false, "人工修改\n第二行"));
+        ArticleDocumentCodec.Document changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, range, false, "人工修改\n第二行"));
         JsonNode original = json.readTree(codec.validate(new DocumentInput(ArticleContracts.SCHEMA_VERSION, DOCUMENT)).json()).path("content");
         JsonNode blocks = json.readTree(changed.json()).path("content");
         assertEquals(original.get(0), blocks.get(0));
         assertEquals(original.get(2), blocks.get(2));
-        var content = blocks.get(1).path("content");
+        JsonNode content = blocks.get(1).path("content");
         assertEquals("前🙂", content.get(0).path("text").asString());
         assertEquals("bold", content.get(0).path("marks").get(0).path("type").asString());
         assertEquals("人工修改", content.get(1).path("text").asString());
@@ -49,13 +52,13 @@ class ArticleAiDocumentTest {
 
     @Test
     void continuationOnlyInsertsAtTheConfirmedEnd() {
-        var changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写"));
+        ArticleDocumentCodec.Document changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写"));
         assertEquals("前🙂目标续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
     }
 
     @Test
     void parsesApprovedMarkdownBlocksWithoutCreatingArbitraryHtmlOrUrlNodes() {
-        var result = codec.validate(ArticleAiDocument.fresh("## 提纲\n- 第一项\n- 第二项\n\n<img src=x>"));
+        ArticleDocumentCodec.Document result = codec.validate(ArticleAiDocument.fresh("## 提纲\n- 第一项\n- 第二项\n\n<img src=x>"));
         JsonNode blocks = json.readTree(result.json()).path("content");
         assertEquals("heading", blocks.get(0).path("type").asString());
         assertEquals(2, blocks.get(0).path("attrs").path("level").asInt());
@@ -66,7 +69,7 @@ class ArticleAiDocumentTest {
 
     @Test
     void chapterContainsNestedHeadingsAndStopsAtTheNextPeer() {
-        var section = ArticleSections.canonical(DOCUMENT, "first");
+        String section = ArticleSections.canonical(DOCUMENT, "first");
         assertTrue(section.contains("章节正文"));
         assertTrue(section.contains("一节"));
         assertFalse(section.contains("第二章"));

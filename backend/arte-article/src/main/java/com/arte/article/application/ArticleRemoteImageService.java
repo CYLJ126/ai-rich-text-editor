@@ -10,10 +10,13 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.workspace.TenantPolicy;
+import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.workspace.PolicyStore;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static com.arte.article.application.ArticleOrganizationCommands.request;
@@ -24,7 +27,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 下载与写入分离，绑定时再次校验当前权限及每个经过的主机。
+ * 将经校验的远程图片导入为私有文章附件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -81,8 +84,8 @@ public final class ArticleRemoteImageService {
     }
 
     private Set<String> hosts(Scope scope, boolean current) {
-        var tenant = current ? policies.findCurrentTenantPolicy(scope.tenantId()) : policies.findTenantPolicy(scope.tenantId());
-        var workspace = current ? policies.findCurrentWorkspacePolicy(scope) : policies.findWorkspacePolicy(scope);
+        Optional<TenantPolicy> tenant = current ? policies.findCurrentTenantPolicy(scope.tenantId()) : policies.findTenantPolicy(scope.tenantId());
+        Optional<WorkspacePolicy> workspace = current ? policies.findCurrentWorkspacePolicy(scope) : policies.findWorkspacePolicy(scope);
         if (tenant.filter(policy -> policy.rules().egressTypes().contains(ARTICLE)).isEmpty()
                 || workspace.filter(policy -> policy.rules().egressTypes().contains(ARTICLE)).isEmpty()) {
             throw new ArticleFailure(ACCESS_DENIED);

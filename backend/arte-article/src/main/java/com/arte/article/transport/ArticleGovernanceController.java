@@ -37,76 +37,97 @@ public class ArticleGovernanceController {
         this.transactions = transactions;
     }
 
+    /**
+     * 列出当前空间可用的文章模板。
+     */
     @PostMapping("/templates/list")
     public ResultContext<?> templates(@RequestBody Scope scope) {
         return ResultContext.success(governance.templates(actors.currentActor(), scope));
     }
 
+    /**
+     * 将固定文章修订登记为模板。
+     */
     @PostMapping("/templates/create")
     public ResultContext<?> createTemplate(@RequestBody CreateTemplate input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.registerTemplate(actor, input, meta(key)));
     }
 
+    /**
+     * 停用指定版本的文章模板。
+     */
     @PostMapping("/templates/disable")
     public ResultContext<?> disableTemplate(@RequestBody DisableTemplate input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.disableTemplate(actor, input, meta(key)));
     }
 
+    /** 按固定模板修订创建私有文章。 */
     @PostMapping("/templates/use")
     public ResultContext<?> useTemplate(@RequestBody UseTemplate input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.useTemplate(actor, input, meta(key)));
     }
 
+    /** 查询文章的引用和可见反链。 */
     @PostMapping("/references/list")
     public ResultContext<?> references(@RequestBody Target target) {
         return ResultContext.success(governance.links(actors.currentActor(), target));
     }
 
+    /** 建立固定文章引用。 */
     @PostMapping("/references/create")
     public ResultContext<?> reference(@RequestBody CreateLink input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.link(actor, input, meta(key)));
     }
 
+    /** 移除指定的文章引用。 */
     @PostMapping("/references/delete")
     public ResultContext<?> unlink(@RequestBody LinkId input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.unlink(actor, input.target(), input.id(), meta(key)));
     }
 
+    /** 列出当前文章的审阅记录。 */
     @PostMapping("/reviews/list")
     public ResultContext<?> reviews(@RequestBody Target target) {
         return ResultContext.success(governance.reviews(actors.currentActor(), target));
     }
 
+    /** 分页查找有资格的审阅人。 */
     @PostMapping("/reviews/reviewers")
     public ResultContext<?> reviewers(@RequestBody Reviewers input) {
         return ResultContext.success(governance.reviewers(actors.currentActor(), input.target(), input.page()));
     }
 
+    /** 为固定文章修订发起审阅。 */
     @PostMapping("/reviews/create")
     public ResultContext<?> requestReview(@RequestBody RequestReview input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.requestReview(actor, input, meta(key)));
     }
 
+    /** 提交审阅意见或变更审阅状态。 */
     @PostMapping("/reviews/update")
     public ResultContext<?> updateReview(@RequestBody UpdateReview input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.updateReview(actor, input, meta(key)));
     }
 
+    /** 读取文章的维护计划。 */
     @PostMapping("/maintenance/get")
     public ResultContext<?> maintenance(@RequestBody Target target) {
         return ResultContext.success(governance.maintenance(actors.currentActor(), target));
     }
 
+    /** 更新维护计划或确认验证修订。 */
     @PostMapping("/maintenance/save")
     public ResultContext<?> maintain(@RequestBody ChangeMaintenance input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.maintain(actor, input, meta(key)));
     }
 
+    /** 查询当前用户的站内通知。 */
     @PostMapping("/inbox/list")
     public ResultContext<?> inbox(@RequestBody Scope scope) {
         return write(actor -> governance.inbox(actor, scope));
     }
 
+    /** 将指定通知标记为已读。 */
     @PostMapping("/inbox/read")
     public ResultContext<?> readNotice(@RequestBody MarkRead input) {
         return write(actor -> {
@@ -115,6 +136,7 @@ public class ArticleGovernanceController {
         });
     }
 
+    /** 提交对文章的访问申请。 */
     @PostMapping("/access/request")
     public ResultContext<?> requestAccess(@RequestBody AccessApplication input) {
         return write(actor -> {
@@ -123,16 +145,19 @@ public class ArticleGovernanceController {
         });
     }
 
+    /** 读取本人写作偏好和空间术语。 */
     @PostMapping("/writing/get")
     public ResultContext<?> settings(@RequestBody Scope scope) {
         return ResultContext.success(governance.settings(actors.currentActor(), scope));
     }
 
+    /** 保存本人写作偏好。 */
     @PostMapping("/writing/profile")
     public ResultContext<?> profile(@RequestBody ChangeProfile input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.saveProfile(actor, input, meta(key)));
     }
 
+    /** 更新空间术语及发布审阅规则。 */
     @PostMapping("/writing/terms")
     public ResultContext<?> terms(@RequestBody ChangeTerms input, @RequestHeader("Idempotency-Key") String key) {
         return write(actor -> governance.saveTerms(actor, input, meta(key)));
@@ -146,9 +171,21 @@ public class ArticleGovernanceController {
         return new CommandMeta(key, UUID.randomUUID().toString());
     }
 
+    /**
+     * 定位一条待删除文章引用的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param id 当前记录的标识
+     */
     public record LinkId(Target target, String id) {
     }
 
+    /**
+     * 查询文章审阅候选人的分页条件。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param page 页码、页大小等分页条件
+     */
     public record Reviewers(Target target, long page) {
     }
 }

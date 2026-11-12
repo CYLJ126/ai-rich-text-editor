@@ -59,7 +59,7 @@ public final class ArticleAutomationDrafts {
             throw new ArticleFailure(PROPAGATION_DENIED);
         }
         long revision = Long.parseLong(run.intent().target().version());
-        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        ResourceRef ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         List<AccessRequest> gates = List.of(new AccessRequest(target.scope(), ref, ARTICLE_READ, "article-automation"),
                 new AccessRequest(target.scope(), ref, ARTICLE_EDIT, "article-automation"),
                 new AccessRequest(target.scope(), ref, ARTICLE_EXPORT, "article-automation"));

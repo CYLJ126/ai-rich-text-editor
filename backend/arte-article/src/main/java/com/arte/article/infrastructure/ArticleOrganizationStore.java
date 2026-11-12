@@ -23,6 +23,9 @@ import java.util.Optional;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
+/**
+ * 保存目录、集合、标签和个人阅读状态。
+ */
 public final class ArticleOrganizationStore {
 
     private static final String SCOPE = "tenant_id=? AND workspace_id=? AND ";
@@ -50,12 +53,34 @@ public final class ArticleOrganizationStore {
         }
     }
 
+    /**
+     * 目录持久化信息及其状态。
+     *
+     * @param view    当前记录对调用方可见的业务信息
+     * @param state   当前处理状态
+     * @param creator 发起创建的用户
+     */
     public record FolderRow(Folder view, String state, String creator) {
     }
 
+    /**
+     * 集合持久化信息及其状态。
+     *
+     * @param view    当前记录对调用方可见的业务信息
+     * @param cover   文章封面
+     * @param state   当前处理状态
+     * @param creator 发起创建的用户
+     */
     public record CollectionRow(ResourceCollection view, String cover, String state, String creator) {
     }
 
+    /**
+     * 文章在目录或集合中的成员关系。
+     *
+     * @param articleId 文章标识
+     * @param generation 当前处理或使用的代次
+     * @param rank 条目在所属列表中的排序值
+     */
     public record Relation(String articleId, long generation, long rank) {
     }
 

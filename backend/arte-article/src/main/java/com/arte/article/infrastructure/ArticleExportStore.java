@@ -15,7 +15,7 @@ import static com.arte.article.infrastructure.ArticleCollaborationStore.lock;
 import static com.arte.article.infrastructure.ArticleCollaborationStore.timestamp;
 
 /**
- * 文章导出持久化层操作
+ * 保存文章导出任务及其生成状态。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -31,6 +31,12 @@ public final class ArticleExportStore {
         jdbc = new JdbcTemplate(context.dataSource());
     }
 
+    /**
+     * 已登记的导出任务和产物位置。
+     *
+     * @param view    当前记录对调用方可见的业务信息
+     * @param subject 执行操作或被授予权限的主体
+     */
     public record Row(Export view, String subject) {
     }
 

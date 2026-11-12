@@ -8,6 +8,7 @@ import com.arte.article.contract.ArticleWriting.*;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.ResultSet;
@@ -18,6 +19,9 @@ import java.util.*;
 
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 
+/**
+ * 保存文章正文、修订、草稿及其目录位置。
+ */
 public final class ArticleJdbcStore {
 
     private static final String HEAD = "id,tenant_id,workspace_id,title,author_display,updated_by,version,current_revision,updated_at,state,created_by,access_restriction_mode";
@@ -40,18 +44,54 @@ public final class ArticleJdbcStore {
         this.search = search;
     }
 
+    /**
+     * 文章当前正式版本和访问限制。
+     *
+     * @param view        当前记录对调用方可见的业务信息
+     * @param state       当前处理状态
+     * @param createdBy   创建者标识
+     * @param restriction 文章当前的访问限制方式
+     */
     public record Head(Summary view, String state, String createdBy, String restriction) {
     }
 
+    /**
+     * 持久化的目录信息和生命周期状态。
+     *
+     * @param scope 所属租户和工作空间
+     * @param id 当前记录的标识
+     * @param state 当前处理状态
+     * @param version 当前记录的版本
+     * @param createdBy 创建者标识
+     */
     public record Folder(Scope scope, String id, String state, long version, String createdBy) {
     }
 
+    /**
+     * 固定修订及其内容摘要。
+     *
+     * @param view 当前记录对调用方可见的业务信息
+     * @param digest 内容或原操作的校验摘要
+     * @param plainText 从正文提取的纯文本
+     */
     public record RevisionData(Revision view, String digest, String plainText) {
     }
 
+    /**
+     * 文章列表排序的续读位置。
+     *
+     * @param updatedAt 最近更新时间
+     * @param articleId 文章标识
+     */
     public record Cursor(Instant updatedAt, String articleId) {
     }
 
+    /**
+     * 用于文章列表排序的候选记录。
+     *
+     * @param head 文章当前正式版本
+     * @param orderTime 列表排序所用的时间
+     */
     public record FeedRow(Head head, Instant orderTime) {
     }
 
@@ -227,7 +267,7 @@ public final class ArticleJdbcStore {
     public Optional<RevisionData> revision(Target target, long revision) {
         return jdbc.query("SELECT * FROM arte_article_revision WHERE " + TARGET + "article_id=? AND revision_no=?",
                         (r, n) -> {
-                            var snapshot = metadata(r);
+                            MetadataSnapshot snapshot = metadata(r);
                             return new RevisionData(new Revision(revisionSummary(r, snapshot.title(), List.of()), snapshot.metadata(),
                                     new DocumentInput(r.getString("document_schema"), r.getString("canonical_json"))),
                                     r.getString("content_digest"), r.getString("plain_text"));
@@ -281,6 +321,15 @@ public final class ArticleJdbcStore {
                 """ + slots + ")", String.class, args.toArray()));
     }
 
+    /**
+     * 参与关键词检索的一份固定修订。
+     *
+     * @param articleId 文章标识
+     * @param revisionNo 文章正文修订号
+     * @param title 文章标题或目标副本标题
+     * @param bodyOffset 正文片段在检索文本中的起始偏移
+     * @param excerpt 命中位置附近的正文片段
+     */
     public record KeywordRevision(String articleId, long revisionNo, String title, int bodyOffset, String excerpt) {
     }
 
@@ -300,14 +349,16 @@ public final class ArticleJdbcStore {
     }
 
     public List<RevisionSummary> history(Target target, long before, int limit) {
-        var rows = jdbc.query("""
+        List<RevisionSummary> rows = jdbc.query("""
                         SELECT revision_no,metadata_snapshot,origin_kind,created_by,created_at
                         FROM arte_article_revision WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revision_no<?
                         ORDER BY revision_no DESC LIMIT ?
                         """, (r, n) -> revisionSummary(r, metadata(r).title(), List.of()), target.scope().tenantId(),
                 target.scope().workspaceId(), target.articleId(), before, limit);
-        if (rows.isEmpty()) return rows;
-        var names = new java.util.HashMap<Long, List<String>>();
+        if (rows.isEmpty()) {
+            return rows;
+        }
+        HashMap<Long, List<String>> names = new java.util.HashMap<Long, List<String>>();
         jdbc.query("""
                         SELECT revision_no,name FROM arte_article_revision_checkpoint
                         WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revision_no BETWEEN ? AND ?
@@ -384,8 +435,10 @@ public final class ArticleJdbcStore {
     }
 
     private MetadataSnapshot metadata(ResultSet result) throws SQLException {
-        var node = json.readTree(result.getString("metadata_snapshot"));
-        if (node.isString()) node = json.readTree(node.asString()); // H2 JSON text binding
+        JsonNode node = json.readTree(result.getString("metadata_snapshot"));
+        if (node.isString()) {
+            node = json.readTree(node.asString()); // H2 JSON text binding
+        }
         return json.treeToValue(node, MetadataSnapshot.class);
     }
 
@@ -398,6 +451,12 @@ public final class ArticleJdbcStore {
         return new Scope(r.getString("tenant_id"), r.getString("workspace_id"));
     }
 
+    /**
+     * 写入修订时固定的标题和元数据。
+     *
+     * @param title 文章标题或目标副本标题
+     * @param metadata 文章标题之外的元数据
+     */
     private record MetadataSnapshot(String title, Metadata metadata) {
     }
 }

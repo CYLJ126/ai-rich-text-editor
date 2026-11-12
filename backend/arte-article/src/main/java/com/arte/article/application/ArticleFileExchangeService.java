@@ -48,7 +48,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
- * 在正式命令中提交导入，导出任务在生成和下载时重新读取当前权限。
+ * 预览并导入文章文件，生成和下载导出产物。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -87,22 +87,64 @@ public final class ArticleFileExchangeService {
         this.identities = identities;
     }
 
+    /**
+     * 确认导入前显示的正文和附件检查结果。
+     *
+     * @param digest          内容或原操作的校验摘要
+     * @param title           文章标题或目标副本标题
+     * @param canonicalJson   规范化后的正文 JSON
+     * @param warnings        需要向用户说明的导入或处理提示
+     * @param attachmentCount 附件数量
+     */
     public record ImportPreview(String digest, String title, String canonicalJson, List<String> warnings,
                                 int attachmentCount) {
     }
 
+    /**
+     * 可以打包导出或导入的文章内容。
+     *
+     * @param schemaVersion 正文或协议采用的结构版本
+     * @param title         文章标题或目标副本标题
+     * @param document      正文结构及其内容
+     */
     public record Portable(String schemaVersion, String title, JsonNode document) {
     }
 
+    /**
+     * 导出包中一项附件的清单记录。
+     *
+     * @param id        当前记录的标识
+     * @param name      用于显示的名称
+     * @param mediaType 附件或导出产物的媒体类型
+     * @param size      附件文件字节数
+     * @param digest    内容或原操作的校验摘要
+     */
     public record Entry(String id, String name, String mediaType, long size, String digest) {
     }
 
+    /**
+     * 文章导出包的格式、正文和附件清单。
+     *
+     * @param attachments 正文关联的附件或交付附件标识
+     */
     public record Manifest(List<Entry> attachments) {
     }
 
+    /**
+     * 导入包中已经读取的附件。
+     *
+     * @param entry 清单中的对应记录
+     * @param payload 本次处理的原始正文或文件数据
+     */
     private record ImportedFile(Entry entry, byte[] payload) {
     }
 
+    /**
+     * 解析后的导入正文、附件和提示。
+     *
+     * @param preview 向用户显示的操作结果预览
+     * @param files 导入包中的附件清单或已读取文件
+     */
     private record Parsed(ImportPreview preview, List<ImportedFile> files) {
     }
 

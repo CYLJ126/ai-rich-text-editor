@@ -38,9 +38,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 文章组织能力服务
- * <p>
- * 目录位置、个人视图、文章标签与文章级访问限制。
+ * 管理目录位置、文章标签、个人收藏和访问限制。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 22:40 ✾
@@ -217,6 +215,12 @@ public final class ArticleOrganizationService {
                 });
     }
 
+    /**
+     * 复制目录时选中的文章和固定修订。
+     *
+     * @param articleId  文章标识
+     * @param revisionNo 文章正文修订号
+     */
     public record CopyArticle(String articleId, long revisionNo) {
         public CopyArticle {
             ArticleContracts.resourceId(articleId);
@@ -384,6 +388,13 @@ public final class ArticleOrganizationService {
                 });
     }
 
+    /**
+     * 批量移动中的一篇文章及其位置基准。
+     *
+     * @param articleId       文章标识
+     * @param articleVersion  文章资源版本
+     * @param positionVersion 文章所在目录及排序位置的版本
+     */
     public record MoveItem(String articleId, long articleVersion, long positionVersion) {
         public MoveItem {
             ArticleContracts.resourceId(articleId);

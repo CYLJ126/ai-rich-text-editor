@@ -31,7 +31,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 将文章关系映射到 core 集合契约。
+ * 管理文章集合及成员关系。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 22:40 ✾

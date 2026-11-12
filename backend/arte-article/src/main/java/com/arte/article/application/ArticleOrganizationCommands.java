@@ -22,9 +22,7 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 
 /**
- * 文章组织能力
- * <p>
- * 它的意义是让摆放、归类和授权各自独立
+ * 为目录、集合和共享写操作统一处理授权、幂等和审计。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 22:40 ✾

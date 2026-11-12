@@ -13,6 +13,7 @@ import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
@@ -32,6 +33,9 @@ import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
+/**
+ * 处理文章正文、修订、检查点和私有草稿。
+ */
 public final class ArticleWritingService implements ArticleCommandService {
 
     private final ArticleJdbcStore store;
@@ -96,13 +100,13 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     @Override
     public CommandReceipt<SaveReceipt> create(TrustedActor actor, Create input) {
-        var content = codec.validate(input.document());
+        ArticleDocumentCodec.Document content = codec.validate(input.document());
         Scope scope = input.scope();
-        var gates = new ArrayList<AccessRequest>();
+        ArrayList<AccessRequest> gates = new ArrayList<AccessRequest>();
         gates.add(new AccessRequest(scope, new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId()),
                 ARTICLE_CREATE, "article-create"));
         if (input.folderId() != null) {
-            var folder = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, input.folderId());
+            ResourceRef folder = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, input.folderId());
             gates.add(new AccessRequest(scope, folder, ARTICLE_FOLDER_READ, "article-create"));
             gates.add(new AccessRequest(scope, folder, ARTICLE_FOLDER_EDIT, "article-create"));
         }
@@ -133,8 +137,8 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     @Override
     public CommandReceipt<SaveReceipt> save(TrustedActor actor, Save input) {
-        var content = codec.validate(input.document());
-        var target = new Target(input.scope(), input.articleId());
+        ArticleDocumentCodec.Document content = codec.validate(input.document());
+        Target target = new Target(input.scope(), input.articleId());
         return write(actor, input.meta(), target, "article:save", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(input.title(), Long.toString(input.expectedVersion()), input.reason().name(), content.digest()),
                 value -> {
@@ -151,8 +155,8 @@ public final class ArticleWritingService implements ArticleCommandService {
                 java.util.Arrays.asList(Long.toString(expected), title, metadata.summary(), metadata.cover(), metadata.articleType()),
                 value -> {
                 }, operation -> {
-                    var head = current(target);
-                    var prior = revisionData(target, head.view().revisionNo());
+                    Head head = current(target);
+                    ArticleJdbcStore.RevisionData prior = revisionData(target, head.view().revisionNo());
                     return saveRevision(actor, target, expected, title, metadata,
                             document(prior), "METADATA", null, false, operation);
                 });
@@ -165,7 +169,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         return write(actor, meta, target, "article:revision:restore", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(Long.toString(expected), Long.toString(source)), value -> {
                 }, operation -> {
-                    var prior = revisionData(target, source);
+                    ArticleJdbcStore.RevisionData prior = revisionData(target, source);
                     return saveRevision(actor, target, expected, prior.view().summary().title(), prior.view().metadata(),
                             document(prior), "RESTORE", source, true, operation);
                 });
@@ -174,8 +178,9 @@ public final class ArticleWritingService implements ArticleCommandService {
     public CommandReceipt<Checkpoint> checkpoint(TrustedActor actor, CommandMeta meta, Target target,
                                                  long revisionNo, String name) {
         ArticleContracts.version(revisionNo);
-        if (name == null || name.isBlank() || name.length() > 100)
+        if (name == null || name.isBlank() || name.length() > 100) {
             throw new IllegalArgumentException("invalid checkpoint name");
+        }
         return write(actor, meta, target, "article:revision:checkpoint", ArticleWriting.CHECKPOINT_RESULT_SCHEMA, Checkpoint.class,
                 List.of(Long.toString(revisionNo), name), value -> {
                 }, operation -> {
@@ -195,13 +200,14 @@ public final class ArticleWritingService implements ArticleCommandService {
         com.arte.core.utils.platform.PlatformChecks.id(instance, "editorInstance");
         ArticleContracts.version(baseVersion);
         ArticleContracts.version(baseRevision);
-        var content = codec.validate(document);
+        ArticleDocumentCodec.Document content = codec.validate(document);
         return write(actor, meta, target, "article:draft:create", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(instance, Long.toString(baseVersion), Long.toString(baseRevision), content.digest()),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
-                    var head = current(target).view();
-                    if (head.articleVersion() != baseVersion || head.revisionNo() != baseRevision)
+                    Summary head = current(target).view();
+                    if (head.articleVersion() != baseVersion || head.revisionNo() != baseRevision) {
                         throw new ArticleFailure(VERSION_CONFLICT);
+                    }
                     String id = ids.nextId();
                     store.createDraft(target, id, subject(actor), instance, baseVersion, baseRevision, content,
                             PlatformTimes.businessNow(clock));
@@ -211,17 +217,18 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     public CommandReceipt<DraftReceipt> syncDraft(TrustedActor actor, SyncDraft input) {
-        var target = new Target(input.scope(), input.articleId());
-        var content = codec.validate(input.document());
+        Target target = new Target(input.scope(), input.articleId());
+        ArticleDocumentCodec.Document content = codec.validate(input.document());
         return write(actor, input.meta(), target, "article:draft:save", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(input.draftId(), input.editorInstance(), Long.toString(input.expectedDraftRevision()),
                         Long.toString(input.baseArticleVersion()), Long.toString(input.baseRevision()), content.digest()),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
-                    var draft = ownDraft(actor, target, input.draftId(), true).draft();
+                    DraftReceipt draft = ownDraft(actor, target, input.draftId(), true).draft();
                     if (draft.baseArticleVersion() != input.baseArticleVersion() || draft.baseRevision() != input.baseRevision()
                             || !store.saveDraft(target, input.draftId(), subject(actor), input.editorInstance(),
-                            input.expectedDraftRevision(), content, PlatformTimes.businessNow(clock)))
+                            input.expectedDraftRevision(), content, PlatformTimes.businessNow(clock))) {
                         throw new ArticleFailure(DRAFT_CONFLICT);
+                    }
                     long next = increment(input.expectedDraftRevision());
                     bind(actor, target, content, input.draftId(), next, draft.baseRevision(), input.draftId(), input.expectedDraftRevision());
                     return result(new DraftReceipt(target.articleId(), draft.draftId(), next, draft.baseArticleVersion(),
@@ -236,7 +243,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         return write(actor, meta, target, "article:draft:discard", ArticleWriting.DRAFT_RESULT_SCHEMA, DraftReceipt.class,
                 List.of(draftId, Long.toString(expectedDraftRevision)),
                 value -> ownDraft(actor, target, value.draftId(), true), operation -> {
-                    var draft = ownDraft(actor, target, draftId, true).draft();
+                    DraftReceipt draft = ownDraft(actor, target, draftId, true).draft();
                     finishDraft(actor, target, draftId, expectedDraftRevision, "DISCARDED");
                     long next = increment(expectedDraftRevision);
                     return result(new DraftReceipt(target.articleId(), draftId, next, draft.baseArticleVersion(),
@@ -252,11 +259,12 @@ public final class ArticleWritingService implements ArticleCommandService {
         return write(actor, meta, target, "article:draft:commit", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(draftId, Long.toString(expectedDraftRevision), Long.toString(expectedArticleVersion)),
                 value -> ownDraft(actor, target, draftId, true), operation -> {
-                    var draft = ownDraft(actor, target, draftId, true);
-                    if (draft.draft().baseArticleVersion() != expectedArticleVersion)
+                    Draft draft = ownDraft(actor, target, draftId, true);
+                    if (draft.draft().baseArticleVersion() != expectedArticleVersion) {
                         throw new ArticleFailure(VERSION_CONFLICT);
-                    var head = current(target).view();
-                    var saved = saveRevision(actor, target, expectedArticleVersion, head.title(), null,
+                    }
+                    Summary head = current(target).view();
+                    DefaultCommandExecutor.Result<SaveReceipt> saved = saveRevision(actor, target, expectedArticleVersion, head.title(), null,
                             codec.validate(draft.document()), "DRAFT_COMMIT", draft.draft().baseRevision(), false, operation,
                             draftId, expectedDraftRevision);
                     finishDraft(actor, target, draftId, expectedDraftRevision, "COMMITTED");
@@ -271,7 +279,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public Detail locate(TrustedActor actor, String articleId) {
         ArticleContracts.resourceId(articleId);
         return tx.readOnly(() -> {
-            var head = store.locate(articleId).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            Head head = store.locate(articleId).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             return detail(actor, new Target(head.view().scope(), articleId));
         });
     }
@@ -283,23 +291,27 @@ public final class ArticleWritingService implements ArticleCommandService {
     public Feed list(TrustedActor actor, HomeQuery query, FeedView view, String tag) {
         return tx.readOnly(() -> {
             String cursorSubject = DefaultCommandExecutor.digest(List.of(subject(actor), view.name(), Objects.toString(tag, "")));
-            var cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
-            var items = new ArrayList<Summary>();
+            ArticleJdbcStore.Cursor cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
+            ArrayList<Summary> items = new ArrayList<Summary>();
             for (int batch = 0; batch < 10; batch++) {
-                var rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag);
-                var decisions = authorization.batchCheck(actor, rows.stream()
+                List<ArticleJdbcStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag);
+                List<AccessDecision> decisions = authorization.batchCheck(actor, rows.stream()
                         .map(row -> request(new Target(row.head().view().scope(), row.head().view().articleId()), ARTICLE_READ)).toList());
                 for (int i = 0; i < rows.size(); i++) {
-                    var summary = rows.get(i).head().view();
+                    Summary summary = rows.get(i).head().view();
                     cursor = new ArticleJdbcStore.Cursor(rows.get(i).orderTime(), summary.articleId());
-                    if (decisions.get(i).allowed()) items.add(summary);
+                    if (decisions.get(i).allowed()) {
+                        items.add(summary);
+                    }
                     if (items.size() == query.limit()) {
                         String next = i + 1 < rows.size() || rows.size() == 100
                                 ? cursors.encode(cursor, cursorSubject, query.workspaceFilters()) : null;
                         return new Feed(store.withCovers(items), next);
                     }
                 }
-                if (rows.size() < 100) return new Feed(store.withCovers(items), null);
+                if (rows.size() < 100) {
+                    return new Feed(store.withCovers(items), null);
+                }
             }
             return new Feed(store.withCovers(items), cursors.encode(cursor, cursorSubject, query.workspaceFilters()));
         });
@@ -315,25 +327,31 @@ public final class ArticleWritingService implements ArticleCommandService {
             if (!authorization.check(actor, new AccessRequest(scope,
                             new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId()),
                             creating ? ARTICLE_CREATE : WORKSPACE_READ, "article-destination"))
-                    .allowed()) throw new ArticleFailure(ACCESS_DENIED);
+                    .allowed()) {
+                throw new ArticleFailure(ACCESS_DENIED);
+            }
             List<Scope> filters = List.of(scope);
             String subject = (creating ? "create:" : "move:") + subject(actor);
-            var cursor = folderCursors.decode(next, subject, filters);
+            ArticleJdbcStore.Cursor cursor = folderCursors.decode(next, subject, filters);
             String after = cursor == null ? "" : cursor.articleId();
-            var items = new ArrayList<FolderOption>();
+            ArrayList<FolderOption> items = new ArrayList<FolderOption>();
             for (int batch = 0; batch < 5; batch++) {
-                var rows = store.folderCandidates(scope, after, 50);
-                if (rows.isEmpty()) return new FolderOptions(items, null);
-                var checks = new ArrayList<AccessRequest>(rows.size() * 2);
+                List<FolderOption> rows = store.folderCandidates(scope, after, 50);
+                if (rows.isEmpty()) {
+                    return new FolderOptions(items, null);
+                }
+                ArrayList<AccessRequest> checks = new ArrayList<AccessRequest>(rows.size() * 2);
                 for (FolderOption folder : rows) {
-                    var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folder.id());
+                    ResourceRef ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folder.id());
                     checks.add(new AccessRequest(scope, ref, ARTICLE_FOLDER_READ, "article-create"));
                     checks.add(new AccessRequest(scope, ref, ARTICLE_FOLDER_EDIT, "article-create"));
                 }
-                var decisions = authorization.batchCheck(actor, checks);
+                List<AccessDecision> decisions = authorization.batchCheck(actor, checks);
                 for (int i = 0; i < rows.size(); i++) {
                     after = rows.get(i).id();
-                    if (decisions.get(i * 2).allowed() && decisions.get(i * 2 + 1).allowed()) items.add(rows.get(i));
+                    if (decisions.get(i * 2).allowed() && decisions.get(i * 2 + 1).allowed()) {
+                        items.add(rows.get(i));
+                    }
                     if (items.size() == 30) {
                         String cursorValue = i + 1 < rows.size() || rows.size() == 50
                                 ? folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, after), subject, filters)
@@ -341,7 +359,9 @@ public final class ArticleWritingService implements ArticleCommandService {
                         return new FolderOptions(items, cursorValue);
                     }
                 }
-                if (rows.size() < 50) return new FolderOptions(items, null);
+                if (rows.size() < 50) {
+                    return new FolderOptions(items, null);
+                }
             }
             return new FolderOptions(items,
                     folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, after), subject, filters));
@@ -379,16 +399,17 @@ public final class ArticleWritingService implements ArticleCommandService {
     public CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
         if (!List.of("article:create", "article:save", "article:metadata", "article:revision:restore",
                 "article:revision:checkpoint", "article:draft:create", "article:draft:save", "article:draft:commit",
-                "article:draft:discard", ArticleEditPlan.COMMAND).contains(type))
+                "article:draft:discard", ArticleEditPlan.COMMAND).contains(type)) {
             throw new IllegalArgumentException("unknown command type");
+        }
         return tx.readOnly(() -> {
-            var stored = receipts.find(new CommandIdentity(subject(actor), scope(scope), type, key))
+            StoredCommandReceipt stored = receipts.find(new CommandIdentity(subject(actor), scope(scope), type, key))
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            var value = stored.receipt().value();
+            Object value = stored.receipt().value();
             if (value instanceof SaveReceipt saved) {
                 requireRead(actor, new Target(scope, saved.articleId()));
             } else if (value instanceof DraftReceipt draft) {
-                var target = new Target(scope, draft.articleId());
+                Target target = new Target(scope, draft.articleId());
                 requireRead(actor, target);
                 ownDraft(actor, target, draft.draftId(), false);
             } else if (value instanceof Checkpoint checkpoint) {
@@ -407,9 +428,9 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     private Detail detail(TrustedActor actor, Target target) {
         requireRead(actor, target);
-        var view = store.head(target.scope().tenantId(), target.articleId(), false)
+        Summary view = store.head(target.scope().tenantId(), target.articleId(), false)
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
-        var revision = revisionData(target, view.revisionNo());
+        ArticleJdbcStore.RevisionData revision = revisionData(target, view.revisionNo());
         String text = revision.plainText();
         return new Detail(view.withCover(revision.view().metadata().cover()), revision.view().metadata(), revision.view().document(),
                 text == null ? 0 : (int) text.codePoints().filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count(),
@@ -419,7 +440,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     private <T> CommandReceipt<T> write(TrustedActor actor, CommandMeta meta, Target target, String type, String schema,
                                         Class<T> valueType, List<String> fields, Consumer<T> checkReplay,
                                         Function<String, DefaultCommandExecutor.Result<T>> work) {
-        var digestFields = new ArrayList<String>();
+        ArrayList<String> digestFields = new ArrayList<String>();
         digestFields.add(target.articleId());
         digestFields.addAll(fields);
         return tx.required(() -> guard.inCurrentTransaction(actor,
@@ -442,18 +463,24 @@ public final class ArticleWritingService implements ArticleCommandService {
                                                                     ArticleDocumentCodec.Document content, String origin,
                                                                     Long sourceRevision, boolean force, String operation,
                                                                     String draftId, Long draftVersion) {
-        var head = current(target).view();
-        if (head.articleVersion() != expected) throw new ArticleFailure(VERSION_CONFLICT);
-        var previous = revisionData(target, head.revisionNo());
-        if (metadata == null) metadata = previous.view().metadata();
+        Summary head = current(target).view();
+        if (head.articleVersion() != expected) {
+            throw new ArticleFailure(VERSION_CONFLICT);
+        }
+        ArticleJdbcStore.RevisionData previous = revisionData(target, head.revisionNo());
+        if (metadata == null) {
+            metadata = previous.view().metadata();
+        }
         if (!force && previous.digest().equals(content.digest()) && head.title().equals(title)
-                && previous.view().metadata().equals(metadata))
+                && previous.view().metadata().equals(metadata)) {
             return result(new SaveReceipt(target.articleId(), expected, head.revisionNo(), content.digest(), true), expected);
+        }
         long version = increment(expected);
         long revision = increment(head.revisionNo());
         Instant now = PlatformTimes.notBefore(clock, head.updatedAt());
-        if (!store.advance(target, expected, revision, title, subject(actor), now))
+        if (!store.advance(target, expected, revision, title, subject(actor), now)) {
             throw new ArticleFailure(VERSION_CONFLICT);
+        }
         store.addRevision(target, revision, title, metadata, subject(actor), origin, sourceRevision, content, now);
         long inherited = "RESTORE".equals(origin) && sourceRevision != null ? sourceRevision : head.revisionNo();
         bind(actor, target, content, null, revision, inherited, draftId, draftVersion);
@@ -480,8 +507,9 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     private void finishDraft(TrustedActor actor, Target target, String draftId, long expected, String state) {
         increment(expected);
-        if (!store.finishDraft(target, draftId, subject(actor), expected, state, PlatformTimes.businessNow(clock)))
+        if (!store.finishDraft(target, draftId, subject(actor), expected, state, PlatformTimes.businessNow(clock))) {
             throw new ArticleFailure(DRAFT_CONFLICT);
+        }
     }
 
     private Draft ownDraft(TrustedActor actor, Target target, String draftId, boolean lock) {
@@ -503,8 +531,10 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     private void requireRead(TrustedActor actor, Target target) {
-        var result = authorization.check(actor, request(target, ARTICLE_READ));
-        if (!result.allowed()) throw new ArticleFailure(NOT_FOUND);
+        AccessDecision result = authorization.check(actor, request(target, ARTICLE_READ));
+        if (!result.allowed()) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
     }
 
     private void requireCurrentRead(TrustedActor actor, Target target) {
@@ -534,7 +564,9 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     private static void checkedTitle(String title) {
-        if (title == null || title.length() > 500) throw new IllegalArgumentException("invalid article title");
+        if (title == null || title.length() > 500) {
+            throw new IllegalArgumentException("invalid article title");
+        }
     }
 
     private static <T> DefaultCommandExecutor.Result<T> result(T value, long version) {

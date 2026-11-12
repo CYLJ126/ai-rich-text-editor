@@ -3,6 +3,7 @@ package com.arte.article.transport;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.core.Ordered;
@@ -17,6 +18,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
 
+/**
+ * 将文章接口异常转换为客户端可处理的错误响应。
+ */
 @RestControllerAdvice(assignableTypes = {ArticleWritingController.class, ArticleOrganizationController.class, ArticleCollaborationController.class,
         ArticleSearchController.class, ArticleAiController.class, ArticleKnowledgeController.class, ArticleGovernanceController.class,
         ArticleAutomationController.class})
@@ -30,7 +34,7 @@ public class ArticleWritingErrors {
 
     @ExceptionHandler(AdmissionException.class)
     public ResponseEntity<?> ai(AdmissionException error) {
-        var code = error.getResultCode();
+        ResultCodeEnum code = error.getResultCode();
         int status = switch (code) {
             case AI_NOT_FOUND, AI_CONVERSATION_NOT_FOUND, AI_CONTEXT_NOT_FOUND -> 404;
             case AI_IDEMPOTENCY_CONFLICT, AI_VERSION_CONFLICT, AI_CONVERSATION_BUSY, AI_CONTEXT_EXPIRED_OR_INVALID ->

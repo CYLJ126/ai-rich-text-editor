@@ -39,7 +39,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
- * 在事务外写 ES，通过版本、租约和领取代次确认投影及重建进度。
+ * 将文章修订同步到搜索索引并管理索引重建。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 14:50 ✾
@@ -207,7 +207,7 @@ public final class ArticleProjectionService {
         boolean readable = state == WorkspaceStateEnum.ACTIVE || state == WorkspaceStateEnum.ARCHIVED;
         if (kind == Kind.PRIVATE) {
             Target target = new Target(scope, id);
-            var head = articles.head(scope.tenantId(), id, false).filter(row -> row.view().scope().equals(scope))
+            ArticleJdbcStore.Head head = articles.head(scope.tenantId(), id, false).filter(row -> row.view().scope().equals(scope))
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             long version = head.view().articleVersion();
             expect(version >= minimumVersion);
@@ -222,7 +222,7 @@ public final class ArticleProjectionService {
         expect(publication.version() >= minimumVersion);
         List<Text> content = new ArrayList<>();
         if (readable && publication.state().equals("ACTIVE")) {
-            for (var item : deliveries.items(publication)) {
+            for (ArticleDeliveryStore.Item item : deliveries.items(publication)) {
                 if (!item.revoked()) {
                     Target target = new Target(scope, item.articleId());
                     content.add(text(target, item.revisionNo(), null));
@@ -233,7 +233,7 @@ public final class ArticleProjectionService {
     }
 
     private Text text(Target target, long version, String title) {
-        var revision = articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        ArticleJdbcStore.RevisionData revision = articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         return new Text(Objects.requireNonNullElse(title, revision.view().summary().title()),
                 Objects.toString(revision.plainText(), ""));
     }

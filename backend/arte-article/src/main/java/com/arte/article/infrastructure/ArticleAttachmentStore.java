@@ -13,7 +13,7 @@ import java.util.Optional;
 import static com.arte.article.infrastructure.ArticleCollaborationStore.*;
 
 /**
- * 文章附件持久化层操作
+ * 保存附件元数据、正文引用和存储任务。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -32,15 +32,44 @@ public final class ArticleAttachmentStore {
         jdbc = new JdbcTemplate(context.dataSource());
     }
 
+    /**
+     * 附件元数据及其存储和引用状态。
+     *
+     * @param view  当前记录对调用方可见的业务信息
+     * @param owner 维护责任人或记录所属主体
+     */
     public record Row(Attachment view, String owner) {
     }
 
+    /**
+     * 已写入私有存储的附件。
+     *
+     * @param name      用于显示的名称
+     * @param mediaType 附件或导出产物的媒体类型
+     * @param size      每页条数或文件字节大小
+     * @param digest    内容或原操作的校验摘要
+     * @param payload   本次处理的原始正文或文件数据
+     * @param storage   附件存储位置或存储标识
+     */
     public record Stored(String name, String mediaType, long size, String digest, byte[] payload, String storage) {
     }
 
+    /**
+     * 需要后台处理的附件存储任务。
+     *
+     * @param id 当前记录的标识
+     * @param state 当前处理状态
+     */
     public record StorageTask(String id, String state) {
     }
 
+    /**
+     * 正文或草稿中的附件引用。
+     *
+     * @param nodeId 正文中稳定的节点标识
+     * @param attachmentId 附件标识
+     * @param nodeType 正文节点类型
+     */
     public record Reference(String nodeId, String attachmentId, String nodeType) {
     }
 

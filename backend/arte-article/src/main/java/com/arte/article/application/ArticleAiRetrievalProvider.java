@@ -6,7 +6,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 同空间文章 SQL 检索，资料选入仍由 AI 上下文服务核验。
+ * 在当前空间内为 AI 检索可用的文章资料。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 15:38 ✾

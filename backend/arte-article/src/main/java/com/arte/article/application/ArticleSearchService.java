@@ -1,6 +1,7 @@
 package com.arte.article.application;
 
 import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
+import com.arte.article.contract.ArticleCollaboration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.*;
@@ -34,7 +35,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
- * 使用与主页相同的全局顺序，授权过滤后才生成片段和定位。
+ * 检索当前用户可读的站内文章和已发布内容。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 14:50 ✾
@@ -89,7 +90,7 @@ public final class ArticleSearchService {
             for (Match match : matches.items()) {
                 Summary article = match.article();
                 Target source = target(article);
-                var revision = articles.revision(source, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                ArticleJdbcStore.RevisionData revision = articles.revision(source, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                 ResourceVersionRef reference = new ResourceVersionRef(ARTICLE.value(), article.articleId(),
                         Long.toString(article.revisionNo()), null, null, revision.digest());
                 candidates.add(new ResourceRetrievalProvider.Candidate(reference, candidates.size() + 1));
@@ -112,7 +113,7 @@ public final class ArticleSearchService {
             List<FeedRow> rows = articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag);
             List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
             List<Summary> allowed = new ArrayList<>();
-            var decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
+            List<AccessDecision> decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
             List<AccessDecision> egress = requireEgress ? authorization.batchCheck(actor, candidates.stream().map(article ->
                     new AccessRequest(article.scope(), new ResourceRef(article.scope().tenantId(), ARTICLE, article.articleId()),
                             ARTICLE_EGRESS, "article-ai-retrieval")).toList()) : List.of();
@@ -150,7 +151,7 @@ public final class ArticleSearchService {
             throw new IndexUnavailable();
         }
         Set<String> verified = new HashSet<>();
-        for (var group : groups.entrySet()) {
+        for (Map.Entry<Scope, List<Summary>> group : groups.entrySet()) {
             String generation = search.generation(group.getKey(), false).view().activeGeneration();
             Set<Ref> hits = indexMatches(generation, kind, group.getKey(),
                     group.getValue().stream().map(Summary::articleId).toList(), keyword);
@@ -193,7 +194,7 @@ public final class ArticleSearchService {
             List<ArticleDeliveryStore.Row> rows = deliveryRows.publications(null, after, window);
             Set<Ref> indexedRows = indexed ? indexedPublications(rows, keyword) : Set.of();
             for (int i = 0; i < rows.size(); i++) {
-                var view = rows.get(i).view();
+                ArticleCollaboration.Delivery view = rows.get(i).view();
                 after = view.id();
                 if (indexed && !indexedRows.contains(new Ref(view.id(), view.contentGeneration()))) {
                     continue;
@@ -209,10 +210,10 @@ public final class ArticleSearchService {
                 }
                 List<ArticleJdbcStore.KeywordRevision> matches = articles.publicKeywords(view.source().scope(), current, keyword);
                 for (ArticleDeliveryStore.Item item : current) {
-                    var matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
+                    Optional<ArticleJdbcStore.KeywordRevision> matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
                             && (revision.bodyOffset() > 0 || ArticleSearchText.offset(revision.title(), keyword) >= 0)).findFirst();
                     if (matched.isPresent()) {
-                        var revision = matched.get();
+                        ArticleJdbcStore.KeywordRevision revision = matched.get();
                         String excerpt = revision.excerpt() == null ? null : revision.excerpt().strip();
                         result.add(new PublicMatch(view.id(), item.articleId(), item.revisionNo(), revision.title(), excerpt));
                         break;
@@ -237,7 +238,7 @@ public final class ArticleSearchService {
             throw new IndexUnavailable();
         }
         Set<Ref> matches = new HashSet<>();
-        for (var group : groups.entrySet()) {
+        for (Map.Entry<Scope, List<ArticleDeliveryStore.Row>> group : groups.entrySet()) {
             Scope scope = group.getKey();
             String generation = search.generation(scope, false).view().activeGeneration();
             matches.addAll(indexMatches(generation, Kind.PUBLIC, scope,
@@ -263,7 +264,7 @@ public final class ArticleSearchService {
     }
 
     private Match render(Summary article, String keyword) {
-        var revision = articles.revision(target(article), article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        ArticleJdbcStore.RevisionData revision = articles.revision(target(article), article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
         if (location != null) {
             return new Match(article, location.excerpt(), location.nodeId());
@@ -281,6 +282,9 @@ public final class ArticleSearchService {
         return new Target(article.scope(), article.articleId());
     }
 
+    /**
+     * 索引暂不可用时终止索引查询。
+     */
     private static final class IndexUnavailable extends RuntimeException {
     }
 }

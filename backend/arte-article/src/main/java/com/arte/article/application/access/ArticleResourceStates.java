@@ -4,6 +4,7 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceDescriptor;
 
+import com.arte.core.pojo.access.ResourceType;
 import java.util.Set;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
@@ -25,15 +26,19 @@ public final class ArticleResourceStates {
     }
 
     public static AccessReasonEnum restrict(ResourceDescriptor descriptor, Action action) {
-        var type = descriptor.resource().type();
-        var state = descriptor.domainState();
+        ResourceType type = descriptor.resource().type();
+        String state = descriptor.domainState();
         if (type.equals(ARTICLE_ATTACHMENT)) {
             // 非 READY 字节不能读取或引用；未完成上传可由已授权的清理操作终止。
             return allowed(state.equals("READY") || INCOMPLETE_ATTACHMENT.contains(state)
                     && action.equals(ARTICLE_ATTACHMENT_DELETE));
         }
-        if (!Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(type)) return AccessReasonEnum.DOMAIN_DENIED;
-        if (RESTORE.contains(action)) return allowed(state.equals("TRASHED"));
+        if (!Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(type)) {
+            return AccessReasonEnum.DOMAIN_DENIED;
+        }
+        if (RESTORE.contains(action)) {
+            return allowed(state.equals("TRASHED"));
+        }
         if (type.equals(ARTICLE) && (action.equals(ARTICLE_WITHDRAW) || action.equals(ARTICLE_LINK_REVOKE))) {
             return allowed(state.equals("ACTIVE") || state.equals("TRASHED"));
         }

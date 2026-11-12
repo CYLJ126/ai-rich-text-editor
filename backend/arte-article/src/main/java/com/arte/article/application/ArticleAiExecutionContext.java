@@ -14,18 +14,26 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * 从文章实际归属准备 ainew 当前身份、控制配置及场景所需权限。
+ * 按文章所属空间准备 AI 操作的身份与权限。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 15:38 ✾
  */
 public final class ArticleAiExecutionContext {
 
+    /**
+     * 文章 AI 操作及其所需的权限范围。
+     */
     public enum Operation {
+        // 发起单次写作动作
         ACTION(Set.of(AdmissionAuthorization.INVOKE)),
+        // 登记或推进文章自动化任务
         AUTOMATION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
+        // 发起或继续文章 AI 对话
         CHAT(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ)),
+        // 查询单次写作动作的原回执
         ACTION_RECEIPT(Set.of(AdmissionAuthorization.READ)),
+        // 查询文章对话的原回执
         CHAT_RECEIPT(Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ));
 
         private final Set<String> scopes;

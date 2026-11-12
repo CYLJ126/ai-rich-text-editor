@@ -23,7 +23,7 @@ import static com.arte.article.infrastructure.ArticleCollaborationStore.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
- * 文章分发持久化层操作
+ * 保存文章发布、分享链接和交付快照。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -57,16 +57,49 @@ public final class ArticleDeliveryStore {
         this.search = search;
     }
 
+    /**
+     * 交付配置及其受众和凭据代次。
+     *
+     * @param view                 当前记录对调用方可见的业务信息
+     * @param epoch                交付状态变更代次
+     * @param credentialGeneration 分享密钥及会话的凭据代次
+     * @param secretDigest         用于校验分享密钥的摘要
+     * @param owner                交付记录的创建主体
+     * @param follower             启用跟随时用于复核权限的主体
+     */
     public record Row(Delivery view, long epoch, long credentialGeneration, String secretDigest, String owner,
                       String follower) {
     }
 
+    /**
+     * 固定交付快照中选入的一篇文章。
+     *
+     * @param articleId          文章标识
+     * @param revisionNo         文章正文修订号
+     * @param relationGeneration 文章成员关系的代次
+     * @param revoked            是否已撤回或撤销
+     */
     public record Item(String articleId, long revisionNo, Long relationGeneration, boolean revoked) {
     }
 
+    /**
+     * 等待更新到最新修订的交付候选。
+     *
+     * @param deliveryId 发布或分享记录标识
+     * @param epoch 生成候选时的交付状态代次
+     * @param revisionNo 文章正文修订号
+     * @param state 当前处理状态
+     */
     public record Candidate(String deliveryId, long epoch, long revisionNo, String state) {
     }
 
+    /**
+     * 凭分享密钥建立的交付阅读会话。
+     *
+     * @param deliveryId 发布或分享记录标识
+     * @param credentialGeneration 分享密钥及会话的凭据代次
+     * @param expiresAt 到期时间
+     */
     public record Session(String deliveryId, long credentialGeneration, Instant expiresAt) {
     }
 

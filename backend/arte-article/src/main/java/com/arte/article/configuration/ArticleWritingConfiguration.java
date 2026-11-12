@@ -20,6 +20,9 @@ import org.springframework.context.annotation.Import;
 
 import java.time.Clock;
 
+/**
+ * 装配文章读写、正文校验和 HTTP 入口。
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 @Import({ArticleWritingErrors.class, ArticleOrganizationConfiguration.class, ArticleAiConfiguration.class})
@@ -27,7 +30,7 @@ class ArticleWritingConfiguration {
 
     @Bean
     ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
-        var store = new ArticleJdbcStore(context, search.getIfAvailable());
+        ArticleJdbcStore store = new ArticleJdbcStore(context, search.getIfAvailable());
         store.verifySchema();
         return store;
     }

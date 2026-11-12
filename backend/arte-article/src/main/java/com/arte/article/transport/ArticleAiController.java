@@ -17,9 +17,7 @@ import reactor.core.publisher.Mono;
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 
 /**
- * 文章 AI 场景入口
- * <p>
- * 执行详情、事件和停止复用 ainew 公开接口。
+ * 提供文章 AI 会话、调用、提案和采纳接口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
@@ -39,23 +37,31 @@ public class ArticleAiController {
         this.actors = actors;
     }
 
+    /**
+     * 在文章中创建 AI 会话。
+     */
     @PostMapping("/conversations/create")
     public Mono<ResultContext<ConversationLink>> create(Authentication auth, @RequestBody CreateConversation body,
                                                         @RequestHeader("Idempotency-Key") String key) {
         return service.createConversation(actors.currentActor(), auth, body, key).map(ResultContext::success);
     }
 
+    /**
+     * 列出与当前文章关联的会话。
+     */
     @PostMapping("/conversations/list")
     public Mono<ResultContext<java.util.List<ConversationLink>>> list(Authentication auth, @RequestBody Target target) {
         return service.conversations(actors.currentActor(), auth, target).map(ResultContext::success);
     }
 
+    /** 查找 AI 会话关联的文章。 */
     @PostMapping("/conversations/origin")
     public Mono<ResultContext<Origin>> origin(Authentication auth, @RequestBody ConversationQuery body) {
         return service.origin(actors.currentActor(), auth, body.scope(), body.conversationId())
                 .map(Origin::new).defaultIfEmpty(new Origin(null)).map(ResultContext::success);
     }
 
+    /** 提交文章 AI 调用并返回受理状态。 */
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> submit(Authentication auth, @RequestBody Submit body,
@@ -63,22 +69,26 @@ public class ArticleAiController {
         return service.submit(actors.currentActor(), auth, body, key).map(ResultContext::success);
     }
 
+    /** 列出文章最近的 AI 操作。 */
     @PostMapping("/operations")
     public Mono<ResultContext<java.util.List<Operation>>> operations(@RequestBody Target target) {
         return service.recent(actors.currentActor(), target).map(ResultContext::success);
     }
 
+    /** 按原操作键查询调用回执。 */
     @PostMapping("/receipt")
     public Mono<ResultContext<Operation>> receipt(Authentication auth, @RequestBody ReceiptQuery body) {
         return service.lookup(actors.currentActor(), auth, body.target(), body.key()).map(ResultContext::success);
     }
 
+    /** 恢复原操作并核对当前执行状态。 */
     @PostMapping("/resume")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> resume(Authentication auth, @RequestBody ReceiptQuery body) {
         return service.resume(actors.currentActor(), auth, body.target(), body.key()).map(ResultContext::success);
     }
 
+    /** 基于一次已有调用发起新的生成。 */
     @PostMapping("/repeat")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> repeat(Authentication auth, @RequestBody ProposalQuery body,
@@ -86,49 +96,89 @@ public class ArticleAiController {
         return service.repeat(actors.currentActor(), auth, body.target(), body.invocationId(), key).map(ResultContext::success);
     }
 
+    /** 读取可预览的 AI 提案。 */
     @PostMapping("/proposal")
     public Mono<ResultContext<ArticleAiService.Proposal>> proposal(Authentication auth, @RequestBody ProposalQuery body) {
         return service.proposal(actors.currentActor(), auth, body.target(), body.invocationId()).map(ResultContext::success);
     }
 
+    /** 提交用户确认的提案和保存位置。 */
     @PostMapping("/adopt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adopt(Authentication auth, @RequestBody Apply body,
                                                                                           @RequestHeader("Idempotency-Key") String key) {
         return adoption.adopt(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
     }
 
+    /** 核对原采纳操作的回执。 */
     @PostMapping("/adoptionReceipt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptionReceipt(@RequestBody ReceiptQuery body) {
         return adoption.receipt(actors.currentActor(), body.target(), body.key()).map(ResultContext::success);
     }
 
+    /** 读取指定章节已保存的摘要。 */
     @PostMapping("/sections/get")
     public Mono<ResultContext<SectionView>> section(@RequestBody SectionQuery body) {
         return adoption.section(actors.currentActor(), body.target(), body.base(), body.headingId())
                 .map(value -> ResultContext.success(new SectionView(value.orElse(null))));
     }
 
+    /** 保存基于固定正文版本的章节摘要。 */
     @PostMapping("/sections/save")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<SectionSummary>>> saveSection(@RequestBody SaveSection body,
                                                                                                        @RequestHeader("Idempotency-Key") String key) {
         return adoption.saveSection(actors.currentActor(), body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
     }
 
+    /**
+     * 读取固定章节摘要的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param base 发起操作时固定的修订或草稿基准
+     * @param headingId 章节标题节点标识
+     */
     public record SectionQuery(Target target, Base base, String headingId) {
     }
 
+    /**
+     * 当前可见的章节摘要。
+     *
+     * @param section 当前读取或保存的文章章节摘要
+     */
     public record SectionView(SectionSummary section) {
     }
 
+    /**
+     * 按空间和会话查找文章来源的请求。
+     *
+     * @param scope 所属租户和工作空间
+     * @param conversationId AI 会话标识
+     */
     public record ConversationQuery(Scope scope, String conversationId) {
     }
 
+    /**
+     * AI 会话对应的文章来源。
+     *
+     * @param link 当前空间允许的分享链接约束
+     */
     public record Origin(ConversationLink link) {
     }
 
+    /**
+     * 按原操作键查找文章 AI 回执的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param key 定位记录或恢复原操作所用的键
+     */
     public record ReceiptQuery(Target target, String key) {
     }
 
+    /**
+     * 按调用标识查看 AI 提案的请求。
+     *
+     * @param target 本次操作的目标文章或资源
+     * @param invocationId AI 调用标识
+     */
     public record ProposalQuery(Target target, String invocationId) {
     }
 }

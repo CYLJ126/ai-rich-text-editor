@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 文章查询
+ * 保存文章检索用的正文投影和索引任务。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 14:50 ✾
@@ -40,9 +40,27 @@ public final class ArticleSearchStore {
         jdbc = new JdbcTemplate(context.dataSource());
     }
 
+    /**
+     * 待处理的文章索引投影任务。
+     *
+     * @param scope         所属租户和工作空间
+     * @param kind          记录、请求或结果的类型
+     * @param id            当前记录的标识
+     * @param sourceVersion 读取时固定的来源版本
+     * @param fence         后台任务当前的领取代次
+     * @param attempts      后台任务已尝试次数
+     */
     public record Work(Scope scope, Kind kind, String id, long sourceVersion, long fence, int attempts) {
     }
 
+    /**
+     * 一次索引构建及其进度。
+     *
+     * @param view     当前记录对调用方可见的业务信息
+     * @param after    续读使用的上一条记录位置
+     * @param fence    后台任务当前的领取代次
+     * @param attempts 后台任务已尝试次数
+     */
     public record Build(Rebuild view, String after, long fence, int attempts) {
     }
 

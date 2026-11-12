@@ -3,15 +3,16 @@ package com.arte.article.spi;
 import com.arte.core.pojo.platform.TrustedActor;
 
 /**
- * app 的可信同步 HTTP 身份桥接
- * <p>
- * Worker 不模拟原登录，也不在异步线程读取 ThreadLocal。
+ * 从当前 HTTP 会话取得可信的文章操作身份。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
  */
 public interface ArticleActorResolver {
 
+    /**
+     * 从当前会话取得操作人。
+     */
     TrustedActor currentActor();
 
     /**

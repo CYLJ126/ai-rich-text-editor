@@ -23,6 +23,9 @@ import java.util.Optional;
 
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
+/**
+ * 向平台权限服务提供文章、目录和集合的访问事实。
+ */
 public final class ArticleResourceAccess implements ResourceDescriptorProvider, DomainAccessConditionProvider {
 
     private final ArticleJdbcStore store;

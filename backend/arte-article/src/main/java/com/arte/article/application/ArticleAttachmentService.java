@@ -44,7 +44,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTA
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
- * 私有文件票据、真实引用与字节交付。
+ * 处理私有附件上传、正文引用和受权下载。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾

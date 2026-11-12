@@ -2,12 +2,15 @@ package com.arte.article.application;
 
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
@@ -37,7 +40,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
- * 只读取执行空间中经授权的文章正式版本或本人已保存草稿。
+ * 为 AI 调用读取经授权的固定文章修订和个人草稿。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 15:38 ✾
@@ -76,6 +79,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return nodeId + ":" + from + ":" + to;
     }
 
+    /**
+     * 从固定文章内容中取出的文本和来源摘要。
+     *
+     * @param title     文章标题或目标副本标题
+     * @param reference 本次引用的固定文章资料
+     * @param text      正文、选区或模型输出的文本
+     * @param truncated 内容是否超出当前返回上限
+     */
     public record Excerpt(String title, ResourceVersionRef reference, String text, boolean truncated) {
     }
 
@@ -84,7 +95,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             check(actor, scope, List.of(reference), Purpose.REPLAY);
             String text = content(actor, scope, reference);
             Target target = new Target(scope, reference.resourceId());
-            var revision = store.revision(target, fixedVersion(reference.version()))
+            ArticleJdbcStore.RevisionData revision = store.revision(target, fixedVersion(reference.version()))
                     .orElseThrow(ArticleAiContextAdapter::unavailable);
             if (reference.draftId() == null && (reference.rangeRef() == null || ArticleCollectionQa.qualifier(reference.rangeRef()) != null)) {
                 text = revision.plainText();
@@ -176,7 +187,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
                 document = store.revision(target, fixedVersion(ref.version()))
                         .orElseThrow(ArticleAiContextAdapter::unavailable).view().document();
             } else {
-                var draft = store.draft(target, ref.draftId(), actor.principal().subjectId(), false)
+                ArticleWriting.Draft draft = store.draft(target, ref.draftId(), actor.principal().subjectId(), false)
                         .filter(saved -> "EDITING".equals(saved.draft().state()))
                         .filter(saved -> ref.version() == null || ref.version().equals(Long.toString(saved.draft().baseRevision())))
                         .orElseThrow(ArticleAiContextAdapter::unavailable);
@@ -238,7 +249,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
                 throw unavailable();
             }
             ResourceRef article = new ResourceRef(scope.tenantId(), ARTICLE, ref.resourceId());
-            var collection = ArticleCollectionQa.qualifier(ref.rangeRef());
+            ArticleAi.CollectionInput collection = ArticleCollectionQa.qualifier(ref.rangeRef());
             Stream.Builder<AccessRequest> requests = Stream.builder();
             requests.add(new AccessRequest(scope, article, ARTICLE_READ, "article-ai"));
             if (purpose != Purpose.REPLAY) {
@@ -259,7 +270,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     TrustedActor actor(ExecutionContext context) {
-        var execution = context.authorization().principal();
+        ExecutionPrincipal execution = context.authorization().principal();
         Principal principal = identities.findBySubjectId(execution.subjectId())
                 .filter(value -> value.kind() == execution.kind().platformKind() && value.status() == PrincipalStatusEnum.ACTIVE)
                 .orElseThrow(ArticleAiContextAdapter::unavailable);

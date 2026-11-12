@@ -1,9 +1,11 @@
 package com.arte.article.pojo;
 
 /**
- * 文章内容上限
- * <p>
- * 与共享 Schema 一致的内容上限；完整树验证在 AC1 的 Codec 实现。
+ * 约束文章正文大小、嵌套深度和节点数量。
+ *
+ * @param maxUtf8Bytes 正文按 UTF-8 编码后的字节上限
+ * @param maxNodes 正文允许包含的最大节点数
+ * @param maxDepth 正文节点的最大嵌套深度
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
@@ -12,7 +14,9 @@ public record ArticleContentLimits(int maxUtf8Bytes, int maxNodes, int maxDepth)
 
     public ArticleContentLimits {
         if (maxUtf8Bytes < 1 || maxUtf8Bytes > 2 * 1024 * 1024 || maxNodes < 1 || maxNodes > 50_000
-                || maxDepth < 1 || maxDepth > 64) throw new IllegalArgumentException("invalid article content limits");
+                || maxDepth < 1 || maxDepth > 64) {
+            throw new IllegalArgumentException("invalid article content limits");
+        }
     }
 
     public static ArticleContentLimits defaults() {

@@ -5,6 +5,8 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.collection.ResourceCollectionService;
+import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.PageQuery;
@@ -23,7 +25,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
- * 按已确认的成员版本固定集合问答的实际候选。
+ * 按固定的集合成员版本为 AI 问答选择资料。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:59 ✾
@@ -41,7 +43,7 @@ final class ArticleCollectionQa {
                                            AuthorizationService authorization) {
         ResourceRef ref = new ResourceRef(scope.tenantId(), COLLECTION, input.collectionId());
         authorization.require(actor, new AccessRequest(scope, ref, COLLECTION_AI_USE, "article-collection-qa"));
-        var page = collections.listMembersInReadSnapshot(actor, scope, ref, new PageQuery(1, 100));
+        ResourceCollectionService.MemberPage page = collections.listMembersInReadSnapshot(actor, scope, ref, new PageQuery(1, 100));
         if (page.membershipVersion() != input.membershipVersion()) {
             throw new ArticleFailure(VERSION_CONFLICT);
         }
@@ -49,7 +51,7 @@ final class ArticleCollectionQa {
         if (members.isEmpty()) {
             throw new ArticleFailure(SOURCE_UNAVAILABLE);
         }
-        var decisions = authorization.batchCheck(actor, members.stream()
+        List<AccessDecision> decisions = authorization.batchCheck(actor, members.stream()
                 .map(member -> new AccessRequest(scope, member, ARTICLE_EGRESS, "article-collection-qa")).toList());
         List<ResourceVersionRef> selected = new ArrayList<>();
         String range = PREFIX + input.collectionId() + ":" + input.membershipVersion();

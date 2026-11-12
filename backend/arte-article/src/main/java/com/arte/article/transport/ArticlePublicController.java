@@ -20,7 +20,7 @@ import java.util.Map;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 
 /**
- * 文章发布接口 Controller
+ * 提供匿名读者的文章与附件访问接口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
@@ -39,9 +39,17 @@ public class ArticlePublicController {
         this.deliveries = deliveries;
     }
 
+    /**
+     * 用来兑换阅读会话的分享密钥。
+     *
+     * @param secret 本次交换或签发的原始分享密钥
+     */
     public record Secret(String secret) {
     }
 
+    /**
+     * 用分享密钥换取免登录阅读会话。
+     */
     @AnonymousAccess
     @PostMapping("/links/{id}/session")
     public ResponseEntity<?> exchange(@PathVariable String id, @RequestBody Secret secret, HttpServletRequest request) {
@@ -58,6 +66,9 @@ public class ArticlePublicController {
         }
     }
 
+    /**
+     * 读取公开发布或分享链接中的文章内容。
+     */
     @AnonymousAccess
     @GetMapping({"/{channel:links}/{id}/content", "/{channel:publications}/{id}/content"})
     public ResponseEntity<?> content(@PathVariable String channel, @PathVariable String id,
@@ -69,6 +80,9 @@ public class ArticlePublicController {
         }
     }
 
+    /**
+     * 按已交付版本读取公开附件。
+     */
     @AnonymousAccess
     @GetMapping({"/{channel:links}/{id}/attachments/{generation}/{articleId}/{attachmentId}",
             "/{channel:publications}/{id}/attachments/{generation}/{articleId}/{attachmentId}"})

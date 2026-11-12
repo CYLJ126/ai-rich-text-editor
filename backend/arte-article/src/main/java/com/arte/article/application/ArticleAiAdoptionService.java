@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -32,7 +33,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
- * 采纳的固定结果、传播决定和正文写入共用文章事务与原键回执。
+ * 预览并将已确认的 AI 提案保存为正文、草稿或新文章。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
@@ -178,13 +179,22 @@ public final class ArticleAiAdoptionService {
                 })));
     }
 
+    /**
+     * 保存 AI 提案后对应的文章或草稿位置。
+     *
+     * @param target         本次操作的目标文章或资源
+     * @param articleVersion 文章资源版本
+     * @param revision       本次读取或操作的修订
+     * @param draftId        私有草稿标识
+     * @param draftRevision  私有草稿修订号
+     */
     private record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
     }
 
     private Applied write(TrustedActor actor, Apply input, ArticleAiService.Proposal proposal, ResourceVersionRef fixed, String text, CommandMeta meta) {
         Target target = input.target();
         if (input.destination() == Destination.NEW_ARTICLE) {
-            var receipt = writing.create(actor, new Create(meta, target.scope(), null,
+            SaveReceipt receipt = writing.create(actor, new Create(meta, target.scope(), null,
                     input.title() == null ? "AI 写作成果" : input.title(), validated(ArticleAiDocument.fresh(text)))).value();
             return new Applied(new Target(target.scope(), receipt.articleId()), receipt.articleVersion(), receipt.revisionNo(), null, null);
         }
@@ -192,9 +202,9 @@ public final class ArticleAiAdoptionService {
             Target existing = input.existing();
             Base base = input.existingBase();
             String canonical = ai.base(actor, existing, base, true);
-            var head = articles.head(existing.scope().tenantId(), existing.articleId(), true)
+            ArticleWriting.Summary head = articles.head(existing.scope().tenantId(), existing.articleId(), true)
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
-            var receipt = writing.save(actor, new Save(meta, existing.scope(), existing.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
+            SaveReceipt receipt = writing.save(actor, new Save(meta, existing.scope(), existing.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
                     head.title(), validated(ArticleAiDocument.append(canonical, text)))).value();
             return new Applied(existing, receipt.articleVersion(), receipt.revisionNo(), null, null);
         }
@@ -203,15 +213,15 @@ public final class ArticleAiAdoptionService {
         if (fixed != null && !fixed.contentDigest().equals(ContentDigests.sha256(canonical))) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
-        var head = articles.head(target.scope().tenantId(), target.articleId(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        ArticleWriting.Summary head = articles.head(target.scope().tenantId(), target.articleId(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
         if (proposal.task() == Task.SECTION_SUMMARY && input.destination() != Destination.PRIVATE_DRAFT) {
             persistSection(actor, target, base, proposal.selection().headingId(), text);
             return new Applied(target, base.articleVersion(), base.revisionNo(), null, null);
         }
         if ((proposal.task() == Task.SUMMARIZE || proposal.task() == Task.TITLE) && base.draftId() == null
                 && input.destination() != Destination.PRIVATE_DRAFT) {
-            var existing = articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata();
-            var summary = writing.updateMetadata(actor, meta, target, base.articleVersion(),
+            Metadata existing = articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata();
+            SaveReceipt summary = writing.updateMetadata(actor, meta, target, base.articleVersion(),
                     proposal.task() == Task.TITLE ? text : head.title(),
                     proposal.task() == Task.TITLE ? existing : new Metadata(text, existing.cover(), existing.articleType())).value();
             return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
@@ -220,20 +230,20 @@ public final class ArticleAiAdoptionService {
         DocumentInput document = validated(range == null ? ArticleAiDocument.append(canonical, text)
                 : ArticleAiDocument.replace(canonical, range, proposal.task() == Task.CONTINUE, text));
         if (input.destination() == Destination.PRIVATE_DRAFT) {
-            var receipt = writing.createDraft(actor, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document).value();
+            ArticleWriting.DraftReceipt receipt = writing.createDraft(actor, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document).value();
             return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
         }
         if (base.draftId() != null) {
-            var receipt = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input),
+            ArticleWriting.DraftReceipt receipt = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input),
                     base.draftRevision(), base.articleVersion(), base.revisionNo(), document)).value();
             if (input.destination() == Destination.EDITOR) {
                 return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
             }
-            var formal = writing.commitDraft(actor, new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId()),
+            SaveReceipt formal = writing.commitDraft(actor, new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId()),
                     target, base.draftId(), receipt.draftRevision(), base.articleVersion()).value();
             return new Applied(target, formal.articleVersion(), formal.revisionNo(), null, null);
         }
-        var formal = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
+        SaveReceipt formal = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE,
                 head.title(), document)).value();
         return new Applied(target, formal.articleVersion(), formal.revisionNo(), null, null);
     }

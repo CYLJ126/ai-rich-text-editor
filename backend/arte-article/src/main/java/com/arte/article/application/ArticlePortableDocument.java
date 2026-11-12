@@ -16,7 +16,7 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 
 /**
- * 文章包保留完整 JSON，文本格式使用可预览的固定转换规则。
+ * 在文章正文、纯文本和 Markdown 格式之间转换。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾

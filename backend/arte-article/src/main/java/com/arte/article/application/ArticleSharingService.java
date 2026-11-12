@@ -38,7 +38,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
- * 容器分享命令、当前关系复核和待处理任务。
+ * 管理目录和集合的共享规则及后台授权任务。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 22:40 ✾
@@ -71,6 +71,14 @@ public final class ArticleSharingService {
         this.transactions = transactions;
     }
 
+    /**
+     * 分享规则或预览所选的文章与接收范围。
+     *
+     * @param articleId      文章标识
+     * @param generation     当前处理或使用的代次
+     * @param articleVersion 文章资源版本
+     * @param aclVersion     访问控制版本
+     */
     public record Selection(String articleId, long generation, long articleVersion, long aclVersion) {
         public Selection {
             ArticleContracts.resourceId(articleId);
@@ -80,12 +88,32 @@ public final class ArticleSharingService {
         }
     }
 
+    /**
+     * 共享规则当前的处理状态。
+     *
+     * @param rule     当前处理的共享或交付规则
+     * @param attempts 后台任务已尝试次数
+     */
     public record RuleStatus(ShareRule rule, List<ShareJobStatus> attempts) {
     }
 
+    /**
+     * 自动共享任务的进度和重试状态。
+     *
+     * @param articleId 文章标识
+     * @param state 当前处理状态
+     * @param reason 保存、状态变更或未处理的原因
+     * @param acceptedAt 操作受理时间
+     */
     public record ShareJobStatus(String articleId, String state, String reason, Instant acceptedAt) {
     }
 
+    /**
+     * 文章加入共享容器前的受众变化预览。
+     *
+     * @param recipients 本次共享选择的接收范围
+     * @param confirmation 用户确认的预览或受众凭据
+     */
     public record JoinPreview(List<Recipient> recipients, String confirmation) {
     }
 
