@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.core.Authentication;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -20,6 +21,8 @@ import java.util.Map;
 @Configuration
 public class McpConfig {
 
+    public static final String AUTHENTICATED_REQUEST = "arte.authenticatedRequest";
+
     @Bean
     public WebMvcStreamableServerTransportProvider transport() {
         return WebMvcStreamableServerTransportProvider.builder()
@@ -29,6 +32,9 @@ public class McpConfig {
                     contextMap.put("authorization", StrUtil.nullToDefault(authorization, ""));
                     String host = serverRequest.headers().firstHeader("Host");
                     contextMap.put("host", StrUtil.nullToDefault(host, ""));
+                    if (serverRequest.principal().orElse(null) instanceof Authentication authentication && authentication.isAuthenticated()) {
+                        contextMap.put(AUTHENTICATED_REQUEST, authentication);
+                    }
                     return McpTransportContext.create(contextMap);
                 })
                 .build();

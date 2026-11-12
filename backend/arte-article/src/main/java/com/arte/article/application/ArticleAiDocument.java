@@ -44,6 +44,12 @@ final class ArticleAiDocument {
         return input(document);
     }
 
+    static DocumentInput plain(String fragment) {
+        ObjectNode document = JSON.createObjectNode().put("type", "doc");
+        appendInline(block(document.putArray("content"), "paragraph").putArray("content"), fragment);
+        return input(document);
+    }
+
     static boolean supportsRange(String canonical, String nodeId) {
         ObjectNode node = textBlock(JSON.readTree(canonical), nodeId);
         if (node == null) {

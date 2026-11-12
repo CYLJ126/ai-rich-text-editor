@@ -41,6 +41,8 @@ export type ArticleAiTask =
   | 'EXPLAIN'
   | 'COMPARE'
   | 'REVIEW'
+  | 'FORMULA_SUGGESTION'
+  | 'DIAGRAM_SUGGESTION'
   | 'SECTION_SUMMARY';
 export type ArticleAiDestination = 'EDITOR' | 'PRIVATE_DRAFT' | 'FORMAL' | 'NEW_ARTICLE' | 'EXISTING_ARTICLE';
 
@@ -48,6 +50,7 @@ export interface ArticleChatContext {
   target: ArticleTarget;
   selection: ArticleAiSelection;
   references?: Array<{ articleId: string; revisionNo: number }>;
+  collection?: { collectionId: string; membershipVersion: number };
 }
 
 export interface ArticleAiSubmit extends ArticleChatContext {
@@ -89,6 +92,7 @@ export interface ArticleAiProposal {
   task: ArticleAiTask | null;
   sources: Array<{ citationId: string; resource: ResourceRef; excerptDigest: string }>;
   truncations: Array<{ selectionId: string; omittedCharacters: number }>;
+  collectionCoverage?: { membershipVersion: number; articlesIncluded: number } | null;
 }
 
 export interface ArticleAiApply {
@@ -117,6 +121,16 @@ export interface ArticleAiAdopted {
 function call<T>(path: string, data: unknown, options?: AiRequestOptions, key?: string) {
   return postResult<T>(`ai/${path}`, data, options, key, ARTICLE_API);
 }
+
+export interface ArticleSourceExcerpt {
+  title: string;
+  reference: ResourceRef;
+  text: string;
+  truncated: boolean;
+}
+
+export const readArticleSource = (scope: AiScope, reference: ResourceRef, options?: AiRequestOptions) =>
+  postResult<ArticleSourceExcerpt>('knowledge/source', {scope, reference}, options, undefined, ARTICLE_API);
 
 export const createArticleConversation = (data: {
   target: ArticleTarget;

@@ -32,6 +32,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.*;
 import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Metadata;
@@ -85,8 +86,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
@@ -116,6 +116,7 @@ class ArticleAiContextIntegrationTest {
     private ArticleDocumentCodec.Document document;
     private boolean egress = true;
     private boolean read = true;
+    private boolean collectionRead = true;
 
     @BeforeEach
     void setup() throws Exception {
@@ -263,7 +264,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), conversations, mock(ChatService.class), actions,
                 mock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
-                new NewAiProperties(true, "appDataSource", "release", null, null), clock);
+                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
@@ -339,6 +340,51 @@ class ArticleAiContextIntegrationTest {
         assertEquals(1, calls.get());
     }
 
+    @Test
+    void collectionSourceUsesFixedRevisionAndRechecksCurrentCollectionRead() {
+        var alice = context("alice", SCOPE);
+        var source = reference("article-a", null, "@collection:collection-a:7", document.digest());
+        assertEquals(document.json(), adapter.resolve(source, BUDGET, alice).block(WAIT).text());
+        collectionRead = false;
+        assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(source),
+                ResourceContextAdapter.Purpose.REPLAY, alice).block(WAIT));
+        assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(source),
+                ResourceContextAdapter.Purpose.EXTERNAL_SEND, alice).block(WAIT));
+    }
+
+    @Test
+    void previewsAndAppliesTreePlanExactlyOnceThroughWriting() {
+        Clock clock = Clock.systemUTC();
+        var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+        var commandReceipts = commandReceipts(new AtomicBoolean(false));
+        var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+        var knowledge = new ArticleKnowledgeService(articles, adapter, writing, codec, authorization, guard, transactions,
+                new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock),
+                beans.getBeanProvider(ArticleSearchService.class), beans.getBeanProvider(ArticleCollectionService.class));
+        var raw = tools.jackson.databind.json.JsonMapper.builder().build();
+        String anchor = ContentDigests.sha256(raw.writeValueAsString(raw.readTree(document.json()).path("content").get(0)));
+        var edit = new ArticleEditPlan.Edit("insert-a", ArticleEditPlan.Operation.INSERT_AFTER, "paragraph-a", null, anchor,
+                ArticleEditPlan.Format.MARKDOWN, "## 建议", null);
+        var plan = new ArticleEditPlan(ARTICLE, new ArticleAi.Base(1, 1, null, null), document.digest(), "article-tiptap-v1", null, List.of(edit));
+        var preview = knowledge.preview(actor, plan);
+        assertEquals(preview, knowledge.preview(actor, plan));
+        assertEquals(1, writing.get(actor, ARTICLE).article().revisionNo());
+        assertEquals(ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () -> knowledge.apply(actor, plan,
+                "0".repeat(64), new CommandMeta("wrong-confirmation", "trace"))).code());
+        var meta = new CommandMeta("confirm-tree", "trace");
+        var receipt = knowledge.apply(actor, plan, preview.confirmationDigest(), meta);
+        assertEquals(2, receipt.value().revisionNo());
+        assertEquals(preview.candidateDigest(), receipt.value().contentDigest());
+        assertEquals(receipt.operationId(), knowledge.apply(actor, plan, preview.confirmationDigest(), meta).operationId());
+        assertEquals(receipt.operationId(), writing.receipt(actor, SCOPE, ArticleEditPlan.COMMAND, meta.operationKey()).operationId());
+        assertEquals(2, writing.get(actor, ARTICLE).article().revisionNo());
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                knowledge.apply(actor, plan, preview.confirmationDigest(), new CommandMeta("another-key", "trace"))).code());
+    }
+
     private CommandReceiptStore commandReceipts(AtomicBoolean failure) {
         jdbc.execute("CREATE TABLE ac6_receipt(id VARCHAR(64) PRIMARY KEY, payload CLOB)");
         var mapper = new PlatformJson();
@@ -367,7 +413,9 @@ class ArticleAiContextIntegrationTest {
     }
 
     private AccessDecision decision(AccessRequest request) {
-        boolean allowed = request.action().equals(ARTICLE_READ) ? read : !request.action().equals(ARTICLE_EGRESS) || egress;
+        boolean allowed = (!request.action().equals(ARTICLE_READ) || read)
+                && (!request.action().equals(ARTICLE_EGRESS) || egress)
+                && (!request.action().equals(COLLECTION_READ) || collectionRead);
         return new AccessDecision(allowed, allowed ? AccessReasonEnum.ALLOWED : AccessReasonEnum.POLICY_DENIED,
                 allowed ? new AuthorizationVersions(1, 1L, 1, 1, 1L, 1L, 1L, 1L) : null, Instant.now());
     }

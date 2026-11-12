@@ -15,6 +15,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.transport.ArticleAiController;
+import com.arte.article.transport.ArticleKnowledgeController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -22,6 +23,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -51,9 +53,10 @@ class ArticleAiConfiguration {
                                       WorkspaceWriteGuard guard, ArticlePersistenceContext persistence, ArticleAiExecutionContext contexts,
                                       ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
-                                      ContextService snapshots, NewAiProperties properties) {
+                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections) {
         return new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
-                conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC());
+                conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
+                collections.getIfAvailable());
     }
 
     @Bean
@@ -70,5 +73,23 @@ class ArticleAiConfiguration {
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors) {
         return new ArticleAiController(service, adoption, actors);
+    }
+
+    @Bean
+    ArticleKnowledgeService articleKnowledgeService(ArticleJdbcStore articles, ArticleAiContextAdapter sources, ArticleWritingService writing,
+                                                    ArticleDocumentCodec codec,
+                                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                                    WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
+                                                    IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
+                                                    ObjectProvider<ArticleSearchService> search, ObjectProvider<ArticleCollectionService> collections) {
+        var tx = persistence.transactions();
+        var commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
+        return new ArticleKnowledgeService(articles, sources, writing, codec, authorization, guard, tx, commands, search, collections);
+    }
+
+    @Bean
+    ArticleKnowledgeController articleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors,
+                                                          ArticlePersistenceContext persistence) {
+        return new ArticleKnowledgeController(knowledge, actors, persistence.transactions());
     }
 }

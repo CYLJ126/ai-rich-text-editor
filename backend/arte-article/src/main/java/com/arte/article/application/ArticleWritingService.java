@@ -3,6 +3,7 @@ package com.arte.article.application;
 import com.arte.article.api.ArticleCommandService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
+import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleRevisionCommitted;
@@ -381,7 +382,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
         if (!List.of("article:create", "article:save", "article:metadata", "article:revision:restore",
                 "article:revision:checkpoint", "article:draft:create", "article:draft:save", "article:draft:commit",
-                "article:draft:discard").contains(type))
+                "article:draft:discard", ArticleEditPlan.COMMAND).contains(type))
             throw new IllegalArgumentException("unknown command type");
         return tx.readOnly(() -> {
             var stored = receipts.find(new CommandIdentity(subject(actor), scope(scope), type, key))
@@ -395,6 +396,11 @@ public final class ArticleWritingService implements ArticleCommandService {
                 ownDraft(actor, target, draft.draftId(), false);
             } else if (value instanceof Checkpoint checkpoint) {
                 requireRead(actor, new Target(scope, checkpoint.articleId()));
+            } else if (value instanceof ArticleEditPlan.Applied applied && scope.equals(applied.target().scope())) {
+                requireRead(actor, applied.target());
+                if (applied.draftId() != null) {
+                    ownDraft(actor, applied.target(), applied.draftId(), false);
+                }
             } else {
                 throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
             }

@@ -1,5 +1,6 @@
 import {request} from '@umijs/max';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {readArticleSource} from '@/services/arte-article/ai';
 import {
   AiApiError,
   cancelInvocation,
@@ -93,6 +94,30 @@ beforeEach(() => {
 });
 
 describe('新 AI 接口封装', () => {
+  it('集合问答保留固定成员版本和原操作键', async () => {
+    const article = {
+      target: {scope, articleId: 'article-1'},
+      selection: {material: 'NONE' as const, base: {articleVersion: 5, revisionNo: 3}},
+      collection: {collectionId: 'collection-1', membershipVersion: 7},
+    };
+    requestMock.mockResolvedValue({status: 202, data: {...metadata, data: accepted}});
+    await turnsForChat({...submit, article}, 'collection-send');
+    expect(requestMock).toHaveBeenLastCalledWith('/arte/article/ai/submit', expect.objectContaining({
+      data: expect.objectContaining(article),
+      headers: expect.objectContaining({'Idempotency-Key': 'collection-send'}),
+    }));
+  });
+
+  it('按当前空间和固定来源读取原文', async () => {
+    const reference = {
+      resourceType: 'article', resourceId: 'article-2', version: '3', draftId: null,
+      rangeRef: '@collection:collection-1:7', contentDigest: 'f'.repeat(64)
+    };
+    const signal = new AbortController().signal;
+    await readArticleSource(scope, reference, {signal});
+    expect(requestMock).toHaveBeenLastCalledWith('/arte/article/knowledge/source',
+      expect.objectContaining({data: {scope, reference}, signal}));
+  });
   it('停止请求携带幂等键和取消信号，保留受理回执', async () => {
     const receipt = {
       commandId: 'command',

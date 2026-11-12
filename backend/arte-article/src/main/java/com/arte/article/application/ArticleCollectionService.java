@@ -106,32 +106,33 @@ public final class ArticleCollectionService implements ResourceCollectionService
 
     @Override
     public MemberPage listMembers(TrustedActor actor, Scope scope, ResourceRef ref, PageQuery page) {
+        return transactions.readOnly(() -> listMembersInReadSnapshot(actor, scope, ref, page));
+    }
+
+    MemberPage listMembersInReadSnapshot(TrustedActor actor, Scope scope, ResourceRef ref, PageQuery page) {
         checkType(ref);
-        return transactions.readOnly(() -> {
-            if (!commands.allows(actor, scope, ref, COLLECTION_READ)) {
-                throw new ArticleFailure(NOT_FOUND);
+        if (!commands.allows(actor, scope, ref, COLLECTION_READ)) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        CollectionRow collection = find(scope, ref, false);
+        long start = (page.current() - 1) * page.size();
+        long visible = 0;
+        List<ResourceRef> selected = new ArrayList<>();
+        for (long offset = 0; ; offset += BATCH) {
+            List<Relation> rows = store.members(scope, ref.resourceId(), null, false, BATCH, offset);
+            if (rows.isEmpty()) {
+                break;
             }
-            CollectionRow collection = find(scope, ref, false);
-            long start = (page.current() - 1) * page.size();
-            long visible = 0;
-            List<ResourceRef> selected = new ArrayList<>();
-            for (long offset = 0; ; offset += BATCH) {
-                List<Relation> rows = store.members(scope, ref.resourceId(), null, false, BATCH, offset);
-                if (rows.isEmpty()) {
-                    break;
-                }
-                List<ResourceRef> refs = rows.stream().map(row -> article(scope, row.articleId())).toList();
-                List<AccessDecision> checks = authorization.batchCheck(actor, refs.stream()
-                        .map(article -> request(scope, article, ARTICLE_READ)).toList());
-                for (int index = 0; index < rows.size(); index++) {
-                    if (checks.get(index).allowed() && visible++ >= start && selected.size() < page.size()) {
-                        selected.add(refs.get(index));
-                    }
+            List<ResourceRef> refs = rows.stream().map(row -> article(scope, row.articleId())).toList();
+            List<AccessDecision> checks = authorization.batchCheck(actor, refs.stream()
+                    .map(article -> request(scope, article, ARTICLE_READ)).toList());
+            for (int index = 0; index < rows.size(); index++) {
+                if (checks.get(index).allowed() && visible++ >= start && selected.size() < page.size()) {
+                    selected.add(refs.get(index));
                 }
             }
-            return new MemberPage(collection.view().membershipVersion(),
-                    new PageResult<>(page.current(), page.size(), visible, selected));
-        });
+        }
+        return new MemberPage(collection.view().membershipVersion(), new PageResult<>(page.current(), page.size(), visible, selected));
     }
 
     public CommandReceipt<CollectionView> create(TrustedActor actor, Scope scope, CommandMeta meta,

@@ -72,6 +72,7 @@ public final class ArticleAiService {
     private final ArticleAiStore operations;
     private final ArticleJdbcStore articles;
     private final ArticleWritingService writing;
+    private final ArticleCollectionService collections;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final PublicTransactionRunner tx;
@@ -91,10 +92,12 @@ public final class ArticleAiService {
                             AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock) {
+                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                            ArticleCollectionService collections) {
         this.operations = operations;
         this.articles = articles;
         this.writing = writing;
+        this.collections = collections;
         this.authorization = authorization;
         this.guard = guard;
         this.tx = tx;
@@ -329,6 +332,12 @@ public final class ArticleAiService {
                 throw new ArticleFailure(NOT_FOUND);
             }
             Selection selection = request.selection();
+            if (request.collection() != null) {
+                if (collections == null) {
+                    throw new ArticleFailure(CAPABILITY_NOT_READY);
+                }
+                return new Fixed(null, ArticleCollectionQa.select(actor, target.scope(), request.collection(), collections, articles, authorization));
+            }
             ArrayList<ResourceVersionRef> refs = new ArrayList<>();
             for (Reference reference : request.references()) {
                 Target other = new Target(target.scope(), reference.articleId());
@@ -376,6 +385,10 @@ public final class ArticleAiService {
     }
 
     String base(TrustedActor actor, Target target, Base base, boolean current) {
+        return base(articles, actor, target, base, current);
+    }
+
+    static String base(ArticleJdbcStore articles, TrustedActor actor, Target target, Base base, boolean current) {
         if (base == null) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
@@ -397,7 +410,10 @@ public final class ArticleAiService {
     public record Proposal(String invocationId, long resultVersion, String resultDigest, String text,
                            String originalText,
                            Selection selection, Task task, List<SourceRef> sources,
-                           List<ContextSnapshot.Truncation> truncations) {
+                           List<ContextSnapshot.Truncation> truncations, CollectionCoverage collectionCoverage) {
+    }
+
+    public record CollectionCoverage(long membershipVersion, int articlesIncluded) {
     }
 
     record Evidence(Proposal proposal, Row row, ExecutionContext context) {
@@ -464,8 +480,14 @@ public final class ArticleAiService {
             String originalText = row.plan().request().selection().material() != Material.RANGE ? null
                     : snapshot.fragments().stream().filter(fragment -> fragment.source().resource().equals(row.plan().target()))
                     .findFirst().map(ContextSnapshot.Fragment::text).orElse(null);
-            Proposal proposal = new Proposal(id, value.version(), value.result().contentDigest(), text, originalText, row.plan().request().selection(),
-                    row.plan().request().task(), snapshot.sources(), snapshot.truncations());
+            Submit request = row.plan().request();
+            CollectionInput collection = request.collection();
+            CollectionCoverage coverage = collection == null ? null : new CollectionCoverage(collection.membershipVersion(),
+                    (int) snapshot.fragments().stream().map(fragment -> fragment.source().resource())
+                            .filter(ref -> collection.equals(ArticleCollectionQa.qualifier(ref.rangeRef())))
+                            .map(ResourceVersionRef::resourceId).distinct().count());
+            Proposal proposal = new Proposal(id, value.version(), value.result().contentDigest(), text, originalText, request.selection(),
+                    request.task(), snapshot.sources(), snapshot.truncations(), coverage);
             return new Evidence(proposal, row, current);
         });
     }

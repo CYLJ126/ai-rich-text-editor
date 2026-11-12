@@ -132,6 +132,9 @@ arte.article.search.enabled=false
 arte.article.ai-context.enabled=false
 # 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
 arte.article.ai-writing.enabled=false
+# 新文章受权 MCP 查询和编辑预检
+arte.article.mcp.enabled=false
+arte.article.local-edit-tool.enabled=false
 arte.article.search.elasticsearch.enabled=false
 arte.article.search.elasticsearch.namespace=local
 arte.article.attachments.storage=local

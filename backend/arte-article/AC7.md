@@ -1,0 +1,29 @@
+# AC7 知识增强与工具
+
+## 集合问答和来源
+
+在启用 AC2 集合和 AC6 文章 AI 的环境中，打开文章侧栏的会话并选择知识集合。选项来自文章实际工作空间。发送时校验集合成员版本、集合读取和
+AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员中按集合顺序选入最多 8
+个可外发的正式修订。模型容量还会影响实际选入，结果提案展示本次集合覆盖及裁剪。会话历史中的来源会同时显示在引用列表。
+
+原操作回执和重新生成沿用固定资料。读取引用、派发和历史回放按各自用途重查当前权限。固定原文预览有长度上限。索引检索使用现有受权关键词链路，直接集合问答沿用本次模型和预算。
+
+## 编辑与工具
+
+- POST `/arte/article/knowledge/edit/preview` 接收 `ArticleEditPlan`，返回候选 Tiptap 正文、影响节点和确认摘要。基准摘要为
+  canonical JSON 的 SHA-256。块操作校验固定节点的 JSON 摘要，选区操作校验 UTF-16 半开区间内文本摘要。
+- POST `/arte/article/knowledge/edit/apply` 提交原计划与 `confirmationDigest`，并携带 `Idempotency-Key`。服务端重算预览、复核当前编辑权和
+  CAS，然后调用正式保存或私有草稿同步。可用原键查询 `article:edit-plan:apply` 的文章命令回执。
+- 计划支持顶级节点前后插入、章节追加、节点替换或删除、标题级别调整，以及稳定文本节点内的选区替换。新增块支持纯文本、受限
+  Markdown 及白名单 Tiptap 节点数组。已有 AI 完整结果的带来源采纳沿用 AC6，手工编辑计划接受明确提交的文字或节点。
+- 可选开启 `arte.article.local-edit-tool.enabled`，按 TOOL 静态清单流程重新计算 manifest、发现并发布
+  `article.v1.prepare_edit@v1`。它只执行确定性预检，返回确认摘要及影响节点。写入走用户确认入口。
+- 可选开启 `arte.article.mcp.enabled`，以当前 ARTE 登录凭据调用 `article.v1.search`、`article.v1.read_version`、
+  `article.v1.list_collections` 或 `article.v1.prepare_edit`。新工具经过文章服务授权和分页，正式写入使用单独的确认接口。
+
+## 交付边界
+
+公式和图表动作提供文本说明和建议。向量索引、付费语义查询、图片生成和图片理解需要 ainew 的 EMBEDDING／MEDIA
+受理与派发实现，当前能力保持关闭。引用目前覆盖 AI 结果的受权固定来源，正文内引用关系与反链尚未落地。
+
+无需新增数据库脚本，复用 AC2、AC6 和平台命令回执。目标环境需联验真实模型输入、已发布工具绑定、MCP 认证和浏览器交互。

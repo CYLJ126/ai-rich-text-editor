@@ -53,12 +53,14 @@ import {
   saveArticleSection,
   submitArticleAi,
 } from '@/services/arte-article/ai';
+import {type Collection, listCollections,} from '@/services/arte-article/organization';
 import {
   type ArticleSummary,
   type ArticleTarget,
   getWritingArticle,
   listWritingArticles,
 } from '@/services/arte-article/writing';
+import ArticleSources from './ArticleSources';
 
 const tasks: Record<ArticleAiTask, string> = {
   POLISH: '润色',
@@ -74,6 +76,8 @@ const tasks: Record<ArticleAiTask, string> = {
   EXPLAIN: '解读',
   COMPARE: '比较',
   REVIEW: '审阅',
+  FORMULA_SUGGESTION: '公式说明与建议',
+  DIAGRAM_SUGGESTION: '图表结构建议',
   SECTION_SUMMARY: '章节摘要',
 };
 
@@ -157,6 +161,11 @@ export default function ArticleAiPanel(props: Props) {
     [],
   );
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [collectionId, setCollectionId] = useState<string>();
+  const collection = collections.find(
+    (value) => value.resource.resourceId === collectionId,
+  );
   const [heading, setHeading] = useState<string>();
   const [section, setSection] = useState<ArticleSectionSummary | null>(null);
   const [sectionDraft, setSectionDraft] = useState('');
@@ -323,6 +332,25 @@ export default function ArticleAiPanel(props: Props) {
     target.scope.tenantId,
     target.scope.workspaceId,
     props.initialConversationId,
+  ]);
+
+  useEffect(() => {
+    if (!open || !conversation) return;
+    const controller = new AbortController();
+    void listCollections(target.scope, 1, controller.signal)
+      .then((page) => {
+        if (!controller.signal.aborted)
+          setCollections(page.records.map((item) => item.collection));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCollections([]);
+      });
+    return () => controller.abort();
+  }, [
+    open,
+    conversation?.conversationId,
+    target.scope.tenantId,
+    target.scope.workspaceId,
   ]);
 
   useEffect(() => {
@@ -805,7 +833,8 @@ export default function ArticleAiPanel(props: Props) {
                     <>
                       <Select
                         aria-label="本次资料范围"
-                        value={material}
+                        disabled={!!collection}
+                        value={collection ? 'NONE' : material}
                         onChange={setMaterial}
                         options={[
                           {value: 'NONE', label: '本次不附正文'},
@@ -817,21 +846,42 @@ export default function ArticleAiPanel(props: Props) {
                           {value: 'CHAPTER', label: '固定章节'},
                         ]}
                       />
-                      {referenceChooser}
-                      {material === 'CHAPTER' && chapterChooser}
-                      {material === 'RANGE' && captureControls}
-                      {material === 'RANGE' && currentRange && (
+                      {collections.length > 0 && (
+                        <Select
+                          aria-label="选择知识集合"
+                          placeholder="选择知识集合"
+                          allowClear
+                          value={collectionId}
+                          options={collections.map((item) => ({
+                            value: item.resource.resourceId,
+                            label: item.name,
+                          }))}
+                          onChange={setCollectionId}
+                        />
+                      )}
+                      {collection && (
+                        <div className="text-xs opacity-75">
+                          成员版本 {collection.membershipVersion}
+                          。按集合顺序选入最多 8
+                          篇允许读取及外发的正式文章，覆盖以实际来源为准。
+                        </div>
+                      )}
+                      {!collection && referenceChooser}
+                      {!collection && material === 'CHAPTER' && chapterChooser}
+                      {!collection && material === 'RANGE' && captureControls}
+                      {!collection && material === 'RANGE' && currentRange && (
                         <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
                           {currentRange.text}
                         </blockquote>
                       )}
-                      {material === 'FULL' && (
+                      {!collection && material === 'FULL' && (
                         <div className="text-xs opacity-75">
                           {scopeLabel} · 正文约 {props.documentBytes} UTF-8 字节
                           · 发送时核验完整容量与外发权限
                         </div>
                       )}
-                      {material === 'FULL' &&
+                      {!collection &&
+                        material === 'FULL' &&
                         config &&
                         props.documentBytes >= config.maxInputTokens && (
                           <Alert
@@ -848,8 +898,20 @@ export default function ArticleAiPanel(props: Props) {
                         modelSupportsTools={
                           appliedModel?.toolCallsSupported === true
                         }
-                        article={{target, selection, references}}
-                        ready={materialReady}
+                        article={
+                          collection
+                            ? {
+                              target,
+                              selection: {material: 'NONE', base},
+                              collection: {
+                                collectionId: collection.resource.resourceId,
+                                membershipVersion:
+                                collection.membershipVersion,
+                              },
+                            }
+                            : {target, selection, references}
+                        }
+                        ready={!!collection || materialReady}
                         onUpdated={setConversation}
                         onProposal={propose}
                       />
@@ -1144,19 +1206,14 @@ export default function ArticleAiPanel(props: Props) {
                 {preview.selection.range.from}–{preview.selection.range.to}
               </div>
             )}
-            {preview.sources.length > 0 && (
-              <details>
-                <summary>实际来源（{preview.sources.length}）</summary>
-                {preview.sources.map((source) => (
-                  <div key={`${source.citationId}:${source.excerptDigest}`}>
-                    {source.resource.draftId
-                      ? '私有草稿'
-                      : `修订 ${source.resource.version}`}{' '}
-                    · {source.resource.rangeRef ?? '完整正文'}
-                  </div>
-                ))}
-              </details>
+            {preview.collectionCoverage && (
+              <div>
+                本次选入 {preview.collectionCoverage.articlesIncluded}{' '}
+                篇文章的资料 · 集合成员版本{' '}
+                {preview.collectionCoverage.membershipVersion}
+              </div>
             )}
+            <ArticleSources scope={target.scope} sources={preview.sources}/>
             {preview.truncations.length > 0 && (
               <Alert
                 type="info"
@@ -1335,7 +1392,9 @@ function ArticleChat({
       ? activeRun.executionId
       : (tool.saved?.acceptedId ?? tool.stop?.runId);
   const materialWithTools =
-    article.selection.material !== 'NONE' || !!article.references?.length;
+    article.selection.material !== 'NONE' ||
+    !!article.references?.length ||
+    !!article.collection;
   const pendingTool = !!tool.saved && !tool.saved.acceptedId;
   const toolBlocked =
     tool.blocked ||
@@ -1546,6 +1605,12 @@ function ArticleChat({
               {selected?.kind === 'TOOL_CHAT_RUN' &&
                 renderRun(selected.executionId)}
               {text && <MarkdownText text={text} invocationId={id}/>}
+              {result?.kind === 'GENERATION' && (
+                <ArticleSources
+                  scope={context.scope}
+                  sources={result.result.value.sources ?? []}
+                />
+              )}
               {view?.status && (
                 <Space wrap>
                   <Tag>{view.status.state}</Tag>

@@ -32,9 +32,9 @@ import java.time.Clock;
 import java.util.List;
 import java.util.stream.Stream;
 
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
  * 只读取执行空间中经授权的文章正式版本或本人已保存草稿。
@@ -76,6 +76,24 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return nodeId + ":" + from + ":" + to;
     }
 
+    public record Excerpt(String title, ResourceVersionRef reference, String text, boolean truncated) {
+    }
+
+    Excerpt preview(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
+        return tx.readOnly(() -> {
+            check(actor, scope, List.of(reference), Purpose.REPLAY);
+            String text = content(actor, scope, reference);
+            Target target = new Target(scope, reference.resourceId());
+            var revision = store.revision(target, fixedVersion(reference.version()))
+                    .orElseThrow(ArticleAiContextAdapter::unavailable);
+            if (reference.draftId() == null && (reference.rangeRef() == null || ArticleCollectionQa.qualifier(reference.rangeRef()) != null)) {
+                text = revision.plainText();
+            }
+            int end = text.offsetByCodePoints(0, Math.min(8_192, text.codePointCount(0, text.length())));
+            return new Excerpt(revision.view().summary().title(), reference, text.substring(0, end), end < text.length());
+        });
+    }
+
     @Override
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
         return Mono.fromCallable(() -> tx.readOnly(() -> {
@@ -86,8 +104,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             if (excerpt.length() > ContractChecks.MAX_TEXT_CHARS) {
                 throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
             }
+            String digest = ContentDigests.sha256(excerpt);
+            String citation = ArticleCollectionQa.qualifier(ref.rangeRef()) == null ? ContentDigests.key(ref.resourceId(), digest)
+                    : ContentDigests.key(ref.resourceId(), ref.version(), ref.rangeRef(), digest);
             return new ContextSnapshot.Fragment(ContextSnapshot.Origin.USER_SELECTED,
-                    new SourceRef(ContentDigests.key(ref.resourceId(), ContentDigests.sha256(excerpt)), ref, ContentDigests.sha256(excerpt)),
+                    new SourceRef(citation, ref, digest),
                     excerpt, excerpt.length());
         })).subscribeOn(Schedulers.boundedElastic());
     }
@@ -165,7 +186,8 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             if (ref.contentDigest() == null || !ref.contentDigest().equals(ContentDigests.sha256(canonical))) {
                 throw unavailable();
             }
-            String excerpt = ref.rangeRef() == null ? canonical : rangeText(canonical, ref.rangeRef());
+            String excerpt = ref.rangeRef() == null || ArticleCollectionQa.qualifier(ref.rangeRef()) != null
+                    ? canonical : rangeText(canonical, ref.rangeRef());
             if (excerpt == null || excerpt.isBlank()) {
                 throw unavailable();
             }
@@ -211,14 +233,29 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     private static List<AccessRequest> requests(Scope scope, List<ResourceVersionRef> refs, Purpose purpose) {
-        return refs.stream().map(ref -> {
+        return refs.stream().flatMap(ref -> {
             if (!ARTICLE.value().equals(ref.resourceType())) {
                 throw unavailable();
             }
-            return new ResourceRef(scope.tenantId(), ARTICLE, ref.resourceId());
-        }).distinct().flatMap(ref -> purpose == Purpose.REPLAY ? Stream.of(new AccessRequest(scope, ref, ARTICLE_READ, "article-ai"))
-                : Stream.of(new AccessRequest(scope, ref, ARTICLE_READ, "article-ai"),
-                new AccessRequest(scope, ref, ARTICLE_EGRESS, "article-ai"))).toList();
+            ResourceRef article = new ResourceRef(scope.tenantId(), ARTICLE, ref.resourceId());
+            var collection = ArticleCollectionQa.qualifier(ref.rangeRef());
+            Stream.Builder<AccessRequest> requests = Stream.builder();
+            requests.add(new AccessRequest(scope, article, ARTICLE_READ, "article-ai"));
+            if (purpose != Purpose.REPLAY) {
+                requests.add(new AccessRequest(scope, article, ARTICLE_EGRESS, "article-ai"));
+            }
+            if (collection != null) {
+                if (ref.draftId() != null) {
+                    throw unavailable();
+                }
+                ResourceRef origin = new ResourceRef(scope.tenantId(), COLLECTION, collection.collectionId());
+                requests.add(new AccessRequest(scope, origin, COLLECTION_READ, "article-collection-qa"));
+                if (purpose != Purpose.REPLAY) {
+                    requests.add(new AccessRequest(scope, origin, COLLECTION_AI_USE, "article-collection-qa"));
+                }
+            }
+            return requests.build();
+        }).distinct().toList();
     }
 
     TrustedActor actor(ExecutionContext context) {

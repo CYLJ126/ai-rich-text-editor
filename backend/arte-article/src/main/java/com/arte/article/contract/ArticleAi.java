@@ -4,6 +4,7 @@ import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,7 +28,8 @@ public final class ArticleAi {
     public enum Task {
         POLISH("polish"), PROOFREAD("proofread"), TRANSLATE("translate"), REWRITE("rewrite"),
         CONTINUE("continue"), SUMMARIZE("summarize"), TITLE("title"), EXPAND("expand"), CONDENSE("condense"),
-        OUTLINE("outline"), EXPLAIN("explain"), COMPARE("compare"), REVIEW("review"), SECTION_SUMMARY("section-summary");
+        OUTLINE("outline"), EXPLAIN("explain"), COMPARE("compare"), REVIEW("review"), SECTION_SUMMARY("section-summary"),
+        FORMULA_SUGGESTION("formula-suggestion"), DIAGRAM_SUGGESTION("diagram-suggestion");
 
         private final DefinitionRef action;
 
@@ -93,10 +95,25 @@ public final class ArticleAi {
         }
     }
 
+    public record CollectionInput(String collectionId, long membershipVersion) {
+        public CollectionInput {
+            ArticleContracts.resourceId(collectionId);
+            ArticleContracts.version(membershipVersion);
+        }
+    }
+
     public record Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
                          Selection selection, List<Reference> references, DefinitionRef capability,
                          DefinitionRef binding, String budgetRef,
-                         long maxInputTokens, GenerationOptions generation, long timeoutSeconds) {
+                         long maxInputTokens, GenerationOptions generation, long timeoutSeconds,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) CollectionInput collection) {
+        public Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
+                      Selection selection, List<Reference> references, DefinitionRef capability, DefinitionRef binding,
+                      String budgetRef, long maxInputTokens, GenerationOptions generation, long timeoutSeconds) {
+            this(target, conversationId, expectedVersion, task, text, selection, references, capability, binding,
+                    budgetRef, maxInputTokens, generation, timeoutSeconds, null);
+        }
+
         public Submit {
             Objects.requireNonNull(target);
             Objects.requireNonNull(selection);
@@ -104,6 +121,7 @@ public final class ArticleAi {
             ContractChecks.unique(references, "references");
             ContractChecks.optionalId(conversationId, "conversationId");
             if ((task == null) == (conversationId == null) || (conversationId == null) != (expectedVersion == null)
+                    || collection != null && (task != null || selection.material() != Material.NONE || !references.isEmpty())
                     || task != null && selection.material() == Material.NONE
                     || task != null && task.editsRange() && selection.material() != Material.RANGE
                     || task == Task.COMPARE && references.isEmpty()

@@ -52,6 +52,8 @@ public final class DefaultAiActionService implements AiActionService {
             definition("explain", "解释 TARGET 的主要内容和关键术语，标明不确定之处。", Target.DOCUMENT_OR_RANGE, false),
             definition("compare", "比较 TARGET 与选入参考资料，区分共同点、差异和无法确认之处。", Target.DOCUMENT_OR_RANGE, false),
             definition("review", "审阅 TARGET，区分原文事实、推断、风险和待核实事项。", Target.DOCUMENT_OR_RANGE, false),
+            definition("formula-suggestion", "解释或整理 TARGET 中的公式，列明变量和适用条件。以可读文本给出 LaTeX 建议。", Target.DOCUMENT_OR_RANGE, false),
+            definition("diagram-suggestion", "根据 TARGET 建议图表的标题、数据、节点或关系。以文本说明结构和缺失数据。", Target.DOCUMENT_OR_RANGE, false),
             definition("section-summary", "概括 TARGET 章节的要点，只返回该章节的摘要。", Target.RANGE_REQUIRED, false),
             definition("summarize", "概括 TARGET 中的主要事实与结论，返回摘要文本。", Target.DOCUMENT_OR_RANGE, false));
 

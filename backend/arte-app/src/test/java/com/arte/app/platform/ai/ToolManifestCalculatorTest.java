@@ -57,6 +57,12 @@ class ToolManifestCalculatorTest {
         var environment = new StandardEnvironment();
         // 系统属性及环境变量优先；不加载 DataSource 或整个业务配置对象。
         environment.getPropertySources().addLast(new PropertiesPropertySource("filtered-ai", properties));
+        var articleProperties = new Properties();
+        try (var input = getClass().getClassLoader().getResourceAsStream("platform/config/application.properties")) {
+            assertNotNull(input, "缺少过滤后的平台配置");
+            articleProperties.load(input);
+        }
+        environment.getPropertySources().addLast(new PropertiesPropertySource("filtered-platform", articleProperties));
         assertTrue(environment.getRequiredProperty("arte.ai-new.enabled", Boolean.class), "当前配置未启用 New-AI");
         assertTrue(environment.getRequiredProperty("arte.ai-new-tool.enabled", Boolean.class), "当前配置未启用 TOOL");
 
@@ -123,9 +129,14 @@ class ToolManifestCalculatorTest {
             beans.registerSingleton("bing", configuration.modelScopeBingToolAdapter(runtime));
             new HttpEgressPolicy(properties::allowedOrigins).validateOrigin(ModelScopeBingToolAdapter.connectionDefinition().endpoint());
         }
+        if (List.of("arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
+                        "arte.article.ai-context.enabled", "arte.ai-new-execution.enabled").stream()
+                .allMatch(key -> environment.getProperty(key, Boolean.class, false))) {
+            beans.registerSingleton("articleEdit", new LocalArticleEditTool(null, clock));
+        }
         return new PlatformToolExecutionConfiguration().staticToolRegistry(text, writes, writeProperties,
                 beans.getBeanProvider(HttpHealthToolAdapter.class), beans.getBeanProvider(McpHealthToolAdapter.class),
-                beans.getBeanProvider(ModelScopeBingToolAdapter.class));
+                beans.getBeanProvider(ModelScopeBingToolAdapter.class), beans.getBeanProvider(LocalArticleEditTool.class));
     }
 
     /**

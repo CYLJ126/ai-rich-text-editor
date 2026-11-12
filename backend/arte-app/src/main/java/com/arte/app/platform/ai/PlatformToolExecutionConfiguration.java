@@ -10,6 +10,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -61,6 +62,13 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
+            "arte.article.ai-context.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+    LocalArticleEditTool localArticleEditTool(ArticleKnowledgeService knowledge, @Qualifier("newAiClock") Clock clock) {
+        return new LocalArticleEditTool(knowledge, clock);
+    }
+
+    @Bean
     LocalWorkspaceTools localWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces,
                                             PlatformToolManagementAccess platform, RbacIdentityProvider identities, AuthorizationService authorization,
                                             @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions, TenantStore tenants, WorkspaceStore spaces,
@@ -84,7 +92,8 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     @Primary
     ToolUsagePolicy platformToolUsagePolicy(LocalTextTools text, LocalWorkspaceTools writes, ObjectProvider<HttpHealthToolAdapter> http,
-                                            ObjectProvider<McpHealthToolAdapter> mcp, ObjectProvider<ModelScopeBingToolAdapter> bing) {
+                                            ObjectProvider<McpHealthToolAdapter> mcp, ObjectProvider<ModelScopeBingToolAdapter> bing,
+                                            ObjectProvider<LocalArticleEditTool> articleEdit) {
         return new ToolUsagePolicy() {
             public void requireFree(com.arte.ainew.pojo.tool.ToolAdmissionInput input, com.arte.ainew.pojo.tool.ToolBindingResolution binding) {
                 if (binding.tool().target() instanceof com.arte.ainew.pojo.control.ExecutionTarget.Remote) {
@@ -112,6 +121,13 @@ public class PlatformToolExecutionConfiguration {
                     remote.requireFree(input, binding);
                 } else if (binding.tool().tool().definition().equals(LocalWorkspaceTools.TOOL))
                     writes.requireFree(input, binding);
+                else if (binding.tool().tool().definition().equals(LocalArticleEditTool.TOOL)) {
+                    LocalArticleEditTool article = articleEdit.getIfAvailable();
+                    if (article == null) {
+                        throw new org.springframework.security.access.AccessDeniedException("Article edit tool disabled");
+                    }
+                    article.requireFree(input, binding);
+                }
                 else text.requireFree(input, binding);
             }
 
@@ -127,12 +143,14 @@ public class PlatformToolExecutionConfiguration {
     StaticToolRegistry staticToolRegistry(LocalTextTools tools, LocalWorkspaceTools writes, LocalToolWriteProperties properties,
                                           ObjectProvider<HttpHealthToolAdapter> http,
                                           ObjectProvider<McpHealthToolAdapter> mcp,
-                                          ObjectProvider<ModelScopeBingToolAdapter> bing) {
+                                          ObjectProvider<ModelScopeBingToolAdapter> bing,
+                                          ObjectProvider<LocalArticleEditTool> articleEdit) {
         var registrations = new java.util.ArrayList<>(tools.registry().registrations());
         if (properties.enabled()) registrations.add(writes.registration());
         http.ifAvailable(remote -> registrations.add(remote.registration()));
         mcp.ifAvailable(remote -> registrations.add(remote.registration()));
         bing.ifAvailable(remote -> registrations.add(remote.registration()));
+        articleEdit.ifAvailable(tool -> registrations.add(tool.registration()));
         return new StaticToolRegistry(registrations);
     }
 
