@@ -425,6 +425,11 @@ export default {
   'app.ai.tokenbadge.c668c14a': '合计：',
 
   // components/Article/ArticleHome.tsx
+  'app.article.article.articlehome.importChooseFile': '选择文件',
+  'app.article.article.articlehome.importNoFile': '未选择任何文件',
+  'app.article.article.articlehome.import': '导入',
+  'app.article.article.articlehome.importWorkspace': '选择导入目标工作空间',
+  'app.article.article.articlehome.importTitle': '导入文章 · {workspace}',
   'app.article.article.articlehome.management.button': '高级管理',
   'app.article.article.articlehome.management.organization': '目录与集合',
   'app.article.article.articlehome.management.inbox': '文章通知',

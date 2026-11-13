@@ -1,15 +1,15 @@
 import {skipToken, useQueries, useQuery} from '@tanstack/react-query';
-import {Alert, Button, Divider, Drawer, Modal, Popover, Select, Spin} from 'antd';
+import {Alert, Button, Divider, Drawer, Modal, Popover, Spin} from 'antd';
 import {type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
 import {ArticleInbox} from '@/features/article/governance/ArticleInbox';
-import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
 import {type ArticleTarget, getWritingSession} from '@/services/arte-article/writing';
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
 import {ArticleProjectionPanel} from './ArticleProjectionPanel';
 import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
+import {ArticleWorkspacePicker} from './ArticleWorkspacePicker';
 
 const panels = ['organization', 'inbox', 'trash', 'projection', 'policy'] as const;
 type Panel = typeof panels[number];
@@ -17,7 +17,6 @@ type PermissionPanel = 'projection' | 'policy';
 const actions = {projection: 'workspace:resource:govern', policy: 'workspace:policy:write'} as const;
 const label = (key: string, values?: Record<string, string>) =>
   i18nText(`app.article.article.articlehome.management.${key}`, values);
-const scopeKey = ({scope}: WorkspaceSelection) => JSON.stringify([scope.tenantId, scope.workspaceId]);
 const isPermissionPanel = (kind: Panel): kind is PermissionPanel => kind === 'projection' || kind === 'policy';
 
 export default function ArticleHomeManagement({userId, workspaces, enabled, onOpen, onRefresh}: {
@@ -126,7 +125,7 @@ export default function ArticleHomeManagement({userId, workspaces, enabled, onOp
               }}
               onKeyDown={navigatePopup}>{label('button')}</Button>
     </Popover>
-    {chooseWorkspace && <ManagementWorkspacePicker userId={userId} workspaces={workspaces}
+    {chooseWorkspace && <ArticleWorkspacePicker userId={userId} workspaces={workspaces} title={label('selectWorkspace')}
                                                    onSelect={setTarget} onClose={close}/>}
     {panel && target && activeAccess && !canOpen && <Modal open title={title} footer={null} onCancel={close}>
       {activeAccess.isPending ? <Spin aria-label={label('checking')}/> : <Alert type="warning"
@@ -153,30 +152,4 @@ export default function ArticleHomeManagement({userId, workspaces, enabled, onOp
                                                                                    onOpen={openArticle}/>}
     </>}
   </>;
-}
-
-function ManagementWorkspacePicker({userId, workspaces, onSelect, onClose}: {
-  userId: string;
-  workspaces: WorkspaceSelection[];
-  onSelect: (workspace: WorkspaceSelection) => void;
-  onClose: () => void;
-}) {
-  const directory = useWorkspaceDirectory(userId);
-  const available = workspaces.length ? workspaces : directory.records;
-  return <Modal open title={label('selectWorkspace')} footer={null} onCancel={onClose}>
-    <div className="flex flex-col gap-2">
-      <Select aria-label={label('selectWorkspace')} placeholder={label('selectWorkspace')}
-              loading={!workspaces.length && directory.loading} showSearch={{optionFilterProp: 'label'}}
-              options={available.map(item => ({value: scopeKey(item), label: item.name}))}
-              onChange={key => {
-                const workspace = available.find(item => scopeKey(item) === key);
-                if (workspace) onSelect(workspace);
-              }}/>
-      {!workspaces.length && directory.nextCursor && <Button loading={directory.loading}
-                                                             onClick={() => void directory.loadMore()}>{label('loadMore')}</Button>}
-      {!workspaces.length && directory.error != null && <Alert type="warning" title={label('workspaceFailed')}
-                                                               action={<Button size="small"
-                                                                               onClick={() => void directory.load()}>{label('retry')}</Button>}/>}
-    </div>
-  </Modal>;
 }

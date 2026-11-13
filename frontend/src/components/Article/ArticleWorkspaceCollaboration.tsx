@@ -10,6 +10,7 @@ import {
 } from '@/services/arte-article/collaboration';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {articlePost, type ArticleSummary, listArticleCreationFolders} from '@/services/arte-article/writing';
+import {i18nText} from '@/utils/i18n';
 import {ArticleSnapshot} from './ArticleSnapshot';
 import {errorText} from './ArticleDiscussionPanel';
 
@@ -36,6 +37,7 @@ function ImportArticle({scope, onOpen}: { scope: ArticleScope; onOpen: (id: stri
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef<{ title: string; digest: string; key: string } | undefined>(undefined);
   const run = async (commit: boolean) => {
     if (!file) return;
@@ -66,11 +68,22 @@ function ImportArticle({scope, onOpen}: { scope: ArticleScope; onOpen: (id: stri
       setPreview(undefined);
     }}
             className="w-full"/>
-    <input type="file" aria-label="选择导入文件" disabled={busy}
-           onChange={event => {
-             setFile(event.target.files?.[0]);
-             setPreview(undefined);
-           }}/>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Button variant="outlined" color="default" disabled={busy} onClick={() => fileInput.current?.click()}>
+        {i18nText('app.article.article.articlehome.importChooseFile')}
+      </Button>
+      <span className="min-w-0 break-all text-sm text-gray-500" aria-live="polite">
+        {file?.name ?? i18nText('app.article.article.articlehome.importNoFile')}
+      </span>
+      <input ref={fileInput} type="file" hidden aria-label="选择导入文件" disabled={busy}
+             onChange={event => {
+               const selected = event.currentTarget.files?.[0];
+               if (!selected) return;
+               setFile(selected);
+               setPreview(undefined);
+               event.currentTarget.value = '';
+             }}/>
+    </div>
     <Button disabled={!file} loading={busy} onClick={() => void run(false)}>校验并预览</Button>
     {preview && <>
       <Input aria-label="导入文章标题" value={title} onChange={event => setTitle(event.target.value)} maxLength={200}

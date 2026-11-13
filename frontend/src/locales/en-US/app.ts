@@ -450,6 +450,11 @@ export default {
   'app.ai.tokenbadge.c668c14a': 'Total:',
 
   // components/Article/ArticleHome.tsx
+  'app.article.article.articlehome.importChooseFile': 'Choose file',
+  'app.article.article.articlehome.importNoFile': 'No file selected',
+  'app.article.article.articlehome.import': 'Import',
+  'app.article.article.articlehome.importWorkspace': 'Select a workspace to import into',
+  'app.article.article.articlehome.importTitle': 'Import article · {workspace}',
   'app.article.article.articlehome.management.button': 'Advanced management',
   'app.article.article.articlehome.management.organization': 'Folders and collections',
   'app.article.article.articlehome.management.inbox': 'Article notifications',

@@ -31,6 +31,8 @@ import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
 import ArticleHomeManagement from './ArticleHomeManagement';
 import ArticleSearchFolderPicker, {type ArticleSearchFolder} from './ArticleSearchFolderPicker';
+import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
+import {ArticleWorkspacePicker} from './ArticleWorkspacePicker';
 import ArticleSkeleton from './components/article/ArticleSkeleton';
 
 export type ArticleHomeSelection = ArticleTarget & {nodeId?: string};
@@ -45,6 +47,7 @@ const {Title} = Typography;
 const MAX_WORKSPACE_FILTERS = 100;
 const FEED_VIEWS = ['ALL', 'CREATED', 'SHARED', 'RECENT', 'FAVORITES'] as const satisfies readonly FeedView[];
 type CreateAttempt = {key: string; nodeId: string};
+type ImportRequest = { workspace?: WorkspaceSelection; credential: string | null };
 type ScopeNotice = 'folderOutOfScope' | 'folderUnavailable' | 'authorOutOfScope';
 
 export default function ArticleHome({userId, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
@@ -68,6 +71,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const [selectedView, setView] = useState<FeedView>('ALL');
   const [conditionsExpanded, setConditionsExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [importRequest, setImportRequest] = useState<ImportRequest>();
+  const currentImport = useRef<ImportRequest>(undefined);
   const [templateRequest, setTemplateRequest] = useState<{scope: ArticleScope; credential: string | null}>();
   const createInFlight = useRef(false);
   const pendingCreates = useRef(new Map<string, CreateAttempt>());
@@ -136,6 +141,9 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const effectiveMode = keyword ? searchMode : 'SQL';
   const restrictToTitle = !!keyword && titleOnly;
   const canCreate = writing && creationWorkspace?.state === 0;
+  const canImport = writing && capabilities.data?.collaboration === true;
+  const activeImport = canImport && importRequest?.credential === currentAiCredential() ? importRequest : undefined;
+  const importWorkspace = activeImport?.workspace;
   const templatesEnabled = writing && capabilities.data?.governance === true;
   const templateSession = useQuery({
     queryKey: ['article-home-template-session', userId],
@@ -159,6 +167,11 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
       toast.success(i18nText('app.article.article.articlehome.created'));
       onArticleCreated?.(article);
     }
+  }
+
+  function setImport(request?: ImportRequest) {
+    currentImport.current = request;
+    setImportRequest(request);
   }
 
   async function createArticle() {
@@ -310,6 +323,13 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                                                void queryClient.invalidateQueries({queryKey: ['article-search-folders', userId]});
                                              }}/>}
           <div className="ml-auto flex flex-wrap gap-2">
+            {canImport && <Button autoInsertSpace={false} disabled={creating || !!templateRequest || !!activeImport}
+                                  onClick={() => setImport({
+                                    workspace: creationWorkspace,
+                                    credential: currentAiCredential()
+                                  })}>
+              {i18nText('app.article.article.articlehome.import')}
+            </Button>}
             <Button disabled={!canCreate || !templatesEnabled || creating || !!templateRequest}
                     onClick={() => {
                       if (creationWorkspace) setTemplateRequest({scope: creationWorkspace.scope, credential: currentAiCredential()});
@@ -382,6 +402,29 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
         setFolderPickerOpen(false);
         setScopeNotices([]);
       }}/>}
+
+      {activeImport && !activeImport.workspace && <ArticleWorkspacePicker userId={userId} workspaces={workspaces}
+                                                                          title={i18nText('app.article.article.articlehome.importWorkspace')}
+                                                                          onClose={() => setImport()}
+                                                                          onSelect={workspace => setImport({
+                                                                            ...activeImport,
+                                                                            workspace
+                                                                          })}/>}
+      {activeImport && importWorkspace && <ArticleWorkspaceCollaboration kind="import" scope={importWorkspace.scope}
+                                                                         panelTitle={i18nText('app.article.article.articlehome.importTitle', {workspace: importWorkspace.name})}
+                                                                         close={() => setImport()}
+                                                                         onOpen={articleId => {
+                                                                           if (!mounted.current || activeImport.credential !== currentAiCredential()) return;
+                                                                           if (currentImport.current === activeImport) {
+                                                                             setImport();
+                                                                             articleCreated({
+                                                                               scope: importWorkspace.scope,
+                                                                               articleId
+                                                                             });
+                                                                           } else {
+                                                                             void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+                                                                           }
+                                                                         }}/>}
 
       {templateRequest && templateRequest.credential === currentAiCredential() && (templateSession.data
         ? <ArticleTemplatePicker scope={templateRequest.scope} subjectId={templateSession.data} initialTitle=""

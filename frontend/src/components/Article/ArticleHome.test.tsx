@@ -5,6 +5,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import ArticlePage from '@/pages/Article';
+import {commitImport, previewImport} from '@/services/arte-article/collaboration';
 import {listFolders, listOrganizedArticles} from '@/services/arte-article/organization';
 import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
@@ -37,6 +38,11 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
 }));
 vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn(), listFolders: vi.fn()}));
 vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
+vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
+  previewImport: vi.fn(),
+  commitImport: vi.fn(),
+}));
 vi.mock('@/services/platform/workspace', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/platform/workspace')>(),
   checkWorkspaceAccess: vi.fn(),
@@ -50,9 +56,6 @@ vi.mock('./ArticleOrganizationPanel', () => ({
 vi.mock('./ArticleProjectionPanel', () => ({
   ArticleProjectionPanel: ({panelTitle}: { panelTitle: string }) => <section aria-label={panelTitle}/>,
 }));
-vi.mock('./ArticleWorkspaceCollaboration', () => ({
-  ArticleWorkspaceCollaboration: ({panelTitle}: { panelTitle: string }) => <section aria-label={panelTitle}/>,
-}));
 vi.mock('@/features/article/governance/ArticleInbox', () => ({
   ArticleInbox: ({subjectId, onOpenArticle}: { subjectId: string; onOpenArticle: (id: string) => void }) =>
     <button type="button" onClick={() => onOpenArticle('article-02')}>{subjectId} 的通知文章</button>,
@@ -61,7 +64,10 @@ vi.mock('@/features/article/governance/ArticleTemplatePicker', () => ({
   default: ({scope, subjectId, onCreate}: {scope: WorkspaceScope; subjectId: string; onCreate: (id: string) => void}) =>
     <button type="button" onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
 }));
-vi.mock('@/services/arte-article/writing', () => ({
+vi.mock('@/services/arte-article/writing', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
+  articlePost: vi.fn(async () => []),
+  listArticleCreationFolders: vi.fn(async () => ({items: [], nextCursor: null})),
   createWritingArticle: vi.fn(),
   getWritingCapabilities: vi.fn(),
   getWritingSession: vi.fn(),
@@ -197,7 +203,7 @@ describe('Article home', () => {
     const picker = await screen.findByRole('dialog');
     fireEvent.mouseDown(within(picker).getByRole('combobox', {name: '选择要管理的工作空间'}));
     fireEvent.click(await screen.findByText('空间 B'));
-    expect(await screen.findByRole('region', {name: '文章回收站 · 空间 B'})).toBeInTheDocument();
+    expect(await screen.findByText('文章回收站 · 空间 B')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('全部空间');
     expect(selectWorkspace).not.toHaveBeenCalled();
   });
@@ -574,5 +580,68 @@ describe('Article home', () => {
     expect(onCreated).toHaveBeenCalledExactlyOnceWith({scope: otherArticle.scope, articleId: 'template-article'});
     expect(screen.queryByRole('button', {name: 'article-subject / space-b'})).not.toBeInTheDocument();
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  });
+
+  it('reuses the import preview and commit flow before template creation', async () => {
+    currentWorkspace = workspaces[1];
+    capability.mockResolvedValue({
+      success: true, data: {
+        capabilities: {
+          writing: true, governance: true, collaboration: true,
+        }
+      }
+    });
+    list.mockResolvedValue({items: [], nextCursor: null});
+    vi.mocked(previewImport).mockResolvedValue({
+      digest: 'preview-digest',
+      title: '导入文章',
+      canonicalJson: JSON.stringify({
+        type: 'doc',
+        content: [{type: 'paragraph', content: [{type: 'text', text: '预览正文'}]}]
+      }),
+      warnings: [],
+      attachmentCount: 0,
+    });
+    vi.mocked(commitImport).mockResolvedValue(creationReceipt);
+    const onCreated = vi.fn();
+    mount(onCreated);
+    await screen.findByText('暂无文章');
+    const importButton = screen.getByRole('button', {name: '导入'});
+    const templateButton = screen.getByRole('button', {name: '从模板创建'});
+    expect(importButton.compareDocumentPosition(templateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(importButton);
+    expect(await screen.findByText('导入文章 · 空间 B')).toBeInTheDocument();
+    const fileInput = screen.getByLabelText('选择导入文件');
+    const openPicker = vi.spyOn(fileInput, 'click');
+    expect(screen.getByText('未选择任何文件')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '选择文件'}));
+    expect(openPicker).toHaveBeenCalledOnce();
+    const file = new File(['article package'], 'notes.zip', {type: 'application/zip'});
+    fireEvent.change(fileInput, {target: {files: [file]}});
+    expect(screen.getByText('notes.zip')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '校验并预览'}));
+    expect(await screen.findByText('预览正文')).toBeInTheDocument();
+    expect(previewImport).toHaveBeenCalledWith(otherArticle.scope, file, 'ZIP');
+    expect(commitImport).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox', {name: '导入文章标题'}), {target: {value: '导入笔记'}});
+    fireEvent.click(screen.getByRole('button', {name: '确认导入'}));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith({
+      scope: otherArticle.scope, articleId: otherArticle.articleId,
+    }));
+    expect(commitImport).toHaveBeenCalledWith(otherArticle.scope, file, 'ZIP', 'preview-digest', '导入笔记', expect.any(String));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  });
+
+  it('asks for an import destination when the list is searching all workspaces', async () => {
+    capability.mockResolvedValue({success: true, data: {capabilities: {writing: true, collaboration: true}}});
+    list.mockResolvedValue({items: [], nextCursor: null});
+    mount();
+    await screen.findByText('暂无文章');
+    fireEvent.click(screen.getByRole('button', {name: '导入'}));
+    const chooser = await screen.findByRole('combobox', {name: '选择导入目标工作空间'});
+    fireEvent.mouseDown(chooser);
+    fireEvent.click(await screen.findByText('空间 B'));
+    expect(await screen.findByText('导入文章 · 空间 B')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('全部空间');
   });
 });
