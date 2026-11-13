@@ -4,6 +4,7 @@ import co.elastic.clients.transport.rest5_client.low_level.Request;
 import co.elastic.clients.transport.rest5_client.low_level.Response;
 import co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -15,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -62,6 +64,16 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         if (projection.kind() == Kind.PRIVATE) {
             document.put("projection_key", ArticleSearchIndex.projectionKey(projection.id(), generation));
             document.put("summary", projection.items().stream().map(Text::summary).toList());
+            Facets facets = projection.facets();
+            if (facets != null) {
+                document.put("author", facets.author());
+                document.put("catalog_id", facets.catalogId());
+                document.put("character_count", facets.characterCount());
+                document.put("tag_ids", facets.tagIds());
+                document.put("tag_names", facets.tagNames());
+                document.put("update_time", facets.updateTime().toString());
+                document.put("create_time", facets.createTime().toString());
+            }
         } else {
             document.put("body", projection.items().stream().map(Text::body).toList());
         }
@@ -80,7 +92,7 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     }
 
     @Override
-    public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit) {
+    public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit, Filters facets) {
         List<Object> filters = new ArrayList<>();
         filters.add(term("tombstone", false));
         if (!scopes.isEmpty()) {
@@ -90,6 +102,15 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         }
         if (!excludedKeys.isEmpty())
             filters.add(Map.of("bool", Map.of("must_not", Map.of("terms", Map.of("projection_key", excludedKeys)))));
+        if (facets != null) {
+            if (facets.author() != null) filters.add(term("author", facets.author()));
+            if (facets.catalogId() != null) filters.add(term("catalog_id", facets.catalogId()));
+            facets.tagIds().forEach(id -> filters.add(term("tag_ids", id)));
+            facets.tagNames().forEach(tag -> filters.add(term("tag_names", tag)));
+            range(filters, "character_count", facets.minCharacterCount(), facets.maxCharacterCount());
+            range(filters, "update_time", iso(facets.updatedFrom()), iso(facets.updatedTo()));
+            range(filters, "create_time", iso(facets.createdFrom()), iso(facets.createdTo()));
+        }
         Request request = new Request("POST", "/" + privatePrefix() + "*/_search");
         request.addParameter("allow_no_indices", "true");
         request.addParameter("allow_partial_search_results", "false");
@@ -117,6 +138,18 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         } catch (IOException failure) {
             throw new IllegalStateException("Article metadata search unavailable", failure);
         }
+    }
+
+    private static String iso(Instant time) {
+        return time == null ? null : time.toString();
+    }
+
+    private static void range(List<Object> filters, String field, Object from, Object to) {
+        if (from == null && to == null) return;
+        Map<String, Object> bounds = new HashMap<>();
+        if (from != null) bounds.put("gte", from);
+        if (to != null) bounds.put("lte", to);
+        filters.add(Map.of("range", Map.of(field, bounds)));
     }
 
     private static Map<String, Object> titleQuery(String keyword) {
@@ -186,6 +219,7 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         }
         try {
             if (client.performRequest(new Request("HEAD", "/" + name)).getStatusCode() == 200) {
+                if (kind == Kind.PRIVATE) extendMetadataMapping(name);
                 ready.add(name);
                 return;
             }
@@ -216,6 +250,16 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
             throw new IllegalStateException("Article index creation unavailable");
         }
         ready.add(name);
+    }
+
+    private void extendMetadataMapping(String name) throws IOException {
+        try (InputStream stream = METADATA_MAPPING.getInputStream()) {
+            Request update = new Request("PUT", "/" + name + "/_mapping");
+            update.setJsonEntity(JSON.writeValueAsString(JSON.readTree(stream).path("mappings")));
+            int status = client.performRequest(update).getStatusCode();
+            if (status >= 300)
+                throw new IllegalStateException("Article metadata mapping update failed, HTTP " + status);
+        }
     }
 
     private String index(Kind kind, String generation) {

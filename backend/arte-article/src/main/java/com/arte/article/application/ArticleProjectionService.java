@@ -12,6 +12,7 @@ import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.infrastructure.ArticleSearchStore.Build;
 import com.arte.article.infrastructure.ArticleSearchStore.Work;
 import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSearchIndex.Facets;
 import com.arte.article.spi.ArticleSearchIndex.Projection;
 import com.arte.article.spi.ArticleSearchIndex.Text;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
@@ -229,9 +230,13 @@ public final class ArticleProjectionService {
             long version = head.view().articleVersion();
             expect(version >= minimumVersion);
             long revision = head.view().revisionNo();
-            List<Text> content = readable && head.state().equals("ACTIVE")
-                    ? List.of(text(target, revision, head.view().title(), semantic == null)) : List.of();
-            return new Projection(scope, kind, id, version, revision, content);
+            if (!readable || !head.state().equals("ACTIVE")) {
+                return new Projection(scope, kind, id, version, revision, List.of());
+            }
+            ArticleJdbcStore.RevisionData data = articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            Facets facets = articles.facets(target, data.characterCount());
+            return new Projection(scope, kind, id, version, revision,
+                    List.of(text(data, head.view().title(), semantic == null)), facets);
         }
         Delivery publication = deliveries.get(id, false).map(ArticleDeliveryStore.Row::view)
                 .filter(row -> row.source().scope().equals(scope) && row.kind() == PUBLICATION)
@@ -242,15 +247,16 @@ public final class ArticleProjectionService {
             for (ArticleDeliveryStore.Item item : deliveries.items(publication)) {
                 if (!item.revoked()) {
                     Target target = new Target(scope, item.articleId());
-                    content.add(text(target, item.revisionNo(), null, true));
+                    ArticleJdbcStore.RevisionData data = articles.revision(target, item.revisionNo())
+                            .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                    content.add(text(data, null, true));
                 }
             }
         }
         return new Projection(scope, kind, id, publication.version(), publication.contentGeneration(), List.copyOf(content));
     }
 
-    private Text text(Target target, long version, String title, boolean includeBody) {
-        ArticleJdbcStore.RevisionData revision = articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    private Text text(ArticleJdbcStore.RevisionData revision, String title, boolean includeBody) {
         return new Text(Objects.requireNonNullElse(title, revision.view().summary().title()),
                 includeBody ? Objects.toString(revision.plainText(), "") : "",
                 revision.view().metadata().summary());

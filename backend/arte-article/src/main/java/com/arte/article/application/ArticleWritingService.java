@@ -431,9 +431,8 @@ public final class ArticleWritingService implements ArticleCommandService {
         Summary view = store.head(target.scope().tenantId(), target.articleId(), false)
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
         ArticleJdbcStore.RevisionData revision = revisionData(target, view.revisionNo());
-        String text = revision.plainText();
         return new Detail(view.withMetadata(revision.view().metadata()), revision.view().metadata(), revision.view().document(),
-                text == null ? 0 : (int) text.codePoints().filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count(),
+                revision.characterCount(),
                 authorization.check(actor, request(target, ARTICLE_EDIT)).allowed());
     }
 

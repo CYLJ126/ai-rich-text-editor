@@ -372,6 +372,9 @@ public final class ArticleOrganizationService {
                     Position next = new Position(target.articleId(), folder, rank, positionVersion + 1);
                     expect(store.move(target, next, positionVersion, commands.now()));
                     if (!Objects.equals(old.folderId(), folder)) {
+                        ArticleContracts.version(articleVersion + 1);
+                        store.advanceArticle(target);
+                        articles.refreshSearchMetadata(target, articleVersion + 1, commands.now());
                         long generation = store.advanceFolderGeneration(target);
                         if (old.folderId() != null) {
                             store.advanceFolder(scope, old.folderId());
@@ -550,6 +553,7 @@ public final class ArticleOrganizationService {
                     ArticleContracts.version(expected + 1);
                     store.setTags(target, ids);
                     store.advanceArticle(target);
+                    articles.refreshSearchMetadata(target, expected + 1, commands.now());
                     commands.changed(actor, scope, "article:tags:changed", operation, target.articleId(), expected + 1);
                     return new Result<>(new Tags(target.articleId(), store.tags(target), expected + 1), expected + 1);
                 });

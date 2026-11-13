@@ -2,8 +2,10 @@ package com.arte.app.platform.article;
 
 import co.elastic.clients.transport.rest5_client.low_level.Request;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.spi.ArticleSearchIndex.Facets;
 import com.arte.article.spi.ArticleSearchIndex.Projection;
 import com.arte.article.spi.ArticleSearchIndex.Text;
 import com.arte.article.spi.ArticleSemanticIndex;
@@ -20,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Properties;
@@ -58,14 +61,26 @@ class ArticleElasticsearchSemanticIndexTest {
             Target other = new Target(new Scope("tenant", "other"), "other");
             try {
                 var metadata = new ArticleElasticsearchIndex(client, namespace);
-                metadata.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 1, 1,
-                        List.of(new Text("文章共享权限", "", "撤销分享流程"))));
+                Instant created = Instant.parse("2026-11-12T00:00:00Z");
+                Instant updated = Instant.parse("2026-11-13T00:00:00Z");
+                var facets = new Facets("作者", "folder-1", 0, List.of("tag-1"), List.of("协作"), updated, created);
+                List<Text> items = List.of(new Text("文章共享权限", "", "撤销分享流程"));
+                metadata.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 1, 1, items, facets));
                 client.performRequest(new Request("POST", "/" + metadataName + "/_refresh"));
                 assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10)
                         .getFirst().target().articleId());
                 assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "分享 流程", List.of(), 10)
                         .getFirst().target().articleId());
                 assertTrue(metadata.searchTitles(List.of(other.scope()), "共享 权限", List.of(), 10).isEmpty());
+                var filters = new Filters("作者", "folder-1", 0, 0, List.of("tag-1"), List.of("协作"), updated, updated, created, created);
+                assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10, filters)
+                        .getFirst().target().articleId());
+                var moved = new Facets("作者", "folder-2", 0, List.of("tag-2"), List.of("设计"), updated, created);
+                var secondMetadataWriter = new ArticleElasticsearchIndex(client, namespace);
+                secondMetadataWriter.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 2, 1, items, moved));
+                metadata.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 1, 1, items, facets));
+                client.performRequest(new Request("POST", "/" + metadataName + "/_refresh"));
+                assertTrue(metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10, filters).isEmpty());
                 Model textOnly = new Model("b".repeat(64), 0);
                 index.put(textOnly, article, 1, 1, 1, List.of(passage("text-only", "c0", "text")));
                 assertEquals("c0", index.fullText(textOnly, List.of(article.scope()), "共享 权限", List.of(), 10)

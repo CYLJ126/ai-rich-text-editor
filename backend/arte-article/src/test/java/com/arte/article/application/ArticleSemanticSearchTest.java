@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.*;
@@ -177,6 +178,10 @@ class ArticleSemanticSearchTest {
         verify(embedding, never()).embed(anyString());
         var hybrid = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null));
         assertEquals(List.of("both", "text"), hybrid.items().stream().map(item -> item.article().articleId()).toList());
+        var filters = new Filters("作者", null, null, null, null, null, NOW, null, null, null);
+        when(articles.matchesFacets(both, revision, filters)).thenReturn(true);
+        var filtered = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null, filters));
+        assertEquals(List.of("both"), filtered.items().stream().map(item -> item.article().articleId()).toList());
         verify(articles, never()).keywordMatches(anyList(), anyString());
         verify(articles, never()).revision(eq(hidden), anyLong());
     }

@@ -1,10 +1,12 @@
 package com.arte.article.spi;
 
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -31,6 +33,13 @@ public interface ArticleSearchIndex {
     }
 
     /**
+     * 可用于筛选的站内文章元信息。
+     */
+    record Facets(String author, String catalogId, int characterCount, List<String> tagIds, List<String> tagNames,
+                  Instant updateTime, Instant createTime) {
+    }
+
+    /**
      * 一份文章修订或公开快照的索引数据。
      *
      * @param scope          所属租户和工作空间
@@ -39,8 +48,14 @@ public interface ArticleSearchIndex {
      * @param sourceVersion  读取时固定的来源版本
      * @param contentVersion 本次读取或提交的内容版本
      * @param items          本页或本次操作包含的条目
+     * @param facets        站内文章的筛选字段
      */
-    record Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items) {
+    record Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items,
+                      Facets facets) {
+        public Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items) {
+            this(scope, kind, id, sourceVersion, contentVersion, items, null);
+        }
+
         public boolean tombstone() {
             return items.isEmpty();
         }
@@ -65,6 +80,10 @@ public interface ArticleSearchIndex {
     Set<Ref> match(String generation, Kind kind, Scope scope, List<String> ids, String keyword);
 
     default List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit) {
+        return searchTitles(scopes, keyword, excludedKeys, limit, null);
+    }
+
+    default List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit, Filters filters) {
         return List.of();
     }
 

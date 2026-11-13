@@ -104,6 +104,14 @@ public final class ArticleSearchStore {
         if (semantic != null && kind == Kind.PRIVATE) {
             semantic.dirty(new Target(scope, id), version, null, now);
         }
+        enqueue(kind, scope, id, version, now);
+    }
+
+    public void dirtyMetadata(Target target, long version, Instant now) {
+        enqueue(Kind.PRIVATE, target.scope(), target.articleId(), version, now);
+    }
+
+    private void enqueue(Kind kind, Scope scope, String id, long version, Instant now) {
         List<Work> old = jdbc.query("SELECT * FROM arte_article_search_work WHERE kind=? AND resource_id=? FOR UPDATE", WORK,
                 kind.name(), id);
         if (old.isEmpty()) {

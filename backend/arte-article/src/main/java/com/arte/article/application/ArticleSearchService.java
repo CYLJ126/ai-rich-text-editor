@@ -118,8 +118,10 @@ public final class ArticleSearchService {
     private Results query(TrustedActor actor, Query query, Mode mode, boolean requireEgress) {
         String subject = actor.principal().subjectId();
         List<Scope> scopes = query.workspaceFilters();
-        String binding = DefaultCommandExecutor.digest(List.of(subject, query.keyword(), query.view().name(),
+        List<String> bindingFields = new ArrayList<>(List.of(subject, query.keyword(), query.view().name(),
                 Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
+        if (query.filters() != null) bindingFields.add(query.filters().cursorDigest());
+        String binding = DefaultCommandExecutor.digest(bindingFields);
         String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
         Cursor cursor = cursors.decode(query.cursor(), binding, scopes);
         List<Match> matches = new ArrayList<>();
@@ -145,7 +147,9 @@ public final class ArticleSearchService {
                 Summary article = candidates.get(i);
                 cursor = new Cursor(rows.get(i).orderTime(), article.articleId());
                 if (matched.contains(article.articleId())) {
-                    matches.add(render(article, query.keyword()));
+                    Match match = render(article, query);
+                    if (match == null) continue;
+                    matches.add(match);
                     if (matches.size() == query.limit()) {
                         String next = i + 1 < rows.size() || rows.size() == WINDOW ? cursors.encode(cursor, binding, scopes) : null;
                         return new Results(List.copyOf(matches), next, false, mode);
@@ -277,8 +281,11 @@ public final class ArticleSearchService {
         });
     }
 
-    private Match render(Summary article, String keyword) {
-        ArticleJdbcStore.RevisionData revision = articles.revision(target(article), article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    private Match render(Summary article, Query query) {
+        Target target = target(article);
+        ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
+        String keyword = query.keyword();
         Summary preview = article.withMetadata(revision.view().metadata());
         ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
         if (location != null) {

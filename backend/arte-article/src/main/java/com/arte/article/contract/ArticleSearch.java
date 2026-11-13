@@ -4,6 +4,7 @@ import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.serialize.CanonicalJson;
 
 import java.time.Instant;
 import java.util.List;
@@ -56,9 +57,14 @@ public final class ArticleSearch {
      * @param mode             本次操作采用的处理方式
      * @param view             当前记录对调用方可见的业务信息
      * @param tag              用于筛选的文章标签
+     * @param filters          可选的文章元信息筛选
      */
     public record Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
-                        FeedView view, String tag) {
+                        FeedView view, String tag, Filters filters) {
+        public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode, FeedView view, String tag) {
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, null);
+        }
+
         public Query {
             HomeQuery home = new HomeQuery(workspaceFilters == null ? List.of() : workspaceFilters, cursor, limit);
             workspaceFilters = home.workspaceFilters();
@@ -68,6 +74,40 @@ public final class ArticleSearch {
             if (tag != null && tag.length() > 100) {
                 throw new IllegalArgumentException("invalid article tag");
             }
+        }
+    }
+
+    /**
+     * 站内文章元信息筛选。字数和时间区间的边界均包含。
+     */
+    public record Filters(String author, String catalogId, Integer minCharacterCount, Integer maxCharacterCount,
+                          List<String> tagIds, List<String> tagNames, Instant updatedFrom, Instant updatedTo,
+                          Instant createdFrom, Instant createdTo) {
+        public Filters {
+            if (author != null && (author.isBlank() || author.length() > 256))
+                throw new IllegalArgumentException("invalid author");
+            if (catalogId != null) ArticleContracts.resourceId(catalogId);
+            if ((minCharacterCount != null && minCharacterCount < 0) || (maxCharacterCount != null && maxCharacterCount < 0)
+                    || (minCharacterCount != null && maxCharacterCount != null && minCharacterCount > maxCharacterCount)
+                    || (updatedFrom != null && updatedTo != null && updatedFrom.isAfter(updatedTo))
+                    || (createdFrom != null && createdTo != null && createdFrom.isAfter(createdTo))) {
+                throw new IllegalArgumentException("invalid article filter range");
+            }
+            tagIds = tagIds == null ? List.of() : List.copyOf(tagIds);
+            tagNames = tagNames == null ? List.of() : List.copyOf(tagNames);
+            if (tagIds.size() > 50 || tagNames.size() > 50) throw new IllegalArgumentException("too many tag filters");
+            tagIds.forEach(ArticleContracts::resourceId);
+            if (tagNames.stream().anyMatch(name -> name.isBlank() || name.length() > 100)) {
+                throw new IllegalArgumentException("invalid tag name");
+            }
+        }
+
+        public String cursorDigest() {
+            return CanonicalJson.digest(CanonicalJson.fields("author", author, "catalogId", catalogId,
+                    "minCharacterCount", minCharacterCount, "maxCharacterCount", maxCharacterCount,
+                    "tagIds", tagIds, "tagNames", tagNames, "updatedFrom", Objects.toString(updatedFrom, null),
+                    "updatedTo", Objects.toString(updatedTo, null), "createdFrom", Objects.toString(createdFrom, null),
+                    "createdTo", Objects.toString(createdTo, null)));
         }
     }
 

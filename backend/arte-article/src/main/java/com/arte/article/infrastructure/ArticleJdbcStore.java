@@ -3,8 +3,10 @@ package com.arte.article.infrastructure;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleOrganization.FeedView;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.*;
+import com.arte.article.spi.ArticleSearchIndex.Facets;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -75,6 +77,55 @@ public final class ArticleJdbcStore {
      * @param plainText 从正文提取的纯文本
      */
     public record RevisionData(Revision view, String digest, String plainText) {
+        public int characterCount() {
+            return plainText == null ? 0 : (int) plainText.codePoints()
+                    .filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count();
+        }
+    }
+
+    private record FacetRow(String author, String folderId, Instant updatedAt, Instant createdAt, String tagId,
+                            String tagName) {
+    }
+
+    public Facets facets(Target target, int characterCount) {
+        List<FacetRow> rows = jdbc.query("""
+                        SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name
+                        FROM arte_article_document d
+                        LEFT JOIN arte_article_location l ON l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id
+                        LEFT JOIN arte_article_document_tag dt ON dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt.article_id=d.id
+                        LEFT JOIN arte_article_tag t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
+                        WHERE d.tenant_id=? AND d.workspace_id=? AND d.id=? ORDER BY t.normalized_name,t.id
+                        """, (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.getTimestamp(3).toInstant(),
+                        row.getTimestamp(4).toInstant(), row.getString(5), row.getString(6)),
+                target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
+        FacetRow head = rows.getFirst();
+        return new Facets(head.author(), head.folderId(), characterCount,
+                rows.stream().map(FacetRow::tagId).filter(Objects::nonNull).toList(),
+                rows.stream().map(FacetRow::tagName).filter(Objects::nonNull).toList(), head.updatedAt(), head.createdAt());
+    }
+
+    public boolean matchesFacets(Target target, RevisionData revision, Filters filter) {
+        if (filter == null) return true;
+        Facets current = facets(target, revision.characterCount());
+        return (filter.author() == null || filter.author().equals(current.author()))
+                && (filter.catalogId() == null || filter.catalogId().equals(current.catalogId()))
+                && (filter.minCharacterCount() == null || filter.minCharacterCount() <= current.characterCount())
+                && (filter.maxCharacterCount() == null || filter.maxCharacterCount() >= current.characterCount())
+                && current.tagIds().containsAll(filter.tagIds())
+                && current.tagNames().containsAll(filter.tagNames())
+                && inRange(current.updateTime(), filter.updatedFrom(), filter.updatedTo())
+                && inRange(current.createTime(), filter.createdFrom(), filter.createdTo());
+    }
+
+    private static boolean inRange(Instant value, Instant from, Instant to) {
+        return (from == null || !value.isBefore(from)) && (to == null || !value.isAfter(to));
+    }
+
+    /**
+     * 在持有文章头锁的组织命令事务内刷新文章元数据投影。
+     */
+    public void refreshSearchMetadata(Target target, long articleVersion, Instant now) {
+        if (search != null) search.dirtyMetadata(target, articleVersion, now);
     }
 
     /**

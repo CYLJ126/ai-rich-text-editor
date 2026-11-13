@@ -98,8 +98,10 @@ public final class ArticleSemanticSearchService {
         List<Scope> scopes = query.workspaceFilters();
         String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
         String subject = actor.principal().subjectId();
-        String binding = ContentDigests.key("article-search", subject, projection.model().key(), query.mode().name(),
-                query.keyword(), query.view().name(), tag == null ? "" : tag, Integer.toString(query.limit()));
+        List<String> fields = new ArrayList<>(List.of("article-search", subject, projection.model().key(), query.mode().name(),
+                query.keyword(), query.view().name(), tag == null ? "" : tag, Integer.toString(query.limit())));
+        if (query.filters() != null) fields.add(query.filters().cursorDigest());
+        String binding = ContentDigests.key(fields.toArray(String[]::new));
         String encodedCursor = query.cursor();
         if (encodedCursor != null && !encodedCursor.startsWith("s.")) {
             throw new IllegalArgumentException("invalid article search cursor");
@@ -146,7 +148,7 @@ public final class ArticleSemanticSearchService {
         if (titles == null) return false;
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAX_WINDOWS; i++) {
-            List<TitleHit> page = titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW);
+            List<TitleHit> page = titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters());
             hits.addAll(page);
             page.forEach(hit -> seen.add(ArticleSearchIndex.projectionKey(hit.target().articleId(), hit.generation())));
             if (page.size() < CHUNK_WINDOW) return false;
@@ -171,12 +173,12 @@ public final class ArticleSemanticSearchService {
         boolean more = false;
         for (Ranked candidate : ranked) {
             if (!after(candidate, cursor)) continue;
+            Match match = render(allowed.get(candidate.target()), candidate.passage(), query);
+            if (match == null) continue;
             if (matches.size() == query.limit()) {
                 more = true;
                 break;
             }
-            Match match = render(allowed.get(candidate.target()), candidate.passage(), query.keyword(), query.mode());
-            if (match == null) continue;
             matches.add(match);
             last = candidate;
         }
@@ -223,14 +225,15 @@ public final class ArticleSemanticSearchService {
         }
     }
 
-    private Match render(Summary article, Hit hit, String keyword, Mode mode) {
+    private Match render(Summary article, Hit hit, Query query) {
         Target target = new Target(article.scope(), article.articleId());
         ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElse(null);
         if (revision == null) return null;
+        if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
         Summary preview = article.withMetadata(revision.view().metadata());
         if (hit == null) return new Match(preview, preview.summary(), null);
-        if (mode != Mode.SEMANTIC) {
-            var exact = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
+        if (query.mode() != Mode.SEMANTIC) {
+            var exact = ArticleSearchText.find(revision.view().document().canonicalJson(), query.keyword());
             if (exact != null) return new Match(preview, exact.excerpt(), exact.nodeId());
         }
         Chunk chunk = projection.chunks(target, revision).stream().filter(c -> c.id().equals(hit.chunkId())).findFirst().orElse(null);

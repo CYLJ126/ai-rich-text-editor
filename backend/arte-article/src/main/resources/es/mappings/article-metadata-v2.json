@@ -26,6 +26,27 @@
       "tombstone": {
         "type": "boolean"
       },
+      "author": {
+        "type": "keyword"
+      },
+      "catalog_id": {
+        "type": "keyword"
+      },
+      "character_count": {
+        "type": "integer"
+      },
+      "tag_ids": {
+        "type": "keyword"
+      },
+      "tag_names": {
+        "type": "keyword"
+      },
+      "update_time": {
+        "type": "date"
+      },
+      "create_time": {
+        "type": "date"
+      },
       "title": {
         "type": "text",
         "analyzer": "ik_max_word",
