@@ -1,6 +1,6 @@
 import {request} from '@umijs/max';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
-import {ARTICLE_EVENTS, type ArticleHomeQuery, type ArticleScope} from './contract';
+import {ARTICLE_EVENTS, ARTICLE_PUBLIC_API, type ArticleHomeQuery, type ArticleScope} from './contract';
 import type {FeedView} from './organization';
 import {articlePost, type ArticleSummary, type ArticleTarget} from './writing';
 
@@ -29,6 +29,22 @@ export interface ArticleSearchPage {
   nextCursor: string | null;
   scanLimited: boolean;
   mode: SearchMode;
+}
+
+interface PublicArticleSearchPage {
+  items: { publicationId: string; title: string; excerpt: string | null }[];
+  nextCursor: string | null;
+  scanLimited: boolean;
+}
+
+export async function searchPublicArticles(keyword: string, cursor: string | undefined, signal: AbortSignal) {
+  const params = new URLSearchParams({keyword});
+  if (cursor) params.set('cursor', cursor);
+  const response = await fetch(`${ARTICLE_PUBLIC_API}/search?${params}`, {
+    signal, cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit',
+  });
+  if (!response.ok) throw new Error(`Public article search failed (${response.status})`);
+  return await response.json() as PublicArticleSearchPage;
 }
 
 export interface ArticleProjectionStatus {

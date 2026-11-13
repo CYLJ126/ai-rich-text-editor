@@ -54,7 +54,10 @@ vi.mock('@/services/arte-article/organization', () => ({
   articleFolderPageSize: 30, getFolder: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
   listOrganizedArticles: vi.fn(), listFolders: vi.fn(),
 }));
-vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
+vi.mock('@/services/arte-article/search', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/arte-article/search')>(),
+  searchArticles: vi.fn(), listArticleAuthors: vi.fn(),
+}));
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   previewImport: vi.fn(),
@@ -337,6 +340,61 @@ describe('Article home', () => {
     await waitFor(() => expect(listFolders).toHaveBeenCalledWith(otherArticle.scope, null, 1, expect.any(AbortSignal)));
     expect(sidebar.getByRole('button', {name: '空间 B'})).toHaveAttribute('aria-expanded', 'false');
     expect(sidebar.queryByRole('button', {name: 'Beta'})).not.toBeInTheDocument();
+  });
+
+  it('searches public publications in the shared sidebar and opens the public reader in a new tab', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const fetchPublic = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        items: [{publicationId: 'pub-1', title: '公开说明', excerpt: '匹配正文'}],
+        nextCursor: 'next',
+        scanLimited: false,
+      }))
+      .mockResolvedValueOnce(Response.json({
+        items: [{publicationId: 'pub-2', title: '公开手册', excerpt: null}], nextCursor: null, scanLimited: false,
+      }))
+      .mockResolvedValueOnce(Response.json({items: [], nextCursor: null, scanLimited: false}));
+    vi.stubGlobal('fetch', fetchPublic);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    const group = catalog.getByRole('button', {name: '公开文章'});
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(group.parentElement?.previousElementSibling).toHaveTextContent('单独授权');
+    fireEvent.click(group);
+    expect(fetchPublic).not.toHaveBeenCalled();
+    const input = catalog.getByRole('searchbox', {name: '搜索公开文章'});
+    submit(input, '  指南  ');
+    const result = await catalog.findByRole('link', {name: /公开说明/});
+    const href = new URL((result as HTMLAnchorElement).href);
+    expect(href.pathname).toBe('/article-read/index.html');
+    expect(Object.fromEntries(href.searchParams)).toEqual({channel: 'publications', id: 'pub-1'});
+    expect(result).toHaveAttribute('target', '_blank');
+    expect(result).toHaveTextContent('匹配正文');
+    const [requestUrl, options] = fetchPublic.mock.calls[0];
+    const request = new URL(requestUrl, window.location.origin);
+    expect(request.pathname).toBe('/arte/article-public/search');
+    expect(Object.fromEntries(request.searchParams)).toEqual({keyword: '指南'});
+    expect(options).toMatchObject({credentials: 'omit', signal: expect.any(AbortSignal)});
+    expect(search).not.toHaveBeenCalled();
+
+    fireEvent.click(catalog.getByRole('button', {name: '继续查找'}));
+    await catalog.findByRole('link', {name: '公开手册'});
+    expect(fetchPublic.mock.calls[1][0]).toContain('cursor=next');
+    fireEvent.click((await screen.findByText('Alpha')).closest('.ant-card')!);
+    const editor = await screen.findByRole('region', {name: '文章详情'});
+    expect(group).toHaveAttribute('aria-expanded', 'true');
+    expect(input).toHaveValue('  指南  ');
+    expect(result).toBeVisible();
+    fireEvent.click(within(editor).getByRole('button', {name: '返回主页'}));
+    expect(catalog.getByRole('link', {name: '公开手册'})).toBeVisible();
+
+    fireEvent.change(input, {target: {value: '无结果'}});
+    fireEvent.click(catalog.getByRole('button', {name: '搜索公开文章'}));
+    expect(await catalog.findByText('没有匹配的公开文章')).toBeVisible();
+    expect(catalog.queryByRole('link', {name: /公开说明/})).not.toBeInTheDocument();
   });
 
   it('opens separately authorized folders and articles without rendering hidden ancestors', async () => {

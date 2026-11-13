@@ -19,10 +19,30 @@
   padding-inline-start: 14px;
 }
 
-.detached {
+.group {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--ant-color-border-secondary, rgba(0, 0, 0, 0.08));
+}
+
+.publicContent {
+  padding: 4px 0 0 14px;
+}
+
+.publicResult {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding-block: 4px;
+  text-decoration: none;
+}
+
+.publicExcerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ant-color-text-secondary, inherit);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .row {

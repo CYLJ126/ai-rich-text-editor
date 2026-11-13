@@ -926,6 +926,11 @@ export default {
   'app.article.sidebar.spacetree.df1c9393': '退出共享失败',
   'app.article.sidebar.spacetree.f817a1f4': '(无标题)',
   'app.article.sidebar.catalog.detached': '单独授权',
+  'app.article.sidebar.catalog.public.title': '公开文章',
+  'app.article.sidebar.catalog.public.search': '搜索公开文章',
+  'app.article.sidebar.catalog.public.more': '继续查找',
+  'app.article.sidebar.catalog.public.empty': '没有匹配的公开文章',
+  'app.article.sidebar.catalog.public.retry': '公开文章检索失败，点击重试',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': '章节列表',

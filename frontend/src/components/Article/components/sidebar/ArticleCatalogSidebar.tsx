@@ -7,11 +7,13 @@ import {
   SearchOutlined
 } from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {Button, Input} from 'antd';
+import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
 import {sameScope} from '@/features/ainew/storage';
 import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
 import {AiApiError} from '@/services/arte-ai/request';
+import {readAddress} from '@/services/arte-article/collaboration';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {
   articleFolderPageSize,
@@ -21,6 +23,7 @@ import {
   listDetachedCatalog,
   listFolders
 } from '@/services/arte-article/organization';
+import {searchPublicArticles} from '@/services/arte-article/search';
 import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writing';
 import {getWorkspace} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
@@ -39,6 +42,7 @@ interface Props {
 
 const homeLabel = (id: string) => i18nText(`app.article.article.articlehome.${id}`);
 const detachedLabel = () => i18nText('app.article.sidebar.catalog.detached');
+const publicLabel = (id: string) => i18nText(`app.article.sidebar.catalog.public.${id}`);
 const detachedKey = (userId: string) => ['article-catalog', userId, 'detached'];
 const scopeKey = ({tenantId, workspaceId}: ArticleScope) => JSON.stringify([tenantId, workspaceId]);
 const branchKey = (scope: ArticleScope, id: string | null) => JSON.stringify([scope.tenantId, scope.workspaceId, id]);
@@ -133,6 +137,7 @@ export default function ArticleCatalogSidebar(props: Props) {
       <div className={styles.status}>{i18nText('app.common.noResults')}</div>}
     <DetachedCatalog {...props} open={detachedOpen} onToggleOpen={() => setDetachedOpen(value => !value)}
                      opened={opened} onToggle={toggle} autoPath={autoPath}/>
+    <PublicCatalog/>
   </nav>;
 }
 
@@ -143,6 +148,22 @@ interface BranchProps extends Props {
   opened: ReadonlySet<string>;
   onToggle: (key: string, open: boolean) => void;
   autoPath?: Folder[];
+}
+
+function CatalogGroup({name, open, onToggle, children}: {
+  name: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return <div className={styles.group}>
+    <button type="button" className={styles.node} aria-expanded={open} onClick={onToggle}>
+      <span className={styles.arrow} aria-hidden>{open ? <DownOutlined/> : <RightOutlined/>}</span>
+      <span className={styles.folderIcon} aria-hidden>{open ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
+      <span className={styles.name}>{name}</span>
+    </button>
+    {open && children}
+  </div>;
 }
 
 function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...props}: Props & {
@@ -166,13 +187,8 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
   const articles = new Map(data.flatMap(page => page.articles).map(article => [branchKey(article.scope, article.articleId), article]));
   const first = autoPath?.[0];
 
-  return <div className={styles.detached}>
-    <button type="button" className={styles.node} aria-expanded={open} onClick={onToggleOpen}>
-      <span className={styles.arrow} aria-hidden>{open ? <DownOutlined/> : <RightOutlined/>}</span>
-      <span className={styles.folderIcon} aria-hidden>{open ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
-      <span className={styles.name}>{detachedLabel()}</span>
-    </button>
-    {open && <ul className={styles.children}>
+  return <CatalogGroup name={detachedLabel()} open={open} onToggle={onToggleOpen}>
+    <ul className={styles.children}>
       {[...folders].map(([key, folder]) => <CatalogBranch key={key} {...props} scope={folder.scope}
                                                           path={[folder]} opened={opened} onToggle={onToggle}
                                                           autoPath={first?.id === folder.id && sameScope(first.scope, folder.scope) ? autoPath : undefined}/>)}
@@ -195,8 +211,62 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
       </li>}
       {pages.isSuccess && !pages.hasNextPage && !folders.size && !articles.size &&
         <li className={styles.status}>{i18nText('app.common.noResults')}</li>}
-    </ul>}
-  </div>;
+    </ul>
+  </CatalogGroup>;
+}
+
+function PublicCatalog() {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const pages = useInfiniteQuery({
+    queryKey: ['public-article-catalog', keyword],
+    enabled: !!keyword,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam, signal}) => searchPublicArticles(keyword, pageParam, signal),
+    getNextPageParam: page => page.nextCursor ?? undefined,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const results = new Map(pages.data?.pages.flatMap(page => page.items).map(item => [item.publicationId, item]));
+  const searchLabel = publicLabel('search');
+
+  return <CatalogGroup name={publicLabel('title')} open={open} onToggle={() => setOpen(value => !value)}>
+    <div className={styles.publicContent}>
+      <Input.Search size="small" aria-label={searchLabel} placeholder={searchLabel} maxLength={100} allowClear
+                    value={input} onChange={event => setInput(event.target.value)}
+                    enterButton={<Button aria-label={searchLabel} icon={<SearchOutlined/>}/>}
+                    onSearch={value => {
+                      const next = value.trim();
+                      if (next && next === keyword) void pages.refetch({cancelRefetch: false});
+                      else setKeyword(next);
+                    }}/>
+      {keyword && <>
+        <ul className={styles.list}>
+          {[...results.values()].map(item => <li key={item.publicationId}>
+            <a className={`${styles.node} ${styles.publicResult}`} href={readAddress('publication', item.publicationId)}
+               target="_blank" rel="noopener noreferrer">
+              <span className={styles.name}>{item.title || i18nText('app.article.sidebar.spacetree.f817a1f4')}</span>
+              {item.excerpt && <span className={styles.publicExcerpt}>{item.excerpt}</span>}
+            </a>
+          </li>)}
+        </ul>
+        {pages.isFetching && <div className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</div>}
+        {pages.isError && <button type="button" className={styles.statusButton} onClick={() => void pages.refetch()}>
+          {publicLabel('retry')}
+        </button>}
+        {pages.isSuccess && !pages.hasNextPage && !results.size &&
+          <div className={styles.status} role="status">{publicLabel('empty')}</div>}
+        {pages.isSuccess && pages.data.pages.at(-1)?.scanLimited &&
+          <div className={styles.status} role="status">{homeLabel('searchLimited')}</div>}
+        {!pages.isError && pages.hasNextPage && <button type="button" className={styles.statusButton}
+                                                        disabled={pages.isFetching}
+                                                        onClick={() => void pages.fetchNextPage({cancelRefetch: false})}>
+          {publicLabel('more')}
+        </button>}
+      </>}
+    </div>
+  </CatalogGroup>;
 }
 
 function CatalogBranch({

@@ -1002,6 +1002,11 @@ export default {
   'app.article.sidebar.spacetree.df1c9393': 'Failed to Leave Share',
   'app.article.sidebar.spacetree.f817a1f4': '(untitled)',
   'app.article.sidebar.catalog.detached': 'Separately accessible',
+  'app.article.sidebar.catalog.public.title': 'Public articles',
+  'app.article.sidebar.catalog.public.search': 'Search public articles',
+  'app.article.sidebar.catalog.public.more': 'Continue searching',
+  'app.article.sidebar.catalog.public.empty': 'No matching public articles',
+  'app.article.sidebar.catalog.public.retry': 'Public search failed. Retry.',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': 'Chapter List',

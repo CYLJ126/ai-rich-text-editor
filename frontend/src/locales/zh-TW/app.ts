@@ -926,6 +926,11 @@ export default {
   'app.article.sidebar.spacetree.df1c9393': '退出共享失敗',
   'app.article.sidebar.spacetree.f817a1f4': '(無標題)',
   'app.article.sidebar.catalog.detached': '單獨授權',
+  'app.article.sidebar.catalog.public.title': '公開文章',
+  'app.article.sidebar.catalog.public.search': '搜尋公開文章',
+  'app.article.sidebar.catalog.public.more': '繼續查找',
+  'app.article.sidebar.catalog.public.empty': '沒有符合的公開文章',
+  'app.article.sidebar.catalog.public.retry': '公開文章搜尋失敗，點擊重試',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': '章節列表',
