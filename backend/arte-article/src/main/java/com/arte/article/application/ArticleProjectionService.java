@@ -54,10 +54,17 @@ public final class ArticleProjectionService {
     private final PublicTransactionRunner tx;
     private final WorkspaceStore workspaces;
     private final ArticleSearchIndex index;
+    private final ArticleSemanticProjection semantic;
 
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
                                     ArticleOrganizationCommands commands, PublicTransactionRunner tx, WorkspaceStore workspaces,
                                     ArticleSearchIndex index) {
+        this(store, articles, deliveries, commands, tx, workspaces, index, null);
+    }
+
+    public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
+                                    ArticleOrganizationCommands commands, PublicTransactionRunner tx, WorkspaceStore workspaces,
+                                    ArticleSearchIndex index, ArticleSemanticProjection semantic) {
         this.store = store;
         this.articles = articles;
         this.deliveries = deliveries;
@@ -65,10 +72,15 @@ public final class ArticleProjectionService {
         this.tx = tx;
         this.workspaces = workspaces;
         this.index = index;
+        this.semantic = semantic;
     }
 
     public boolean available() {
         return index != null;
+    }
+
+    public boolean semanticAvailable() {
+        return semantic != null;
     }
 
     public Status status(TrustedActor actor, Scope scope) {
@@ -158,7 +170,12 @@ public final class ArticleProjectionService {
             }
             String phase = page.size() == BUILD_BATCH ? kind.name() : kind == Kind.PRIVATE ? "PUBLIC" : "VERIFY";
             String after = page.size() == BUILD_BATCH ? page.getLast().id() : "";
-            tx.required(() -> store.checkpoint(build, phase, after, page.size(), false, commands.now()));
+            tx.required(() -> {
+                if (store.checkpoint(build, phase, after, page.size(), false, commands.now()) && semantic != null && kind == Kind.PRIVATE) {
+                    for (Projection document : page) semantic.backfill(new Target(scope, document.id()));
+                }
+                return null;
+            });
         } catch (RuntimeException failure) {
             fail(build, "INDEX_UNAVAILABLE");
         }

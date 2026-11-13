@@ -1,9 +1,11 @@
 package com.arte.article.configuration;
 
+import com.arte.ai.api.EmbeddingService;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.transport.ArticlePublicSearchController;
 import com.arte.article.transport.ArticleSearchController;
 import com.arte.core.api.access.AuthorizationService;
@@ -15,17 +17,61 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+
+import java.io.IOException;
+import java.time.Clock;
 
 /**
  * 装配文章检索服务及可选的索引投影。
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.search", name = "enabled", havingValue = "true")
+@Import(ArticleSearchConfiguration.Semantic.class)
 class ArticleSearchConfiguration {
 
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "arte.article.search", name = {"semantic.enabled", "elasticsearch.enabled"}, havingValue = "true")
+    static class Semantic {
+        @Bean(defaultCandidate = false)
+        ThreadPoolTaskScheduler articleSemanticScheduler() {
+            ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+            scheduler.setThreadNamePrefix("article-semantic-");
+            return scheduler;
+        }
+
+        @Bean
+        ArticleSemanticStore articleSemanticStore(ArticlePersistenceContext context) {
+            return new ArticleSemanticStore(context);
+        }
+
+        @Bean
+        LocalArticleEmbedding localArticleEmbedding(EmbeddingService model, ResourceLoader resources,
+                @Value("${spring.ai.embedding.transformer.onnx.model-uri:}") String weights,
+                @Value("${spring.ai.embedding.transformer.tokenizer.uri:}") String tokenizer) throws IOException {
+            return new LocalArticleEmbedding(model, resources.getResource(weights), resources.getResource(tokenizer));
+        }
+
+        @Bean
+        ArticleSemanticProjection articleSemanticProjection(LocalArticleEmbedding embedding, ArticleSemanticIndex index,
+                ArticleSemanticStore store, ArticleJdbcStore articles, WorkspaceStore spaces, ArticlePersistenceContext context) {
+            return new ArticleSemanticProjection(embedding, index, store, articles, spaces, context.transactions(), Clock.systemUTC());
+        }
+
+        @Bean
+        ArticleSemanticSearchService articleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index,
+                ArticleSemanticStore store, ArticleJdbcStore articles, ArticlePersistenceContext context,
+                @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                @Value("${arte.article.search.cursor-key:}") String cursorKey) {
+            return new ArticleSemanticSearchService(projection, index, store, articles, authorization, context.transactions(), cursorKey);
+        }
+    }
+
     @Bean
-    ArticleSearchStore articleSearchStore(ArticlePersistenceContext context) {
-        ArticleSearchStore store = new ArticleSearchStore(context);
+    ArticleSearchStore articleSearchStore(ArticlePersistenceContext context, ObjectProvider<ArticleSemanticStore> semantic) {
+        ArticleSearchStore store = new ArticleSearchStore(context, semantic.getIfAvailable());
         store.verifySchema();
         return store;
     }
@@ -34,9 +80,10 @@ class ArticleSearchConfiguration {
     ArticleSearchService articleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore rows, ArticleDeliveryService deliveries,
                                               ArticleSearchStore search, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                               ArticlePersistenceContext context, ObjectProvider<ArticleSearchIndex> index,
+                                              ObjectProvider<ArticleSemanticSearchService> semantic,
                                               @Value("${arte.article.search.cursor-key:}") String cursorKey) {
         return new ArticleSearchService(articles, rows, deliveries, search, authorization, context.transactions(),
-                index.getIfAvailable(), cursorKey);
+                index.getIfAvailable(), cursorKey, semantic.getIfAvailable());
     }
 
     @Bean
@@ -48,8 +95,10 @@ class ArticleSearchConfiguration {
     @Bean
     ArticleProjectionService articleProjectionService(ArticleSearchStore search, ArticleJdbcStore articles, ArticleDeliveryStore rows,
                                                       ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                      WorkspaceStore spaces, ObjectProvider<ArticleSearchIndex> index) {
-        return new ArticleProjectionService(search, articles, rows, commands, context.transactions(), spaces, index.getIfAvailable());
+                                                      WorkspaceStore spaces, ObjectProvider<ArticleSearchIndex> index,
+                                                      ObjectProvider<ArticleSemanticProjection> semantic) {
+        return new ArticleProjectionService(search, articles, rows, commands, context.transactions(), spaces, index.getIfAvailable(),
+                semantic.getIfAvailable());
     }
 
     @Bean

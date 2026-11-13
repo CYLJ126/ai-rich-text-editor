@@ -35,9 +35,15 @@ public final class ArticleSearchStore {
             row.getString("phase"), row.getLong("indexed_count"), row.getString("error_code")),
             row.getString("after_id"), row.getLong("fencing"), row.getInt("attempts"));
     private final JdbcTemplate jdbc;
+    private final ArticleSemanticStore semantic;
 
     public ArticleSearchStore(ArticlePersistenceContext context) {
+        this(context, null);
+    }
+
+    public ArticleSearchStore(ArticlePersistenceContext context, ArticleSemanticStore semantic) {
         jdbc = new JdbcTemplate(context.dataSource());
+        this.semantic = semantic;
     }
 
     /**
@@ -95,6 +101,9 @@ public final class ArticleSearchStore {
      * 业务写入与最新所需投影版本同事务登记，旧写入不能覆盖较新版本。
      */
     public void dirty(Kind kind, Scope scope, String id, long version, Instant now) {
+        if (semantic != null && kind == Kind.PRIVATE) {
+            semantic.dirty(new Target(scope, id), version, null, now);
+        }
         List<Work> old = jdbc.query("SELECT * FROM arte_article_search_work WHERE kind=? AND resource_id=? FOR UPDATE", WORK,
                 kind.name(), id);
         if (old.isEmpty()) {

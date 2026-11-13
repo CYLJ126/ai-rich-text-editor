@@ -1,0 +1,231 @@
+package com.arte.article.application;
+
+import com.arte.article.application.ArticleDocumentCodec.Document;
+import com.arte.article.application.TiptapJsonParser.Chunk;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
+import com.arte.article.infrastructure.ArticleSemanticStore;
+import com.arte.article.infrastructure.ArticleSemanticStore.Cleanup;
+import com.arte.article.infrastructure.ArticleSemanticStore.Work;
+import com.arte.article.spi.ArticleEmbeddingPort;
+import com.arte.article.spi.ArticleSemanticIndex;
+import com.arte.article.spi.ArticleSemanticIndex.Model;
+import com.arte.article.spi.ArticleSemanticIndex.Passage;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.workspace.WorkspaceStore;
+import com.arte.core.utils.ContentDigests;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static com.arte.core.enums.workspace.WorkspaceStateEnum.ACTIVE;
+import static com.arte.core.enums.workspace.WorkspaceStateEnum.ARCHIVED;
+
+/**
+ * 文章语义投影
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/13 17:40 ✾
+ */
+public final class ArticleSemanticProjection {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ArticleSemanticProjection.class);
+    private static final String INPUT_VERSION = "article-bge-input-v2";
+    private static final int TOKEN_LIMIT = 512;
+    private static final int BATCH = 32;
+    private final TiptapJsonParser parser = new TiptapJsonParser();
+    private final ArticleEmbeddingPort embedding;
+    private final ArticleSemanticIndex index;
+    private final ArticleSemanticStore store;
+    private final ArticleJdbcStore articles;
+    private final WorkspaceStore workspaces;
+    private final PublicTransactionRunner tx;
+    private final Clock clock;
+    private final Model model;
+
+    private record Input(String chunkId, int from, int to, String text, String digest) {
+    }
+
+    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
+                                     ArticleJdbcStore articles, WorkspaceStore workspaces, PublicTransactionRunner tx, Clock clock) {
+        this.embedding = embedding;
+        this.index = index;
+        this.store = store;
+        this.articles = articles;
+        this.workspaces = workspaces;
+        this.tx = tx;
+        this.clock = clock;
+        int dimension = embedding.dimension();
+        this.model = new Model(ContentDigests.key(embedding.modelVersion(), Integer.toString(dimension),
+                TiptapJsonParser.VERSION, TiptapJsonParser.Limits.defaults().toString(), INPUT_VERSION), dimension);
+    }
+
+    Model model() {
+        return model;
+    }
+
+    float[] queryVector(String keyword) {
+        String text = "为这个句子生成表示以用于检索相关文章：" + keyword;
+        return vector(text);
+    }
+
+    List<Chunk> chunks(Target target, RevisionData revision) {
+        return parser.parse(target, new Document(revision.view().document().canonicalJson(), revision.digest(), revision.plainText()));
+    }
+
+    /**
+     * 由现有重建的私有文章分页调用，在同一事务中登记对应正式版本。
+     */
+    void backfill(Target target) {
+        articles.head(target.scope().tenantId(), target.articleId(), true)
+                .filter(head -> head.view().scope().equals(target.scope()))
+                .ifPresent(head -> store.dirty(target, head.view().articleVersion(), model.key(), clock.instant()));
+    }
+
+    @Scheduled(fixedDelayString = "${arte.article.search.semantic.poll-ms:3000}", scheduler = "articleSemanticScheduler")
+    public void poll() {
+        for (Work due : tx.required(() -> store.due(clock.instant()))) {
+            tx.required(() -> store.claim(due, clock.instant())).ifPresent(this::project);
+        }
+        tx.readOnly(() -> store.pendingCleanup(model.key())).forEach(this::cleanup);
+    }
+
+    private void project(Work work) {
+        try {
+            RevisionData revision = tx.readOnly(() -> revision(work));
+            if (revision != null) {
+                long revisionNo = revision.view().summary().revisionNo();
+                List<Input> inputs = chunks(work.target(), revision).stream().flatMap(chunk -> inputs(chunk).stream()).toList();
+                for (int i = 0; i < inputs.size(); i += BATCH) {
+                    List<Input> batch = inputs.subList(i, Math.min(i + BATCH, inputs.size()));
+                    if (!renew(work) || !write(work, revisionNo, batch)) return;
+                }
+            }
+            if (!renew(work)) return;
+            tx.required(() -> store.publish(work, model.key(), clock.instant()));
+        } catch (RuntimeException failure) {
+            LOG.warn("Article vector projection failed for {} (attempt {}, {})",
+                    work.target().articleId(), work.attempts(), failure.getClass().getSimpleName());
+            tx.required(() -> {
+                store.retry(work, clock.instant());
+                return null;
+            });
+        }
+    }
+
+    private boolean write(Work work, long revision, List<Input> inputs) {
+        Map<String, float[]> vectors = new HashMap<>(index.existing(model, work.target(),
+                inputs.stream().map(Input::digest).distinct().toList()));
+        List<Passage> passages = new ArrayList<>(inputs.size());
+        for (Input input : inputs) {
+            if (!vectors.containsKey(input.digest())) {
+                if (!renew(work)) return false;
+                vectors.put(input.digest(), vector(input.text()));
+            }
+            passages.add(new Passage(ContentDigests.key(work.target().articleId(), Long.toString(work.version()),
+                    Long.toString(work.fence()), input.chunkId(), Integer.toString(input.from())), input.chunkId(), input.from(), input.to(),
+                    input.digest(), vectors.get(input.digest())));
+        }
+        if (!renew(work)) return false;
+        index.put(model, work.target(), work.version(), work.fence(), revision, passages);
+        return true;
+    }
+
+    private boolean renew(Work work) {
+        return tx.required(() -> store.renew(work, clock.instant()));
+    }
+
+    private void cleanup(Cleanup work) {
+        try {
+            index.prune(model, work.target(), work.version(), work.fence());
+            tx.required(() -> {
+                store.cleaned(work, model.key());
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            LOG.warn("Article vector cleanup failed for {} ({})", work.target().articleId(), failure.getClass().getSimpleName());
+        }
+    }
+
+    private RevisionData revision(Work work) {
+        Target target = work.target();
+        Head head = articles.head(target.scope().tenantId(), target.articleId(), false)
+                .filter(candidate -> candidate.view().scope().equals(target.scope())).orElse(null);
+        if (head == null) return null;
+        if (head.view().articleVersion() < work.version())
+            throw new IllegalStateException("Article version is unavailable");
+        // ACL 和标签版本可能变化但不需要重算正文。保存和回收操作会更新任务版本。
+        boolean readable = workspaces.find(target.scope()).map(space -> space.state() == ACTIVE || space.state() == ARCHIVED).orElse(false);
+        return readable && "ACTIVE".equals(head.state())
+                ? articles.revision(target, head.view().revisionNo()).orElseThrow() : null;
+    }
+
+    private List<Input> inputs(Chunk chunk) {
+        String text = chunk.text();
+        List<Input> inputs = new ArrayList<>();
+        split(inputs, chunk, 0, text.length());
+        return inputs;
+    }
+
+    private void split(List<Input> inputs, Chunk chunk, int from, int to) {
+        String text = chunk.text();
+        String part = text.substring(from, to);
+        if (part.isBlank()) return;
+        String overlap = from == 0 ? chunk.overlap() : tail(text, from);
+        String context = chunk.context();
+        String rendered = prefix(context, prefix(overlap, part));
+        if (embedding.tokenCount(rendered) <= TOKEN_LIMIT) {
+            add(inputs, chunk.id(), from, to, rendered);
+            return;
+        }
+        if (embedding.tokenCount(part) <= TOKEN_LIMIT) {
+            String contextual = prefix(context, part);
+            add(inputs, chunk.id(), from, to, embedding.tokenCount(contextual) <= TOKEN_LIMIT ? contextual : part);
+            return;
+        }
+        int middle = (from + to) >>> 1;
+        if (Character.isLowSurrogate(text.charAt(middle))) middle--;
+        if (middle <= from) throw new IllegalStateException("A single character exceeds the model input limit");
+        int boundary = text.lastIndexOf('\n', middle - 1);
+        if (boundary > from + (middle - from) / 2) middle = boundary + 1;
+        split(inputs, chunk, from, middle);
+        split(inputs, chunk, middle, to);
+    }
+
+    private static String tail(String text, int end) {
+        int start = Math.max(0, end - 32);
+        if (Character.isLowSurrogate(text.charAt(start))) start--;
+        return text.substring(start, end);
+    }
+
+    private static String prefix(String context, String text) {
+        return context.isEmpty() ? text : context + "\n" + text;
+    }
+
+    private static void add(List<Input> inputs, String chunk, int from, int to, String text) {
+        inputs.add(new Input(chunk, from, to, text, ContentDigests.sha256(text)));
+    }
+
+    private float[] vector(String text) {
+        if (embedding.tokenCount(text) > TOKEN_LIMIT)
+            throw new IllegalArgumentException("BGE input exceeds token limit");
+        float[] values = embedding.embed(text);
+        if (values == null || values.length != model.dimension())
+            throw new IllegalStateException("Invalid embedding dimension");
+        double squaredNorm = 0;
+        for (float value : values) {
+            if (!Float.isFinite(value)) throw new IllegalStateException("Non-finite embedding");
+            squaredNorm += (double) value * value;
+        }
+        if (squaredNorm == 0) throw new IllegalStateException("Zero embedding");
+        return values;
+    }
+}

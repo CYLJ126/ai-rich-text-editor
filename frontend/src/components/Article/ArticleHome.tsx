@@ -10,7 +10,7 @@ import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
-import {type ArticleMatch, searchArticles} from '@/services/arte-article/search';
+import {type ArticleMatch, type ArticleSearchPage, searchArticles} from '@/services/arte-article/search';
 import {
   type ArticleTarget,
   createWritingArticle,
@@ -46,6 +46,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const creationWorkspace = workspaces.length === 1 ? workspaces[0] : undefined;
   const [submittedKeyword, setKeyword] = useState('');
   const [submittedTag, setTag] = useState('');
+  const [semanticSearch, setSemanticSearch] = useState(false);
   const [selectedView, setView] = useState<FeedView>('ALL');
   const [conditionsExpanded, setConditionsExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -74,6 +75,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   });
   const writing = capabilities.data?.writing === true;
   const keywordSearch = writing && capabilities.data?.keywordSearch === true;
+  const canSearchSemantically = keywordSearch && capabilities.data?.semanticSearch === true;
+  const searchMode = canSearchSemantically && semanticSearch ? 'SEMANTIC' : 'SQL';
   const organization = writing && capabilities.data?.organization === true;
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
@@ -148,12 +151,13 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   }
 
   const feed = useInfiniteQuery({
-    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag],
+    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, searchMode],
     enabled: writing,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({pageParam: cursor, signal}) => {
+    queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
+      Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {
       const query = {...allAccessibleArticles(), workspaceFilters, limit: showCards ? 40 : 10, cursor};
-      if (keyword) return searchArticles({...query, keyword, tag: tag || undefined, mode: 'SQL', view}, signal);
+      if (keyword) return searchArticles({...query, keyword, tag: tag || undefined, mode: searchMode, view}, signal);
       const page = tag || view !== 'ALL'
         ? await listOrganizedArticles(query, view, tag || undefined, signal)
         : await listWritingArticles(query, signal);
@@ -168,7 +172,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const pageCount = data?.pages.length ?? 0;
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [workspaceFilterKey, view, keyword, tag]);
+  }, [workspaceFilterKey, view, keyword, tag, searchMode]);
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
@@ -191,6 +195,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const loading = capabilities.isLoading || feed.isLoading;
   const unavailable = capabilities.isSuccess && !writing;
   const failed = capabilities.isError || feed.isError;
+  const semanticUnavailable = searchMode === 'SEMANTIC' && !!keyword
+    && feed.error instanceof AiApiError && feed.error.code === 'INDEX_NOT_READY';
   const retry = () => {
     if (capabilities.isError) void capabilities.refetch();
     else if (isFetchNextPageError) void fetchNextPage({cancelRefetch: false});
@@ -242,6 +248,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
             expanded: conditionsExpanded,
             keywordSearch,
             tagSearch: organization,
+            semanticSearch: searchMode === 'SEMANTIC',
+            onSemanticSearch: canSearchSemantically ? setSemanticSearch : undefined,
             onKeywordSearch: value => setKeyword(value.trim()),
             onTagSearch: value => setTag(value.trim()),
           }}
@@ -263,10 +271,15 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                  </Button>}/>)}
 
       {failed && <Alert type="error" showIcon className="mx-auto mb-3 w-[80%]"
-                        title={i18nText('app.article.article.articlehome.loadFailed')}
+                        title={i18nText(semanticUnavailable ? 'app.article.article.articlehome.semanticUnavailable'
+                          : 'app.article.article.articlehome.loadFailed')}
                         action={<Button size="small" onClick={retry}>{i18nText('app.article.article.articlehome.retry')}</Button>}/>}
       {unavailable && <Alert type="info" showIcon className="mx-auto mb-3 w-[80%]"
         title={i18nText('app.article.article.articlehome.unavailable')}/>}
+      {searchMode === 'SEMANTIC' && data?.pages[0]?.mode === 'SEMANTIC' &&
+        <Typography.Text type="secondary" className="ml-[10%] mb-3">
+          {i18nText('app.article.article.articlehome.semanticPartial')}
+        </Typography.Text>}
 
       {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}
@@ -275,7 +288,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
         <Empty description={i18nText('app.article.article.articlehome.da627558')}/>}
 
       {!showCards && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">
-        {i18nText(hasNextPage ? 'app.article.article.articlehome.loaded' : 'app.article.article.articlehome.c9824fab')}{' '}
+        {i18nText(hasNextPage || data?.pages.some(page => page.scanLimited)
+          ? 'app.article.article.articlehome.loaded' : 'app.article.article.articlehome.c9824fab')}{' '}
         {articles.size} {i18nText('app.article.article.articlehome.fff6d41f')}
       </div>}
 

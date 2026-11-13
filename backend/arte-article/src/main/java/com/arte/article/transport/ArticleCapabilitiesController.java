@@ -72,7 +72,8 @@ public class ArticleCapabilitiesController {
         return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
-                Map.entry("semanticSearch", false), Map.entry("aiWriting", aiWriting), Map.entry("publication", collaborative),
+                Map.entry("semanticSearch", search != null && search.semanticAvailable()), Map.entry("aiWriting", aiWriting),
+                Map.entry("publication", collaborative),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null))));
     }

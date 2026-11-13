@@ -134,6 +134,16 @@ public final class ArticleJdbcStore {
     }
 
     public List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag) {
+        return candidates(filters, cursor, limit, view, subject, tag, List.of());
+    }
+
+    public List<Head> semanticCandidates(List<Scope> filters, List<String> ids, FeedView view, String subject, String tag) {
+        if (ids.isEmpty()) return List.of();
+        return candidates(filters, null, ids.size(), view, subject, tag, ids).stream().map(FeedRow::head).toList();
+    }
+
+    private List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag,
+                                     List<String> ids) {
         String timeColumn = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -148,6 +158,10 @@ public final class ArticleJdbcStore {
             args.add(subject);
         }
         sql.append(" WHERE d.state='ACTIVE'");
+        if (!ids.isEmpty()) {
+            sql.append(" AND d.id IN (").append(String.join(",", Collections.nCopies(ids.size(), "?"))).append(")");
+            args.addAll(ids);
+        }
         if (view == FeedView.CREATED || view == FeedView.SHARED) {
             sql.append(view == FeedView.CREATED ? " AND d.created_by=?" : " AND d.created_by<>?");
             args.add(subject);

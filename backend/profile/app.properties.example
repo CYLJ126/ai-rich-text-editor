@@ -141,6 +141,7 @@ arte.article.mcp.enabled=false
 arte.article.local-edit-tool.enabled=false
 arte.article.search.elasticsearch.enabled=false
 arte.article.search.elasticsearch.namespace=local
+arte.article.search.semantic.enabled=false
 arte.article.attachments.storage=local
 arte.article.attachments.qiniu.access-key=
 arte.article.attachments.qiniu.secret-key=

@@ -48,11 +48,28 @@ final class ArticleFeedCursor {
     }
 
     String encode(Cursor cursor, String subject, List<Scope> filters) {
+        return encode(cursor.updatedAt().toString(), cursor.articleId(), subject, filters);
+    }
+
+    record ScoreCursor(double score, String articleId) {}
+
+    String encodeScore(ScoreCursor cursor, String subject, List<Scope> filters) {
+        return encode(Double.toString(cursor.score()), cursor.articleId(), subject, filters);
+    }
+
+    ScoreCursor decodeScore(String encoded, String subject, List<Scope> filters) {
+        String[] fields = decodeFields(encoded, subject, filters);
+        double score = Double.parseDouble(fields[0]);
+        if (!Double.isFinite(score)) throw new IllegalArgumentException("invalid semantic cursor");
+        return new ScoreCursor(score, fields[1]);
+    }
+
+    private String encode(String position, String articleId, String subject, List<Scope> filters) {
         byte[] iv = new byte[12];
         random.nextBytes(iv);
         try {
             byte[] encrypted = cipher(Cipher.ENCRYPT_MODE, iv, subject, filters).doFinal(
-                    (cursor.updatedAt() + "\n" + cursor.articleId() + "\n" + Instant.now().plusSeconds(TTL_SECONDS))
+                    (position + "\n" + articleId + "\n" + Instant.now().plusSeconds(TTL_SECONDS))
                             .getBytes(StandardCharsets.UTF_8));
             ByteBuffer value = ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted);
             return Base64.getUrlEncoder().withoutPadding().encodeToString(value.array());
@@ -65,6 +82,11 @@ final class ArticleFeedCursor {
         if (encoded == null) {
             return null;
         }
+        String[] fields = decodeFields(encoded, subject, filters);
+        return new Cursor(Instant.parse(fields[0]), fields[1]);
+    }
+
+    private String[] decodeFields(String encoded, String subject, List<Scope> filters) {
         try {
             if (encoded.length() > 4096) {
                 throw new IllegalArgumentException("invalid cursor length");
@@ -80,7 +102,7 @@ final class ArticleFeedCursor {
                 throw new IllegalArgumentException("invalid cursor");
             }
             ArticleContracts.resourceId(fields[1]);
-            return new Cursor(Instant.parse(fields[0]), fields[1]);
+            return fields;
         } catch (GeneralSecurityException | RuntimeException e) {
             throw new IllegalArgumentException("文章列表游标已失效，请刷新");
         }

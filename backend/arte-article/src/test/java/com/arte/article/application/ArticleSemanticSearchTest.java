@@ -1,0 +1,148 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.Mode;
+import com.arte.article.contract.ArticleSearch.Query;
+import com.arte.article.contract.ArticleWriting.*;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
+import com.arte.article.infrastructure.ArticleSemanticStore;
+import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
+import com.arte.article.spi.ArticleEmbeddingPort;
+import com.arte.article.spi.ArticleSemanticIndex;
+import com.arte.article.spi.ArticleSemanticIndex.Hit;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.platform.AuthorizationVersions;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+
+import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
+import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
+import static com.arte.article.contract.ArticleOrganization.FeedView.ALL;
+import static com.arte.core.enums.platform.PrincipalKindEnum.USER;
+import static com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ArticleSemanticSearchTest {
+
+    private static final Scope SCOPE = new Scope("tenant", "space");
+    private static final Instant NOW = Instant.parse("2026-11-13T00:00:00Z");
+    private static final TrustedActor ACTOR = new TrustedActor(new Principal("reader", USER, ACTIVE), NOW);
+    private static final String KEYWORD = "怎么收回别人看文档的权限";
+    private static final String DOCUMENT = """
+            {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"paragraph"},
+            "content":[{"type":"text","text":"撤销文章共享"}]}]}
+            """;
+
+    @Test
+    void semanticRequestsNeverFallBackToDatabaseKeywordSearch() {
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleSemanticStore store = mock(ArticleSemanticStore.class);
+        ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
+        ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
+        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
+        when(embedding.dimension()).thenReturn(3);
+        when(embedding.modelVersion()).thenReturn("test-model");
+        when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
+        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var semantic = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
+        var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null, null, semantic);
+        var unconfigured = new ArticleSearchService(articles, null, null, null, authorization, tx, null);
+        Query query = new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.SEMANTIC, ALL, null);
+
+        when(index.nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt()))
+                .thenReturn(List.of()).thenThrow(new IllegalStateException("ES unavailable"));
+        var empty = service.query(ACTOR, query);
+        assertEquals(Mode.SEMANTIC, empty.mode());
+        assertTrue(empty.items().isEmpty());
+        assertNull(empty.nextCursor());
+        assertEquals(INDEX_NOT_READY, assertThrows(ArticleFailure.class, () -> service.query(ACTOR, query)).code());
+        assertEquals(INDEX_NOT_READY, assertThrows(ArticleFailure.class, () -> unconfigured.query(ACTOR, query)).code());
+        assertThrows(IllegalArgumentException.class,
+                () -> service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, "k.old-cursor", 10, Mode.SEMANTIC, ALL, null)));
+        verifyNoInteractions(articles, store, authorization);
+    }
+
+    @Test
+    void returnsSemanticMatchOnceAndRechecksPermissionsOnNextPage() {
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleSemanticStore store = mock(ArticleSemanticStore.class);
+        ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
+        ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
+        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
+        when(embedding.dimension()).thenReturn(3);
+        when(embedding.modelVersion()).thenReturn("test-model");
+        when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
+        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var service = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
+        RevisionData revision = new RevisionData(new Revision(new RevisionSummary(2, "共享说明", "SAVE", "owner", NOW,
+                List.of()), new Metadata("", null, null), new DocumentInput(SCHEMA_VERSION, DOCUMENT)), "digest", "撤销文章共享");
+        Target first = new Target(SCOPE, "first");
+        Target second = new Target(SCOPE, "second");
+        Target hidden = new Target(SCOPE, "hidden");
+        when(articles.revision(first, 2)).thenReturn(Optional.of(revision));
+        when(articles.revision(second, 2)).thenReturn(Optional.of(revision));
+        String firstChunk = projection.chunks(first, revision).getFirst().id();
+        String secondChunk = projection.chunks(second, revision).getFirst().id();
+        when(index.nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt())).thenReturn(List.of(
+                new Hit(first, 3, 1, 1, firstChunk, 0, 6, .99),
+                new Hit(hidden, 4, 1, 2, "hidden-chunk", 0, 6, .98),
+                new Hit(first, 4, 1, 2, firstChunk, 0, 2, .97),
+                new Hit(first, 4, 2, 2, firstChunk, 0, 6, .95),
+                new Hit(first, 4, 2, 2, firstChunk, 0, 5, .90),
+                new Hit(second, 4, 1, 2, secondChunk, 0, 6, .80)));
+        when(store.applied(eq(projection.model().key()), anyList())).thenReturn(Map.of("first", new Applied(4, 2), "second", new Applied(4, 1), "hidden", new Applied(4, 1)));
+        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull()))
+                .thenAnswer(call -> ((List<String>) call.getArgument(1)).stream().map(ArticleSemanticSearchTest::head).toList());
+
+        AtomicBoolean revoke = new AtomicBoolean();
+        when(authorization.batchCheck(eq(ACTOR), anyList())).thenAnswer(call ->
+                ((List<AccessRequest>) call.getArgument(1)).stream()
+                        .map(request -> allowed(!request.resource().resourceId().equals("hidden")
+                                && !(revoke.get() && request.resource().resourceId().equals("second")))).toList());
+        var firstPage = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 1, Mode.SEMANTIC, ALL, null));
+        assertEquals(Mode.SEMANTIC, firstPage.mode());
+        assertEquals("first", firstPage.items().getFirst().article().articleId());
+        assertEquals("撤销文章共享", firstPage.items().getFirst().excerpt());
+        assertEquals("paragraph", firstPage.items().getFirst().nodeId());
+        assertNotNull(firstPage.nextCursor());
+        var nextQuery = new Query(List.of(SCOPE), KEYWORD, firstPage.nextCursor(), 1, Mode.SEMANTIC, ALL, null);
+        assertEquals("second", service.query(ACTOR, nextQuery).items().getFirst().article().articleId());
+        revoke.set(true);
+        assertTrue(service.query(ACTOR, nextQuery).items().isEmpty());
+        verify(articles, never()).keywordMatches(anyList(), anyString());
+        verify(articles, never()).revision(eq(hidden), anyLong());
+    }
+
+    private static Head head(String id) {
+        return new Head(new Summary(SCOPE, id, "共享说明", "作者", "owner", 4, 2, NOW, null),
+                "ACTIVE", "owner", "UNRESTRICTED");
+    }
+
+    private static AccessDecision allowed(boolean allowed) {
+        return new AccessDecision(allowed, allowed ? AccessReasonEnum.ALLOWED : AccessReasonEnum.POLICY_DENIED,
+                allowed ? new AuthorizationVersions(0, null, 0, 0, null, null, null, null) : null, NOW);
+    }
+}

@@ -28,8 +28,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
@@ -52,6 +51,7 @@ public final class ArticleSearchService {
     private final PublicTransactionRunner tx;
     private final ArticleSearchIndex index;
     private final ArticleFeedCursor cursors;
+    private final ArticleSemanticSearchService semantic;
 
     public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
                                 ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
@@ -62,6 +62,12 @@ public final class ArticleSearchService {
     public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
                                 ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
                                 ArticleSearchIndex index, String cursorKey) {
+        this(articles, deliveryRows, deliveries, search, authorization, tx, index, cursorKey, null);
+    }
+
+    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchIndex index, String cursorKey, ArticleSemanticSearchService semantic) {
         this.cursors = new ArticleFeedCursor(cursorKey);
         this.articles = articles;
         this.deliveryRows = deliveryRows;
@@ -70,9 +76,14 @@ public final class ArticleSearchService {
         this.authorization = authorization;
         this.tx = tx;
         this.index = index;
+        this.semantic = semantic;
     }
 
     public Results query(TrustedActor actor, Query query) {
+        if (query.mode() == Mode.SEMANTIC) {
+            if (semantic == null) throw new ArticleFailure(INDEX_NOT_READY);
+            return semantic.query(actor, query);
+        }
         Mode mode = index == null ? Mode.SQL : query.mode();
         try {
             return tx.readOnly(() -> query(actor, query, mode, false));

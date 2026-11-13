@@ -108,7 +108,8 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         governance?: boolean;
         collaboration?: boolean;
         keywordSearch?: boolean;
-        esProjection?: boolean
+        esProjection?: boolean;
+        semanticSearch?: boolean;
       }
     }
   }>(`${ARTICLE_API}/capabilities`,

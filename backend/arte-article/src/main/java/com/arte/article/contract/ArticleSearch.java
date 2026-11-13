@@ -29,7 +29,9 @@ public final class ArticleSearch {
         // 通过数据库关键词匹配
         SQL,
         // 使用已就绪的搜索索引
-        INDEXED
+        INDEXED,
+        // 正式文章正文块的语义相似度
+        SEMANTIC
     }
 
     /**

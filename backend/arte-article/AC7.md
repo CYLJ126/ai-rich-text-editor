@@ -23,7 +23,21 @@ AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员
 
 ## 交付边界
 
-公式和图表动作提供文本说明和建议。向量索引、付费语义查询、图片生成和图片理解需要 ainew 的 EMBEDDING／MEDIA
-受理与派发实现，当前能力保持关闭。引用目前覆盖 AI 结果的受权固定来源，正文内引用关系与反链尚未落地。
+公式和图表动作提供文本说明和建议。付费语义查询、图片生成和图片理解需要 ainew 的 EMBEDDING／MEDIA
+受理与派发实现。引用目前覆盖 AI 结果的受权固定来源，正文内引用关系与反链尚未落地。
 
-无需新增数据库脚本，复用 AC2、AC6 和平台命令回执。目标环境需联验真实模型输入、已发布工具绑定、MCP 认证和浏览器交互。
+## 站内文章语义检索
+
+1. 在文章数据库执行 `scripts/arte-article-semantic-search-ddl-mysql.sql`。
+2. 启用 `arte.article.search.enabled`、`arte.article.search.elasticsearch.enabled` 和
+   `arte.article.search.semantic.enabled`。嵌入模型沿用 `spring.ai.embedding.provider`，使用本地 BGE。
+3. 存量文章通过现有索引重建接口 `POST /article/search/rebuild` 按空间发起回填。重建的私有文章阶段登记向量任务，
+   后台逐篇发布。后续正式保存和回收会自动登记任务。
+4. 在文章主页展开更多条件并勾选「相关性搜索」。`mode: "SEMANTIC"` 只在 ES 中召回，索引不可用时返回
+   `INDEX_NOT_READY`，没有可读命中时返回空列表。
+
+嵌入向量随正文分块写入 ES 的 `dense_vector` 字段。MySQL 只记录向量投影任务及已发布版本，并提供文章状态、
+筛选条件和权限校验所需的权威数据。
+
+切换权重或 tokenizer 会使用新的向量索引，重新发起空间回填后逐篇生效。目标环境需联验真实模型输入、已发布工具绑定、
+MCP 认证和浏览器交互。

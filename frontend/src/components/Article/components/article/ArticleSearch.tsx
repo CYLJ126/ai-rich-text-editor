@@ -19,6 +19,8 @@ export interface ArticleSearchInfo {
     expanded: boolean;
     keywordSearch: boolean;
     tagSearch: boolean;
+    semanticSearch?: boolean;
+    onSemanticSearch?: (enabled: boolean) => void;
     onKeywordSearch: (keyword: string) => void;
     onTagSearch: (tag: string) => void;
   };
@@ -469,9 +471,12 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               </Checkbox>
 
               <Checkbox
-                disabled={!!homeSearch}
-                checked={semanticSearch}
-                onChange={(e) => handleSemanticChange(e.target.checked)}
+                disabled={!!homeSearch && !homeSearch.onSemanticSearch}
+                checked={homeSearch ? !!homeSearch.semanticSearch : semanticSearch}
+                onChange={(e) => {
+                  if (homeSearch) homeSearch.onSemanticSearch?.(e.target.checked);
+                  else handleSemanticChange(e.target.checked);
+                }}
                 className="flex-shrink-0 whitespace-nowrap"
               >
                 {i18nText("app.article.article.articlesearch.d8d78e37")}
