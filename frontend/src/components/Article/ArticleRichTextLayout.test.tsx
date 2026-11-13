@@ -5,6 +5,7 @@ import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage'
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {type ArticleDetail, locateWritingArticle, submitArticleWrite} from '@/services/arte-article/writing';
 import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
+import {ArticleSidebarLayout} from './ArticleSidebarLayout';
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
@@ -38,14 +39,16 @@ const detail: ArticleDetail = {
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn()) {
   return <LayoutMenuContextProvider>
-    <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={false}
-                        collaboration={collaboration}
-                        governance aiWriting automation keywordSearch={false} esProjection={false}
-                        router={{
-                          params: new URLSearchParams({articleId, workspaceId: 'from-list'}),
-                          hash: '',
-                          setParams
-                        }}/>
+    <ArticleSidebarLayout viewingArticle>
+      <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={false}
+                          collaboration={collaboration}
+                          governance aiWriting automation keywordSearch={false} esProjection={false}
+                          router={{
+                            params: new URLSearchParams({articleId, workspaceId: 'from-list'}),
+                            hash: '',
+                            setParams
+                          }}/>
+    </ArticleSidebarLayout>
   </LayoutMenuContextProvider>;
 }
 

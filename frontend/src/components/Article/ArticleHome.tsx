@@ -26,7 +26,6 @@ import {
   listWritingArticles
 } from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
-import {useComponentHeight} from '@/utils/useDynamicHeight';
 import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
 import ArticleHomeManagement from './ArticleHomeManagement';
@@ -78,7 +77,6 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const pendingCreates = useRef(new Map<string, CreateAttempt>());
   const mounted = useRef(false);
   const queryClient = useQueryClient();
-  const pageHeight = useComponentHeight(0, 500);
   const scroll = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
 
@@ -283,7 +281,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   };
 
   return (
-    <div className="w-full flex flex-col p-5 overflow-hidden" style={{height: pageHeight}}>
+    <div className="h-full w-full flex flex-col p-5 overflow-hidden">
       <div className="mt-2.5 mb-5 text-center">
         <Title level={2}>
           <ReadOutlined className="mr-2"/>

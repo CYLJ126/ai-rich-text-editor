@@ -208,21 +208,32 @@ describe('Article home', () => {
     expect(selectWorkspace).not.toHaveBeenCalled();
   });
 
-  it('opens the writing route from directory management and returns to the same list', async () => {
+  it('opens the writing route from directory management and keeps the sidebar across the round trip', async () => {
     currentWorkspace = workspaces[0];
     list.mockResolvedValue({items: [article], nextCursor: null});
     render(<QueryClientProvider client={new QueryClient()}>
       <ArticlePage/>
     </QueryClientProvider>);
     await screen.findByText('Alpha');
+    const sidebar = screen.getByRole('complementary');
+    expect(within(sidebar).getByText('请先选择一篇文章')).toBeVisible();
+    const catalogTab = within(sidebar).getByRole('button', {name: '目录'});
+    fireEvent.click(catalogTab);
     fireEvent.click(screen.getByRole('button', {name: '高级管理'}));
     fireEvent.click(await screen.findByRole('button', {name: '目录与集合'}));
     fireEvent.click(await screen.findByRole('button', {name: '打开目录文章'}));
     const editor = await screen.findByRole('region', {name: '文章详情'});
     expect(within(editor).getByText('article-01 / tenant / space-a')).toBeInTheDocument();
+    expect(screen.getByRole('complementary')).toBe(sidebar);
+    expect(catalogTab).toHaveAttribute('aria-pressed', 'true');
+    expect(within(sidebar).queryByText('请先选择一篇文章')).not.toBeInTheDocument();
     fireEvent.click(within(editor).getByRole('button', {name: '返回主页'}));
     expect(screen.queryByRole('region', {name: '文章详情'})).not.toBeInTheDocument();
     expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('空间 A');
+    expect(screen.getByRole('complementary')).toBe(sidebar);
+    expect(catalogTab).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(sidebar).getByRole('button', {name: '章节'}));
+    expect(within(sidebar).getByText('请先选择一篇文章')).toBeVisible();
   });
 
   it('follows the cursor across empty pages and passes the real scope and string ID on click', async () => {

@@ -1,5 +1,5 @@
 import type {JSONContent} from '@tiptap/core';
-import {Alert, Button, Spin, Splitter} from 'antd';
+import {Alert, Button, Spin} from 'antd';
 import {useEffect, useState} from 'react';
 import {type ArticleFeedBookmark, ArticleWritingHome} from '@/components/Article/ArticleWritingHome';
 import RichTextEditor from '@/components/Article/RichTextEditor';
@@ -9,9 +9,7 @@ import type {SearchMode} from '@/services/arte-article/search';
 import {governanceRead} from '@/services/arte-article/governance';
 import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
 import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
-import {useComponentHeight} from '@/utils/useDynamicHeight';
 import type {ArticleWritingRouter} from './ArticleWritingEntry';
-import styles from './index.less';
 
 export default function ArticleWritingPage({
                                              subjectId,
@@ -42,7 +40,6 @@ export default function ArticleWritingPage({
 }) {
   const {params, setParams, hash} = router;
   const articleId = params.get('articleId');
-  const height = useComponentHeight(0, 300);
   const [detail, setDetail] = useState<ArticleDetail>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -104,69 +101,65 @@ export default function ArticleWritingPage({
   } catch { /* invalid fragment */
   }
 
-  return <div style={{height, overflow: 'hidden'}}>
-    <Splitter className={styles.customSplitter}>
-      <Splitter.Panel>
-        {!articleId ? <ArticleWritingHome {...{
-            onOpen: open, subjectId, filter, onFilter: setFilter,
-            organization,
-            governance,
-            collaboration,
-            keywordSearch,
-            esProjection,
-            keyword,
-            onKeyword: setKeyword,
-            searchMode,
-            onSearchMode: setSearchMode,
-            view,
-            onView: setView,
-            tag,
-            onTag: setTag,
-            bookmark,
-            onBookmark: setBookmark
-          }}/>
-          : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
-              detail,
-              subjectId,
-              loginName,
-              chatUserId,
-              headingId,
-              aiWriting,
-              automation,
-              automationAgent,
-              aiConversationId: params.get('aiConversation') ?? undefined,
-              onBackHome: close,
-              organization,
-              governance,
-              collaboration,
-              keywordSearch,
-              onOpenArticle: open,
-              onOpenCopy: async (title, document) => {
-                const copied = await createWritingArticle(detail.article.scope, title, {
-                  schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),
-                }, crypto.randomUUID());
-                open(copied.value.articleId);
-              },
-            }}/>
-            : error ? <div className="space-y-3 p-5">
-              <Alert type="error" title={error} showIcon/>
-              <Button onClick={close}>返回主页</Button>
-              <Button onClick={() => setRetry(attempt => attempt + 1)}>重试</Button>
-              {governance && tenantId && workspaceId && <Button loading={accessBusy} onClick={async () => {
-                setAccessBusy(true);
-                try {
-                  await governanceRead('access/request', {scope: {tenantId, workspaceId}, articleId});
-                  setAccessStatus('已登记申请。若可以转交，将通过站内通知处理。');
-                } catch {
-                  setAccessStatus('当前无法提交申请。');
-                } finally {
-                  setAccessBusy(false);
-                }
-              }}>申请访问</Button>}
-              {accessStatus && <div role="status">{accessStatus}</div>}
-            </div> : <div className="p-5"><Spin/></div>}
-      </Splitter.Panel>
-    </Splitter>
+  return <div className="h-full">
+    {!articleId ? <ArticleWritingHome {...{
+        onOpen: open, subjectId, filter, onFilter: setFilter,
+        organization,
+        governance,
+        collaboration,
+        keywordSearch,
+        esProjection,
+        keyword,
+        onKeyword: setKeyword,
+        searchMode,
+        onSearchMode: setSearchMode,
+        view,
+        onView: setView,
+        tag,
+        onTag: setTag,
+        bookmark,
+        onBookmark: setBookmark
+      }}/>
+      : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
+          detail,
+          subjectId,
+          loginName,
+          chatUserId,
+          headingId,
+          aiWriting,
+          automation,
+          automationAgent,
+          aiConversationId: params.get('aiConversation') ?? undefined,
+          onBackHome: close,
+          organization,
+          governance,
+          collaboration,
+          keywordSearch,
+          onOpenArticle: open,
+          onOpenCopy: async (title, document) => {
+            const copied = await createWritingArticle(detail.article.scope, title, {
+              schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),
+            }, crypto.randomUUID());
+            open(copied.value.articleId);
+          },
+        }}/>
+        : error ? <div className="space-y-3 p-5">
+          <Alert type="error" title={error} showIcon/>
+          <Button onClick={close}>返回主页</Button>
+          <Button onClick={() => setRetry(attempt => attempt + 1)}>重试</Button>
+          {governance && tenantId && workspaceId && <Button loading={accessBusy} onClick={async () => {
+            setAccessBusy(true);
+            try {
+              await governanceRead('access/request', {scope: {tenantId, workspaceId}, articleId});
+              setAccessStatus('已登记申请。若可以转交，将通过站内通知处理。');
+            } catch {
+              setAccessStatus('当前无法提交申请。');
+            } finally {
+              setAccessBusy(false);
+            }
+          }}>申请访问</Button>}
+          {accessStatus && <div role="status">{accessStatus}</div>}
+        </div> : <div className="p-5"><Spin/></div>}
   </div>;
 }
 

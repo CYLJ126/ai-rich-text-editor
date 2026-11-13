@@ -1,6 +1,7 @@
 import {Alert, Button, Spin} from 'antd';
 import {type ReactNode, useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
+import {ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {getWritingCapabilities, getWritingSession,} from '@/services/arte-article/writing';
 import ArticleWritingPage from './ArticleWritingPage';
@@ -27,7 +28,9 @@ export default function ArticleWritingEntry(props: ArticleWritingEntryProps) {
 function StandaloneArticleWritingEntry(props: ArticleWritingEntryProps) {
   const [params, setParams] = useSearchParams();
   const {hash} = useLocation();
-  return <ArticleWritingContent {...props} router={{params, setParams, hash}}/>;
+  return <ArticleSidebarLayout viewingArticle={!!params.get('articleId')}>
+    <ArticleWritingContent {...props} router={{params, setParams, hash}}/>
+  </ArticleSidebarLayout>;
 }
 
 function ArticleWritingContent({
