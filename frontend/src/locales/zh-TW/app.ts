@@ -436,7 +436,7 @@ export default {
   'app.article.article.articlehome.retry': '重試',
   'app.article.article.articlehome.unavailable': '文章功能尚未啟用',
   'app.article.article.articlehome.semanticUnavailable': '語意索引暫時無法使用，請稍後重試。',
-  'app.article.article.articlehome.semanticPartial': '語意檢索涵蓋已完成向量索引的文章。',
+  'app.article.article.articlehome.hybridCoverage': '相關性排序結合全文比對和已產生的向量。',
   'app.article.article.articlehome.create': '新增文章',
   'app.article.article.articlehome.createFromTemplate': '從範本建立',
   'app.article.article.articlehome.templateSessionLoading': '正在開啟範本選擇',

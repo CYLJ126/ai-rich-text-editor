@@ -5,17 +5,17 @@ import co.elastic.clients.transport.rest5_client.low_level.Response;
 import co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.arte.article.contract.ArticleSearch.Kind;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.core.pojo.platform.Scope;
+import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static com.arte.article.contract.ArticleContracts.*;
@@ -29,15 +29,9 @@ import static com.arte.article.contract.ArticleContracts.*;
 final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final String SCHEMA = "v1";
-    private static final String MAPPING = """
-            {"mappings":{"dynamic":"strict","properties":{
-              "tenant_id":{"type":"keyword"}, "workspace_id":{"type":"keyword"},
-              "resource_id":{"type":"keyword"}, "content_version":{"type":"long"},
-              "source_version":{"type":"long"}, "generation":{"type":"keyword"}, "tombstone":{"type":"boolean"},
-              "title":{"type":"wildcard"}, "body":{"type":"wildcard"}
-            }}}
-            """;
+    private static final String METADATA_SCHEMA = "v2";
+    private static final ClassPathResource METADATA_MAPPING = new ClassPathResource("es/mappings/article-metadata-v2.json");
+    private static final ClassPathResource PUBLIC_MAPPING = new ClassPathResource("es/mappings/article-keyword-v1.json");
     private final Rest5Client client;
     private final String namespace;
     private final Set<String> ready = ConcurrentHashMap.newKeySet();
@@ -54,20 +48,28 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     public void put(String generation, Projection projection) {
         resourceId(projection.id());
         String name = index(projection.kind(), generation);
-        ensure(name);
+        ensure(name, projection.kind());
         Request request = new Request("PUT", "/" + name + "/_doc/" + projection.id());
         // 删除同代文档时墓碑优先，后续正式版本仍可覆盖旧墓碑。
         long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
         request.addParameter("version_type", "external_gte");
         request.addParameter("version", Long.toString(version));
-        request.setJsonEntity(JSON.writeValueAsString(Map.of(
+        Map<String, Object> document = new HashMap<>(Map.of(
                 "tenant_id", projection.scope().tenantId(), "workspace_id", projection.scope().workspaceId(),
                 "resource_id", projection.id(), "source_version", projection.sourceVersion(),
                 "content_version", projection.contentVersion(), "generation", generation, "tombstone", projection.tombstone(),
-                "title", projection.items().stream().map(Text::title).toList(),
-                "body", projection.items().stream().map(Text::body).toList())));
+                "title", projection.items().stream().map(Text::title).toList()));
+        if (projection.kind() == Kind.PRIVATE) {
+            document.put("projection_key", ArticleSearchIndex.projectionKey(projection.id(), generation));
+            document.put("summary", projection.items().stream().map(Text::summary).toList());
+        } else {
+            document.put("body", projection.items().stream().map(Text::body).toList());
+        }
+        request.setJsonEntity(JSON.writeValueAsString(document));
         try {
-            client.performRequest(request);
+            int status = client.performRequest(request).getStatusCode();
+            if (status >= 300 && status != 409)
+                throw new IllegalStateException("Article index write failed, HTTP " + status);
         } catch (ResponseException failure) {
             if (failure.getResponse().getStatusCode() != 409) {
                 throw new IllegalStateException("Article index write failed");
@@ -75,6 +77,54 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         } catch (IOException failure) {
             throw new IllegalStateException("Article index write unavailable");
         }
+    }
+
+    @Override
+    public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit) {
+        List<Object> filters = new ArrayList<>();
+        filters.add(term("tombstone", false));
+        if (!scopes.isEmpty()) {
+            var selected = scopes.stream().map(scope -> Map.of("bool", Map.of("filter", List.of(
+                    term("tenant_id", scope.tenantId()), term("workspace_id", scope.workspaceId()))))).toList();
+            filters.add(Map.of("bool", Map.of("should", selected, "minimum_should_match", 1)));
+        }
+        if (!excludedKeys.isEmpty())
+            filters.add(Map.of("bool", Map.of("must_not", Map.of("terms", Map.of("projection_key", excludedKeys)))));
+        Request request = new Request("POST", "/" + privatePrefix() + "*/_search");
+        request.addParameter("allow_no_indices", "true");
+        request.addParameter("allow_partial_search_results", "false");
+        request.setJsonEntity(JSON.writeValueAsString(Map.of(
+                "size", limit, "track_total_hits", false,
+                "sort", List.of(Map.of("_score", "desc"), Map.of("resource_id", "asc"), Map.of("projection_key", "asc")),
+                "_source", List.of("tenant_id", "workspace_id", "resource_id", "generation", "content_version"),
+                "query", Map.of("bool", Map.of("filter", filters, "must", titleQuery(keyword))))));
+        try {
+            Response response = client.performRequest(request);
+            if (response.getStatusCode() >= 300) throw new IllegalStateException("Article metadata search failed");
+            JsonNode result = json(response);
+            if (result.path("timed_out").asBoolean() || result.path("_shards").path("failed").asInt() > 0) {
+                throw new IllegalStateException("Article metadata search incomplete");
+            }
+            List<TitleHit> matches = new ArrayList<>();
+            for (JsonNode hit : result.path("hits").path("hits")) {
+                JsonNode source = hit.path("_source");
+                Target target = new Target(new Scope(source.path("tenant_id").asString(), source.path("workspace_id").asString()),
+                        source.path("resource_id").asString());
+                matches.add(new TitleHit(target, source.path("generation").asString(), source.path("content_version").asLong(),
+                        hit.path("_score").asDouble()));
+            }
+            return matches;
+        } catch (IOException failure) {
+            throw new IllegalStateException("Article metadata search unavailable", failure);
+        }
+    }
+
+    private static Map<String, Object> titleQuery(String keyword) {
+        return Map.of("multi_match", Map.of("query", keyword, "fields", List.of("title^2", "summary"), "operator", "and"));
+    }
+
+    private static Map<String, Object> term(String field, Object value) {
+        return Map.of("term", Map.of(field, value));
     }
 
     @Override
@@ -86,6 +136,9 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         String wildcard = "*" + keyword.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?") + "*";
         Map<String, Object> wildcardParams = Map.of("value", wildcard, "case_insensitive", true);
         Request request = new Request("POST", "/" + name + "/_search");
+        Map<String, Object> textQuery = kind == Kind.PRIVATE ? titleQuery(keyword) : Map.of("bool", Map.of(
+                "should", List.of(Map.of("wildcard", Map.of("title", wildcardParams)),
+                        Map.of("wildcard", Map.of("body", wildcardParams))), "minimum_should_match", 1));
         request.setJsonEntity(JSON.writeValueAsString(Map.of(
                 "size", ids.size(), "track_total_hits", false, "_source", List.of("resource_id", "content_version"),
                 "query", Map.of("bool", Map.of(
@@ -94,9 +147,7 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                                 Map.of("term", Map.of("workspace_id", scope.workspaceId())),
                                 Map.of("term", Map.of("generation", generation)),
                                 Map.of("term", Map.of("tombstone", false))),
-                        "should", List.of(Map.of("wildcard", Map.of("title", wildcardParams)),
-                                Map.of("wildcard", Map.of("body", wildcardParams))),
-                        "minimum_should_match", 1)))));
+                        "must", textQuery)))));
         try {
             JsonNode payload = json(client.performRequest(request));
             if (payload.path("timed_out").asBoolean(false) || payload.path("_shards").path("failed").asInt(0) > 0) {
@@ -117,7 +168,7 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     public void refresh(String generation) {
         for (Kind kind : Kind.values()) {
             String name = index(kind, generation);
-            ensure(name);
+            ensure(name, kind);
             try {
                 JsonNode result = json(client.performRequest(new Request("POST", "/" + name + "/_refresh")));
                 if (result.path("_shards").path("failed").asInt(0) > 0) {
@@ -129,7 +180,7 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         }
     }
 
-    private void ensure(String name) {
+    private void ensure(String name, Kind kind) {
         if (ready.contains(name)) {
             return;
         }
@@ -146,12 +197,16 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
             throw new IllegalStateException("Article index status unavailable");
         }
         Request create = new Request("PUT", "/" + name);
-        create.setJsonEntity(MAPPING);
         try {
-            client.performRequest(create);
+            ClassPathResource mapping = kind == Kind.PRIVATE ? METADATA_MAPPING : PUBLIC_MAPPING;
+            create.setJsonEntity(mapping.getContentAsString(StandardCharsets.UTF_8));
+            Response response = client.performRequest(create);
+            if (response.getStatusCode() >= 300 && !alreadyExists(response)) {
+                throw new IllegalStateException("Article index creation failed");
+            }
         } catch (ResponseException failure) {
             try {
-                if (!json(failure.getResponse()).path("error").path("type").asString("").equals("resource_already_exists_exception")) {
+                if (!alreadyExists(failure.getResponse())) {
                     throw new IllegalStateException("Article index creation failed");
                 }
             } catch (IOException unavailable) {
@@ -167,7 +222,15 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         if (!generation.matches("[a-z0-9][a-z0-9-]{0,63}")) {
             throw new IllegalArgumentException("Invalid article index generation");
         }
-        return (kind == Kind.PRIVATE ? PRIVATE_INDEX_PREFIX : PUBLIC_INDEX_PREFIX) + SCHEMA + "-" + namespace + "-" + generation;
+        return (kind == Kind.PRIVATE ? privatePrefix() : PUBLIC_INDEX_PREFIX + "v1-" + namespace + "-") + generation;
+    }
+
+    private String privatePrefix() {
+        return PRIVATE_INDEX_PREFIX + METADATA_SCHEMA + "-" + namespace + "-";
+    }
+
+    private static boolean alreadyExists(Response response) throws IOException {
+        return "resource_already_exists_exception".equals(json(response).path("error").path("type").asString());
     }
 
     private static JsonNode json(Response response) throws IOException {

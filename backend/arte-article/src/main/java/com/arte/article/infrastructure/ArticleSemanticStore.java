@@ -121,6 +121,17 @@ public final class ArticleSemanticStore {
                 """, model, work.target().articleId(), work.version(), work.fence(), Timestamp.from(now)) == 1;
     }
 
+    /**
+     * 全文可查询后推进在线版本，向量任务继续持有租约。
+     */
+    public boolean publishText(Work work, String model, Instant now) {
+        return jdbc.update("""
+                UPDATE arte_article_semantic_work
+                SET applied_model=?,applied_version=source_version,applied_fence=fencing,cleanup_pending=1
+                WHERE article_id=? AND source_version=? AND fencing=? AND state='RUNNING' AND lease_until>?
+                """, model, work.target().articleId(), work.version(), work.fence(), Timestamp.from(now)) == 1;
+    }
+
     public void retry(Work work, Instant now) {
         jdbc.update("""
                 UPDATE arte_article_semantic_work SET state=?,lease_until=NULL,run_at=?

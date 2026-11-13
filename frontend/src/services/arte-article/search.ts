@@ -4,7 +4,7 @@ import {ARTICLE_EVENTS, type ArticleHomeQuery, type ArticleScope} from './contra
 import type {FeedView} from './organization';
 import {articlePost, type ArticleSummary, type ArticleTarget} from './writing';
 
-export type SearchMode = 'SQL' | 'INDEXED' | 'SEMANTIC';
+export type SearchMode = 'SQL' | 'INDEXED' | 'SEMANTIC' | 'HYBRID';
 
 export interface ArticleMatch {
   article: ArticleSummary;

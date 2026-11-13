@@ -436,7 +436,7 @@ export default {
   'app.article.article.articlehome.retry': '重试',
   'app.article.article.articlehome.unavailable': '文章功能尚未启用',
   'app.article.article.articlehome.semanticUnavailable': '语义索引暂不可用，请稍后重试。',
-  'app.article.article.articlehome.semanticPartial': '语义检索覆盖已完成向量索引的文章。',
+  'app.article.article.articlehome.hybridCoverage': '相关性排序结合全文匹配和已生成的向量。',
   'app.article.article.articlehome.create': '新建文章',
   'app.article.article.articlehome.createFromTemplate': '从模板创建',
   'app.article.article.articlehome.templateSessionLoading': '正在打开模板选择',

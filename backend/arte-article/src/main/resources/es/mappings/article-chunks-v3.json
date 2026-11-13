@@ -1,0 +1,111 @@
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "scope": {
+        "type": "keyword"
+      },
+      "tenant_id": {
+        "type": "keyword"
+      },
+      "workspace_id": {
+        "type": "keyword"
+      },
+      "article_id": {
+        "type": "keyword"
+      },
+      "article_key": {
+        "type": "keyword"
+      },
+      "version": {
+        "type": "long"
+      },
+      "fence": {
+        "type": "long"
+      },
+      "revision": {
+        "type": "long"
+      },
+      "chunk_id": {
+        "type": "keyword"
+      },
+      "chunk_ordinal": {
+        "type": "integer"
+      },
+      "chunk_type": {
+        "type": "keyword"
+      },
+      "content": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart"
+      },
+      "heading_path": {
+        "type": "object",
+        "dynamic": "strict",
+        "properties": {
+          "node_id": {
+            "type": "keyword"
+          },
+          "level": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "text",
+            "index": false
+          }
+        }
+      },
+      "source_ranges": {
+        "type": "object",
+        "dynamic": "strict",
+        "properties": {
+          "node_id": {
+            "type": "keyword",
+            "index": false,
+            "doc_values": false
+          },
+          "attribute": {
+            "type": "keyword",
+            "index": false,
+            "doc_values": false
+          },
+          "source_start": {
+            "type": "integer",
+            "index": false,
+            "doc_values": false
+          },
+          "source_end": {
+            "type": "integer",
+            "index": false,
+            "doc_values": false
+          },
+          "text_start": {
+            "type": "integer",
+            "index": false,
+            "doc_values": false
+          },
+          "text_end": {
+            "type": "integer",
+            "index": false,
+            "doc_values": false
+          }
+        }
+      },
+      "from": {
+        "type": "integer"
+      },
+      "to": {
+        "type": "integer"
+      },
+      "digest": {
+        "type": "keyword"
+      },
+      "vector": {
+        "type": "dense_vector",
+        "similarity": "cosine",
+        "index": true
+      }
+    }
+  }
+}

@@ -26,18 +26,22 @@ AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员
 公式和图表动作提供文本说明和建议。付费语义查询、图片生成和图片理解需要 ainew 的 EMBEDDING／MEDIA
 受理与派发实现。引用目前覆盖 AI 结果的受权固定来源，正文内引用关系与反链尚未落地。
 
-## 站内文章语义检索
+## 站内文章全文与语义检索
 
 1. 在文章数据库执行 `scripts/arte-article-semantic-search-ddl-mysql.sql`。
-2. 启用 `arte.article.search.enabled`、`arte.article.search.elasticsearch.enabled` 和
-   `arte.article.search.semantic.enabled`。嵌入模型沿用 `spring.ai.embedding.provider`，使用本地 BGE。
+2. 在 Elasticsearch 安装与集群版本匹配的 IK 插件。启用 `arte.article.search.enabled` 和
+   `arte.article.search.elasticsearch.enabled`。需要语义检索时再启用 `arte.article.search.semantic.enabled`。 嵌入模型沿用
+   `spring.ai.embedding.provider`，使用本地 BGE。
 3. 存量文章通过现有索引重建接口 `POST /article/search/rebuild` 按空间发起回填。重建的私有文章阶段登记向量任务，
    后台逐篇发布。后续正式保存和回收会自动登记任务。
-4. 在文章主页展开更多条件并勾选「相关性搜索」。`mode: "SEMANTIC"` 只在 ES 中召回，索引不可用时返回
-   `INDEX_NOT_READY`，没有可读命中时返回空列表。
+4. 文章主页普通搜索使用 `INDEXED` 做 IK 全文召回，勾选「相关性搜索」使用 `HYBRID` 合并全文与向量排名。 API 仍可通过
+   `SEMANTIC` 使用纯向量检索。三种 ES 模式均在返回前检查当前权限和修订。
 
 嵌入向量随正文分块写入 ES 的 `dense_vector` 字段。MySQL 只记录向量投影任务及已发布版本，并提供文章状态、
 筛选条件和权限校验所需的权威数据。
+
+站内文章索引 v2 存标题、摘要及版本。分块索引 v3 在同一条 ES 文档中保存 `content`、`vector`、章节路径和 UTF-16
+原文定位。正文批量写入完成后即可全文检索，向量随后更新到同一条分块文档。 升级后按工作空间重新发起索引重建，存量文章分批写入新索引。
 
 切换权重或 tokenizer 会使用新的向量索引，重新发起空间回填后逐篇生效。目标环境需联验真实模型输入、已发布工具绑定、
 MCP 认证和浏览器交互。

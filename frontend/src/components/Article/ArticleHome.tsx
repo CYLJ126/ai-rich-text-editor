@@ -76,7 +76,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const writing = capabilities.data?.writing === true;
   const keywordSearch = writing && capabilities.data?.keywordSearch === true;
   const canSearchSemantically = keywordSearch && capabilities.data?.semanticSearch === true;
-  const searchMode = canSearchSemantically && semanticSearch ? 'SEMANTIC' : 'SQL';
+  const searchMode = canSearchSemantically && semanticSearch ? 'HYBRID'
+    : capabilities.data?.esProjection ? 'INDEXED' : 'SQL';
   const organization = writing && capabilities.data?.organization === true;
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
@@ -195,7 +196,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const loading = capabilities.isLoading || feed.isLoading;
   const unavailable = capabilities.isSuccess && !writing;
   const failed = capabilities.isError || feed.isError;
-  const semanticUnavailable = searchMode === 'SEMANTIC' && !!keyword
+  const semanticUnavailable = searchMode === 'HYBRID' && !!keyword
     && feed.error instanceof AiApiError && feed.error.code === 'INDEX_NOT_READY';
   const retry = () => {
     if (capabilities.isError) void capabilities.refetch();
@@ -248,7 +249,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
             expanded: conditionsExpanded,
             keywordSearch,
             tagSearch: organization,
-            semanticSearch: searchMode === 'SEMANTIC',
+            semanticSearch: searchMode === 'HYBRID',
             onSemanticSearch: canSearchSemantically ? setSemanticSearch : undefined,
             onKeywordSearch: value => setKeyword(value.trim()),
             onTagSearch: value => setTag(value.trim()),
@@ -276,9 +277,9 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                         action={<Button size="small" onClick={retry}>{i18nText('app.article.article.articlehome.retry')}</Button>}/>}
       {unavailable && <Alert type="info" showIcon className="mx-auto mb-3 w-[80%]"
         title={i18nText('app.article.article.articlehome.unavailable')}/>}
-      {searchMode === 'SEMANTIC' && data?.pages[0]?.mode === 'SEMANTIC' &&
+      {searchMode === 'HYBRID' && data?.pages[0]?.mode === 'HYBRID' &&
         <Typography.Text type="secondary" className="ml-[10%] mb-3">
-          {i18nText('app.article.article.articlehome.semanticPartial')}
+          {i18nText('app.article.article.articlehome.hybridCoverage')}
         </Typography.Text>}
 
       {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>

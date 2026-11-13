@@ -461,7 +461,7 @@ export default {
   'app.article.article.articlehome.retry': 'Retry',
   'app.article.article.articlehome.unavailable': 'Articles are currently disabled',
   'app.article.article.articlehome.semanticUnavailable': 'The semantic search index is unavailable. Please try again later.',
-  'app.article.article.articlehome.semanticPartial': 'Semantic search covers articles with a completed vector index.',
+  'app.article.article.articlehome.hybridCoverage': 'Relevance ranking combines full-text matches with available vectors.',
   'app.article.article.articlehome.create': 'New Article',
   'app.article.article.articlehome.createFromTemplate': 'Create from template',
   'app.article.article.articlehome.templateSessionLoading': 'Opening template picker',

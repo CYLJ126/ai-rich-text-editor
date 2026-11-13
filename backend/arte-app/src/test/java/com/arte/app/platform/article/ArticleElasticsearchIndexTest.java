@@ -30,18 +30,18 @@ class ArticleElasticsearchIndexTest {
             index.put("initial", privateVersion);
             index.put("initial", new Projection(scope, Kind.PUBLIC, "delivery", 0, 1, List.of(new Text("对外公告", "公开正文"))));
             index.refresh("initial");
-            assertEquals(Set.of(new Ref("doc", 1)), index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "*问?"));
-            assertTrue(index.match("initial", Kind.PRIVATE, other, List.of("doc"), "正文").isEmpty());
+            assertEquals(Set.of(new Ref("doc", 1)), index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "标题"));
+            assertTrue(index.match("initial", Kind.PRIVATE, other, List.of("doc"), "标题").isEmpty());
             assertTrue(index.match("initial", Kind.PUBLIC, scope, List.of("doc"), "正文").isEmpty());
             assertEquals(Set.of(new Ref("delivery", 1)), index.match("initial", Kind.PUBLIC, scope, List.of("delivery"), "公告"));
             index.put("initial", new Projection(scope, Kind.PRIVATE, "doc", 2, 1, List.of()));
             index.put("initial", privateVersion);
             index.refresh("initial");
-            assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "正文").isEmpty());
+            assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "标题").isEmpty());
             index.put("rebuild", new Projection(scope, Kind.PRIVATE, "doc", 3, 1, privateVersion.items()));
             index.refresh("rebuild");
-            assertEquals(Set.of(new Ref("doc", 1)), index.match("rebuild", Kind.PRIVATE, scope, List.of("doc"), "正文"));
-            assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "正文").isEmpty());
+            assertEquals(Set.of(new Ref("doc", 1)), index.match("rebuild", Kind.PRIVATE, scope, List.of("doc"), "标题"));
+            assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "标题").isEmpty());
         }
     }
 }

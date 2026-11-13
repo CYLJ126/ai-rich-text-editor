@@ -80,7 +80,7 @@ public final class ArticleProjectionService {
     }
 
     public boolean semanticAvailable() {
-        return semantic != null;
+        return semantic != null && semantic.semanticAvailable();
     }
 
     public Status status(TrustedActor actor, Scope scope) {
@@ -230,7 +230,7 @@ public final class ArticleProjectionService {
             expect(version >= minimumVersion);
             long revision = head.view().revisionNo();
             List<Text> content = readable && head.state().equals("ACTIVE")
-                    ? List.of(text(target, revision, head.view().title())) : List.of();
+                    ? List.of(text(target, revision, head.view().title(), semantic == null)) : List.of();
             return new Projection(scope, kind, id, version, revision, content);
         }
         Delivery publication = deliveries.get(id, false).map(ArticleDeliveryStore.Row::view)
@@ -242,17 +242,18 @@ public final class ArticleProjectionService {
             for (ArticleDeliveryStore.Item item : deliveries.items(publication)) {
                 if (!item.revoked()) {
                     Target target = new Target(scope, item.articleId());
-                    content.add(text(target, item.revisionNo(), null));
+                    content.add(text(target, item.revisionNo(), null, true));
                 }
             }
         }
         return new Projection(scope, kind, id, publication.version(), publication.contentGeneration(), List.copyOf(content));
     }
 
-    private Text text(Target target, long version, String title) {
+    private Text text(Target target, long version, String title, boolean includeBody) {
         ArticleJdbcStore.RevisionData revision = articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         return new Text(Objects.requireNonNullElse(title, revision.view().summary().title()),
-                Objects.toString(revision.plainText(), ""));
+                includeBody ? Objects.toString(revision.plainText(), "") : "",
+                revision.view().metadata().summary());
     }
 
     private WorkspaceStateEnum state(Scope scope) {

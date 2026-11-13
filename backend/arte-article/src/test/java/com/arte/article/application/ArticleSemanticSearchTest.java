@@ -136,6 +136,51 @@ class ArticleSemanticSearchTest {
         verify(articles, never()).revision(eq(hidden), anyLong());
     }
 
+    @Test
+    void fusesFullTextAndVectorRanksAfterVersionAndPermissionChecks() {
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleSemanticStore store = mock(ArticleSemanticStore.class);
+        ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
+        ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
+        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+        when(embedding.dimension()).thenReturn(3);
+        when(embedding.modelVersion()).thenReturn("test-model");
+        when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
+        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var search = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
+        var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null, null, search);
+        RevisionData revision = new RevisionData(new Revision(new RevisionSummary(2, "共享说明", "SAVE", "owner", NOW,
+                List.of()), new Metadata("", null, null), new DocumentInput(SCHEMA_VERSION, DOCUMENT)), "digest", "撤销文章共享");
+        Target both = new Target(SCOPE, "both");
+        Target text = new Target(SCOPE, "text");
+        Target hidden = new Target(SCOPE, "hidden");
+        when(articles.revision(both, 2)).thenReturn(Optional.of(revision));
+        when(articles.revision(text, 2)).thenReturn(Optional.of(revision));
+        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull()))
+                .thenAnswer(call -> call.<List<String>>getArgument(1).stream().map(ArticleSemanticSearchTest::head).toList());
+        when(authorization.batchCheck(eq(ACTOR), anyList())).thenAnswer(call -> call.<List<AccessRequest>>getArgument(1)
+                .stream().map(request -> allowed(!request.resource().resourceId().equals("hidden"))).toList());
+        when(store.applied(eq(projection.model().key()), anyList())).thenReturn(
+                Map.of("both", new Applied(4, 2), "text", new Applied(4, 2), "hidden", new Applied(4, 2)));
+        Hit bothHit = new Hit(both, 4, 2, 2, projection.chunks(both, revision).getFirst().id(), 0, 6, .95);
+        Hit textHit = new Hit(text, 4, 2, 2, projection.chunks(text, revision).getFirst().id(), 0, 6, 10);
+        Hit hiddenHit = new Hit(hidden, 4, 2, 2, "hidden-chunk", 0, 6, 11);
+        when(index.fullText(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt()))
+                .thenReturn(List.of(hiddenHit, textHit, bothHit));
+        when(index.nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt(), eq(true)))
+                .thenReturn(List.of(bothHit));
+
+        var lexical = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.INDEXED, ALL, null));
+        assertEquals(List.of("text", "both"), lexical.items().stream().map(item -> item.article().articleId()).toList());
+        verify(embedding, never()).embed(anyString());
+        var hybrid = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null));
+        assertEquals(List.of("both", "text"), hybrid.items().stream().map(item -> item.article().articleId()).toList());
+        verify(articles, never()).keywordMatches(anyList(), anyString());
+        verify(articles, never()).revision(eq(hidden), anyLong());
+    }
+
     private static Head head(String id) {
         return new Head(new Summary(SCOPE, id, "共享说明", "作者", "owner", 4, 2, NOW, null),
                 "ACTIVE", "owner", "UNRESTRICTED");

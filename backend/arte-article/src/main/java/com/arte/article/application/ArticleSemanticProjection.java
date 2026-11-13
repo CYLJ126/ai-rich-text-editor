@@ -11,8 +11,7 @@ import com.arte.article.infrastructure.ArticleSemanticStore.Cleanup;
 import com.arte.article.infrastructure.ArticleSemanticStore.Work;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.article.spi.ArticleSemanticIndex;
-import com.arte.article.spi.ArticleSemanticIndex.Model;
-import com.arte.article.spi.ArticleSemanticIndex.Passage;
+import com.arte.article.spi.ArticleSemanticIndex.*;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import com.arte.core.utils.ContentDigests;
@@ -41,6 +40,7 @@ public final class ArticleSemanticProjection {
     private static final String INPUT_VERSION = "article-bge-input-v2";
     private static final int TOKEN_LIMIT = 512;
     private static final int BATCH = 32;
+    private static final int MAX_HEADING_CODE_POINTS = 256;
     private final TiptapJsonParser parser = new TiptapJsonParser();
     private final ArticleEmbeddingPort embedding;
     private final ArticleSemanticIndex index;
@@ -51,7 +51,7 @@ public final class ArticleSemanticProjection {
     private final Clock clock;
     private final Model model;
 
-    private record Input(String chunkId, int from, int to, String text, String digest) {
+    private record Input(Chunk chunk, int from, int to, String text, String digest) {
     }
 
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
@@ -63,13 +63,19 @@ public final class ArticleSemanticProjection {
         this.workspaces = workspaces;
         this.tx = tx;
         this.clock = clock;
-        int dimension = embedding.dimension();
-        this.model = new Model(ContentDigests.key(embedding.modelVersion(), Integer.toString(dimension),
-                TiptapJsonParser.VERSION, TiptapJsonParser.Limits.defaults().toString(), INPUT_VERSION), dimension);
+        int dimension = embedding == null ? 0 : embedding.dimension();
+        String modelVersion = embedding == null ? "full-text" : embedding.modelVersion();
+        this.model = new Model(ContentDigests.key(modelVersion, Integer.toString(dimension),
+                TiptapJsonParser.VERSION, TiptapJsonParser.Limits.defaults().toString(), INPUT_VERSION,
+                ArticleSemanticIndex.SCHEMA_VERSION), dimension);
     }
 
     Model model() {
         return model;
+    }
+
+    public boolean semanticAvailable() {
+        return embedding != null;
     }
 
     float[] queryVector(String keyword) {
@@ -106,7 +112,16 @@ public final class ArticleSemanticProjection {
                 List<Input> inputs = chunks(work.target(), revision).stream().flatMap(chunk -> inputs(chunk).stream()).toList();
                 for (int i = 0; i < inputs.size(); i += BATCH) {
                     List<Input> batch = inputs.subList(i, Math.min(i + BATCH, inputs.size()));
-                    if (!renew(work) || !write(work, revisionNo, batch)) return;
+                    if (!renew(work)) return;
+                    index.put(model, work.target(), work.version(), work.fence(), revisionNo,
+                            batch.stream().map(input -> passage(work, input)).toList());
+                }
+                if (embedding != null && !inputs.isEmpty()) {
+                    if (!tx.required(() -> store.publishText(work, model.key(), clock.instant()))) return;
+                    for (int i = 0; i < inputs.size(); i += BATCH) {
+                        List<Input> batch = inputs.subList(i, Math.min(i + BATCH, inputs.size()));
+                        if (!writeVectors(work, batch)) return;
+                    }
                 }
             }
             if (!renew(work)) return;
@@ -121,22 +136,38 @@ public final class ArticleSemanticProjection {
         }
     }
 
-    private boolean write(Work work, long revision, List<Input> inputs) {
+    private boolean writeVectors(Work work, List<Input> inputs) {
+        if (!renew(work)) return false;
         Map<String, float[]> vectors = new HashMap<>(index.existing(model, work.target(),
                 inputs.stream().map(Input::digest).distinct().toList()));
-        List<Passage> passages = new ArrayList<>(inputs.size());
+        List<Vector> updates = new ArrayList<>(inputs.size());
         for (Input input : inputs) {
             if (!vectors.containsKey(input.digest())) {
                 if (!renew(work)) return false;
                 vectors.put(input.digest(), vector(input.text()));
             }
-            passages.add(new Passage(ContentDigests.key(work.target().articleId(), Long.toString(work.version()),
-                    Long.toString(work.fence()), input.chunkId(), Integer.toString(input.from())), input.chunkId(), input.from(), input.to(),
-                    input.digest(), vectors.get(input.digest())));
+            updates.add(new Vector(passageId(work, input), vectors.get(input.digest())));
         }
         if (!renew(work)) return false;
-        index.put(model, work.target(), work.version(), work.fence(), revision, passages);
+        index.putVectors(model, updates);
         return true;
+    }
+
+    private static String passageId(Work work, Input input) {
+        return ContentDigests.key(work.target().articleId(), Long.toString(work.version()),
+                Long.toString(work.fence()), input.chunk().id(), Integer.toString(input.from()));
+    }
+
+    private static Passage passage(Work work, Input input) {
+        Chunk chunk = input.chunk();
+        List<Heading> headingPath = chunk.headings().stream()
+                .map(heading -> new Heading(heading.nodeId(), heading.level(), headingTitle(heading.title()))).toList();
+        String part = chunk.text().substring(input.from(), input.to());
+        String overlap = input.from() == 0 ? chunk.overlap() : tail(chunk.text(), input.from());
+        // The overlap lets adjacent passages match short phrases that cross a split.
+        String content = overlap + part;
+        return new Passage(passageId(work, input), chunk.id(), chunk.ordinal(), chunk.kind().name(), headingPath,
+                sourceRanges(chunk, input.from(), input.to()), input.from(), input.to(), input.digest(), content);
     }
 
     private boolean renew(Work work) {
@@ -171,6 +202,10 @@ public final class ArticleSemanticProjection {
     private List<Input> inputs(Chunk chunk) {
         String text = chunk.text();
         List<Input> inputs = new ArrayList<>();
+        if (embedding == null) {
+            add(inputs, chunk, 0, text.length(), text);
+            return inputs;
+        }
         split(inputs, chunk, 0, text.length());
         return inputs;
     }
@@ -183,12 +218,12 @@ public final class ArticleSemanticProjection {
         String context = chunk.context();
         String rendered = prefix(context, prefix(overlap, part));
         if (embedding.tokenCount(rendered) <= TOKEN_LIMIT) {
-            add(inputs, chunk.id(), from, to, rendered);
+            add(inputs, chunk, from, to, rendered);
             return;
         }
         if (embedding.tokenCount(part) <= TOKEN_LIMIT) {
             String contextual = prefix(context, part);
-            add(inputs, chunk.id(), from, to, embedding.tokenCount(contextual) <= TOKEN_LIMIT ? contextual : part);
+            add(inputs, chunk, from, to, embedding.tokenCount(contextual) <= TOKEN_LIMIT ? contextual : part);
             return;
         }
         int middle = (from + to) >>> 1;
@@ -210,8 +245,30 @@ public final class ArticleSemanticProjection {
         return context.isEmpty() ? text : context + "\n" + text;
     }
 
-    private static void add(List<Input> inputs, String chunk, int from, int to, String text) {
+    private static void add(List<Input> inputs, Chunk chunk, int from, int to, String text) {
         inputs.add(new Input(chunk, from, to, text, ContentDigests.sha256(text)));
+    }
+
+    private static List<SourceRange> sourceRanges(Chunk chunk, int from, int to) {
+        List<SourceRange> ranges = new ArrayList<>();
+        for (TiptapJsonParser.SourceRange source : chunk.sources()) {
+            int start = Math.max(source.textStart(), from);
+            int end = Math.min(source.textEnd(), to);
+            if (start >= end) continue;
+            Integer sourceStart = source.sourceStart();
+            ranges.add(new SourceRange(source.nodeId(), source.attribute(),
+                    sourceStart == null ? null : sourceStart + start - source.textStart(),
+                    sourceStart == null ? null : sourceStart + end - source.textStart(),
+                    start - from, end - from));
+        }
+        return ranges;
+    }
+
+    private static String headingTitle(String title) {
+        if (title.length() <= MAX_HEADING_CODE_POINTS) return title;
+        int codePoints = title.length() > MAX_HEADING_CODE_POINTS * 2 ? MAX_HEADING_CODE_POINTS
+                : Math.min(MAX_HEADING_CODE_POINTS, title.codePointCount(0, title.length()));
+        return title.substring(0, title.offsetByCodePoints(0, codePoints));
     }
 
     private float[] vector(String text) {

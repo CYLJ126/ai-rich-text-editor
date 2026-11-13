@@ -19,7 +19,6 @@ public class ArticleSearchIndexConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.article.search.semantic", name = "enabled", havingValue = "true")
     ArticleSemanticIndex articleSemanticIndex(Rest5Client client,
             @Value("${arte.article.search.elasticsearch.namespace:local}") String namespace) {
         return new ArticleElasticsearchSemanticIndex(client, namespace);

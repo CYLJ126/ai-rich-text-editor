@@ -1,8 +1,11 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleSearch.Kind;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.utils.ContentDigests;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
@@ -18,9 +21,13 @@ public interface ArticleSearchIndex {
      * 可进入检索索引的正文片段。
      *
      * @param title 文章标题或目标副本标题
-     * @param body  提交或返回的正文、评论或通知内容
+     * @param body  公开快照的纯文本正文
+     * @param summary 文章摘要
      */
-    record Text(String title, String body) {
+    record Text(String title, String body, String summary) {
+        public Text(String title, String body) {
+            this(title, body, "");
+        }
     }
 
     /**
@@ -48,11 +55,22 @@ public interface ArticleSearchIndex {
     record Ref(String id, long contentVersion) {
     }
 
+    record TitleHit(Target target, String generation, long revision, double score) {
+    }
+
     /** 将文章修订或快照写入指定代次的索引。 */
     void put(String generation, Projection projection);
 
     /** 在授权候选中查找匹配关键词的索引记录。 */
     Set<Ref> match(String generation, Kind kind, Scope scope, List<String> ids, String keyword);
+
+    default List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit) {
+        return List.of();
+    }
+
+    static String projectionKey(String articleId, String generation) {
+        return ContentDigests.key(articleId, generation);
+    }
 
     /**
      * 确认本代次两份索引可查询，供数据库原子切换前调用。

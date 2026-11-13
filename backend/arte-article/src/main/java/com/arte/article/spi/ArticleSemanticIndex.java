@@ -9,17 +9,37 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 正式正文块的向量索引，返回候选和原文位置。
+ * 正式正文块的全文与向量索引，返回候选和原文位置。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/13 17:40 ✾
  */
 public interface ArticleSemanticIndex {
 
+    String SCHEMA_VERSION = "v3";
+
     record Model(String key, int dimension) {
     }
 
-    record Passage(String id, String chunkId, int from, int to, String digest, float[] vector) {
+    record Heading(String nodeId, int level, String title) {
+    }
+
+    /**
+     * UTF-16 半开区间。textStart/textEnd 相对于此向量子块的正文。
+     */
+    record SourceRange(String nodeId, String attribute, Integer sourceStart, Integer sourceEnd, int textStart,
+                       int textEnd) {
+    }
+
+    record Passage(String id, String chunkId, int chunkOrdinal, String chunkType, List<Heading> headingPath,
+                   List<SourceRange> sourceRanges, int from, int to, String digest, String content) {
+        public Passage {
+            headingPath = List.copyOf(headingPath);
+            sourceRanges = List.copyOf(sourceRanges);
+        }
+    }
+
+    record Vector(String id, float[] values) {
     }
 
     record Hit(Target target, long version, long fence, long revision, String chunkId, int from, int to, double score) {
@@ -29,9 +49,16 @@ public interface ArticleSemanticIndex {
 
     void put(Model model, Target target, long version, long fence, long revision, List<Passage> passages);
 
+    void putVectors(Model model, List<Vector> vectors);
+
     void prune(Model model, Target target, long beforeVersion, long beforeFence);
 
     List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit);
+
+    List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit,
+                      boolean missingAllowed);
+
+    List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit);
 
     static String articleKey(String articleId, long version, long fence) {
         return ContentDigests.key(articleId, Long.toString(version), Long.toString(fence));

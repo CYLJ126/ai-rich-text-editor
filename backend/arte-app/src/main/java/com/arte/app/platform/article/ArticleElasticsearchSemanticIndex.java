@@ -8,8 +8,11 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
+import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,16 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 2026/11/13 17:40 ✾
  */
 final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final String MAPPING = """
-            {"mappings":{"dynamic":"strict","properties":{
-              "scope":{"type":"keyword"},"tenant_id":{"type":"keyword"},"workspace_id":{"type":"keyword"},
-              "article_id":{"type":"keyword"},"article_key":{"type":"keyword"},
-              "version":{"type":"long"},"fence":{"type":"long"},"revision":{"type":"long"},"chunk_id":{"type":"keyword"},
-              "from":{"type":"integer"},"to":{"type":"integer"},"digest":{"type":"keyword"},
-              "vector":{"type":"dense_vector","dims":%d,"similarity":"cosine","index":true}
-            }}}
-            """;
+    private static final JsonMapper JSON = JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
+    private static final ClassPathResource MAPPING =
+            new ClassPathResource("es/mappings/article-chunks-" + SCHEMA_VERSION + ".json");
 
     private final Rest5Client client;
     private final String prefix;
@@ -41,14 +37,15 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
     ArticleElasticsearchSemanticIndex(Rest5Client client, String namespace) {
         if (!namespace.matches("[a-z0-9][a-z0-9-]{0,31}")) throw new IllegalArgumentException("Invalid article ES namespace");
         this.client = client;
-        this.prefix = "arte-article-semantic-v1-" + namespace + "-";
+        this.prefix = "arte-article-chunks-" + SCHEMA_VERSION + "-" + namespace + "-";
     }
 
     @Override
     public Map<String, float[]> existing(Model model, Target target, Collection<String> digests) {
         String index = name(model);
         Map<String, Object> filters = Map.of("filter", List.of(
-                term("scope", scope(target.scope())), term("article_id", target.articleId()), terms("digest", digests)));
+                term("scope", scope(target.scope())), term("article_id", target.articleId()), terms("digest", digests),
+                Map.of("exists", Map.of("field", "vector"))));
         Request request = request("POST", index, "_search", Map.of(
                 "size", digests.size(), "track_total_hits", false,
                 "_source", List.of("digest"), "fields", List.of("vector"),
@@ -77,13 +74,30 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
                     Map.entry("workspace_id", target.scope().workspaceId()), Map.entry("article_id", target.articleId()),
                     Map.entry("article_key", ArticleSemanticIndex.articleKey(target.articleId(), version, fence)),
                     Map.entry("version", version), Map.entry("fence", fence), Map.entry("revision", revision),
-                    Map.entry("chunk_id", passage.chunkId()), Map.entry("from", passage.from()), Map.entry("to", passage.to()),
-                    Map.entry("digest", passage.digest()), Map.entry("vector", passage.vector())))).append('\n');
+                    Map.entry("chunk_id", passage.chunkId()), Map.entry("chunk_ordinal", passage.chunkOrdinal()),
+                    Map.entry("chunk_type", passage.chunkType()), Map.entry("heading_path", passage.headingPath()),
+                    Map.entry("source_ranges", passage.sourceRanges()), Map.entry("from", passage.from()), Map.entry("to", passage.to()),
+                    Map.entry("digest", passage.digest()), Map.entry("content", passage.content())))).append('\n');
         }
+        bulk(name, body);
+    }
+
+    @Override
+    public void putVectors(Model model, List<Vector> vectors) {
+        StringBuilder body = new StringBuilder();
+        for (Vector vector : vectors) {
+            body.append(JSON.writeValueAsString(Map.of("update", Map.of("_id", vector.id())))).append('\n');
+            body.append(JSON.writeValueAsString(Map.of("doc", Map.of("vector", vector.values())))).append('\n');
+        }
+        bulk(name(model), body);
+    }
+
+    private void bulk(String name, StringBuilder body) {
         Request request = new Request("POST", "/" + name + "/_bulk");
         request.addParameter("refresh", "wait_for");
         request.setJsonEntity(body.toString());
-        if (send(request, false).path("errors").asBoolean(true)) throw new IllegalStateException("Article vector bulk write failed");
+        if (send(request, false).path("errors").asBoolean(true))
+            throw new IllegalStateException("Article chunk bulk write failed");
     }
 
     @Override
@@ -106,19 +120,42 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
 
     @Override
     public List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit) {
+        return nearest(model, scopes, query, excludedVersions, limit, false);
+    }
+
+    @Override
+    public List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit,
+                             boolean missingAllowed) {
+        return search(model, limit, "knn", Map.of("field", "vector", "query_vector", query, "k", limit,
+                "num_candidates", limit * 3, "filter", filters(scopes, excludedVersions)), missingAllowed);
+    }
+
+    @Override
+    public List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit) {
+        List<Object> textMatches = List.of(
+                Map.of("match", Map.of("content", Map.of("query", query, "operator", "and"))),
+                Map.of("match", Map.of("content", Map.of("query", query, "operator", "and", "analyzer", "ik_max_word"))));
+        return search(model, limit, "query", Map.of("bool", Map.of("filter", filters(scopes, excludedVersions),
+                "should", textMatches, "minimum_should_match", 1)), true);
+    }
+
+    private List<Object> filters(List<Scope> scopes, Collection<String> excludedVersions) {
         List<Object> filters = new ArrayList<>();
         if (!scopes.isEmpty()) filters.add(terms("scope", scopes.stream().map(ArticleElasticsearchSemanticIndex::scope).toList()));
         if (!excludedVersions.isEmpty()) filters.add(Map.of("bool", Map.of("must_not", terms("article_key", excludedVersions))));
+        return filters;
+    }
+
+    private List<Hit> search(Model model, int limit, String clause, Map<String, Object> query, boolean missingAllowed) {
         Request request = request("POST", name(model), "_search", Map.of(
                 "size", limit, "track_total_hits", false,
                 "_source", List.of("tenant_id", "workspace_id", "article_id", "version", "fence", "revision", "chunk_id", "from", "to"),
                 "sort", List.of(Map.of("_score", "desc"), Map.of("article_id", "asc"),
                         Map.of("version", "desc"), Map.of("fence", "desc"), Map.of("chunk_id", "asc"), Map.of("from", "asc")),
-                "knn", Map.of("field", "vector", "query_vector", query, "k", limit,
-                        "num_candidates", limit * 3, "filter", filters)));
+                clause, query));
         request.addParameter("allow_partial_search_results", "false");
         List<Hit> result = new ArrayList<>();
-        for (JsonNode hit : hits(request, false)) {
+        for (JsonNode hit : hits(request, missingAllowed)) {
             JsonNode source = hit.path("_source");
             Target target = new Target(new Scope(source.path("tenant_id").asString(), source.path("workspace_id").asString()),
                     source.path("article_id").asString());
@@ -132,8 +169,15 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
     private void ensure(Model model, String index) {
         if (ready.contains(index)) return;
         Request create = new Request("PUT", "/" + index);
-        create.setJsonEntity(MAPPING.formatted(model.dimension()));
-        try {
+        try (InputStream stream = MAPPING.getInputStream()) {
+            JsonNode mapping = JSON.readTree(stream);
+            ObjectNode vector = (ObjectNode) mapping.at("/mappings/properties/vector");
+            if (model.dimension() == 0) {
+                ((ObjectNode) mapping.at("/mappings/properties")).remove("vector");
+            } else {
+                vector.put("dims", model.dimension());
+            }
+            create.setJsonEntity(JSON.writeValueAsString(mapping));
             Response response = client.performRequest(create);
             if (response.getStatusCode() >= 300 && !alreadyExists(response)) {
                 throw new IllegalStateException("Article vector index creation failed");
@@ -196,7 +240,7 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
     }
 
     private String name(Model model) {
-        if (!model.key().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("Invalid article vector model key");
+        if (!model.key().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("Invalid article chunk model key");
         return prefix + model.key();
     }
 

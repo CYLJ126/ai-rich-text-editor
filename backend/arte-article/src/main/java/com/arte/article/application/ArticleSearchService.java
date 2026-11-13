@@ -80,8 +80,11 @@ public final class ArticleSearchService {
     }
 
     public Results query(TrustedActor actor, Query query) {
-        if (query.mode() == Mode.SEMANTIC) {
-            if (semantic == null) throw new ArticleFailure(INDEX_NOT_READY);
+        if (query.mode() == Mode.SEMANTIC || query.mode() == Mode.HYBRID) {
+            if (semantic == null || !semantic.semanticAvailable()) throw new ArticleFailure(INDEX_NOT_READY);
+            return semantic.query(actor, query);
+        }
+        if (query.mode() == Mode.INDEXED && semantic != null) {
             return semantic.query(actor, query);
         }
         Mode mode = index == null ? Mode.SQL : query.mode();

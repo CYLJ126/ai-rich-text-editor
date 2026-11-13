@@ -1,0 +1,41 @@
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "tenant_id": {
+        "type": "keyword"
+      },
+      "workspace_id": {
+        "type": "keyword"
+      },
+      "resource_id": {
+        "type": "keyword"
+      },
+      "projection_key": {
+        "type": "keyword"
+      },
+      "content_version": {
+        "type": "long"
+      },
+      "source_version": {
+        "type": "long"
+      },
+      "generation": {
+        "type": "keyword"
+      },
+      "tombstone": {
+        "type": "boolean"
+      },
+      "title": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart"
+      },
+      "summary": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart"
+      }
+    }
+  }
+}

@@ -31,7 +31,9 @@ public final class ArticleSearch {
         // 使用已就绪的搜索索引
         INDEXED,
         // 正式文章正文块的语义相似度
-        SEMANTIC
+        SEMANTIC,
+        // 合并全文及语义召回
+        HYBRID
     }
 
     /**
