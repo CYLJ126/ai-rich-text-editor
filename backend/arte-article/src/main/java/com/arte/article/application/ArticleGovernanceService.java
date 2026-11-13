@@ -44,6 +44,7 @@ import java.util.regex.Pattern;
 
 import static com.arte.article.application.ArticleOrganizationCommands.expect;
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
