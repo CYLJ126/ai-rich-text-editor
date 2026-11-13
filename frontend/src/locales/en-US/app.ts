@@ -1003,6 +1003,8 @@ export default {
   'app.article.sidebar.spacetree.f817a1f4': '(untitled)',
   'app.article.sidebar.catalog.detached': 'Separately accessible',
   'app.article.sidebar.catalog.public.title': 'Public articles',
+  'app.article.sidebar.catalog.public.back': 'Back to articles',
+  'app.article.sidebar.catalog.public.reader': 'Public article reader',
   'app.article.sidebar.catalog.public.search': 'Search public articles',
   'app.article.sidebar.catalog.public.more': 'Continue searching',
   'app.article.sidebar.catalog.public.empty': 'No matching public articles',

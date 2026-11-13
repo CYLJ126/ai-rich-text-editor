@@ -108,6 +108,7 @@
       const snapshot = await response.json();
       const articles = snapshot.items.map(item => {
         const article = document.createElement('article');
+        article.dataset.articleId = item.articleId;
         const title = document.createElement('h1');
         title.textContent = item.title || '未命名文章';
         const revision = document.createElement('p');
@@ -121,6 +122,9 @@
       });
       status.hidden = true;
       content.replaceChildren(...articles);
+      if (channel === 'publications' && query.has('article')) {
+        articles.find(article => article.dataset.articleId === query.get('article'))?.scrollIntoView({block: 'start'});
+      }
     } catch {
       status.textContent = '此阅读入口当前不可用';
     } finally {

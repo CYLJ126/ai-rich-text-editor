@@ -39,4 +39,21 @@ public class ArticlePublicSearchController {
             return ResponseEntity.status(503).headers(ArticleBinaryResponse.privateHeaders()).build();
         }
     }
+
+    /**
+     * 按当前公开快照的发布时间列出有效的发布。
+     */
+    @AnonymousAccess
+    @GetMapping("/recent")
+    public ResponseEntity<?> recent(@RequestParam(required = false) String cursor,
+                                    @RequestParam(defaultValue = "20") int limit) {
+        try {
+            return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
+                    .body(search.recentPublications(cursor, limit));
+        } catch (IllegalArgumentException failure) {
+            return ResponseEntity.badRequest().headers(ArticleBinaryResponse.privateHeaders()).build();
+        } catch (ArticleFailure failure) {
+            return ResponseEntity.status(503).headers(ArticleBinaryResponse.privateHeaders()).build();
+        }
+    }
 }

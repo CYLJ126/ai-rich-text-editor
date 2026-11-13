@@ -31,16 +31,16 @@ export interface ArticleSearchPage {
   mode: SearchMode;
 }
 
-interface PublicArticleSearchPage {
-  items: { publicationId: string; title: string; excerpt: string | null }[];
+export interface PublicArticleSearchPage {
+  items: { publicationId: string; articleId: string; title: string; excerpt: string | null }[];
   nextCursor: string | null;
   scanLimited: boolean;
 }
 
 export async function searchPublicArticles(keyword: string, cursor: string | undefined, signal: AbortSignal) {
-  const params = new URLSearchParams({keyword});
+  const params = new URLSearchParams(keyword ? {keyword} : undefined);
   if (cursor) params.set('cursor', cursor);
-  const response = await fetch(`${ARTICLE_PUBLIC_API}/search?${params}`, {
+  const response = await fetch(`${ARTICLE_PUBLIC_API}/${keyword ? 'search' : 'recent'}?${params}`, {
     signal, cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit',
   });
   if (!response.ok) throw new Error(`Public article search failed (${response.status})`);

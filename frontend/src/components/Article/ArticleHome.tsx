@@ -1,7 +1,7 @@
 import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
-import {type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {type Ref, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
 import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ainew/storage';
@@ -16,7 +16,8 @@ import {
   type ArticleSearchFilters,
   type ArticleSearchPage,
   listArticleAuthors,
-  searchArticles
+  searchArticles,
+  searchPublicArticles
 } from '@/services/arte-article/search';
 import {
   type ArticleTarget,
@@ -45,6 +46,8 @@ interface ArticleHomeProps {
   ref?: Ref<ArticleHomeRef>;
   onArticleSelect?: (selection: ArticleHomeSelection) => void;
   onArticleCreated?: (article: ArticleTarget) => void;
+  onPublicArticleSelect?: (publicationId: string, articleId: string) => void;
+  readingPublicArticle?: boolean;
 }
 
 const {Title} = Typography;
@@ -71,7 +74,10 @@ export function useArticleHomeCapabilities(userId: string) {
   });
 }
 
-export default function ArticleHome({userId, ref, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
+export default function ArticleHome({
+                                      userId, ref, onArticleSelect, onArticleCreated, onPublicArticleSelect,
+                                      readingPublicArticle = false
+                                    }: ArticleHomeProps) {
   const workspace = useCurrentWorkspace(userId);
   const [selectedWorkspaces, setSelectedWorkspaces] = useState<WorkspaceSelection[]>();
   const workspaces = selectedWorkspaces ?? (workspace ? [workspace] : []);
@@ -90,6 +96,9 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
   const [scopeNotices, setScopeNotices] = useState<ScopeNotice[]>([]);
   const [characterCount, setCharacterCount] = useState<Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>>({});
   const [selectedView, setView] = useState<FeedView>('ALL');
+  const [publicView, setPublicView] = useState(readingPublicArticle);
+  const [publicInput, setPublicInput] = useState('');
+  const [publicKeyword, setPublicKeyword] = useState('');
   const [conditionsExpanded, setConditionsExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
   const [importRequest, setImportRequest] = useState<ImportRequest>();
@@ -100,6 +109,7 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
   const mounted = useRef(false);
   const queryClient = useQueryClient();
   const scroll = useRef<HTMLDivElement>(null);
+  const publicScroll = useRef<number>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
 
   const capabilities = useArticleHomeCapabilities(userId);
@@ -117,6 +127,7 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
   useImperativeHandle(ref, () => ({
     searchInFolder(selection, directoryWorkspace) {
       if (!organization || !keywordSearch) return;
+      setPublicView(false);
       if (workspaces.length && !workspaces.some(item => sameScope(item.scope, selection.folder.scope))) {
         setSelectedWorkspaces([directoryWorkspace]);
       }
@@ -137,7 +148,7 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
   const authorNeedsValidation = keywordSearch && !!author && author.scopeKey !== authorScopeKey;
   const authorValidation = useQuery({
     queryKey: ['article-search-author-validation', userId, authorScopeKey, author?.option.value],
-    enabled: authorNeedsValidation,
+    enabled: !publicView && authorNeedsValidation,
     queryFn: ({signal}) => listArticleAuthors({
       workspaceFilters: searchWorkspaceFilters, catalogId, author: author?.option.value, limit: 1,
     }, signal),
@@ -145,16 +156,16 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
     gcTime: 0,
   });
   useEffect(() => {
-    if (!folderOutsideWorkspace) return;
+    if (publicView || !folderOutsideWorkspace) return;
     setFolder(undefined);
     setScopeNotices(['folderOutOfScope']);
-  }, [folderOutsideWorkspace]);
+  }, [publicView, folderOutsideWorkspace]);
   useEffect(() => {
-    if (!authorNeedsValidation || !authorValidation.isSuccess || authorValidation.isFetching) return;
+    if (publicView || !authorNeedsValidation || !authorValidation.isSuccess || authorValidation.isFetching) return;
     const selected = authorValidation.data.items[0];
     setAuthor(selected ? {option: selected, scopeKey: authorScopeKey} : undefined);
     if (!selected) setScopeNotices(notices => [...notices, 'authorOutOfScope']);
-  }, [authorNeedsValidation, authorScopeKey, authorValidation.data, authorValidation.isFetching, authorValidation.isSuccess]);
+  }, [publicView, authorNeedsValidation, authorScopeKey, authorValidation.data, authorValidation.isFetching, authorValidation.isSuccess]);
   const filters = useMemo(() => {
     const values: ArticleSearchFilters = {author: author?.option.value, catalogId, ...characterCount};
     return keywordSearch && Object.values(values).some(value => value !== undefined) ? values : undefined;
@@ -241,7 +252,7 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
 
   const feed = useInfiniteQuery({
     queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters],
-    enabled: writing && !authorNeedsValidation,
+    enabled: !publicView && writing && !authorNeedsValidation,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
       Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {
@@ -263,28 +274,43 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
     gcTime: 0,
   });
   const {hasNextPage, isFetching, isFetchNextPageError, fetchNextPage} = feed;
+  const publicFeed = useInfiniteQuery({
+    queryKey: ['article-home-public', publicKeyword],
+    enabled: publicView,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam, signal}) => searchPublicArticles(publicKeyword, pageParam, signal),
+    getNextPageParam: page => page.nextCursor ?? undefined,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const publicResults = new Map(publicFeed.data?.pages.flatMap(page => page.items).map(item => [item.publicationId, item]));
   const folderUnavailable = !!catalogId && [feed.error, authorValidation.error]
     .some(error => error instanceof AiApiError && error.code === 'NOT_FOUND');
   useEffect(() => {
-    if (!folderUnavailable) return;
+    if (publicView || !folderUnavailable) return;
     setFolder(undefined);
     setScopeNotices(notices => [...notices, 'folderUnavailable']);
-  }, [folderUnavailable]);
-  const data = writing && !authorNeedsValidation ? feed.data : undefined;
+  }, [publicView, folderUnavailable]);
+  const data = !publicView && writing && !authorNeedsValidation ? feed.data : undefined;
   const pageCount = data?.pages.length ?? 0;
+  useLayoutEffect(() => {
+    if (readingPublicArticle || publicScroll.current === undefined || !scroll.current) return;
+    scroll.current.scrollTop = publicScroll.current;
+    publicScroll.current = undefined;
+  }, [readingPublicArticle]);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters]);
+  }, [publicView, publicKeyword, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters]);
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
-    if (!writing || authorNeedsValidation || !root || !target || !hasNextPage || isFetching || feed.isError) return;
+    if (publicView || !writing || authorNeedsValidation || !root || !target || !hasNextPage || isFetching || feed.isError) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) void fetchNextPage({cancelRefetch: false});
     }, {root, rootMargin: '0px 0px 100px 0px'});
     observer.observe(target);
     return () => observer.disconnect();
-  }, [authorNeedsValidation, feed.isError, fetchNextPage, hasNextPage, isFetching, pageCount, writing]);
+  }, [publicView, authorNeedsValidation, feed.isError, fetchNextPage, hasNextPage, isFetching, pageCount, writing]);
 
   const articles = new Map<string, ArticleMatch>();
   for (const page of data?.pages ?? []) {
@@ -313,25 +339,36 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
           {i18nText('app.article.article.articlehome.327a85a5')}
         </Title>
       </div>
-      <div className={`mx-auto flex w-4/5 min-w-0 flex-col gap-3 ${showCards ? 'mb-7.5' : ''}`}>
+      <div className={`mx-auto flex w-4/5 min-w-0 flex-col gap-3 ${showCards || publicView ? 'mb-7.5' : ''}`}>
         <div className="flex flex-wrap items-start gap-2">
-          <WorkspaceDropdown userId={userId} allowClear multiple maxSelected={MAX_WORKSPACE_FILTERS}
+          <WorkspaceDropdown userId={userId} disabled={publicView} allowClear multiple
+                             maxSelected={MAX_WORKSPACE_FILTERS}
                              value={workspaces} onChange={next => {
             setSelectedWorkspaces(next);
             setScopeNotices([]);
           }}/>
           <div className="max-w-full overflow-x-auto">
-            <Segmented<FeedView> value={view} onChange={setView} disabled={!organization}
-                                 options={FEED_VIEWS.map(value => ({
-              value, label: i18nText(`app.article.article.articlehome.view.${value}`),
-            }))}/>
+            <Segmented<FeedView | 'PUBLIC'> value={publicView ? 'PUBLIC' : view} onChange={next => {
+              setPublicView(next === 'PUBLIC');
+              if (next !== 'PUBLIC') setView(next);
+            }} options={[
+              ...FEED_VIEWS.map(value => ({
+                value, disabled: !organization && !(publicView && value === 'ALL'),
+                label: i18nText(`app.article.article.articlehome.view.${value}`)
+              })),
+              ...(onPublicArticleSelect ? [{
+                value: 'PUBLIC' as const,
+                className: 'before:absolute before:inset-y-1 before:-left-0.5 before:border-l before:border-[var(--ant-color-border)]',
+                label: i18nText('app.article.sidebar.catalog.public.title')
+              }] : []),
+            ]}/>
           </div>
           {(organization || keywordSearch) && <Button aria-expanded={conditionsExpanded}
                   icon={conditionsExpanded ? <UpOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
                                                       onClick={() => setConditionsExpanded(!conditionsExpanded)}>
             {i18nText(conditionsExpanded ? 'app.article.article.articlehome.collapseConditions' : 'app.article.article.articlehome.expandConditions')}
           </Button>}
-          {writing && <ArticleHomeManagement userId={userId} workspaces={workspaces}
+          {writing && <ArticleHomeManagement userId={userId} workspaces={workspaces} disabled={publicView}
                                              enabled={{
                                                organization,
                                                inbox: capabilities.data?.governance === true,
@@ -348,20 +385,21 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
                                                void queryClient.invalidateQueries({queryKey: ['article-catalog-position', userId]});
                                              }}/>}
           <div className="ml-auto flex flex-wrap gap-2">
-            {canImport && <Button autoInsertSpace={false} disabled={creating || !!templateRequest || !!activeImport}
+            {canImport &&
+              <Button autoInsertSpace={false} disabled={publicView || creating || !!templateRequest || !!activeImport}
                                   onClick={() => setImport({
                                     workspace: creationWorkspace,
                                     credential: currentAiCredential()
                                   })}>
               {i18nText('app.article.article.articlehome.import')}
             </Button>}
-            <Button disabled={!canCreate || !templatesEnabled || creating || !!templateRequest}
+            <Button disabled={publicView || !canCreate || !templatesEnabled || creating || !!templateRequest}
                     onClick={() => {
                       if (creationWorkspace) setTemplateRequest({scope: creationWorkspace.scope, credential: currentAiCredential()});
                     }}>
               {i18nText('app.article.article.articlehome.createFromTemplate')}
             </Button>
-            <Button type="primary" disabled={!canCreate || !!templateRequest} loading={creating}
+            <Button type="primary" disabled={publicView || !canCreate || !!templateRequest} loading={creating}
                     title={workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined}
                     onClick={() => void createArticle()}>
               {i18nText('app.article.article.articlehome.create')}
@@ -369,25 +407,38 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
           </div>
         </div>
         <Input.Search placeholder={i18nText('app.article.article.articlesearch.73e5f0c2')}
-                      enterButton={<SearchOutlined/>} size="large" value={keywordInput} maxLength={100}
-                      allowClear disabled={!keywordSearch && !organization} readOnly={!keywordSearch}
+                      enterButton={<SearchOutlined/>} size="large" value={publicView ? publicInput : keywordInput}
+                      maxLength={100}
+                      allowClear disabled={!publicView && !keywordSearch && !organization}
+                      readOnly={!publicView && !keywordSearch}
                       onChange={event => {
+                        if (publicView) {
+                          setPublicInput(event.target.value);
+                          if (!event.target.value.trim()) setPublicKeyword('');
+                          return;
+                        }
           setKeywordInput(event.target.value);
           if (!event.target.value) setKeyword('');
                       }} onSearch={(value, _event, info) => {
           if (info?.source === 'clear') return;
+          if (publicView) {
+            const next = value.trim();
+            if (next === publicKeyword) void publicFeed.refetch();
+            else setPublicKeyword(next);
+            return;
+          }
           setKeyword(value.trim());
           const submitted = tagInput.trim();
           setTagInput(submitted);
           setTag(submitted);
         }}/>
-        {selectedFolder && <Typography.Text type="secondary">
+        {!publicView && selectedFolder && <Typography.Text type="secondary">
           {i18nText('app.article.article.articlehome.folderSearchScope', {path: selectedFolder.path})}
         </Typography.Text>}
-        {scopeNotices.length > 0 && <Typography.Text type="secondary" role="status">
+        {!publicView && scopeNotices.length > 0 && <Typography.Text type="secondary" role="status">
           {scopeNotices.map(notice => i18nText(`app.article.article.articlehome.${notice}`)).join(' ')}
         </Typography.Text>}
-        {authorNeedsValidation && authorValidation.isError && <Alert type="warning"
+        {!publicView && authorNeedsValidation && authorValidation.isError && <Alert type="warning"
                                                                      title={i18nText('app.article.article.articlehome.authorValidationFailed')}
                                                                      action={<div className="flex gap-2">
                                                                        <Button size="small"
@@ -396,7 +447,8 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
                                                                                onClick={() => setAuthor(undefined)}>{i18nText('app.article.article.articlehome.clearAuthor')}</Button>
                                                                      </div>}/>}
         {conditionsExpanded &&
-          <ArticleHomeFilters userId={userId} workspaceFilters={searchWorkspaceFilters} catalogId={catalogId}
+          <ArticleHomeFilters userId={userId} disabled={publicView} workspaceFilters={searchWorkspaceFilters}
+                              catalogId={catalogId}
                               tag={tagInput} tagSearch={organization} onTag={setTagInput}
                                                    keywordSearch={keywordSearch}
                                                    titleOnly={titleOnly} onTitleOnly={value => {
@@ -416,7 +468,7 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
                               }}
                                                    characterCount={characterCount}
                                                    onCharacterCount={setCharacterCount}/>}
-        {!conditionsExpanded && (tag || filters || restrictToTitle || effectiveMode === 'HYBRID') &&
+        {!publicView && !conditionsExpanded && (tag || filters || restrictToTitle || effectiveMode === 'HYBRID') &&
           <Typography.Text
             type="secondary">{i18nText('app.article.article.articlehome.filtersActive')}</Typography.Text>}
       </div>
@@ -463,11 +515,11 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
                    {i18nText('app.article.article.articlehome.retry')}
                  </Button>}/>)}
 
-      {failed && <Alert type="error" showIcon className="mx-auto mb-3 w-[80%]"
+      {!publicView && failed && <Alert type="error" showIcon className="mx-auto mb-3 w-[80%]"
                         title={i18nText(semanticUnavailable ? 'app.article.article.articlehome.semanticUnavailable'
                           : 'app.article.article.articlehome.loadFailed')}
                         action={<Button size="small" onClick={retry}>{i18nText('app.article.article.articlehome.retry')}</Button>}/>}
-      {unavailable && <Alert type="info" showIcon className="mx-auto mb-3 w-[80%]"
+      {!publicView && unavailable && <Alert type="info" showIcon className="mx-auto mb-3 w-[80%]"
         title={i18nText('app.article.article.articlehome.unavailable')}/>}
       {searchMode === 'HYBRID' && data?.pages[0]?.mode === 'HYBRID' &&
         <Typography.Text type="secondary" className="ml-[10%] mb-3">
@@ -478,10 +530,11 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
         {i18nText('app.article.article.articlehome.searchLimited')}
       </Typography.Text>}
 
-      {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
+      {!publicView && loading && (showCards ?
+        <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}
 
-      {writing && !authorNeedsValidation && feed.isSuccess && !hasNextPage && articles.size === 0 &&
+      {!publicView && writing && !authorNeedsValidation && feed.isSuccess && !hasNextPage && articles.size === 0 &&
         <Empty description={i18nText('app.article.article.articlehome.da627558')}/>}
 
       {!showCards && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">
@@ -491,25 +544,57 @@ export default function ArticleHome({userId, ref, onArticleSelect, onArticleCrea
       </div>}
 
       <div ref={scroll} className="flex-1 min-h-0 overflow-y-auto scrollbar-none">
-        <div className={`flex flex-wrap gap-3.75 ${!showCards ? 'justify-center' : ''}`}>
-          {Array.from(articles, ([key, {article, excerpt, nodeId}]) => (
-            <ArticleCardPreview
-              key={key}
-              showType={showCards ? 'card' : 'list'}
-              title={article.title}
-              cover={article.cover ?? undefined}
-              summary={article.summary ?? undefined}
-              content={excerpt || article.summary || undefined}
-              keyword={keyword}
-              onClick={() => onArticleSelect?.({scope: article.scope, articleId: article.articleId, nodeId: nodeId ?? undefined})}
-            />
-          ))}
-        </div>
-        <div ref={sentinel} className="h-px"/>
-        {feed.isFetchingNextPage && <div className="py-4 text-center">
-          <Spin size="small"/>
-          <span className="ml-2 text-[#8c8c8c]">{i18nText('app.article.article.articlehome.be8b77fe')}</span>
-        </div>}
+        {publicView ? <>
+          {publicFeed.isLoading && <div className="mx-auto w-4/5"><ArticleSkeleton showType="list"/></div>}
+          {publicFeed.isSuccess && !publicFeed.hasNextPage && !publicResults.size &&
+            <Empty description={i18nText('app.article.sidebar.catalog.public.empty')}/>}
+          {publicFeed.data?.pages.at(-1)?.scanLimited && <Typography.Text type="secondary" className="ml-[10%] mb-3">
+            {i18nText('app.article.article.articlehome.searchLimited')}
+          </Typography.Text>}
+          <div className="flex flex-wrap justify-center gap-3.75">
+            {[...publicResults.values()].map(item => <button key={item.publicationId} type="button"
+                                                             className="w-4/5 cursor-pointer rounded-lg border border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)] px-4 py-3 text-start hover:border-[var(--ant-color-primary)]"
+                                                             onClick={() => {
+                                                               publicScroll.current = scroll.current?.scrollTop;
+                                                               onPublicArticleSelect?.(item.publicationId, item.articleId);
+                                                             }}>
+              <span
+                className="block truncate font-semibold">{item.title || i18nText('app.article.sidebar.spacetree.f817a1f4')}</span>
+              {item.excerpt &&
+                <span className="mt-1 line-clamp-2 text-[var(--ant-color-text-secondary)]">{item.excerpt}</span>}
+            </button>)}
+          </div>
+          {(publicFeed.isError || publicFeed.hasNextPage) && <div className="py-4 text-center">
+            <Button loading={publicFeed.isFetching} onClick={() => {
+              if (publicFeed.isError) void publicFeed.refetch();
+              else void publicFeed.fetchNextPage({cancelRefetch: false});
+            }}>{i18nText(`app.article.sidebar.catalog.public.${publicFeed.isError ? 'retry' : 'more'}`)}</Button>
+          </div>}
+        </> : <>
+          <div className={`flex flex-wrap gap-3.75 ${!showCards ? 'justify-center' : ''}`}>
+            {Array.from(articles, ([key, {article, excerpt, nodeId}]) => (
+              <ArticleCardPreview
+                key={key}
+                showType={showCards ? 'card' : 'list'}
+                title={article.title}
+                cover={article.cover ?? undefined}
+                summary={article.summary ?? undefined}
+                content={excerpt || article.summary || undefined}
+                keyword={keyword}
+                onClick={() => onArticleSelect?.({
+                  scope: article.scope,
+                  articleId: article.articleId,
+                  nodeId: nodeId ?? undefined
+                })}
+              />
+            ))}
+          </div>
+          <div ref={sentinel} className="h-px"/>
+          {feed.isFetchingNextPage && <div className="py-4 text-center">
+            <Spin size="small"/>
+            <span className="ml-2 text-[#8c8c8c]">{i18nText('app.article.article.articlehome.be8b77fe')}</span>
+          </div>}
+        </>}
       </div>
     </div>
   );

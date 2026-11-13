@@ -122,10 +122,28 @@ create table if not exists arte_article_delivery
     label                 varchar(160)                                      not null comment '交付记录备注',
     owner_id              varchar(256)                                      not null comment '创建交付记录的稳定主体 ID',
     follow_actor          varchar(256)                                      null     comment '启用跟随的稳定主体 ID，固定模式为 NULL',
+    published_at datetime
+(
+    6
+) null comment '当前公开快照发布时间（UTC）',
     updated_at            datetime(6)                                       not null comment '最后更新时间（UTC）',
     constraint uk_article_delivery_scope
         unique (tenant_id, workspace_id, id),
-    key idx_article_delivery_source (source_kind, source_id, kind, state, id)
+    key idx_article_delivery_source
+(
+    source_kind,
+    source_id,
+    kind,
+    state,
+    id
+),
+    key idx_article_delivery_public_feed
+(
+    kind,
+    state,
+    published_at,
+    id
+)
 )
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '公开发布或免登录链接及其当前快照指针';

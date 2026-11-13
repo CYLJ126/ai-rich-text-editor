@@ -687,6 +687,15 @@ class ResourceAclIntegrationTest {
         Container container = new Container(scope, resource);
         Delivery published = fixture.deliveries().create(alice, meta("search-publish"), container, DeliveryKind.PUBLICATION,
                 DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
+        now.set(now.get().plusSeconds(1));
+        var secondSource = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, hidden));
+        Delivery later = fixture.deliveries().create(alice, meta("search-publish-later"), secondSource, DeliveryKind.PUBLICATION,
+                DeliveryMode.FIXED, null, "", List.of(new ItemSelection(hidden, 1, null))).receipt().value();
+        var recent = fixture.search().recentPublications(null, 1);
+        assertEquals(later.id(), recent.items().getFirst().publicationId());
+        assertEquals(published.id(), fixture.search().recentPublications(recent.nextCursor(), 1).items().getFirst().publicationId());
+        fixture.deliveries().change(alice, meta("revoke-later"), secondSource, DeliveryKind.PUBLICATION,
+                later.id(), later.version(), "revoke", null, List.of(), null);
         fixture.projection().poll();
         assertEquals(published.id(), fixture.search().publicQuery("检索词", null, 20, true).items().getFirst().publicationId());
         fixture.writing().save(alice, new ArticleContracts.Save(meta("replace-search"), scope, id, 1,
@@ -694,9 +703,11 @@ class ResourceAclIntegrationTest {
         assertTrue(fixture.search().query(bob, indexed).items().isEmpty());
         assertEquals("REVISION", fixture.search().notices(bob, target, notice).items().getFirst().kind());
         assertEquals(1, fixture.search().publicQuery("检索词", null, 20, true).items().size());
+        assertEquals("标题", fixture.search().recentPublications(null, 20).items().getFirst().title());
         fixture.deliveries().change(alice, meta("remove-from-search"), container, DeliveryKind.PUBLICATION,
                 published.id(), published.version(), "revoke", null, List.of(), null);
         assertTrue(fixture.search().publicQuery("检索词", null, 20, true).items().isEmpty());
+        assertTrue(fixture.search().recentPublications(null, 20).items().isEmpty());
         revoke(grant, "revoke-search-doc");
         assertTrue(fixture.search().authors(bob, authorLookup, Optional::of).items().isEmpty());
         assertThrows(ArticleFailure.class, () -> fixture.search().notices(bob, target, notice));
@@ -789,6 +800,8 @@ class ResourceAclIntegrationTest {
                     .andExpect(jsonPath("$.data.implementationStage").value("AC4"))
                     .andExpect(jsonPath("$.data.capabilities.keywordSearch").value(true))
                     .andExpect(jsonPath("$.data.capabilities.esProjection").value(false));
+            mvc.perform(get("/arte/article-public/recent").contextPath("/arte"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
             mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"keyword":"搜索","limit":20,"mode":"SQL"}

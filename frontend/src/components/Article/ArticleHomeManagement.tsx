@@ -19,12 +19,13 @@ const label = (key: string, values?: Record<string, string>) =>
   i18nText(`app.article.article.articlehome.management.${key}`, values);
 const isPermissionPanel = (kind: Panel): kind is PermissionPanel => kind === 'projection' || kind === 'policy';
 
-export default function ArticleHomeManagement({userId, workspaces, enabled, onOpen, onRefresh}: {
+export default function ArticleHomeManagement({userId, workspaces, enabled, onOpen, onRefresh, disabled = false}: {
   userId: string;
   workspaces: WorkspaceSelection[];
   enabled: Record<Panel, boolean>;
   onOpen?: (target: ArticleTarget) => void;
   onRefresh: () => void;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
@@ -107,7 +108,8 @@ export default function ArticleHomeManagement({userId, workspaces, enabled, onOp
 
   if (!panels.some(kind => enabled[kind])) return null;
   return <>
-    <Popover placement="bottomLeft" trigger={['hover', 'click']} open={open} onOpenChange={setOpen} destroyOnHidden
+    <Popover placement="bottomLeft" trigger={['hover', 'click']} open={!disabled && open}
+             onOpenChange={next => setOpen(!disabled && next)} destroyOnHidden
              content={<div id={popupId} ref={popup} className="flex min-w-36 flex-col items-stretch">
                {available.map((kind, index) => <div key={kind}>
                  {index > 0 && isPermissionPanel(kind) && !isPermissionPanel(available[index - 1]) &&
@@ -119,7 +121,8 @@ export default function ArticleHomeManagement({userId, workspaces, enabled, onOp
           {label(projectionAccess.isFetching || policyAccess.isFetching ? 'checking' : 'unavailable')}
         </span>}
              </div>}>
-      <Button ref={trigger} aria-expanded={open} aria-controls={open ? popupId : undefined}
+      <Button ref={trigger} disabled={disabled} aria-expanded={!disabled && open}
+              aria-controls={!disabled && open ? popupId : undefined}
               onClick={event => {
                 if (event.detail === 0 && !open) focusPopup.current = true;
               }}

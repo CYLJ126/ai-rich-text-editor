@@ -10,6 +10,9 @@
 3. 在租户和工作空间的通用政策允许创建文章附件与导出文章。交付政策在文章主页配置，公开发布、免登录链接和远程图片主机分别设置，默认关闭。远程图片还需租户与空间的文章外发政策允许。
 4. 部署前端静态产物，同源保留 `/article-read/` 静态目录及 `/arte/article-public/` API 路由。免登录会话使用 HTTPS 和路径限定的
    `Secure`、`HttpOnly`、`SameSite=Strict` Cookie。
+5. 已安装旧版 AC3
+   表的环境，在部署主页「公开文章」前执行一次 [公开列表升级](scripts/arte-article-ac3-public-feed-upgrade-mysql.sql)。
+   新安装环境使用上面的 AC3 MySQL DDL。历史发布以现存更新时间初始化，新发布及公开快照更新记录实际发布时间。
 
 ## 存储与格式
 

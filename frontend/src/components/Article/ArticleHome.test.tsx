@@ -1,3 +1,4 @@
+// @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {useEffect, useState, useSyncExternalStore} from 'react';
@@ -143,6 +144,7 @@ function mount(onArticleCreated?: (article: {scope: WorkspaceScope; articleId: s
 function submit(input: HTMLElement, value: string) {
   fireEvent.change(input, {target: {value}});
   fireEvent.keyDown(input, {key: 'Enter', code: 'Enter', keyCode: 13});
+  fireEvent.keyUp(input, {key: 'Enter', code: 'Enter', keyCode: 13});
 }
 
 it('passes legacy bookmark parameters to the new route and replaces the old location', () => {
@@ -395,6 +397,73 @@ describe('Article home', () => {
     fireEvent.click(catalog.getByRole('button', {name: '搜索公开文章'}));
     expect(await catalog.findByText('没有匹配的公开文章')).toBeVisible();
     expect(catalog.queryByRole('link', {name: /公开说明/})).not.toBeInTheDocument();
+  });
+
+  it('shows recent public articles, isolates search filters and restores the list after reading', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    const page = (id: string, title: string, nextCursor: string | null = null) => Response.json({
+      items: [{publicationId: id, articleId: `item-${id}`, title, excerpt: '已发布正文'}],
+      nextCursor,
+      scanLimited: false,
+    });
+    const fetchPublic = vi.fn(async (url: string) => {
+      const request = new URL(url, window.location.origin);
+      if (request.pathname.endsWith('/recent')) return page('recent', '最近发布');
+      if (request.searchParams.has('cursor')) return page('second', '第二页公开文章');
+      return page('matched', '匹配的公开文章', 'next');
+    });
+    vi.stubGlobal('fetch', fetchPublic);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    const input = screen.getByPlaceholderText('搜索文章...');
+    submit(input, '内部关键词');
+    await waitFor(() => expect(search).toHaveBeenCalled());
+    const priorSearches = search.mock.calls.length;
+    fireEvent.click(screen.getByText('公开文章', {selector: '.ant-segmented-item-label'}));
+    expect(await screen.findByText('最近发布')).toBeVisible();
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toBeDisabled();
+    expect(screen.getByRole('checkbox', {name: '仅标题'})).toBeDisabled();
+    expect(screen.getByRole('combobox', {name: '作者'})).toBeDisabled();
+    const publicInput = screen.getByPlaceholderText('搜索文章...');
+    expect(publicInput).toHaveValue('');
+    submit(publicInput, '公开关键词');
+    expect(publicInput).toHaveValue('公开关键词');
+    await waitFor(() => expect(fetchPublic.mock.calls.map(([url]) => new URL(url, window.location.origin).searchParams.get('keyword')))
+      .toContain('公开关键词'));
+    const match = await screen.findByText('匹配的公开文章');
+    fireEvent.click(screen.getByRole('button', {name: '继续查找'}));
+    await screen.findByText('第二页公开文章');
+    const request = new URL(fetchPublic.mock.calls[1][0], window.location.origin);
+    expect(Object.fromEntries(request.searchParams)).toEqual({keyword: '公开关键词'});
+    expect(search).toHaveBeenCalledTimes(priorSearches);
+
+    const scroller = match.closest('.overflow-y-auto')!;
+    scroller.scrollTop = 140;
+    fireEvent.click(match);
+    const reader = screen.getByTitle('公开文章阅读');
+    const address = new URL(reader.getAttribute('src')!);
+    expect(address.pathname).toBe('/article-read/index.html');
+    expect(Object.fromEntries(address.searchParams)).toEqual({
+      channel: 'publications',
+      id: 'matched',
+      article: 'item-matched'
+    });
+    expect(match).not.toBeVisible();
+    scroller.scrollTop = 0;
+    fireEvent.click(screen.getByRole('button', {name: '返回文章列表'}));
+    expect(screen.getByPlaceholderText('搜索文章...')).toHaveValue('公开关键词');
+    expect(screen.getByText('第二页公开文章')).toBeVisible();
+    expect(scroller.scrollTop).toBe(140);
+
+    fireEvent.change(screen.getByPlaceholderText('搜索文章...'), {target: {value: ''}});
+    expect(await screen.findByText('最近发布')).toBeVisible();
+    fireEvent.click(screen.getByText('全部', {selector: '.ant-segmented-item-label'}));
+    expect(screen.getByPlaceholderText('搜索文章...')).toHaveValue('内部关键词');
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toBeEnabled();
+    expect(screen.getByRole('checkbox', {name: '仅标题'})).toBeEnabled();
   });
 
   it('opens separately authorized folders and articles without rendering hidden ancestors', async () => {

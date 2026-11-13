@@ -16,6 +16,7 @@ export interface WorkspaceDropdownProps {
   scope?: WorkspaceScope;
   name?: string;
   allowClear?: boolean;
+  disabled?: boolean;
   multiple?: boolean;
   maxSelected?: number;
   /** Local selection is used when value, multiple, or allowClear is supplied. */
@@ -36,7 +37,15 @@ const scopeKey = ({tenantId, workspaceId}: WorkspaceScope) => JSON.stringify([te
  * 工作空间下拉组件
  */
 export default function WorkspaceDropdown({
-  userId, scope, name, allowClear, multiple, maxSelected, value, onChange,
+                                            userId,
+                                            scope,
+                                            name,
+                                            allowClear,
+                                            disabled,
+                                            multiple,
+                                            maxSelected,
+                                            value,
+                                            onChange,
   open, onOpenChange, onConnect, configuration, className, children,
 }: WorkspaceDropdownProps) {
   const directory = useWorkspaceDirectory(userId);
@@ -55,7 +64,7 @@ export default function WorkspaceDropdown({
   const filterMode = value !== undefined || multiple === true || allowClear === true;
   const selection = value ?? localSelection ?? (initialSelection ? [initialSelection] : []);
   const showClear = allowClear && selection.length > 0;
-  const isOpen = open ?? localOpen;
+  const isOpen = !disabled && (open ?? localOpen);
   const entries = new Map<string, WorkspaceSelection>(options);
   if (filterMode) {
     for (const item of selection) {
@@ -73,6 +82,7 @@ export default function WorkspaceDropdown({
   const configScope = filterMode ? (selection.length === 1 ? selection[0].scope : undefined) : currentScope;
   const blocked = directory.selecting || directory.unsafeToLeave || directory.recoveryBlocked;
   const setOpen = (next: boolean) => {
+    if (next && disabled) return;
     if (open === undefined) setLocalOpen(next);
     onOpenChange?.(next);
   };
@@ -145,17 +155,18 @@ export default function WorkspaceDropdown({
 
   return <Flex vertical gap={4} className={['workspace-dropdown', className].filter(Boolean).join(' ')}>
     <div className="workspace-dropdown-field" data-clearable={showClear || undefined}>
-      <Dropdown open={isOpen} onOpenChange={setOpen} trigger={['click']} placement="bottomLeft"
+      <Dropdown open={isOpen} onOpenChange={setOpen} disabled={disabled} trigger={['click']} placement="bottomLeft"
                 classNames={{root: 'workspace-dropdown-popup'}}
                 menu={{selectable: multiple, multiple, selectedKeys, items, onClick: onMenuClick}}>
         <Tooltip title={filterMode && names.length ? names.join('、') : currentName}>
           <Button ref={triggerRef} className="workspace-dropdown-trigger" aria-label="选择工作空间" aria-haspopup="menu"
-                  aria-expanded={isOpen} loading={directory.selecting}>
+                  aria-expanded={isOpen} disabled={disabled} loading={directory.selecting}>
             <span className="workspace-dropdown-name">{currentName}</span><DownOutlined/>
           </Button>
         </Tooltip>
       </Dropdown>
-      {showClear && <button type="button" className="workspace-dropdown-clear" aria-label="清空工作空间筛选"
+      {showClear &&
+        <button type="button" className="workspace-dropdown-clear" aria-label="清空工作空间筛选" disabled={disabled}
                             title="清空工作空间筛选" onClick={() => {
         updateSelection([]);
         if (isOpen) setOpen(false);

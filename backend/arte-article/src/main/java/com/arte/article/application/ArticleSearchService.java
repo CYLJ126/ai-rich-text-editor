@@ -277,6 +277,40 @@ public final class ArticleSearchService {
         }
     }
 
+    public PublicResults recentPublications(String next, int limit) {
+        if (limit < 1 || limit > 50) {
+            throw new IllegalArgumentException("invalid public list limit");
+        }
+        return tx.readOnly(() -> {
+            String binding = DefaultCommandExecutor.digest(List.of("public-recent", Integer.toString(limit)));
+            Cursor cursor = cursors.decode(next, binding, List.of());
+            List<PublicMatch> results = new ArrayList<>();
+            for (int batch = 0; batch < MAX_WINDOWS; batch++) {
+                var rows = deliveryRows.recentPublications(cursor, WINDOW);
+                for (var row : rows) {
+                    var publication = row.publication().view();
+                    cursor = new Cursor(row.publishedAt(), publication.id());
+                    List<ArticleDeliveryStore.Item> items = publicItems(publication.id());
+                    if (items.isEmpty()) {
+                        continue;
+                    }
+                    var item = items.getFirst();
+                    articles.publicKeywords(publication.source().scope(), List.of(item), "").stream().findFirst()
+                            .ifPresent(value -> results.add(publicMatch(publication.id(), value)));
+                    if (results.size() == limit) {
+                        String continuation = row != rows.getLast() || rows.size() == WINDOW
+                                ? cursors.encode(cursor, binding, List.of()) : null;
+                        return new PublicResults(results, continuation, false);
+                    }
+                }
+                if (rows.size() < WINDOW) {
+                    return new PublicResults(results, null, false);
+                }
+            }
+            return new PublicResults(results, cursors.encode(cursor, binding, List.of()), true);
+        });
+    }
+
     private PublicResults publicResults(String keyword, String next, int limit, boolean indexed) {
         String binding = DefaultCommandExecutor.digest(List.of("public", keyword, Integer.toString(limit)));
         Cursor cursor = cursors.decode(next, binding, List.of());
@@ -292,23 +326,16 @@ public final class ArticleSearchService {
                 if (indexed && !indexedRows.contains(new Ref(view.id(), view.contentGeneration()))) {
                     continue;
                 }
-                List<ArticleDeliveryStore.Item> current;
-                try {
-                    current = deliveries.currentPublicItems(view.id());
-                } catch (ArticleFailure failure) {
-                    if (failure.code() == NOT_FOUND || failure.code() == ACCESS_DENIED) {
-                        continue;
-                    }
-                    throw failure;
+                List<ArticleDeliveryStore.Item> current = publicItems(view.id());
+                if (current.isEmpty()) {
+                    continue;
                 }
                 List<ArticleJdbcStore.KeywordRevision> matches = articles.publicKeywords(view.source().scope(), current, keyword);
                 for (ArticleDeliveryStore.Item item : current) {
                     Optional<ArticleJdbcStore.KeywordRevision> matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
                             && (revision.bodyOffset() > 0 || ArticleSearchText.offset(revision.title(), keyword) >= 0)).findFirst();
                     if (matched.isPresent()) {
-                        ArticleJdbcStore.KeywordRevision revision = matched.get();
-                        String excerpt = revision.excerpt() == null ? null : revision.excerpt().strip();
-                        result.add(new PublicMatch(view.id(), item.articleId(), item.revisionNo(), revision.title(), excerpt));
+                        result.add(publicMatch(view.id(), matched.get()));
                         break;
                     }
                 }
@@ -322,6 +349,22 @@ public final class ArticleSearchService {
             }
         }
         return new PublicResults(result, cursors.encode(new Cursor(Instant.EPOCH, after), binding, List.of()), true);
+    }
+
+    private List<ArticleDeliveryStore.Item> publicItems(String publicationId) {
+        try {
+            return deliveries.currentPublicItems(publicationId);
+        } catch (ArticleFailure failure) {
+            if (failure.code() == NOT_FOUND || failure.code() == ACCESS_DENIED) {
+                return List.of();
+            }
+            throw failure;
+        }
+    }
+
+    private static PublicMatch publicMatch(String publicationId, ArticleJdbcStore.KeywordRevision revision) {
+        String excerpt = revision.excerpt() == null ? null : revision.excerpt().strip();
+        return new PublicMatch(publicationId, revision.articleId(), revision.revisionNo(), revision.title(), excerpt);
     }
 
     private Set<Ref> indexedPublications(List<ArticleDeliveryStore.Row> rows, String keyword) {

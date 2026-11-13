@@ -1,6 +1,6 @@
 import {useLocation, useModel, useSearchParams} from '@umijs/max';
-import {Spin} from 'antd';
-import {lazy, Suspense, useRef, useState} from 'react';
+import {Button, Spin} from 'antd';
+import {lazy, Suspense, useLayoutEffect, useRef, useState} from 'react';
 import ArticleHome, {
   type ArticleHomeRef,
   type ArticleHomeSelection,
@@ -8,7 +8,10 @@ import ArticleHome, {
 } from '@/components/Article/ArticleHome';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import ArticleCatalogSidebar from '@/components/Article/components/sidebar/ArticleCatalogSidebar';
+import {readAddress} from '@/services/arte-article/collaboration';
 import type {ArticleTarget} from '@/services/arte-article/writing';
+import {i18nText} from '@/utils/i18n';
+import {useComponentHeight} from '@/utils/useDynamicHeight';
 
 const ArticleWritingEntry = lazy(() => import('@/pages/Writing/BasicWriting/ArticleWritingEntry'));
 
@@ -23,6 +26,7 @@ function ArticleWorkspace({userId}: { userId: string }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const articleId = params.get('articleId');
+  const publicationId = params.get('publicationId');
   const viewingArticle = !!articleId;
   const [loadedArticle, setLoadedArticle] = useState<ArticleTarget>();
   const navigation = useRef<ArticleNavigationRef['current']>(null);
@@ -45,7 +49,25 @@ function ArticleWorkspace({userId}: { userId: string }) {
     if (viewingArticle && navigation.current) navigation.current(navigate);
     else navigate();
   };
-  return <ArticleSidebarLayout viewingArticle={viewingArticle} navigation={navigation}
+  const openPublication = (id: string, item: string) => {
+    const next = new URLSearchParams(params);
+    next.set('publicationId', id);
+    next.set('publicationItem', item);
+    setParams(next, {state: {fromArticleList: true}});
+  };
+  const closePublication = () => {
+    if (location.state?.fromArticleList === true) {
+      window.history.back();
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete('publicationId');
+    next.delete('publicationItem');
+    setParams(next, {replace: true});
+  };
+  return <>
+    <div hidden={!!publicationId}>
+      <ArticleSidebarLayout viewingArticle={viewingArticle} navigation={navigation}
                                catalog={organization ? active => (
                                  <ArticleCatalogSidebar active={active} userId={userId}
                                                         onOpenArticle={openCatalogArticle}
@@ -53,13 +75,33 @@ function ArticleWorkspace({userId}: { userId: string }) {
                                                         onSearchFolder={!viewingArticle && capabilities.keywordSearch
                                                           ? (selection, workspace) => home.current?.searchInFolder(selection, workspace) : undefined}/>
                                ) : undefined}>
-    <div className="h-full" hidden={viewingArticle}>
-      <ArticleHome ref={home} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}/>
+        <div className="h-full" hidden={viewingArticle}>
+          <ArticleHome ref={home} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}
+                       onPublicArticleSelect={openPublication} readingPublicArticle={!!publicationId}/>
+        </div>
+        {viewingArticle && <Suspense fallback={<Spin/>}>
+          <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId} legacy={null}
+                               onArticleLoaded={setLoadedArticle}
+                               router={{params, setParams, hash: location.hash}}/>
+        </Suspense>}
+      </ArticleSidebarLayout>
     </div>
-    {viewingArticle && <Suspense fallback={<Spin/>}>
-      <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId} legacy={null}
-                           onArticleLoaded={setLoadedArticle}
-                           router={{params, setParams, hash: location.hash}}/>
-    </Suspense>}
-  </ArticleSidebarLayout>;
+    {publicationId &&
+      <PublicArticleReader id={publicationId} item={params.get('publicationItem')} onBack={closePublication}/>}
+  </>;
+}
+
+function PublicArticleReader({id, item, onBack}: { id: string; item: string | null; onBack: () => void }) {
+  const height = useComponentHeight(0, 300);
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => back.current?.focus(), []);
+  const address = new URL(readAddress('publication', id));
+  if (item) address.searchParams.set('article', item);
+  return <div className="flex flex-col" style={{height}}>
+    <div className="border-b border-[var(--ant-color-border-secondary)] px-4 py-2">
+      <Button ref={back} onClick={onBack}>{i18nText('app.article.sidebar.catalog.public.back')}</Button>
+    </div>
+    <iframe className="w-full min-h-0 flex-1 border-0" src={address.href}
+            title={i18nText('app.article.sidebar.catalog.public.reader')}/>
+  </div>;
 }

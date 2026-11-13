@@ -927,6 +927,8 @@ export default {
   'app.article.sidebar.spacetree.f817a1f4': '(無標題)',
   'app.article.sidebar.catalog.detached': '單獨授權',
   'app.article.sidebar.catalog.public.title': '公開文章',
+  'app.article.sidebar.catalog.public.back': '返回文章列表',
+  'app.article.sidebar.catalog.public.reader': '公開文章閱讀',
   'app.article.sidebar.catalog.public.search': '搜尋公開文章',
   'app.article.sidebar.catalog.public.more': '繼續查找',
   'app.article.sidebar.catalog.public.empty': '沒有符合的公開文章',

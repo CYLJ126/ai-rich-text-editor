@@ -144,6 +144,18 @@ public final class ArticleDeliveryStore {
                 """, ROW, scope.tenantId(), scope.workspaceId(), after, limit);
     }
 
+    public record PublicFeedRow(Row publication, Instant publishedAt) {
+    }
+
+    public List<PublicFeedRow> recentPublications(ArticleJdbcStore.Cursor after, int limit) {
+        String sql = "SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND published_at IS NOT NULL";
+        String order = " ORDER BY published_at DESC,id DESC LIMIT ?";
+        RowMapper<PublicFeedRow> mapper = (row, index) -> new PublicFeedRow(ROW.mapRow(row, index), time(row, "published_at"));
+        return after == null ? jdbc.query(sql + order, mapper, limit)
+                : jdbc.query(sql + " AND (published_at<? OR (published_at=? AND id<?))" + order, mapper,
+                timestamp(after.updatedAt()), timestamp(after.updatedAt()), after.articleId(), limit);
+    }
+
     private void dirty(Delivery view) {
         if (search != null && view.kind() == DeliveryKind.PUBLICATION) {
             search.dirty(Kind.PUBLIC, view.source().scope(), view.id(),
@@ -156,22 +168,27 @@ public final class ArticleDeliveryStore {
         Container source = view.source();
         jdbc.update("""
                         INSERT INTO arte_article_delivery(id,tenant_id,workspace_id,source_kind,source_id,kind,state,mode,mode_epoch,
-                        version,content_generation,credential_generation,secret_digest,expires_at,label,owner_id,follow_actor,updated_at)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        version,content_generation,credential_generation,secret_digest,expires_at,label,owner_id,follow_actor,published_at,updated_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, view.id(), source.scope().tenantId(), source.scope().workspaceId(), source.resource().type().value(),
                 source.resource().resourceId(), view.kind().name(), view.state(), view.mode().name(), row.epoch(), view.version(),
                 view.contentGeneration(), row.credentialGeneration(), row.secretDigest(), timestamp(view.expiresAt()),
-                view.label(), row.owner(), row.follower(), timestamp(view.updatedAt()));
+                view.label(), row.owner(), row.follower(),
+                view.kind() == DeliveryKind.PUBLICATION ? timestamp(view.updatedAt()) : null, timestamp(view.updatedAt()));
         dirty(view);
     }
 
     public boolean update(Row row, long expected) {
         Delivery view = row.view();
         boolean changed = jdbc.update("""
-                        UPDATE arte_article_delivery SET state=?,mode=?,mode_epoch=?,version=?,content_generation=?,
-                        credential_generation=?,secret_digest=?,follow_actor=?,updated_at=? WHERE id=? AND version=?
-                        """, view.state(), view.mode().name(), row.epoch(), view.version(), view.contentGeneration(),
-                row.credentialGeneration(), row.secretDigest(), row.follower(), timestamp(view.updatedAt()), view.id(), expected) == 1;
+                        UPDATE arte_article_delivery SET
+                        published_at=CASE WHEN kind='PUBLICATION' AND content_generation<>? THEN ? ELSE published_at END,
+                        state=?,mode=?,mode_epoch=?,version=?,content_generation=?,
+                        credential_generation=?,secret_digest=?,follow_actor=?,updated_at=?
+                        WHERE id=? AND version=?
+                        """, view.contentGeneration(), timestamp(view.updatedAt()), view.state(), view.mode().name(),
+                row.epoch(), view.version(), view.contentGeneration(), row.credentialGeneration(), row.secretDigest(),
+                row.follower(), timestamp(view.updatedAt()), view.id(), expected) == 1;
         if (changed) {
             dirty(view);
         }

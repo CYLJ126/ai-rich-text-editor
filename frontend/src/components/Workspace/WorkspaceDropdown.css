@@ -33,9 +33,14 @@
   cursor: pointer;
 }
 
-.workspace-dropdown-clear:hover,
-.workspace-dropdown-clear:focus-visible {
+.workspace-dropdown-clear:enabled:hover,
+.workspace-dropdown-clear:enabled:focus-visible {
   color: var(--ant-color-text-secondary, #555);
+}
+
+.workspace-dropdown-clear:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .workspace-dropdown-trigger > .anticon {
