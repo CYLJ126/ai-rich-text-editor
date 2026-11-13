@@ -84,11 +84,18 @@ public final class ArticleWriting {
      * @param revisionNo     文章正文修订号
      * @param updatedAt      最近更新时间
      * @param cover          文章封面
+     * @param summary        作者填写的摘要
      */
     public record Summary(Scope scope, String articleId, String title, String author, String updatedBy,
-                          long articleVersion, long revisionNo, Instant updatedAt, String cover) {
-        public Summary withCover(String value) {
-            return new Summary(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt, value);
+                          long articleVersion, long revisionNo, Instant updatedAt, String cover, String summary) {
+        public Summary(Scope scope, String articleId, String title, String author, String updatedBy,
+                       long articleVersion, long revisionNo, Instant updatedAt, String cover) {
+            this(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt, cover, null);
+        }
+
+        public Summary withMetadata(Metadata metadata) {
+            return new Summary(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt,
+                    metadata.cover(), metadata.summary());
         }
     }
 

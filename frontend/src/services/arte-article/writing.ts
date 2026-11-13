@@ -16,6 +16,7 @@ export interface ArticleSummary extends ArticleTarget {
   revisionNo: number;
   updatedAt: string;
   cover: string | null;
+  summary?: string | null;
 }
 
 export interface ArticleMetadata {

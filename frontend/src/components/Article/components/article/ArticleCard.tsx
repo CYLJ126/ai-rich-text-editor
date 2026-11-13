@@ -1,5 +1,5 @@
 import {i18nText} from '@/utils/i18n';
-import React, {FC, useCallback} from 'react';
+import React, {type FC} from 'react';
 import {Card, Checkbox, Tooltip, Typography} from "antd";
 import {createStyles} from "antd-style";
 import {ActiveSelectedInfo, ArticleType} from "@/types/rt.type";
@@ -134,31 +134,26 @@ export const renderHighlightedText = (highlights?: string[], chunkId?: string) =
   );
 };
 
-// ── 文章展示组件 ──
-const ArticleCard: FC<ArticleCardProps> = ({
-                                             showType,
-                                             id,
-                                             chunkId,
-                                             nodeId,
-                                             sectionHeading,
-                                             sectionHeadingId,
-                                             breadcrumb,
-                                             content,
-                                             cover,
-                                             title,
-                                             highlights,
-                                             summary,
-                                             characterCount,
-                                             createBy,
-                                             createTime,
-                                             updateBy,
-                                             updateTime,
-                                             tags,
-                                             catalogId,
-                                             author,
-                                             articleType,
-                                             onArticleSelect
-                                           }) => {
+type ArticleCardPreviewProps = Pick<ArticleCardProps,
+  'chunkId' | 'breadcrumb' | 'content' | 'cover' | 'title' | 'highlights' | 'summary'> & {
+  showType: 'card' | 'list';
+  keyword?: string;
+  onClick?: () => void;
+};
+
+function highlightExcerpt(content: string, keyword?: string) {
+  if (!keyword) return content;
+  const literal = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = content.split(new RegExp(`(${literal})`, 'giu'));
+  let offset = 0;
+  return parts.map((part, index) => {
+    const start = offset;
+    offset += part.length;
+    return index % 2 === 0 ? part : <mark key={start} className="bg-[#fff1b8] text-[#ad4e00]">{part}</mark>;
+  });
+}
+
+export function ArticleCardPreview({showType, chunkId, breadcrumb, content, cover, title, highlights, summary, keyword, onClick}: ArticleCardPreviewProps) {
   const {styles} = useStyles();
 
   if (showType === 'card') {
@@ -167,8 +162,7 @@ const ArticleCard: FC<ArticleCardProps> = ({
         hoverable
         className={`${styles.cardCard} w-[calc(25%-11.25px)] min-w-[200px] flex-shrink-0`}
         cover={renderCover(cover, title)}
-        onClick={() => onArticleSelect?.({checked: true, articleId: id, chunkId})
-        }
+        onClick={onClick}
       >
         <Title level={5} ellipsis>{title || i18nText("app.article.article.articlecard.90c2ecec")}</Title>
 
@@ -177,37 +171,42 @@ const ArticleCard: FC<ArticleCardProps> = ({
         </Paragraph>
       </Card>
     )
-  } else if (showType === 'list') {
-    return (
-      <Card
-        hoverable
-        onClick={() => onArticleSelect?.({
-          checked: true,
-          articleId: id,
-          chunkId,
-          nodeId,
-          sectionHeading,
-          sectionHeadingId
-        })}
-        className={`${styles.listCard} w-[80%] mb-4`}
-      >
-        {renderCover(cover, title)}
-        <div className="min-w-0">
-          <Title level={5} ellipsis className="!mb-2">
-            {breadcrumb || title || i18nText("app.article.article.articlecard.90c2ecec")}
-          </Title>
-
-          <Paragraph type="secondary" ellipsis={{rows: 2}} className="!mb-0">
-            {renderHighlightedText(highlights, chunkId)}
-          </Paragraph>
-        </div>
-      </Card>
-    )
   }
 
-  const handleOpenArticle = useCallback(() => {
-    window.open(`/Writing/BasicWriting/?articleId=${id}`, '_blank');
-  }, [id])
+  return (
+    <Card hoverable onClick={onClick} className={`${styles.listCard} w-[80%] mb-4`}>
+      {renderCover(cover, title)}
+      <div className="min-w-0">
+        <Title level={5} ellipsis className="!mb-2">
+          {breadcrumb || title || i18nText("app.article.article.articlecard.90c2ecec")}
+        </Title>
+
+        <Paragraph type="secondary" ellipsis={{rows: 2}} className="!mb-0">
+          {content ? highlightExcerpt(content, keyword) : renderHighlightedText(highlights, chunkId)}
+        </Paragraph>
+      </div>
+    </Card>
+  );
+}
+
+const ArticleCard: FC<ArticleCardProps> = (props) => {
+  const {showType, id, chunkId, nodeId, sectionHeading, sectionHeadingId, breadcrumb, content, cover, title, highlights,
+    summary, characterCount, createBy, createTime, updateBy, updateTime, tags, catalogId, author, articleType,
+    onArticleSelect} = props;
+  const {styles} = useStyles();
+
+  if (showType !== 'popover') {
+    const selection = {checked: true, articleId: id, chunkId};
+    return <ArticleCardPreview showType={showType} chunkId={chunkId} breadcrumb={breadcrumb} cover={cover}
+                               title={title} highlights={highlights} summary={summary}
+                               content={showType === 'card' ? content : undefined}
+                               onClick={() => onArticleSelect?.(showType === 'list'
+                                 ? {...selection, nodeId, sectionHeading, sectionHeadingId} : selection)}/>;
+  }
+
+  const handleOpenArticle = () => {
+    window.open(`/Article?${new URLSearchParams({articleId: String(id)})}`, '_blank', 'noopener');
+  };
 
   return <Card
     title={title || i18nText("app.article.article.articlecard.90c2ecec")}

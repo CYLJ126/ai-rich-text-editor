@@ -8,8 +8,8 @@ export type SearchMode = 'SQL' | 'INDEXED';
 
 export interface ArticleMatch {
   article: ArticleSummary;
-  excerpt?: string;
-  nodeId?: string;
+  excerpt?: string | null;
+  nodeId?: string | null;
 }
 
 export interface ArticleSearchPage {

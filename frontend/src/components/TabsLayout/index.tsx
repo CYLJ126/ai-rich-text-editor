@@ -176,7 +176,7 @@ function getTabIdentityPath(pathname: string, search?: string): string {
  * 不需要显示 Tab 标签栏的路径前缀列表
  * 匹配规则：pathname === prefix 或 pathname.startsWith(prefix + '/')
  */
-const HIDDEN_TAB_PATHS: string[] = [HOME_PATH, '/Learn', '/Personal/GeneralManagement', '/Writing'];
+const HIDDEN_TAB_PATHS: string[] = [HOME_PATH, '/Learn', '/Personal/GeneralManagement', '/Writing', '/Article'];
 
 /**
  * 判断当前路径是否应隐藏 Tab 标签栏

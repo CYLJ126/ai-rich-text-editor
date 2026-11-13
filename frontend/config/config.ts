@@ -97,9 +97,9 @@ export default defineConfig({
   // umi routes: https://umijs.org/docs/routing
   // 注释，从后端获取菜单和路由
   // routes,
-  // Chat 目录只注册页面入口，配置、测试和说明文档不作为约定式路由。
+  // 只为这些目录注册页面入口，排除内部组件和测试文件。
   conventionRoutes: {
-    exclude: [/^AI\/(?:Chat|ChatNew|Tools|Models|Connections|ModelPlans|ModelSharing)\/(?!index\.tsx$)/, /^Workspace\/Policies\/(?!index\.tsx$)/, /^Environment\/(?!index\.tsx$|(?:Tenants|Workspaces|Models|Tools)\/index\.tsx$)/],
+    exclude: [/^AI\/(?:Chat|ChatNew|Tools|Models|Connections|ModelPlans|ModelSharing)\/(?!index\.tsx$)/, /^Workspace\/Policies\/(?!index\.tsx$)/, /^Environment\/(?!index\.tsx$|(?:Tenants|Workspaces|Models|Tools)\/index\.tsx$)/, /^Writing\/BasicWriting\/(?!index\.tsx$)/],
   },
   /**
    * @name theme 主题的配置

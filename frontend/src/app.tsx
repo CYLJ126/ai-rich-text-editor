@@ -59,7 +59,9 @@ function transfer(rawMenu: any, userMenuCodes: string[]) {
   const one: any = {
     id: rawMenu.id,
     name: rawMenu.menuCode,
-    path: rawMenu.menuUrl,
+    path: rawMenu.menuCode === 'BasicWriting' && rawMenu.menuUrl === '/Writing/BasicWriting'
+      ? '/Article'
+      : rawMenu.menuUrl,
     icon: iconName
       ? <MyDynamicIcon iconName={iconName} fallback={null}/>
       : undefined,

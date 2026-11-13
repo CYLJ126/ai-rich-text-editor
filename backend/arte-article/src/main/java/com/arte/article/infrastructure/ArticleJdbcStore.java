@@ -187,9 +187,9 @@ public final class ArticleJdbcStore {
     }
 
     /**
-     * 仅为已授权的列表结果读取对应修订的封面；不载入正文。
+     * 批量读取已授权文章对应修订的封面和摘要。
      */
-    public List<Summary> withCovers(List<Summary> articles) {
+    public List<Summary> withMetadata(List<Summary> articles) {
         if (articles.isEmpty()) {
             return articles;
         }
@@ -205,11 +205,14 @@ public final class ArticleJdbcStore {
                 SELECT article_id,metadata_snapshot FROM arte_article_revision
                 WHERE (tenant_id,workspace_id,article_id,revision_no) IN (
                 """ + slots + ")", result -> {
-            HashMap<String, String> covers = new HashMap<>();
+            Map<String, Metadata> metadataById = new HashMap<>();
             while (result.next()) {
-                covers.put(result.getString("article_id"), metadata(result).metadata().cover());
+                metadataById.put(result.getString("article_id"), metadata(result).metadata());
             }
-            return articles.stream().map(article -> article.withCover(covers.get(article.articleId()))).toList();
+            return articles.stream().map(article -> {
+                Metadata metadata = metadataById.get(article.articleId());
+                return metadata == null ? article : article.withMetadata(metadata);
+            }).toList();
         }, args.toArray());
     }
 

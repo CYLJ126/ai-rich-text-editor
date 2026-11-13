@@ -441,7 +441,7 @@ export function ArticleWritingHome({
         {items.map(article => <Card key={article.articleId} hoverable style={{width: 240}}
                                     cover={renderCover(article.cover ?? undefined, article.title)}>
           <Button type="link"
-                  onClick={() => openArticle(article.articleId, matches[article.articleId]?.nodeId)}>{article.title || '未命名文章'}</Button>
+                  onClick={() => openArticle(article.articleId, matches[article.articleId]?.nodeId ?? undefined)}>{article.title || '未命名文章'}</Button>
           <div className="text-xs text-gray-500">
             {options.find(option => option.value === scopeKey(article.scope))?.label ?? article.scope.workspaceId}
           </div>

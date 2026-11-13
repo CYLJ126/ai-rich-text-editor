@@ -306,14 +306,14 @@ public final class ArticleWritingService implements ArticleCommandService {
                     if (items.size() == query.limit()) {
                         String next = i + 1 < rows.size() || rows.size() == 100
                                 ? cursors.encode(cursor, cursorSubject, query.workspaceFilters()) : null;
-                        return new Feed(store.withCovers(items), next);
+                        return new Feed(store.withMetadata(items), next);
                     }
                 }
                 if (rows.size() < 100) {
-                    return new Feed(store.withCovers(items), null);
+                    return new Feed(store.withMetadata(items), null);
                 }
             }
-            return new Feed(store.withCovers(items), cursors.encode(cursor, cursorSubject, query.workspaceFilters()));
+            return new Feed(store.withMetadata(items), cursors.encode(cursor, cursorSubject, query.workspaceFilters()));
         });
     }
 
@@ -432,7 +432,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
         ArticleJdbcStore.RevisionData revision = revisionData(target, view.revisionNo());
         String text = revision.plainText();
-        return new Detail(view.withCover(revision.view().metadata().cover()), revision.view().metadata(), revision.view().document(),
+        return new Detail(view.withMetadata(revision.view().metadata()), revision.view().metadata(), revision.view().document(),
                 text == null ? 0 : (int) text.codePoints().filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count(),
                 authorization.check(actor, request(target, ARTICLE_EDIT)).allowed());
     }

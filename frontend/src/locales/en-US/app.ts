@@ -455,6 +455,11 @@ export default {
   'app.article.article.articlehome.c9824fab': 'Found',
   'app.article.article.articlehome.da627558': 'No Articles',
   'app.article.article.articlehome.fff6d41f': 'related items',
+  'app.article.article.articlehome.loaded': 'Loaded',
+  'app.article.article.articlehome.tag': 'Enter a tag name',
+  'app.article.article.articlehome.loadFailed': 'Could not load articles. Please try again.',
+  'app.article.article.articlehome.retry': 'Retry',
+  'app.article.article.articlehome.unavailable': 'Articles are currently disabled',
 
   // components/Article/components/article/ArticleCard.tsx
   'app.article.article.articlecard.4ff7fa02': 'Use as Retrieval Candidate',

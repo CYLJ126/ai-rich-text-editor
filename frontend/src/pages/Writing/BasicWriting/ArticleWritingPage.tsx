@@ -2,8 +2,7 @@ import type {JSONContent} from '@tiptap/core';
 import {Alert, Button, Spin, Splitter} from 'antd';
 import {useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
-import ArticleHome from '@/components/Article/ArticleHome';
-import type {ArticleFeedBookmark} from '@/components/Article/ArticleWritingHome';
+import {type ArticleFeedBookmark, ArticleWritingHome} from '@/components/Article/ArticleWritingHome';
 import {ArticleWritingEditor} from '@/components/Article/ArticleWritingEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
@@ -105,7 +104,7 @@ export default function ArticleWritingPage({
   return <div style={{height, overflow: 'hidden'}}>
     <Splitter className={styles.customSplitter}>
       <Splitter.Panel>
-        {!articleId ? <ArticleHome writingHome={{
+        {!articleId ? <ArticleWritingHome {...{
             onOpen: open, subjectId, filter, onFilter: setFilter,
             organization,
             governance,

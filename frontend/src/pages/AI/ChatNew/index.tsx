@@ -482,7 +482,7 @@ function WorkspaceChat({
           setArticleOrigin(null);
           return;
         }
-        history.push(`/Writing/BasicWriting?${new URLSearchParams({
+        history.push(`/Article?${new URLSearchParams({
           articleId: link.target.articleId, aiConversation: link.conversationId,
         })}`);
       }).catch(() => setArticleOrigin(null));

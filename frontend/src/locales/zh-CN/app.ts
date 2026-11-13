@@ -430,6 +430,11 @@ export default {
   'app.article.article.articlehome.c9824fab': '共找到',
   'app.article.article.articlehome.da627558': '暂无文章',
   'app.article.article.articlehome.fff6d41f': '条相关内容',
+  'app.article.article.articlehome.loaded': '已加载',
+  'app.article.article.articlehome.tag': '输入标签名称',
+  'app.article.article.articlehome.loadFailed': '无法加载文章，请重试',
+  'app.article.article.articlehome.retry': '重试',
+  'app.article.article.articlehome.unavailable': '文章功能尚未启用',
 
   // components/Article/components/article/ArticleCard.tsx
   'app.article.article.articlecard.4ff7fa02': '作为检索候选',

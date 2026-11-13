@@ -1,5 +1,6 @@
 package com.arte.article.infrastructure;
 
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -11,11 +12,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /**
  * 在 H2 上验证文章建表脚本的约束和隔离。
@@ -99,7 +102,14 @@ class ArticleDdlTest {
                 () -> jdbc.update(revision, "space-b", validDocument, "0".repeat(64)));
         assertThrows(DataIntegrityViolationException.class,
                 () -> jdbc.update(revision, "space-a", "not json", "0".repeat(64)));
-        jdbc.update(revision, "space-a", validDocument, "0".repeat(64));
+        jdbc.update(revision.replace("'{}'", "?"), "space-a", validDocument, "0".repeat(64), """
+                {"title":"中文","metadata":{"cover":"https://example.com/cover.png","summary":"卡片摘要"}}
+                """);
+        var articles = new ArticleJdbcStore(new ArticlePersistenceContext(source, mock(PublicTransactionRunner.class)));
+        var head = articles.head("tenant", "doc-a", false).orElseThrow().view();
+        var card = articles.withMetadata(List.of(head)).getFirst();
+        assertEquals("https://example.com/cover.png", card.cover());
+        assertEquals("卡片摘要", card.summary());
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
                 INSERT INTO arte_article_location(tenant_id,workspace_id,article_id,folder_id,sort_rank,version,updated_at)
                 VALUES ('tenant','space-a','doc-a','folder-b',0,0,CURRENT_TIMESTAMP)

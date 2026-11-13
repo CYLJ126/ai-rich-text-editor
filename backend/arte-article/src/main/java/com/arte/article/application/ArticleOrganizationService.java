@@ -156,7 +156,7 @@ public final class ArticleOrganizationService {
                     }
                 }
             }
-            return new FolderContents(visibleFolders, articles.withCovers(visibleArticles));
+            return new FolderContents(visibleFolders, articles.withMetadata(visibleArticles));
         });
     }
 

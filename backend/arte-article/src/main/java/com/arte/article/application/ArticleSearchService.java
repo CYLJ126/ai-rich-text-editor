@@ -265,11 +265,12 @@ public final class ArticleSearchService {
 
     private Match render(Summary article, String keyword) {
         ArticleJdbcStore.RevisionData revision = articles.revision(target(article), article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        Summary preview = article.withMetadata(revision.view().metadata());
         ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
         if (location != null) {
-            return new Match(article, location.excerpt(), location.nodeId());
+            return new Match(preview, location.excerpt(), location.nodeId());
         }
-        return new Match(article, ArticleSearchText.excerpt(revision.plainText(),
+        return new Match(preview, ArticleSearchText.excerpt(revision.plainText(),
                 ArticleSearchText.offset(revision.plainText(), keyword)), null);
     }
 
