@@ -1,20 +1,42 @@
 import {Alert, Button, Spin} from 'antd';
 import {type ReactNode, useEffect, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useLocation, useSearchParams} from 'react-router-dom';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {getWritingCapabilities, getWritingSession,} from '@/services/arte-article/writing';
 import ArticleWritingPage from './ArticleWritingPage';
 
-export default function ArticleWritingEntry({
-                                              identity,
-                                              chatUserId,
-                                              legacy,
-                                            }: {
+export interface ArticleWritingRouter {
+  params: URLSearchParams;
+  setParams: (params: URLSearchParams, options?: { replace?: boolean }) => void;
+  hash: string;
+}
+
+interface ArticleWritingEntryProps {
   identity?: string;
   chatUserId?: string;
   legacy: ReactNode;
-}) {
+  router?: ArticleWritingRouter;
+}
+
+export default function ArticleWritingEntry(props: ArticleWritingEntryProps) {
+  return props.router
+    ? <ArticleWritingContent {...props} router={props.router}/>
+    : <StandaloneArticleWritingEntry {...props}/>;
+}
+
+function StandaloneArticleWritingEntry(props: ArticleWritingEntryProps) {
   const [params, setParams] = useSearchParams();
+  const {hash} = useLocation();
+  return <ArticleWritingContent {...props} router={{params, setParams, hash}}/>;
+}
+
+function ArticleWritingContent({
+                                 identity,
+                                 chatUserId,
+                                 legacy,
+                                 router,
+                               }: ArticleWritingEntryProps & { router: ArticleWritingRouter }) {
+  const {params, setParams} = router;
   const credential = currentAiCredential();
   const [entry, setEntry] = useState<{
     credential: string | null;
@@ -123,6 +145,7 @@ export default function ArticleWritingEntry({
       collaboration={!!entry.collaboration}
       keywordSearch={!!entry.keywordSearch}
       esProjection={!!entry.esProjection}
+      router={router}
     />
   ) : (
     legacy

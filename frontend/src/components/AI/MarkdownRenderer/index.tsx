@@ -1,21 +1,9 @@
-import { i18nText } from '@/utils/i18n';
-import React, { memo, useEffect } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import {i18nText} from '@/utils/i18n';
+import React, {memo, useEffect} from 'react';
+import {EditorContent, useEditor} from '@tiptap/react';
 import 'katex/dist/katex.min.css';
-import { defaultExtensions } from '@/components/Article/extension/defaultExtensions';
+import {defaultExtensions} from '@/components/Article/extension/defaultExtensions';
 import useStyles from './style';
-
-// ─── 构建 Tiptap 扩展列表（稳定引用，避免每次渲染重建） ───
-
-/**
- * 构建只读渲染所需的全部 Tiptap 扩展
- */
-function buildExtensions() {
-  return [...defaultExtensions];
-}
-
-// 模块级稳定引用，避免 useEditor 因扩展数组引用变化而重建
-const EXTENSIONS = buildExtensions();
 
 interface MarkdownRendererProps {
   content: string;
@@ -30,7 +18,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
       // ── 只读模式 ───
       editable: false,
 
-      extensions: EXTENSIONS,
+      extensions: defaultExtensions,
 
       // ── 初始内容（Markdown 字符串） ───
       // tiptap-markdown 扩展会将 Markdown 字符串转换为 ProseMirror 文档

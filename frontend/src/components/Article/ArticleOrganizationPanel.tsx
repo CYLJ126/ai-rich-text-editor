@@ -37,10 +37,11 @@ interface ContainerForm {
   collection?: CollectionView;
 }
 
-export function ArticleOrganizationPanel({scope, article, onOpen, onClose, collaboration}: {
+export function ArticleOrganizationPanel({scope, article, onOpen, onClose, collaboration, panelTitle}: {
   scope: ArticleScope;
   article?: ArticleTarget;
   collaboration?: boolean;
+  panelTitle?: string;
   onOpen: (articleId: string) => void;
   onClose: () => void;
 }) {
@@ -324,7 +325,7 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose, colla
   const hasNext = tab === 'folders' ? folders.length === 30 || folderArticles.length === 30
     : !!collections && collections.current * collections.size < collections.total;
 
-  return <Drawer open title="目录与集合" onClose={onClose} width={720}>
+  return <Drawer open title={panelTitle ?? '目录与集合'} onClose={onClose} width={720}>
     {modalContext}
     {command.error && <Alert className="mb-3" type="warning" title={command.error}
                              action={command.pending &&

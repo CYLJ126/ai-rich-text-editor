@@ -1,9 +1,10 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
+import ArticlePage from '@/pages/Article';
 import {listFolders, listOrganizedArticles} from '@/services/arte-article/organization';
 import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
@@ -14,16 +15,48 @@ import {
   listWritingArticles
 } from '@/services/arte-article/writing';
 import type {WorkspaceScope} from '@/services/platform/workspace';
+import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 
 vi.mock('@umijs/max', () => ({
   request: vi.fn(),
+  useModel: () => ({initialState: {currentUser: {id: 'owner'}}}),
+  useSearchParams: () => useState(() => new URLSearchParams()),
   useLocation: () => ({search: '?articleId=article-01', hash: '#node-3'}),
   Navigate: ({to, replace}: {to: {pathname: string; search: string; hash: string}; replace: boolean}) =>
     <output data-replace={replace}>{to.pathname}{to.search}{to.hash}</output>,
 }));
+vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
+  default: ({router: {params, setParams}}: {
+    router: { params: URLSearchParams; setParams: (value: URLSearchParams) => void }
+  }) =>
+    <section aria-label="文章详情">
+      <p>{params.get('articleId')} / {params.get('tenantId')} / {params.get('workspaceId')}</p>
+      <button type="button" onClick={() => setParams(new URLSearchParams())}>返回主页</button>
+    </section>,
+}));
 vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn(), listFolders: vi.fn()}));
 vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
+vi.mock('@/services/platform/workspace', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/platform/workspace')>(),
+  checkWorkspaceAccess: vi.fn(),
+}));
+vi.mock('./ArticleOrganizationPanel', () => ({
+  ArticleOrganizationPanel: ({panelTitle, onOpen}: { panelTitle: string; onOpen: (id: string) => void }) =>
+    <section aria-label={panelTitle}>
+      <button type="button" onClick={() => onOpen('article-01')}>打开目录文章</button>
+    </section>,
+}));
+vi.mock('./ArticleProjectionPanel', () => ({
+  ArticleProjectionPanel: ({panelTitle}: { panelTitle: string }) => <section aria-label={panelTitle}/>,
+}));
+vi.mock('./ArticleWorkspaceCollaboration', () => ({
+  ArticleWorkspaceCollaboration: ({panelTitle}: { panelTitle: string }) => <section aria-label={panelTitle}/>,
+}));
+vi.mock('@/features/article/governance/ArticleInbox', () => ({
+  ArticleInbox: ({subjectId, onOpenArticle}: { subjectId: string; onOpenArticle: (id: string) => void }) =>
+    <button type="button" onClick={() => onOpenArticle('article-02')}>{subjectId} 的通知文章</button>,
+}));
 vi.mock('@/features/article/governance/ArticleTemplatePicker', () => ({
   default: ({scope, subjectId, onCreate}: {scope: WorkspaceScope; subjectId: string; onCreate: (id: string) => void}) =>
     <button type="button" onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
@@ -113,6 +146,77 @@ describe('Article home', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('opens enabled management panels for the single workspace and hides denied actions', async () => {
+    currentWorkspace = workspaces[0];
+    capability.mockResolvedValue({
+      success: true, data: {
+        capabilities: {
+          writing: true,
+          keywordSearch: true,
+          organization: true,
+          governance: true,
+          collaboration: true,
+          esProjection: true,
+        }
+      }
+    });
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    vi.mocked(getWritingSession).mockResolvedValue({success: true, data: {subjectId: 'article-subject'}});
+    vi.mocked(checkWorkspaceAccess).mockImplementation(async (_scope, _type, action) => ({
+      body: {data: {allowed: action === 'workspace:resource:govern'}},
+    }) as Awaited<ReturnType<typeof checkWorkspaceAccess>>);
+    const select = mount();
+    await screen.findByText('Alpha');
+    const button = screen.getByRole('button', {name: '高级管理'});
+    const conditions = screen.getByRole('button', {name: '展开更多条件'});
+    expect(conditions.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.mouseEnter(button);
+    await screen.findByRole('button', {name: '索引管理'});
+    expect(screen.queryByRole('button', {name: '交付政策'})).not.toBeInTheDocument();
+    expect(checkWorkspaceAccess).toHaveBeenCalledWith(article.scope, 'workspace', 'workspace:policy:write',
+      expect.objectContaining({signal: expect.any(AbortSignal)}));
+    fireEvent.keyDown(button, {key: 'Escape'});
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', {name: '文章通知'}));
+    expect(await screen.findByText('文章通知 · 空间 A')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', {name: 'article-subject 的通知文章'}));
+    expect(select).toHaveBeenCalledWith({scope: article.scope, articleId: 'article-02'});
+  });
+
+  it('asks for an explicit management workspace when searching all spaces', async () => {
+    capability.mockResolvedValue({success: true, data: {capabilities: {writing: true, collaboration: true}}});
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    mount();
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '高级管理'}));
+    expect(screen.queryByRole('button', {name: '目录与集合'})).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', {name: '文章回收站'}));
+    const picker = await screen.findByRole('dialog');
+    fireEvent.mouseDown(within(picker).getByRole('combobox', {name: '选择要管理的工作空间'}));
+    fireEvent.click(await screen.findByText('空间 B'));
+    expect(await screen.findByRole('region', {name: '文章回收站 · 空间 B'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('全部空间');
+    expect(selectWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('opens the writing route from directory management and returns to the same list', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    render(<QueryClientProvider client={new QueryClient()}>
+      <ArticlePage/>
+    </QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '高级管理'}));
+    fireEvent.click(await screen.findByRole('button', {name: '目录与集合'}));
+    fireEvent.click(await screen.findByRole('button', {name: '打开目录文章'}));
+    const editor = await screen.findByRole('region', {name: '文章详情'});
+    expect(within(editor).getByText('article-01 / tenant / space-a')).toBeInTheDocument();
+    fireEvent.click(within(editor).getByRole('button', {name: '返回主页'}));
+    expect(screen.queryByRole('region', {name: '文章详情'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('空间 A');
   });
 
   it('follows the cursor across empty pages and passes the real scope and string ID on click', async () => {

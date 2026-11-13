@@ -1,20 +1,11 @@
 import {i18nText} from '@/utils/i18n';
-import {
-  CaretDownOutlined,
-  CaretRightOutlined,
-  MenuOutlined,
-} from '@ant-design/icons';
-import { Tooltip } from 'antd';
-import { createStyles } from 'antd-style';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { useArticleInfoStore, useEditorStore } from '@/components/Article';
-import type { ArticleHeading } from '@/types/rt.type';
+import {CaretDownOutlined, CaretRightOutlined, MenuOutlined,} from '@ant-design/icons';
+import {Tooltip} from 'antd';
+import {createStyles} from 'antd-style';
+import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
+import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
+import {useEditorStore} from '@/components/Article/stores/editorStore';
+import type {ArticleHeading} from '@/types/rt.type';
 import EmptySidebar from './EmptySidebar';
 
 interface TocItem {

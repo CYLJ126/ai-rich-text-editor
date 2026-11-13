@@ -12,7 +12,9 @@ const names = {
 };
 const phases = {PRIVATE: '私有文章', PUBLIC: '公开快照', VERIFY: '校验并切换'};
 
-export function ArticleProjectionPanel({scope, onClose}: { scope: ArticleScope; onClose: () => void }) {
+export function ArticleProjectionPanel({scope, onClose, panelTitle}: {
+  scope: ArticleScope; onClose: () => void; panelTitle?: string;
+}) {
   const [status, setStatus] = useState<ArticleProjectionStatus>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,7 @@ export function ArticleProjectionPanel({scope, onClose}: { scope: ArticleScope; 
     }
   };
 
-  return <Drawer open title="文章索引" onClose={onClose}>
+  return <Drawer open title={panelTitle ?? '文章索引'} onClose={onClose}>
     {error && <Alert type="warning" title={error} showIcon/>}
     {status && <Space direction="vertical" className="w-full">
       <Space><Tag>{names[status.rebuild.state]}</Tag><span>在线代次 {status.rebuild.activeGeneration}</span></Space>

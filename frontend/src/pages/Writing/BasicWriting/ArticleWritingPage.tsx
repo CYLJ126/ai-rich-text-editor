@@ -1,7 +1,6 @@
 import type {JSONContent} from '@tiptap/core';
 import {Alert, Button, Spin, Splitter} from 'antd';
 import {useEffect, useState} from 'react';
-import {useLocation, useSearchParams} from 'react-router-dom';
 import {type ArticleFeedBookmark, ArticleWritingHome} from '@/components/Article/ArticleWritingHome';
 import {ArticleWritingEditor} from '@/components/Article/ArticleWritingEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
@@ -11,6 +10,7 @@ import {governanceRead} from '@/services/arte-article/governance';
 import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
 import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
+import type {ArticleWritingRouter} from './ArticleWritingEntry';
 import styles from './index.less';
 
 export default function ArticleWritingPage({
@@ -24,6 +24,7 @@ export default function ArticleWritingPage({
                                              aiWriting,
                                              automation,
                                              automationAgent,
+                                             router,
                                            }: {
   subjectId: string;
   chatUserId: string;
@@ -35,10 +36,10 @@ export default function ArticleWritingPage({
   collaboration: boolean;
   keywordSearch: boolean;
   esProjection: boolean;
+  router: ArticleWritingRouter;
 }) {
-  const [params, setParams] = useSearchParams();
+  const {params, setParams, hash} = router;
   const articleId = params.get('articleId');
-  const location = useLocation();
   const height = useComponentHeight(0, 300);
   const [detail, setDetail] = useState<ArticleDetail>();
   const [error, setError] = useState('');
@@ -97,7 +98,7 @@ export default function ArticleWritingPage({
   const workspaceId = params.get('workspaceId');
   let headingId = params.get('node') ?? undefined;
   try {
-    if (!headingId && location.hash) headingId = decodeURIComponent(location.hash.slice(1));
+    if (!headingId && hash) headingId = decodeURIComponent(hash.slice(1));
   } catch { /* invalid fragment */
   }
 

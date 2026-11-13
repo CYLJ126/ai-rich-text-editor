@@ -15,11 +15,15 @@ import {errorText} from './ArticleDiscussionPanel';
 
 export type WorkspaceArticlePanel = 'import' | 'trash' | 'policy';
 
-export function ArticleWorkspaceCollaboration({kind, scope, close, onOpen}: {
-  kind: WorkspaceArticlePanel; scope: ArticleScope; close: () => void; onOpen: (id: string) => void;
+export function ArticleWorkspaceCollaboration({kind, scope, close, onOpen, panelTitle}: {
+  kind: WorkspaceArticlePanel;
+  scope: ArticleScope;
+  close: () => void;
+  onOpen: (id: string) => void;
+  panelTitle?: string;
 }) {
   const title = {import: '导入文章', trash: '文章回收站', policy: '文章交付政策'}[kind];
-  return <Drawer open title={title} onClose={close} width={520}>
+  return <Drawer open title={panelTitle ?? title} onClose={close} width={520}>
     {kind === 'import' ? <ImportArticle scope={scope} onOpen={onOpen}/>
       : kind === 'trash' ? <Trash scope={scope}/> : <Policy scope={scope}/>}
   </Drawer>;

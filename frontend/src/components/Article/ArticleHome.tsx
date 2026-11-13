@@ -29,6 +29,7 @@ import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
+import ArticleHomeManagement from './ArticleHomeManagement';
 import ArticleSearchFolderPicker, {type ArticleSearchFolder} from './ArticleSearchFolderPicker';
 import ArticleSkeleton from './components/article/ArticleSkeleton';
 
@@ -294,6 +295,20 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                                                       onClick={() => setConditionsExpanded(!conditionsExpanded)}>
             {i18nText(conditionsExpanded ? 'app.article.article.articlehome.collapseConditions' : 'app.article.article.articlehome.expandConditions')}
           </Button>}
+          {writing && <ArticleHomeManagement userId={userId} workspaces={workspaces}
+                                             enabled={{
+                                               organization,
+                                               inbox: capabilities.data?.governance === true,
+                                               trash: capabilities.data?.collaboration === true,
+                                               projection: capabilities.data?.esProjection === true,
+                                               policy: capabilities.data?.collaboration === true,
+                                             }}
+                                             onOpen={onArticleSelect}
+                                             onRefresh={() => {
+                                               void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+                                               void queryClient.invalidateQueries({queryKey: ['article-search-authors', userId]});
+                                               void queryClient.invalidateQueries({queryKey: ['article-search-folders', userId]});
+                                             }}/>}
           <div className="ml-auto flex flex-wrap gap-2">
             <Button disabled={!canCreate || !templatesEnabled || creating || !!templateRequest}
                     onClick={() => {

@@ -1,13 +1,34 @@
-import {useModel} from '@umijs/max';
+import {useLocation, useModel, useSearchParams} from '@umijs/max';
+import {Spin} from 'antd';
+import {lazy, Suspense} from 'react';
 import ArticleHome, {type ArticleHomeSelection} from '@/components/Article/ArticleHome';
 
-function openArticle(_selection: ArticleHomeSelection) {
-  // 详情页接入后，使用工作空间、文章 ID 和可选的正文节点 ID 定位。
-}
+const ArticleWritingEntry = lazy(() => import('@/pages/Writing/BasicWriting/ArticleWritingEntry'));
 
 export default function ArticlePage() {
   const {initialState} = useModel('@@initialState');
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const user = initialState?.currentUser;
   const userId = String(user?.id ?? user?.userid ?? '');
-  return userId ? <ArticleHome key={userId} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}/> : null;
+  const viewingArticle = !!params.get('articleId');
+  const openArticle = ({scope, articleId, nodeId}: ArticleHomeSelection) => {
+    const next = new URLSearchParams(params);
+    next.set('articleId', articleId);
+    next.set('tenantId', scope.tenantId);
+    next.set('workspaceId', scope.workspaceId);
+    next.delete('aiConversation');
+    if (nodeId) next.set('node', nodeId);
+    else next.delete('node');
+    setParams(next);
+  };
+  return userId ? <>
+    <div style={viewingArticle ? {display: 'none'} : undefined}>
+      <ArticleHome key={userId} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}/>
+    </div>
+    {viewingArticle && <Suspense fallback={<Spin/>}>
+      <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId} legacy={null}
+                           router={{params, setParams, hash: location.hash}}/>
+    </Suspense>}
+  </> : null;
 }

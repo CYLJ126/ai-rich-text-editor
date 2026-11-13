@@ -4,7 +4,7 @@ import {Select, Tag, Tooltip} from 'antd';
 import {createStyles} from 'antd-style';
 import {useModelsStore} from '@/stores/modelsStore';
 import type {ModelConfig} from '@/types/ai.type';
-import {MyDynamicIcon} from "@/components";
+import {MyDynamicIcon} from '@/components/DynamicIcon';
 
 const useStyles = createStyles(({ token, css }) => ({
   selector: css`
