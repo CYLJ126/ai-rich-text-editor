@@ -428,12 +428,20 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     private Detail detail(TrustedActor actor, Target target) {
         requireRead(actor, target);
-        Summary view = store.head(target.scope().tenantId(), target.articleId(), false)
-                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        Head head = store.head(target.scope().tenantId(), target.articleId(), false)
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        Summary view = head.view();
         ArticleJdbcStore.RevisionData revision = revisionData(target, view.revisionNo());
+        List<AccessDecision> permissions = authorization.batchCheck(actor, List.of(request(target, ARTICLE_EDIT),
+                request(target, ARTICLE_COMMENT), request(target, ARTICLE_SHARE), request(target, RESOURCE_ACCESS_MANAGE),
+                request(target, ARTICLE_EXPORT), request(target, ARTICLE_DELETE)));
+        boolean editable = permissions.get(0).allowed();
+        boolean commentable = permissions.get(1).allowed();
+        boolean fullControl = editable && commentable && permissions.get(2).allowed() && permissions.get(3).allowed()
+                && permissions.get(5).allowed();
         return new Detail(view.withMetadata(revision.view().metadata()), revision.view().metadata(), revision.view().document(),
-                revision.characterCount(),
-                authorization.check(actor, request(target, ARTICLE_EDIT)).allowed());
+                revision.characterCount(), editable, commentable, permissions.get(2).allowed() || permissions.get(3).allowed(),
+                permissions.get(4).allowed(), head.createdAt(), fullControl, null, null);
     }
 
     private <T> CommandReceipt<T> write(TrustedActor actor, CommandMeta meta, Target target, String type, String schema,

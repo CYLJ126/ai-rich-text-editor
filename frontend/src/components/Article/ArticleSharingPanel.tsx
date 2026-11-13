@@ -1,4 +1,4 @@
-import {Alert, Button, Checkbox, Drawer, Empty, Input, Select, Space, Tag, Typography} from 'antd';
+import {Alert, Button, Checkbox, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography} from 'antd';
 import {useEffect, useState} from 'react';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
@@ -24,6 +24,7 @@ import {
   type ShareRule,
 } from '@/services/arte-article/organization';
 import {useArticleOrganizationCommand} from './useArticleOrganizationCommand';
+import {listMembers} from '@/services/platform/membership';
 
 const roles = [
   {value: 'OWNER', label: '负责人'}, {value: 'ADMIN', label: '管理员'},
@@ -36,10 +37,16 @@ export function describeRecipient(recipient: Recipient) {
   return recipient.value;
 }
 
-export function ArticleSharingPanel({target, onClose, onChanged}: {
+const articlePermissions = [
+  {value: 'READ', label: '阅读'}, {value: 'COMMENT', label: '阅读和批注'},
+  {value: 'EDIT', label: '阅读、批注和编辑'}, {value: 'MANAGE', label: '完全控制'},
+];
+
+export function ArticleSharingPanel({target, onClose, onChanged, editorSharing = false}: {
   target: Container;
   onClose: () => void;
   onChanged?: (previous: number, version: number) => void;
+  editorSharing?: boolean;
 }) {
   const operation = useArticleOrganizationCommand();
   const [access, setAccess] = useState<AccessView>();
@@ -55,6 +62,8 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
   const [subjects, setSubjects] = useState<string[]>([]);
   const [recipient, setRecipient] = useState<Recipient>({kind: 'SUBJECT'});
   const [canEdit, setCanEdit] = useState(false);
+  const [permission, setPermission] = useState('READ');
+  const [members, setMembers] = useState<{ value: string; label: string }[]>();
   const [expiry, setExpiry] = useState('');
   const [shareMode, setShareMode] = useState<ShareMode>('FIXED');
   const [preview, setPreview] = useState<{ version: number; items: ShareItem[]; page: number; more: boolean }>();
@@ -69,7 +78,27 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
   const article = {scope: target.scope, articleId: target.resource.resourceId};
   const blocked = operation.busy || operation.pending;
   const recipientReady = recipient.kind === 'SPACE' || !!recipient.value?.trim();
+  const hasAccess = !!access;
   const reload = () => setRefresh(value => value + 1);
+
+  useEffect(() => {
+    if (!editorSharing || !hasAccess) return;
+    const controller = new AbortController();
+    const load = async () => {
+      const result: { value: string; label: string }[] = [];
+      for (let current = 1; !controller.signal.aborted; current++) {
+        const page = await listMembers({tenantId: target.scope.tenantId, scope: target.scope}, current,
+          {signal: controller.signal});
+        result.push(...page.records.filter(item => item.state === 0).map(item => ({
+          value: item.subjectId, label: item.displayName || item.subjectId,
+        })));
+        if (page.current * page.size >= page.total || page.records.length === 0) break;
+      }
+      if (!controller.signal.aborted && result.length) setMembers(result);
+    };
+    void load().catch(() => undefined);
+    return () => controller.abort();
+  }, [editorSharing, hasAccess, target.scope]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,7 +117,7 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
         setManager(fullAccess);
         setGrants(page.records);
         setMoreGrants(page.current * page.size < page.total);
-        if (type === 'article' && fullAccess) {
+        if (type === 'article' && fullAccess && !editorSharing) {
           try {
             const state = await getRestriction(article, controller.signal);
             if (controller.signal.aborted) return;
@@ -136,7 +165,7 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
       });
     }
     return () => controller.abort();
-  }, [target, type, grantsPage, refresh]);
+  }, [target, type, grantsPage, refresh, editorSharing]);
 
   const readPreview = async (page: number) => {
     try {
@@ -159,7 +188,12 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
   const submitDirect = () => {
     if (!access || !recipientReady) return;
     const to = {...recipient, value: recipient.value?.trim()};
-    const actions = [`${type}:read`, ...(canEdit ? [`${type}:edit`] : [])];
+    const actions = editorSharing ? [
+      'article:read', ...(permission !== 'READ' ? ['article:comment'] : []),
+      ...(['EDIT', 'MANAGE'].includes(permission) ? ['article:edit'] : []),
+      ...(permission === 'MANAGE' ? ['article:share', 'article:delete', 'article:export',
+        'article:restore', 'resource:access:manage'] : []),
+    ] : [`${type}:read`, ...(canEdit ? [`${type}:edit`] : [])];
     const expiresAt = expiry ? new Date(expiry).toISOString() : null;
     const spaceShared = access.visibility === 'SPACE_SHARED' || access.visibility === 1;
     if (to.kind !== 'SUBJECT' && !spaceShared) {
@@ -227,34 +261,49 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
     setSelected([]);
   };
 
-  return <Drawer open title="管理访问" onClose={onClose} width={680} loading={loading}>
+  const content = <>
     {operation.error && <Alert className="mb-3" type="warning" title={operation.error}
                                action={operation.pending &&
                                  <Button onClick={operation.retry} loading={operation.busy}>重试原操作</Button>}/>}
     {(access || rules) && <div className="mb-4">
       <Space wrap>
         <Select aria-label="接收对象类型" value={recipient.kind} onChange={kind => changeRecipient({kind})}
-                options={[{value: 'SUBJECT', label: '指定成员'}, {value: 'ROLE', label: '空间角色'}, {
+                options={[{value: 'SUBJECT', label: '指定成员'}, {
+                  value: 'ROLE',
+                  label: '空间角色'
+                }, ...(!editorSharing ? [{
                   value: 'SPACE',
                   label: '整个空间'
-                }]}/>
-        {recipient.kind === 'SUBJECT' && <Input placeholder="成员主体 ID" value={recipient.value ?? ''}
+                }] : [])]}/>
+        {recipient.kind === 'SUBJECT' && (members ? <Select aria-label="选择空间成员" placeholder="选择空间成员"
+                                                            showSearch optionFilterProp="label" options={members}
+                                                            value={recipient.value} style={{minWidth: 160}}
+                                                            onChange={value => changeRecipient({
+                                                              kind: 'SUBJECT',
+                                                              value
+                                                            })}/> :
+          <Input placeholder="成员主体 ID" value={recipient.value ?? ''}
                                                 onChange={event => changeRecipient({
                                                   kind: 'SUBJECT',
                                                   value: event.target.value
-                                                })}/>}
+                                                })}/>)}
         {recipient.kind === 'ROLE' && <Select aria-label="空间角色" placeholder="选择角色" value={recipient.value}
                                               onChange={value => changeRecipient({kind: 'ROLE', value})}
                                               options={roles}/>}
-        <Input aria-label="共享到期时间" type="datetime-local" value={expiry} onChange={event => {
+        {!editorSharing && <Input aria-label="共享到期时间" type="datetime-local" value={expiry} onChange={event => {
           setExpiry(event.target.value);
           setPreview(undefined);
           setSelected([]);
-        }}/>
+        }}/>}
       </Space>
     </div>}
     {access && <Space wrap className="mb-4">
-      <Checkbox checked={canEdit} onChange={event => setCanEdit(event.target.checked)}>允许编辑</Checkbox>
+      {editorSharing ? <Select aria-label="文章权限" value={permission} onChange={setPermission}
+                               options={articlePermissions.map(item => ({
+                                 ...item,
+                                 disabled: item.value === 'MANAGE' && !manager
+                               }))}/>
+        : <Checkbox checked={canEdit} onChange={event => setCanEdit(event.target.checked)}>允许编辑</Checkbox>}
       <Button disabled={blocked || !recipientReady} onClick={submitDirect}>
         {recipient.kind !== 'SUBJECT' && access.visibility !== 'SPACE_SHARED' && access.visibility !== 1
           ? '启用空间共享并授予权限' : '授予当前资源权限'}
@@ -368,5 +417,8 @@ export function ArticleSharingPanel({target, onClose, onChanged}: {
       </div>}
     </div>}
     {!access && !rules && grants.length === 0 && <Empty description="没有可管理的授权来源"/>}
-  </Drawer>;
+  </>;
+  return editorSharing ? <Modal open title="分享文章" onCancel={onClose} width={680} loading={loading} footer={null}>
+    {content}
+  </Modal> : <Drawer open title="管理访问" onClose={onClose} width={680} loading={loading}>{content}</Drawer>;
 }

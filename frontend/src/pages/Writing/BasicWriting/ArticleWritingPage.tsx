@@ -2,7 +2,7 @@ import type {JSONContent} from '@tiptap/core';
 import {Alert, Button, Spin, Splitter} from 'antd';
 import {useEffect, useState} from 'react';
 import {type ArticleFeedBookmark, ArticleWritingHome} from '@/components/Article/ArticleWritingHome';
-import {ArticleWritingEditor} from '@/components/Article/ArticleWritingEditor';
+import RichTextEditor from '@/components/Article/RichTextEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import type {SearchMode} from '@/services/arte-article/search';
@@ -15,6 +15,7 @@ import styles from './index.less';
 
 export default function ArticleWritingPage({
                                              subjectId,
+                                             loginName,
                                              chatUserId,
                                              organization,
                                              governance,
@@ -27,6 +28,7 @@ export default function ArticleWritingPage({
                                              router,
                                            }: {
   subjectId: string;
+  loginName?: string | null;
   chatUserId: string;
   organization: boolean;
   governance?: boolean;
@@ -123,9 +125,10 @@ export default function ArticleWritingPage({
             bookmark,
             onBookmark: setBookmark
           }}/>
-          : detail?.article.articleId === articleId ? <ArticleWritingEditor key={`${subjectId}:${articleId}`} {...{
+          : detail?.article.articleId === articleId ? <RichTextEditor key={`${subjectId}:${articleId}`} writing={{
               detail,
               subjectId,
+              loginName,
               chatUserId,
               headingId,
               aiWriting,

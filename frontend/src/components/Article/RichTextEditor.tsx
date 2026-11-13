@@ -1075,7 +1075,7 @@ const EditorLayout = forwardRef<RichTextEditorRef, RichTextEditorProps>(
 
 const RichTextEditor = forwardRef<RichTextEditorRef, RichTextEditorProps>(
   (props, ref) => {
-    if (props.writing) return <ArticleWritingEditor {...props.writing}/>;
+    if (props.writing) return <ArticleWritingEditor {...props.writing} classicLayout/>;
     return (
       <RichTextProvider>
         <EditorLayout {...props} ref={ref} />

@@ -6,6 +6,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 定义文章详情、历史修订和私有草稿的读取结果。
@@ -44,6 +45,9 @@ public final class ArticleWriting {
      */
     public record Metadata(String summary, String cover, String articleType) {
         private static final Set<String> TYPES = Set.of("generic", "note", "blog", "novel", "essay");
+        private static final Pattern LOCAL_COVER = Pattern.compile(
+                "/(?:[a-zA-Z0-9_-]+/)*richText/file/local/image/[0-9]{4}/[0-9]{2}/[0-9a-f]{32}\\.(?:png|jpe?g|gif)",
+                Pattern.CASE_INSENSITIVE);
 
         public Metadata {
             if (summary == null) {
@@ -60,8 +64,8 @@ public final class ArticleWriting {
             }
             if (cover != null) {
                 URI uri = java.net.URI.create(cover);
-                if (cover.length() > 2048 || !"https".equalsIgnoreCase(uri.getScheme())
-                        || uri.getHost() == null || uri.getUserInfo() != null) {
+                boolean https = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
+                if (cover.length() > 2048 || !https && !LOCAL_COVER.matcher(cover).matches()) {
                     throw new IllegalArgumentException("invalid cover");
                 }
             }
@@ -107,9 +111,22 @@ public final class ArticleWriting {
      * @param document 正文结构及其内容
      * @param characterCount 正文字符数
      * @param editable 当前用户是否可编辑
+     * @param commentable 当前用户是否可批注
+     * @param shareable 当前用户是否可管理或授予访问权限
+     * @param exportable 当前用户是否可导出
+     * @param createdAt 文章创建时间
+     * @param fullControl 当前用户是否具备旧版完全控制对应的操作权限
+     * @param authorLoginName 作者当前登录名
+     * @param updatedByLoginName 最后修改人当前登录名
      */
     public record Detail(Summary article, Metadata metadata, ArticleContracts.DocumentInput document,
-                         int characterCount, boolean editable) {
+                         int characterCount, boolean editable, boolean commentable, boolean shareable,
+                         boolean exportable,
+                         Instant createdAt, boolean fullControl, String authorLoginName, String updatedByLoginName) {
+        public Detail withLoginNames(String authorLoginName, String updatedByLoginName) {
+            return new Detail(article, metadata, document, characterCount, editable, commentable, shareable, exportable,
+                    createdAt, fullControl, authorLoginName, updatedByLoginName);
+        }
     }
 
     /**

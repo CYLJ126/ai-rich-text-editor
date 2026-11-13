@@ -51,6 +51,7 @@ function ArticleWritingContent({
     keywordSearch?: boolean;
     esProjection?: boolean;
     subjectId?: string;
+    loginName?: string | null;
     failed?: boolean;
   }>();
   const [attempt, setAttempt] = useState(0);
@@ -87,6 +88,7 @@ function ArticleWritingContent({
             keywordSearch: capabilities.data.capabilities.keywordSearch,
             esProjection: capabilities.data.capabilities.esProjection,
             subjectId: session.data.subjectId,
+            loginName: session.data.loginName,
           });
       } catch {
         if (!controller.signal.aborted && currentAiCredential() === credential)
@@ -136,6 +138,7 @@ function ArticleWritingContent({
     <ArticleWritingPage
       key={entry.subjectId}
       subjectId={entry.subjectId}
+      loginName={entry.loginName}
       chatUserId={chatUserId ?? entry.subjectId}
       aiWriting={!!entry.aiWriting}
       automation={entry.automation}

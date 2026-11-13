@@ -2,7 +2,7 @@ import type {Editor, JSONContent} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {type ClipboardEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   type Anchor,
   collaborationWrite,
@@ -31,11 +31,13 @@ import {
   getWritingHistory,
   getWritingRevision,
   type RevisionSummary,
+  uploadWritingCover,
 } from '@/services/arte-article/writing';
 import SearchReplaceBar from './components/editor/SearchReplaceBar';
 import {TableHandle} from './components/editor/menus/table-options-menu';
 import {articleV1Extensions} from './extension/articleV1Extensions';
 import {MathFormulaView} from './extension/MathFormula';
+import {ArticleCanvasContext} from './extension/canvas/canvas-block-view';
 import {
   articleRecoveryEntries,
   documentEnvelope,
@@ -44,11 +46,18 @@ import {
 } from './useArticleWritingSession';
 import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
+import {ArticleSharingPanel} from './ArticleSharingPanel';
+import {ArticleRichTextLayout} from './ArticleRichTextLayout';
+import {getSuggestions, SlashCommand} from './extension/slash-command';
+import {exportPdf} from '@/utils/fileUtil';
+import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
+import ArticleCoverModal from './components/article/ArticleCoverModal';
 import editorStyles from './components/editor/RichTextArea.less';
 
 export interface ArticleWritingEditorProps {
   detail: ArticleDetail;
   subjectId: string;
+  loginName?: string | null;
   chatUserId?: string;
   onBackHome: () => void;
   onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
@@ -62,13 +71,16 @@ export interface ArticleWritingEditorProps {
   governance?: boolean;
   aiConversationId?: string;
   onOpenArticle?: (articleId: string) => void;
+  classicLayout?: boolean;
 }
 
 export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
   const {detail, subjectId} = props;
   const [recovery, setRecovery] = useState<RecoveryEntry>();
   const [decided, setDecided] = useState(false);
-  const entries = useMemo(() => articleRecoveryEntries(subjectId, detail.article), [subjectId, detail.article]);
+  const entries = useMemo(() => articleRecoveryEntries(subjectId, detail.article)
+      .filter(({value}) => !props.classicLayout || !value.draft && !value.pending?.kind.startsWith('draft')),
+    [subjectId, detail.article, props.classicLayout]);
   if (!supportsArticleSchema(detail.document.schemaVersion)) return <div className="p-5">
     <Button onClick={props.onBackHome}>返回文章主页</Button>
     <Alert type="warning" title="此文章使用更新的正文格式，请升级编辑器后打开。"/>
@@ -95,6 +107,7 @@ const labels = {
 function EditorSession({
                          detail,
                          subjectId,
+                         loginName,
                          chatUserId,
                          onBackHome,
                          onOpenCopy,
@@ -108,7 +121,8 @@ function EditorSession({
                          automationAgent,
                          governance,
                          aiConversationId,
-                         onOpenArticle
+                         onOpenArticle,
+                         classicLayout,
                        }:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
   const [confirm, modalContext] = Modal.useModal();
@@ -126,11 +140,18 @@ function EditorSession({
       }
       setMarkdown(instance.getMarkdown());
     }
-  });
+  }, loginName);
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
-  const editable = detail.editable && !writing.blocked;
-  const [editing, setEditing] = useState(detail.editable);
+  const currentDetail = writing.remoteDetail.current;
+  const editable = currentDetail.editable && !writing.blocked;
+  const canRevise = !!collaboration && currentDetail.commentable === true;
+  const highestMode: OperationMode = currentDetail.editable ? 'edit' : classicLayout && canRevise ? 'revise' : 'read';
+  const [selectedMode, setMode] = useState<OperationMode>();
+  const modeAllowed = selectedMode === 'read' || selectedMode === 'edit' && currentDetail.editable
+    || selectedMode === 'revise' && canRevise;
+  const mode = modeAllowed ? selectedMode : highestMode;
+  const editing = mode === 'edit';
   const [format, setFormat] = useState<'rich' | 'markdown' | 'split'>(recovered?.value.markdown ? 'split' : 'rich');
   const markdown = model.markdown?.text ?? derivedMarkdown;
   const markdownDirty = !!model.markdown;
@@ -145,12 +166,21 @@ function EditorSession({
   const [outline, setOutline] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [metadata, setMetadata] = useState<ArticleDetail['metadata']>();
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [sharingOpen, setSharingOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const saveRef = useRef(writing.save);
   saveRef.current = writing.save;
-  const extensions = useMemo(articleV1Extensions, []);
+  const pasteFiles = useRef<(files: File[]) => void>(() => undefined);
+  const extensions = useMemo(() => {
+    const base = articleV1Extensions(!!classicLayout);
+    return classicLayout ? [...base, SlashCommand.configure({
+      suggestion: getSuggestions(false),
+    })] : base;
+  }, [classicLayout]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
     target.scope.workspaceId, target.articleId])}`;
+  const scrollKey = `${positionKey}:scroll`;
   const editor = useEditor({
     extensions,
     content: model.json,
@@ -169,6 +199,20 @@ function EditorSession({
       }
     },
     editorProps: {
+      handlePaste: (_view, event) => {
+        const files = Array.from(event.clipboardData?.files ?? []);
+        if (!classicLayout || !collaboration || !editable || !editing || markdownDirty || !files.length) return false;
+        pasteFiles.current(files);
+        return true;
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = Array.from(event.dataTransfer?.files ?? []);
+        if (!classicLayout || !collaboration || !editable || !editing || markdownDirty || moved || !files.length) return false;
+        const drop = view.posAtCoords({left: event.clientX, top: event.clientY});
+        if (drop) editorRef.current?.commands.setTextSelection(drop.pos);
+        pasteFiles.current(files);
+        return true;
+      },
       handleDOMEvents: {
         compositionstart: () => {
           writing.startComposition();
@@ -182,7 +226,7 @@ function EditorSession({
       handleKeyDown: (_view, event) => {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
           event.preventDefault();
-          if (!markdownDirty) void saveRef.current();
+          if (editable && editing && !markdownDirty) void saveRef.current();
           return true;
         }
         return false;
@@ -206,10 +250,31 @@ function EditorSession({
       } catch { /* optional */
       }
     }
-    if (selected !== undefined && Number.isInteger(selected) && selected > 0
-      && selected <= editor.state.doc.content.size)
+    if (selected !== undefined && Number.isInteger(selected) && selected > 0 && selected <= editor.state.doc.content.size) {
       editor.chain().setTextSelection(selected).scrollIntoView().run();
-  }, [editor, headingId, positionKey]);
+    }
+    const scroll = editor.view.dom.closest<HTMLElement>('.tiptap-editor-content');
+    if (headingId) {
+      const heading = Array.from(editor.view.dom.querySelectorAll<HTMLElement>('[data-node-id]'))
+        .find(element => element.dataset.nodeId === headingId);
+      heading?.scrollIntoView({block: 'start'});
+    } else if (scroll) {
+      try {
+        const saved = sessionStorage.getItem(scrollKey);
+        if (saved !== null) scroll.scrollTop = Number(saved);
+      } catch { /* optional */
+      }
+    }
+    const rememberScroll = () => {
+      if (!scroll?.clientHeight) return;
+      try {
+        sessionStorage.setItem(scrollKey, String(scroll.scrollTop));
+      } catch { /* optional */
+      }
+    };
+    scroll?.addEventListener('scroll', rememberScroll, {passive: true});
+    return () => scroll?.removeEventListener('scroll', rememberScroll);
+  }, [editor, headingId, positionKey, scrollKey]);
 
   const selectFormat = (value: typeof format) => {
     if (!editor) return;
@@ -347,16 +412,43 @@ function EditorSession({
   };
 
   const leave = () => {
-    if (model.dirty || model.pending || markdownDirty) confirm.confirm({
+    if (!model.dirty && !model.pending && !markdownDirty) {
+      onBackHome();
+      return;
+    }
+    if (classicLayout && editable && !markdownDirty && status !== 'conflict' && status !== 'saving') {
+      const dialog = confirm.confirm({
+        title: '返回文章主页',
+        content: writing.storageFailure ? '浏览器无法记录修改，请先保存或导出恢复副本。' : '未完成的修改已记录在本地。',
+        footer: (_, {CancelBtn, OkBtn}) => <Space wrap>
+          <CancelBtn/>
+          {!writing.storageFailure && <Button onClick={() => {
+            dialog.destroy();
+            onBackHome();
+          }}>保留本地修改并离开</Button>}
+          <OkBtn/>
+        </Space>,
+        okText: '保存并离开',
+        onOk: async () => {
+          if (!await writing.save()) throw new Error('保存未完成');
+          onBackHome();
+        },
+      });
+      return;
+    }
+    confirm.confirm({
       title: '返回文章主页',
       content: writing.storageFailure ? '浏览器无法记录修改，请先导出恢复副本。' : '未完成的修改已记录在本地，可重新打开文章恢复。',
+      okButtonProps: {disabled: writing.storageFailure},
       onOk: onBackHome,
     });
-    else onBackHome();
   };
 
   const clean = !model.dirty && !model.pending && !markdownDirty;
   const canWrite = editable && editing && !markdownDirty;
+  const canvasAccess = useMemo(() => classicLayout ? {editable: canWrite} : null, [classicLayout, canWrite]);
+  const canComment = classicLayout ? canRevise : !!collaboration;
+  const shareTarget = useMemo(() => resource(detail.article.scope, 'article', detail.article.articleId), [detail.article]);
   const [aiOpen, setAiOpen] = useState(!!aiConversationId);
   const [aiVisited, setAiVisited] = useState(!!aiConversationId);
   useEffect(() => {
@@ -388,9 +480,19 @@ function EditorSession({
       text: text.slice(from, to), before: text.slice(0, from), after: text.slice(to)
     };
   };
+  const [editorAction, setEditorAction] = useState<{ task: 'TRANSLATE' | 'CONTINUE'; range: CapturedRange }>();
+  const openEditorAction = (task: 'TRANSLATE' | 'CONTINUE', wholeBlock: boolean) => {
+    try {
+      setEditorAction({task, range: captureAiRange(wholeBlock)});
+      setUiError('');
+    } catch (failure) {
+      setUiError(errorText(failure));
+    }
+  };
   const [panel, setPanel] = useState<'discussion' | 'export' | 'publication' | 'sharing/links'>();
   const [anchor, setAnchor] = useState<Anchor>();
   const [uploading, setUploading] = useState(false);
+  const uploadInFlight = useRef(false);
   const [remoteUrl, setRemoteUrl] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const localFiles = useRef(new Map<string, { file: Blob; revision: number; draftId?: string }>());
@@ -440,28 +542,40 @@ function EditorSession({
       window.clearTimeout(timer);
     };
   }, [keywordSearch, tenantId, workspaceId, articleId]);
-  const upload = async (file: File) => {
-    if (!editor || !canWrite) return;
+  const upload = async (files: File[]) => {
+    if (!editor || !canWrite || uploadInFlight.current) return;
+    uploadInFlight.current = true;
     setUploading(true);
     try {
-      const attachment = await uploadAttachment(target.scope, file);
-      if (editor.isDestroyed || !editor.isEditable) return;
-      localFiles.current.set(attachment.id, {file, revision: readRevision, draftId});
-      const type = attachment.mediaType.split('/')[0];
-      editor.chain().focus().insertContent({
-        type, attrs: {
-          nodeId: crypto.randomUUID(), attachmentId: attachment.id,
-          ...(type === 'image' ? {alt: attachment.name} : {})
-        }
-      }).run();
+      for (const file of files) {
+        const attachment = await uploadAttachment(target.scope, file);
+        if (editor.isDestroyed || !editor.isEditable) return;
+        localFiles.current.set(attachment.id, {file, revision: readRevision, draftId});
+        const type = attachment.mediaType.split('/')[0];
+        editor.chain().focus().insertContent({
+          type, attrs: {
+            nodeId: crypto.randomUUID(), attachmentId: attachment.id,
+            ...(type === 'image' ? {alt: attachment.name} : {})
+          }
+        }).run();
+      }
     } catch (failure) {
       setUiError(errorText(failure));
     } finally {
+      uploadInFlight.current = false;
       setUploading(false);
     }
   };
+  pasteFiles.current = files => void upload(files);
+  const pasteMarkdownFiles = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!collaboration || !canWrite || !event.clipboardData.files.length) return;
+    event.preventDefault();
+    selectFormat('split');
+    pasteFiles.current(Array.from(event.clipboardData.files));
+  };
   const importRemoteImage = async () => {
-    if (!editor || !canWrite || !remoteUrl?.trim()) return;
+    if (!editor || !canWrite || !remoteUrl?.trim() || uploadInFlight.current) return;
+    uploadInFlight.current = true;
     setUploading(true);
     try {
       const receipt = await collaborationWrite<{ id: string }>('attachments/importRemoteImage', {
@@ -481,6 +595,7 @@ function EditorSession({
     } catch (failure) {
       setUiError(errorText(failure));
     } finally {
+      uploadInFlight.current = false;
       setUploading(false);
     }
   };
@@ -494,6 +609,39 @@ function EditorSession({
       }
     }
     setPanel('discussion');
+  };
+  const setMarkdownText = (value: string) => {
+    if (!editor || !editable || !editing) return;
+    writing.setMarkdownRecovery({text: value, base: model.markdown?.base ?? JSON.stringify(editor.getJSON())});
+  };
+  const resetMarkdown = () => {
+    if (!editor) return;
+    setMarkdown(editor.getMarkdown());
+    writing.setMarkdownRecovery(undefined);
+    setUiError('');
+  };
+  const exportArticle = async (value: 'markdown' | 'pdf') => {
+    if (!editor || !currentDetail.exportable) return;
+    if (!clean) {
+      setUiError('请先保存文章，再导出。');
+      return;
+    }
+    setUiError('');
+    if (value === 'markdown') setPanel('export');
+    else try {
+      const source = editor.state.doc;
+      const title = model.title;
+      const latest = await getWritingArticle(target);
+      if (editor.isDestroyed) return;
+      if (!latest.exportable) throw new Error('当前没有导出权限。');
+      if (latest.article.revisionNo !== model.revisionNo || !source.eq(editor.state.doc) || latest.article.title !== title) {
+        throw new Error('文章内容已更新，请重新打开或保存后导出。');
+      }
+      if (format === 'markdown') selectFormat('rich');
+      await exportPdf(title, editor.view.dom);
+    } catch (failure) {
+      if (!editor.isDestroyed) setUiError(errorText(failure));
+    }
   };
   const showRecovery = ['conflict', 'failed', 'offline', 'uncertain'].includes(status);
   const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
@@ -524,8 +672,41 @@ function EditorSession({
       })),
   ] : [];
 
+  const editorBody = <div className={`h-full min-h-0 min-w-0 flex-1 ${editorStyles.richTextArea}`}>
+    <div className="tiptap-editor-content">
+      <ArticleAttachmentContext.Provider value={collaboration ? attachmentLoader : null}>
+        <ArticleCanvasContext.Provider value={canvasAccess}>
+          <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+        </ArticleCanvasContext.Provider>
+      </ArticleAttachmentContext.Provider>
+      {editor && <SearchReplaceBar editor={editor} enabled={format !== 'markdown'} canReplace={canWrite}/>}
+      {canWrite && editor && <TableHandle editor={editor}/>}
+      <MathFormulaView/>
+    </div>
+  </div>;
+  const feedback = <>
+    {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
+      <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
+             action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
+    {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
+    {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
+    {(showRecovery || writing.storageFailure) && <Space wrap>
+      {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
+      <Button onClick={() => void compareRemote()}>对比服务端版本</Button>
+      <Button onClick={() => void compareBase()}>对比编辑基准</Button>
+      {status === 'conflict' && <Button
+        onClick={() => void onOpenCopy(model.title, model.json).catch(() => setUiError('另存失败，本地内容已保留'))}>另存为新文章</Button>}
+      <Button onClick={backup}>导出恢复副本</Button>
+    </Space>}
+  </>;
+  const savingState: Record<keyof typeof labels, ArticleSaveStatus> = {
+    saved: writing.savedChanges ? 2 : 0, saving: 1, dirty: 4, offline: 4, uncertain: 4, failed: 3, conflict: 3,
+  };
+  const effectivePermission = currentDetail.fullControl ? 'FULL_CONTROL' : currentDetail.editable ? 'READ_WRITE'
+    : currentDetail.commentable ? 'COMMENT' : 'READ';
+
   return <div
-    className={`flex h-full min-h-0 w-full flex-col gap-3 bg-white p-4 dark:bg-[#141414] ${fullscreen ? 'fixed inset-0 z-50' : ''}`}
+    className={`flex h-full min-h-0 w-full flex-col bg-white dark:bg-[#141414] ${classicLayout ? '' : 'gap-3 p-4'} ${fullscreen ? 'fixed inset-0 z-50' : ''}`}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented) {
         event.preventDefault();
@@ -533,6 +714,58 @@ function EditorSession({
       }
     }}>
     {modalContext}
+    {classicLayout ? <>
+      <ArticleRichTextLayout editor={editor} editorRef={editorRef} articleTitle={model.title}
+                             onTitle={value => writing.edit(model.json, value)} mode={mode} onMode={setMode}
+                             format={format} onFormat={selectFormat} markdown={markdown} markdownDirty={markdownDirty}
+                             onMarkdown={setMarkdownText} onMarkdownPaste={pasteMarkdownFiles}
+                             onApplyMarkdown={applyMarkdown} onResetMarkdown={resetMarkdown}
+                             onLeave={leave} onSave={() => void writing.save()}
+                             hasCover={!!currentDetail.metadata.cover} coverDisabled={!canWrite || !clean}
+                             onCover={editing && currentDetail.editable ? () => setCoverOpen(true) : undefined}
+                             onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
+                             onComment={canComment ? () => void openDiscussions() : undefined}
+                             onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
+                             onContinue={aiWriting ? () => openEditorAction('CONTINUE', true) : undefined}
+                             onExport={currentDetail.exportable ? value => void exportArticle(value) : undefined}
+                             markdownExportable={!!collaboration}
+                             editable={editable} canWrite={canWrite} saving={status === 'saving'}
+                             richContent={editorBody} feedback={feedback}
+                             meta={{
+                               createBy: currentDetail.authorLoginName || currentDetail.article.author,
+                               createTime: currentDetail.createdAt,
+                               updateBy: currentDetail.updatedByLoginName || currentDetail.article.updatedBy,
+                               updateTime: currentDetail.article.updatedAt,
+                               effectivePermission,
+                               characterCount: editor?.storage.characterCount.characters(),
+                               savingState: markdownDirty ? 4 : savingState[status],
+                               savingDetail: markdownDirty ? 'Markdown 修改待应用' : ['offline', 'uncertain', 'conflict'].includes(status) ? labels[status] : undefined
+                             }}/>
+      {coverOpen && <ArticleCoverModal visible cover={currentDetail.metadata.cover} onClose={() => setCoverOpen(false)}
+                                       uploadCover={file => uploadWritingCover(target, file)}
+                                       saveCover={async cover => {
+                                         if (cover === (currentDetail.metadata.cover ?? '')) return;
+                                         const saved = await writing.updateMetadata({
+                                           ...currentDetail.metadata,
+                                           cover: cover || null
+                                         });
+                                         if (!saved) throw new Error('封面未保存，请处理当前保存状态后重试。');
+                                       }} onSuccess={() => setCoverOpen(false)}/>}
+      {sharingOpen && <ArticleSharingPanel target={shareTarget} editorSharing onClose={() => setSharingOpen(false)}/>}
+      {canComment && <ArticleDiscussionPanel editor={editor} target={target} subjectId={subjectId}
+                                             open={panel === 'discussion'} close={() => setPanel(undefined)}
+                                             state={discussions} anchor={anchor} clean={clean}/>}
+      {panel === 'export' && <ArticleExportPanel target={target} revisionNo={model.revisionNo} open
+                                                 close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>}
+      {editorAction &&
+        <ArticleAiPanel open close={() => setEditorAction(undefined)} target={target} subjectId={subjectId}
+                        chatUserId={chatUserId} title={model.title} editorAction={editorAction} base={aiBase}
+                        instance={model.instance}
+                        documentBytes={0} chapters={[]} clean={clean} editable={canWrite} capture={captureAiRange}
+                        onAdopt={async (value, base) => {
+                          if (!await writing.acceptAiAdoption(value, base)) setUiError('采纳已保存，请核对远端版本后重新打开。');
+                        }}/>}
+    </> : <>
     <Space wrap>
       <Button onClick={leave}>返回主页</Button>
       <Button onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</Button>
@@ -545,7 +778,7 @@ function EditorSession({
       {governance && <Button onClick={() => setGovernanceOpen(true)}>知识治理</Button>}
       <Button onClick={() => void showHistory()} loading={historyBusy}>历史版本</Button>
       {detail.editable &&
-        <Button disabled={writing.blocked || markdownDirty} onClick={() => setEditing(value => !value)}>
+        <Button disabled={writing.blocked || markdownDirty} onClick={() => setMode(editing ? 'read' : 'edit')}>
           {editing ? '阅读模式' : '编辑模式'}
         </Button>}
       {detail.editable &&
@@ -597,7 +830,7 @@ function EditorSession({
                onChange={event => {
                  const file = event.target.files?.[0];
                  event.target.value = '';
-                 if (file) void upload(file);
+                 if (file) void upload([file]);
                }}/>
         <Button size="small" onClick={() => setPanel('export')}>导出</Button>
         <Button size="small" disabled={!clean || !!model.draft}
@@ -652,19 +885,7 @@ function EditorSession({
                                                    setUiError('采纳已保存，编辑区有更新。请核对远端版本后再切换。');
                                                  }
                                                }}/>}
-    {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
-      <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
-             action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
-    {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
-    {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
-    {(showRecovery || writing.storageFailure) && <Space wrap>
-      {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
-      <Button onClick={() => void compareRemote()}>对比服务端版本</Button>
-      <Button onClick={() => void compareBase()}>对比编辑基准</Button>
-      {status === 'conflict' && <Button
-        onClick={() => void onOpenCopy(model.title, model.json).catch(() => setUiError('另存失败，本地内容已保留'))}>另存为新文章</Button>}
-      <Button onClick={backup}>导出恢复副本</Button>
-    </Space>}
+      {feedback}
     <Space wrap>
       <Segmented value={format} options={[{value: 'rich', label: '富文本'},
         {value: 'markdown', label: 'Markdown'}, {value: 'split', label: '分屏'}]}
@@ -680,11 +901,7 @@ function EditorSession({
       </>}
       {markdownDirty && <>
         <Button onClick={applyMarkdown} disabled={!editable || !editing}>应用 Markdown</Button>
-        <Button onClick={() => {
-          if (!editor) return;
-          setMarkdown(editor.getMarkdown());
-          writing.setMarkdownRecovery(undefined);
-        }}>撤销 Markdown 修改</Button>
+        <Button onClick={resetMarkdown}>撤销 Markdown 修改</Button>
         <Button onClick={backup}>导出恢复副本</Button>
       </>}
     </Space>
@@ -696,27 +913,14 @@ function EditorSession({
           });
         }}>{text(node) || '未命名章节'}</Button>)}
       </nav>}
-      <div className={`min-w-0 flex-1 overflow-y-auto ${editorStyles.richTextArea}`}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto"
            style={{display: format === 'markdown' ? 'none' : undefined}}>
-        <div className="tiptap-editor-content">
-          <ArticleAttachmentContext.Provider value={collaboration ? attachmentLoader : null}>
-            <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
-          </ArticleAttachmentContext.Provider>
-          {editor && <SearchReplaceBar editor={editor} enabled={format !== 'markdown'} canReplace={canWrite}/>}
-          {canWrite && editor && <TableHandle editor={editor}/>}
-          <MathFormulaView/>
-        </div>
+        {editorBody}
       </div>
       {format !== 'rich' && <Input.TextArea value={markdown} aria-label="Markdown 正文"
                                             readOnly={!editable || !editing}
                                             className="min-h-0 min-w-0 flex-1 font-mono"
-                                            onChange={event => {
-                                              if (!editor) return;
-                                              writing.setMarkdownRecovery({
-                                                text: event.target.value,
-                                                base: model.markdown?.base ?? JSON.stringify(editor.getJSON())
-                                              });
-                                            }}/>}
+                                            onChange={event => setMarkdownText(event.target.value)}/>}
     </div>
     <Drawer open={!!history} title="历史版本" onClose={() => setHistory(undefined)}>
       {detail.editable && !model.draft && <Button className="mb-3" disabled={!clean}
@@ -778,6 +982,7 @@ function EditorSession({
       <Input aria-label="HTTPS 地址" maxLength={2048} value={media?.url}
              onChange={event => setMedia(current => current && {...current, url: event.target.value})}/>
     </Modal>
+    </>}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {

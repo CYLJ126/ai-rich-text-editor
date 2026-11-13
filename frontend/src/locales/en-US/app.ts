@@ -1376,7 +1376,7 @@ export default {
     'Convert to Markdown Plain Text',
   'app.article.article.richtexteditor.063fe6cb': 'Include Bold',
   'app.article.article.richtexteditor.085675d0': 'Rich Text View',
-  'app.article.article.richtexteditor.0a8ad355': 'Editor Width Settings',
+  'app.article.article.richtexteditor.0a8ad355': 'Adjust Page Width',
   'app.article.article.richtexteditor.1a3b2c4c': 'Edit Mode',
   'app.article.article.richtexteditor.1efcfc72': 'Save Article Content',
   'app.article.article.richtexteditor.217f82a7': 'Save and Leave',

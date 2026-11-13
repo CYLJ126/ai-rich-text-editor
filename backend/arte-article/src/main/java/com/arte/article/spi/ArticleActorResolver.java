@@ -23,7 +23,7 @@ public interface ArticleActorResolver {
     TrustedActor currentActorInTransaction();
 
     /**
-     * 显示调用方已经有权读取的文章作者。
+     * 为调用方已获准查看的文章关联主体解析当前登录名。
      */
     default Optional<String> authorName(String author) {
         return Optional.empty();

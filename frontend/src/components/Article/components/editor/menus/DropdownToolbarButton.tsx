@@ -13,6 +13,7 @@ interface DropdownToolbarButtonProps {
   icon: React.ReactNode;
   /** 按钮显示文本 */
   label?: React.ReactNode;
+  ariaLabel?: string;
   /** Tooltip 提示文字 */
   tooltip?: string;
   /** 下拉选项列表 */
@@ -26,6 +27,7 @@ interface DropdownToolbarButtonProps {
 export function DropdownToolbarButton({
   icon,
   label,
+                                        ariaLabel,
   tooltip,
   options,
   activeValue,
@@ -132,20 +134,20 @@ export function DropdownToolbarButton({
     </div>
   );
 
+  const button = <Button size="small" aria-label={ariaLabel ?? tooltip} onKeyDown={handleKeyDown} icon={icon}>
+    {label}
+  </Button>;
+
   return (
     <Popover
       content={dropdownContent}
-      trigger="hover"
+      trigger={['hover', 'click']}
       open={open}
       onOpenChange={(v) => setOpen(v)}
       placement="bottom"
       arrow={false}
     >
-      <Tooltip title={tooltip}>
-        <Button size="small" onKeyDown={handleKeyDown} icon={icon}>
-          {label}
-        </Button>
-      </Tooltip>
+      {tooltip ? <Tooltip title={tooltip}>{button}</Tooltip> : button}
     </Popover>
   );
 }

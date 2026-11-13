@@ -13,6 +13,7 @@ export interface ArticleMetaInfoProps {
   updateTime?: string | Dayjs | undefined;
   effectivePermission?: string | undefined;
   savingState?: ArticleSaveStatus;
+  savingDetail?: string;
   characterCount?: number | undefined;
   onClose?: () => void;
 }
@@ -49,6 +50,7 @@ const ArticleMetaInfo: React.FC<ArticleMetaInfoProps> = ({
                                                            effectivePermission,
                                                            characterCount,
                                                            savingState = 0,
+                                                           savingDetail,
                                                            onClose
                                                          }) => {
   const [savingStateTag, setSavingStateTag] = useState(getSavingStateTag(savingState));
@@ -90,9 +92,9 @@ const ArticleMetaInfo: React.FC<ArticleMetaInfoProps> = ({
   }, [effectivePermission]);
 
   return (
-    <div className="relative flex items-center justify-start gap-6 h-6.5 px-4 text-sm rounded">
+    <div className="relative flex h-6.5 shrink-0 items-center overflow-hidden whitespace-nowrap rounded px-4 text-sm">
       {/* 居左显示 */}
-      <div className="flex items-center space-x-4">
+      <div className="flex shrink-0 items-center space-x-4">
         <Popover content={githubContent} placement='topRight'>
           <GithubOutlined/>
         </Popover>
@@ -104,9 +106,11 @@ const ArticleMetaInfo: React.FC<ArticleMetaInfoProps> = ({
           <span>{i18nText("app.article.article.articlemetainfo.3add4155")}{dayjs(updateTime).format('YYYY-MM-DD HH:mm:ss')}</span>}
       </div>
       {/* 居右显示 */}
-      <div className="absolute right-1.25 top-px flex items-center">
+      <div className="absolute top-px right-0 flex items-center pr-1.25"
+           style={{backgroundColor: 'var(--article-meta-background, transparent)'}}>
         <Tag
           color={savingStateTag.color}
+          title={savingDetail}
           style={{marginRight: 12, fontSize: 13, marginTop: 3}}
         >{i18nText("app.article.article.articlemetainfo.9e428673")}{savingStateTag.label}</Tag>
 
@@ -115,7 +119,8 @@ const ArticleMetaInfo: React.FC<ArticleMetaInfoProps> = ({
           color={permissionTag.color}
         >{i18nText("app.article.article.articlemetainfo.3b0cc08e")}{permissionTag.label}</Tag>}
 
-        {characterCount && <span className="mr-3">{i18nText("app.article.article.articlemetainfo.bcf8f5f6")}{`${characterCount}/${MAX_CHARACTER_COUNT}`}</span>}
+        {!!characterCount && <span
+          className="mr-3">{i18nText("app.article.article.articlemetainfo.bcf8f5f6")}{`${characterCount}/${MAX_CHARACTER_COUNT}`}</span>}
 
         {/* 不显示文章元数据 */}
         <CloseOutlined onClick={() => onClose?.()}/>

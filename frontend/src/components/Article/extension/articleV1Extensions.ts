@@ -33,12 +33,12 @@ const ArticleAudio = TiptapAudio.extend({addNodeView: mediaView});
 const ArticleVideo = TiptapVideo.extend({addNodeView: mediaView});
 
 /** 新文章编辑器使用的共享节点配置。 */
-export function articleV1Extensions() {
+export function articleV1Extensions(interactiveCanvas = false) {
   return [
     ...defaultExtensions
       .filter(({name}) => name !== 'fileHandler' && name !== 'insecureImagePasteHandler')
       .map(extension => {
-        if (extension.name === 'canvasBlock') return ArticleCanvasBlock;
+        if (extension.name === 'canvasBlock' && !interactiveCanvas) return ArticleCanvasBlock;
         if (extension.name === 'image') return ArticleImage;
         return extension;
       }),

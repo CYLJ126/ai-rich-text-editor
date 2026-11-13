@@ -4,6 +4,7 @@ import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
@@ -58,7 +59,8 @@ public class ArticleWritingController {
      */
     @GetMapping("/session")
     public ResultContext<?> session() {
-        return ResultContext.success(new Session(actors.currentActor().principal().subjectId()));
+        String subjectId = actors.currentActor().principal().subjectId();
+        return ResultContext.success(new Session(subjectId, actors.authorName(subjectId).orElse(null)));
     }
 
     /** 按空间和游标分页列出可读文章。 */
@@ -72,13 +74,21 @@ public class ArticleWritingController {
     /** 读取指定文章的正文和元数据。 */
     @PostMapping("/articles/get")
     public ResultContext<?> get(@RequestBody Target target) {
-        return ResultContext.success(service.get(actors.currentActor(), target));
+        return ResultContext.success(withLoginNames(service.get(actors.currentActor(), target)));
     }
 
     /** 通过文章标识定位当前可读的文章。 */
     @PostMapping("/articles/locate")
     public ResultContext<?> locate(@RequestBody LocateInput body) {
-        return ResultContext.success(service.locate(actors.currentActor(), body.articleId()));
+        return ResultContext.success(withLoginNames(service.locate(actors.currentActor(), body.articleId())));
+    }
+
+    private Detail withLoginNames(Detail detail) {
+        String author = detail.article().author();
+        String updatedBy = detail.article().updatedBy();
+        String authorName = actors.authorName(author).orElse(null);
+        String updatedByName = author.equals(updatedBy) ? authorName : actors.authorName(updatedBy).orElse(null);
+        return detail.withLoginNames(authorName, updatedByName);
     }
 
     /** 新建文章并保存初始正文。 */
@@ -229,7 +239,7 @@ public class ArticleWritingController {
      *
      * @param subjectId 稳定主体标识
      */
-    public record Session(String subjectId) {
+    public record Session(String subjectId, String loginName) {
     }
 
     /**

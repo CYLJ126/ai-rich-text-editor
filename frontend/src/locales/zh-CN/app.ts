@@ -1269,7 +1269,7 @@ export default {
   'app.article.article.richtexteditor.02d2ccab': '转换为 Markdown 纯文本',
   'app.article.article.richtexteditor.063fe6cb': '包含加粗',
   'app.article.article.richtexteditor.085675d0': '富文本显示',
-  'app.article.article.richtexteditor.0a8ad355': '编辑区域宽度设置',
+  'app.article.article.richtexteditor.0a8ad355': '调整页宽',
   'app.article.article.richtexteditor.1a3b2c4c': '编辑模式',
   'app.article.article.richtexteditor.1efcfc72': '保存文章内容',
   'app.article.article.richtexteditor.217f82a7': '保存并离开',

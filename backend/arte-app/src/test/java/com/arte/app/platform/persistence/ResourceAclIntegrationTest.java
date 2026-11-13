@@ -1567,6 +1567,11 @@ class ResourceAclIntegrationTest {
                 tx.requireWritable();
                 return alice;
             }
+
+            @Override
+            public java.util.Optional<String> authorName(String subjectId) {
+                return alice.principal().subjectId().equals(subjectId) ? java.util.Optional.of("alice-login") : java.util.Optional.empty();
+            }
         };
         var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, tx))
                 .setControllerAdvice(new ArticleWritingErrors()).build();
@@ -1585,6 +1590,8 @@ class ResourceAclIntegrationTest {
                                 {"scope":%s,"articleId":"%s"}
                                 """.formatted(scopeJson, id)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.article.articleId").value(id))
+                .andExpect(jsonPath("$.data.authorLoginName").value("alice-login"))
+                .andExpect(jsonPath("$.data.updatedByLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.document.schemaVersion").value(ArticleContracts.SCHEMA_VERSION));
         mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
                         .header("Idempotency-Key", "http-invalid").contentType(MediaType.APPLICATION_JSON)

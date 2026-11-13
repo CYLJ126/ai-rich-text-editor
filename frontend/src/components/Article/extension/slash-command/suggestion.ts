@@ -350,11 +350,12 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
   element.style.width = 'max-content';
 };
 
-const getSuggestions = (): SuggestionType => {
+const getSuggestions = (includeAiWriter = true): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
       const filterFun = (item: CommandSuggestionItem) => {
+        if (!includeAiWriter && item.id === 'aiWriter') return false;
         return [item.title, ...item.keywords].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );

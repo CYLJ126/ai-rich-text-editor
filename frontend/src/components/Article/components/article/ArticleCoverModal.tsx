@@ -9,19 +9,31 @@ import {uploadImage} from "@/services/upload";
 export interface ArticleModalProps {
   visible: boolean; // 由父组件控制
   articleInfo?: ArticleInfoType | null; // 文章信息
+  cover?: string | null;
+  saveCover?: (cover: string) => Promise<void>;
+  uploadCover?: (file: File) => Promise<string>;
   onClose: () => void; // 关闭回调
   onSuccess?: (cover: string) => void; // 封面设置成功回调
   onFailure?: () => void; // 封面设置失败回调
 }
 
-const ArticleCoverModal: React.FC<ArticleModalProps> = ({visible, articleInfo, onClose, onSuccess, onFailure}) => {
+const ArticleCoverModal: React.FC<ArticleModalProps> = ({
+                                                          visible,
+                                                          articleInfo,
+                                                          cover,
+                                                          saveCover,
+                                                          uploadCover,
+                                                          onClose,
+                                                          onSuccess,
+                                                          onFailure,
+                                                        }) => {
   const [coverDraft, setCoverDraft] = useState<string>(articleInfo?.cover || '');
   const [coverUploading, setCoverUploading] = useState(false);
   const [coverSaving, setCoverSaving] = useState(false);
 
   // 组件随编辑器常驻挂载，文章信息是异步加载的，useState 初始值只会取到挂载时的空值；
   // 每次打开弹窗或文章封面变化时，需要重新同步草稿
-  const articleCover = articleInfo?.cover || '';
+  const articleCover = cover ?? articleInfo?.cover ?? '';
   useEffect(() => {
     if (visible) {
       setCoverDraft(articleCover);
@@ -36,26 +48,27 @@ const ArticleCoverModal: React.FC<ArticleModalProps> = ({visible, articleInfo, o
     }
     setCoverUploading(true);
     try {
-      const url = await uploadImage(file, 'images/article/cover');
+      const url = await (uploadCover ? uploadCover(file) : uploadImage(file, 'images/article/cover'));
       setCoverDraft((url || '').trim());
       message.success(i18nText("app.article.article.articlecovermodal.37b367c7")).then();
-    } catch {
-      message.error(i18nText("app.article.article.articlecovermodal.d18c4b48")).then();
+    } catch (failure) {
+      message.error(failure instanceof Error ? failure.message : i18nText("app.article.article.articlecovermodal.d18c4b48")).then();
     } finally {
       setCoverUploading(false);
     }
     return false;
-  }, []);
+  }, [uploadCover]);
 
   // 将封面链接保存到文章信息中
   const handleCoverSave = useCallback(async () => {
-    if (!articleInfo?.id) {
+    if (!saveCover && !articleInfo?.id) {
       message.info(i18nText("app.article.article.articlecovermodal.84318691")).then();
       return;
     }
     setCoverSaving(true);
     try {
-      await updateArticle({
+      if (saveCover) await saveCover(coverDraft);
+      else if (articleInfo) await updateArticle({
         id: articleInfo.id,
         title: articleInfo.title,
         summary: articleInfo.summary,
@@ -63,13 +76,13 @@ const ArticleCoverModal: React.FC<ArticleModalProps> = ({visible, articleInfo, o
       });
       message.success(coverDraft ? i18nText("app.article.article.articlecovermodal.20028740") : i18nText("app.article.article.articlecovermodal.2eb6f68a")).then();
       onSuccess?.(coverDraft);
-    } catch {
-      message.error(i18nText("app.article.article.articlecovermodal.15c989b4")).then();
+    } catch (failure) {
+      message.error(failure instanceof Error ? failure.message : i18nText("app.article.article.articlecovermodal.15c989b4")).then();
       onFailure?.();
     } finally {
       setCoverSaving(false);
     }
-  }, [coverDraft, articleInfo]);
+  }, [coverDraft, articleInfo, saveCover, onSuccess, onFailure]);
 
   return (
     <Modal
@@ -78,6 +91,7 @@ const ArticleCoverModal: React.FC<ArticleModalProps> = ({visible, articleInfo, o
       okText={i18nText("app.article.article.articlecovermodal.f29e631f")}
       cancelText={i18nText("app.article.article.articlecovermodal.6907f718")}
       confirmLoading={coverSaving}
+      okButtonProps={{disabled: coverUploading}}
       onOk={handleCoverSave}
       onCancel={onClose}
     >
@@ -115,7 +129,8 @@ const ArticleCoverModal: React.FC<ArticleModalProps> = ({visible, articleInfo, o
             {i18nText("app.article.article.articlecovermodal.404e21e3")}
           </Button>
           <Upload
-            accept="image/*"
+            accept={uploadCover ? 'image/png,image/jpeg,image/gif' : 'image/*'}
+            disabled={coverSaving || coverUploading}
             showUploadList={false}
             beforeUpload={handleCoverUpload}
           >

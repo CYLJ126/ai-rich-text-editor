@@ -21,7 +21,7 @@ import {
   ZoomOutIcon,
 } from 'lucide-react';
 import MindElixir, {type MindElixirData} from 'mind-elixir';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {Button} from '@/components/ui/button';
@@ -75,6 +75,15 @@ const decodeCanvasData = (value: string) => {
     return '';
   }
 };
+
+export const ArticleCanvasContext = createContext<{ editable: boolean } | null>(null);
+
+function encodeCanvasData(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return window.btoa(binary);
+}
 
 async function svgToFile(svg: string) {
   const blob = svg.startsWith('data:')
@@ -175,6 +184,7 @@ function MindMapShortcutGroup({
 }
 
 export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
+  const articleCanvas = useContext(ArticleCanvasContext);
   const operationMode = useEditorStore((state) => state.operationMode);
   const saveArticle = useArticleInfoStore((state) => state.saveArticle);
   const { isDark } = useThemeContext();
@@ -186,6 +196,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const [mindMapData, setMindMapData] = useState<MindElixirData>();
   const [showMindMapHelp, setShowMindMapHelp] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
+  const [inlinePreview, setInlinePreview] = useState<{ source: string; image: string }>();
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const mindMapEditorRef = useRef<MindMapEditorHandle>(null);
@@ -203,13 +214,13 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const canvasType = attrs.canvasType as CanvasType;
   const meta = canvasMeta[canvasType] ?? canvasMeta.drawio;
   const Icon = meta.icon;
-  const editable = operationMode === 'edit';
+  const editable = articleCanvas ? articleCanvas.editable : operationMode === 'edit';
   const canEdit = canvasType === 'drawio' || canvasType === 'mindmap';
+  const viewOnly = !!articleCanvas && !editable;
   const storedPreview = attrs.preview as string;
-  const preview =
-    Number(attrs.schemaVersion) >= 3 && !storedPreview.startsWith('data:')
-      ? storedPreview
-      : '';
+  const storedPreviewAvailable = Number(attrs.schemaVersion) >= 3 && !storedPreview.startsWith('data:');
+  const articlePreview = inlinePreview?.source === attrs.data ? inlinePreview?.image : undefined;
+  const preview = articleCanvas ? articlePreview ?? '' : storedPreviewAvailable ? storedPreview : '';
   const drawioUrl = useMemo(() => {
     const url = new URL(DRAWIO_BASE_URL, window.location.origin);
     if (!url.searchParams.has('lang'))
@@ -302,7 +313,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
         setLoadingSource(true);
         try {
           let xml = pendingXmlRef.current;
-          if (!xml && attrs.sourceUrl)
+          if (!articleCanvas && !xml && attrs.sourceUrl)
             xml = await readUploadedText(attrs.sourceUrl as string);
           if (!xml && attrs.data) xml = decodeCanvasData(attrs.data as string);
           loadedXmlRef.current = xml;
@@ -330,6 +341,14 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       }
 
       if (message.event === 'save' && typeof message.xml === 'string') {
+        if (articleCanvas) {
+          if (!articleCanvas.editable || !editor.isEditable) return;
+          pendingXmlRef.current = message.xml;
+          closeAfterPreviewRef.current = Boolean(message.exit);
+          updateAttrs({data: encodeCanvasData(message.xml), sourceUrl: '', preview: '', schemaVersion: 4});
+          requestPreview(message.xml);
+          return;
+        }
         if (savingSourceRef.current) return;
         savingSourceRef.current = true;
         pendingXmlRef.current = message.xml;
@@ -359,6 +378,14 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       }
 
       if (message.event === 'export' && typeof message.data === 'string') {
+        if (articleCanvas) {
+          const svg = message.data;
+          const image = svg.startsWith('data:image/svg+xml') ? svg : `data:image/svg+xml,${encodeURIComponent(svg)}`;
+          const source = pendingXmlRef.current ? encodeCanvasData(pendingXmlRef.current) : attrs.data as string;
+          setInlinePreview({source, image});
+          if (closeAfterPreviewRef.current) setOpen(false);
+          return;
+        }
         const shouldSaveArticle = awaitingPreviewRef.current;
         setUploadingPreview(true);
         try {
@@ -436,6 +463,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   }, [
     attrs.data,
     attrs.sourceUrl,
+    articleCanvas,
     canvasType,
     drawioOrigin,
     editor,
@@ -453,7 +481,9 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       setLoadingSource(true);
       try {
         let data = pendingMindMapRef.current;
-        if (!data && attrs.sourceUrl) {
+        if (!data && articleCanvas && attrs.data) {
+          data = JSON.parse(decodeCanvasData(attrs.data as string)) as MindElixirData;
+        } else if (!data && !articleCanvas && attrs.sourceUrl) {
           const source = await readUploadedText(attrs.sourceUrl as string);
           data = JSON.parse(source) as MindElixirData;
         }
@@ -472,7 +502,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [attrs.sourceUrl, canvasType, open]);
+  }, [articleCanvas, attrs.data, attrs.sourceUrl, canvasType, open]);
 
   useEffect(() => {
     if (!open || canvasType !== 'mindmap') return;
@@ -498,6 +528,21 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
 
   const saveMindMap = async () => {
     if (!mindMapEditorRef.current || savingSourceRef.current) return;
+    if (articleCanvas) {
+      if (!articleCanvas.editable || !editor.isEditable) return;
+      try {
+        const source = encodeCanvasData(JSON.stringify(mindMapEditorRef.current.exportData()));
+        updateAttrs({data: source, sourceUrl: '', preview: '', schemaVersion: 4});
+        const svg = mindMapEditorRef.current.exportSvg();
+        if (svg) void mindMapSvgToFile(svg).then(blob => blob.text()).then(text => {
+          if (!editor.isDestroyed) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
+        }).catch(() => undefined);
+        setOpen(false);
+      } catch (failure) {
+        window.alert(failure instanceof Error ? failure.message : i18nText('app.article.canvas.canvasblockview.ef3cb9ca'));
+      }
+      return;
+    }
     savingSourceRef.current = true;
     setUploadingSource(true);
     let uploadedSourceUrl = '';
@@ -571,6 +616,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   };
 
   const deleteNode = () => {
+    if (articleCanvas && !editor.isEditable) return;
     const position = getPos();
     if (position === undefined) return;
 
@@ -705,7 +751,8 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
             </div>
 
             <div className="size-full overflow-auto scrollbar-thin">
-              <object
+              {articleCanvas ? <img src={preview} alt={attrs.title || meta.label} className="mx-auto p-4"
+                                    style={{width: `${previewScale * 100}%`}}/> : <object
                 data={preview}
                 type="image/svg+xml"
                 aria-label={attrs.title || meta.label}
@@ -722,7 +769,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                 <a href={preview} target="_blank" rel="noreferrer">
                   {i18nText("app.article.canvas.canvasblockview.df7e368b")}{meta.label}
                 </a>
-              </object>
+              </object>}
             </div>
           </div>
         ) : (
@@ -742,9 +789,13 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
           <span className="min-w-0 truncate text-xs text-slate-500" title={attrs.aiModelName || undefined}>
             {meta.label}{attrs.aiModelName && ` · ${attrs.aiModelName}`}
           </span>
+          {viewOnly && canvasType === 'mindmap' && attrs.data &&
+            <Button variant="ghost" size="sm" onClick={editExistingCanvas}>
+              查看画布
+            </Button>}
           {editable && (
             <div className="flex shrink-0 gap-1">
-              {canEdit && (
+              {canEdit && !articleCanvas && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -777,7 +828,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
         </div>
       </div>
 
-      {aiOpen && editable && canEdit && <CanvasAiDialog
+      {aiOpen && editable && canEdit && !articleCanvas && <CanvasAiDialog
         type={canvasType}
         title={attrs.title || meta.label}
         conversationId={attrs.aiConversationId as string}
@@ -817,7 +868,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                       ? i18nText("app.article.canvas.canvasblockview.1441344d")
                       : ''}
               </DialogTitle>
-              {canvasType === 'mindmap' && (
+              {canvasType === 'mindmap' && !viewOnly && (
                 <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
@@ -911,6 +962,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                 ref={mindMapEditorRef}
                 data={mindMapData}
                 isDark={isDark}
+                editable={!viewOnly}
               />
             )}
             {canvasType === 'mindmap' && showMindMapHelp && (

@@ -57,6 +57,9 @@ export interface ToolbarButtonItem {
   order?: number; // 按钮显示顺序
   icon?: React.ReactNode; // 按钮图标
   children?: React.ReactNode; // 按钮子元素
+  disabled?: boolean;
+  loading?: boolean;
+  tooltip?: string;
   onClick?: () => void; // 点击事件回调
   renderCustom?: (buttonType?: 'fix' | 'float') => React.ReactNode; // 自定义渲染，若提供则完全替换默认 <Button> 渲染
 }

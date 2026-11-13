@@ -26,13 +26,14 @@ import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
  */
 public final class ArticleJdbcStore {
 
-    private static final String HEAD = "id,tenant_id,workspace_id,title,author_display,updated_by,version,current_revision,updated_at,state,created_by,access_restriction_mode";
+    private static final String HEAD = "id,tenant_id,workspace_id,title,author_display,updated_by,version,current_revision,updated_at,state,created_by,access_restriction_mode,created_at";
     private static final String TARGET = "tenant_id=? AND workspace_id=? AND ";
     private static final RowMapper<Head> HEAD_MAPPER = (r, n) -> new Head(
             new Summary(scope(r), r.getString("id"), r.getString("title"), r.getString("author_display"),
                     r.getString("updated_by"), r.getLong("version"), r.getLong("current_revision"),
                     r.getTimestamp("updated_at").toInstant(), null),
-            r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"));
+            r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"),
+            r.getTimestamp("created_at").toInstant());
     private final JdbcTemplate jdbc;
     private final ArticleSearchStore search;
     private final JsonMapper json = JsonMapper.builder().build();
@@ -53,8 +54,12 @@ public final class ArticleJdbcStore {
      * @param state       当前处理状态
      * @param createdBy   创建者标识
      * @param restriction 文章当前的访问限制方式
+     * @param createdAt   创建时间
      */
-    public record Head(Summary view, String state, String createdBy, String restriction) {
+    public record Head(Summary view, String state, String createdBy, String restriction, Instant createdAt) {
+        public Head(Summary view, String state, String createdBy, String restriction) {
+            this(view, state, createdBy, restriction, null);
+        }
     }
 
     /**

@@ -111,6 +111,7 @@ interface Props {
   chatUserId?: string;
   title: string;
   initialConversationId?: string;
+  editorAction?: { task: 'TRANSLATE' | 'CONTINUE'; range: CapturedRange };
   base: ArticleAiBase;
   instance: string;
   clean: boolean;
@@ -149,8 +150,9 @@ export default function ArticleAiPanel(props: Props) {
     () => ({userId: props.chatUserId ?? subjectId, scope: context.scope}),
     [props.chatUserId, context, subjectId],
   );
-  const key = (kind: string) =>
-    storageKey(context, `article-ai-${kind}`, target.articleId);
+  const actionTask = props.editorAction?.task;
+  const key = (kind: string) => storageKey(context,
+    actionTask && kind !== 'config' ? `article-ai-${actionTask}-${kind}` : `article-ai-${kind}`, target.articleId);
   const [links, setLinks] = useState<ArticleAiLink[]>([]);
   const [recent, setRecent] = useState<ArticleAiOperation[]>([]);
   const [models, setModels] = useState<ChatModelOption[]>([]);
@@ -178,10 +180,10 @@ export default function ArticleAiPanel(props: Props) {
   const [existingId, setExistingId] = useState<string>();
   const [material, setMaterial] =
     useState<ArticleAiSelection['material']>('NONE');
-  const [range, setRange] = useState<CapturedRange>();
+  const [range, setRange] = useState<CapturedRange | undefined>(props.editorAction?.range);
   const [before, setBefore] = useState(false);
   const [after, setAfter] = useState(false);
-  const [task, setTask] = useState<ArticleAiTask>('POLISH');
+  const [task, setTask] = useState<ArticleAiTask>(actionTask ?? 'POLISH');
   const [instruction, setInstruction] = useState(
     () => readValue<string>(key('instruction')).value ?? '',
   );
@@ -298,7 +300,7 @@ export default function ArticleAiPanel(props: Props) {
     if (!open) return;
     const controller = new AbortController();
     const options = {signal: controller.signal};
-    void listArticleConversations(target, options)
+    if (!actionTask) void listArticleConversations(target, options)
       .then(({body}) => {
         setLinks(body.data);
         const id =
@@ -316,7 +318,7 @@ export default function ArticleAiPanel(props: Props) {
         if (!controller.signal.aborted) setError(description(failure));
       });
     void listArticleAi(target, options)
-      .then(({body}) => setRecent(body.data))
+      .then(({body}) => setRecent(actionTask ? body.data.filter(item => item.task === actionTask) : body.data))
       .catch((failure) => {
         if (!controller.signal.aborted) setError(description(failure));
       });
@@ -332,7 +334,7 @@ export default function ArticleAiPanel(props: Props) {
       .catch((failure) => {
         if (!controller.signal.aborted) setError(description(failure));
       });
-    void listWritingArticles(
+    if (!actionTask) void listWritingArticles(
       {workspaceFilters: [target.scope], limit: 50},
       controller.signal,
     )
@@ -343,7 +345,7 @@ export default function ArticleAiPanel(props: Props) {
           );
       })
       .catch(() => undefined);
-    void listUsableAssistants(
+    if (!actionTask) void listUsableAssistants(
       {scope: target.scope, cursor: null, limit: 50},
       options,
     )
@@ -356,6 +358,7 @@ export default function ArticleAiPanel(props: Props) {
     target.scope.tenantId,
     target.scope.workspaceId,
     props.initialConversationId,
+    actionTask,
   ]);
 
   useEffect(() => {
@@ -737,7 +740,7 @@ export default function ArticleAiPanel(props: Props) {
 
   return (
     <Drawer
-      title="文章 AI"
+      title={actionTask ? tasks[actionTask] : '文章 AI'}
       open={open}
       onClose={props.close}
       size="large"
@@ -973,7 +976,7 @@ export default function ArticleAiPanel(props: Props) {
               label: '写作任务',
               children: (
                 <div className="space-y-3">
-                  <Select
+                  {!actionTask && <Select
                     aria-label="写作动作"
                     value={task}
                     onChange={setTask}
@@ -981,7 +984,7 @@ export default function ArticleAiPanel(props: Props) {
                       value,
                       label,
                     }))}
-                  />
+                  />}
                   {!rangeTasks.has(task) && task !== 'SECTION_SUMMARY' && (
                     <Select
                       aria-label="任务资料范围"
@@ -995,7 +998,7 @@ export default function ArticleAiPanel(props: Props) {
                     />
                   )}
                   {taskSelection.material === 'CHAPTER' && chapterChooser}
-                  {referenceChooser}
+                  {!actionTask && referenceChooser}
                   {(rangeTasks.has(task) || material === 'RANGE') && (
                     <div>{captureControls}</div>
                   )}
@@ -1215,7 +1218,7 @@ export default function ArticleAiPanel(props: Props) {
                 </div>
               ),
             },
-          ]}
+          ].filter(item => !actionTask || item.key === 'tasks')}
         />
         {pendingAdoption && !preview && (
           <Button loading={working} onClick={accept}>
@@ -1307,7 +1310,7 @@ export default function ArticleAiPanel(props: Props) {
                   label: '追加到同空间已有文章',
                   disabled: preview.sources.length > 0,
                 },
-              ]}
+              ].filter(option => !actionTask || option.value === 'EDITOR')}
             />
             {destination === 'EXISTING_ARTICLE' && (
               <Select

@@ -18,7 +18,16 @@ import {
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
 import {message} from 'antd';
-import React, {createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState,} from 'react';
+import React, {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {MyColorPicker} from '@/components';
 import {DropdownToolbarButton} from '@/components/Article/components';
 import {COMMENT_COMPOSER_OPEN_EVENT} from '@/components/Article/extension';
@@ -40,6 +49,18 @@ const RichTextContext = createContext<RichTextContextType | undefined>(
 export function RichTextProvider({ children }: { children: ReactNode }) {
   const editorRef = useRef<Editor>(null as unknown as Editor);
   const setActivePanel = useEditorStore((state) => state.setActivePanel);
+  const openComment = useCallback(() => {
+    setActivePanel('comments');
+    window.dispatchEvent(new CustomEvent(COMMENT_COMPOSER_OPEN_EVENT));
+  }, [setActivePanel]);
+  const editButtons = useRichTextToolbar(editorRef, openComment);
+  const value = useMemo(() => ({editorRef, editButtons}), [editButtons]);
+
+  return <RichTextContext.Provider value={value}>{children}</RichTextContext.Provider>;
+}
+
+export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, openComment?: () => void,
+                                   openTranslation?: (wholeBlock: boolean) => void) {
   const [fontColor, setFontColor] = useState<string | undefined>(
     localStorage.getItem('editor-font-color') || '#ce2416',
   );
@@ -54,25 +75,26 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
     string | undefined
   >();
 
+  const editor = editorRef.current;
   useEffect(() => {
-    if (!editorRef.current || editorRef.current.isDestroyed) return;
+    if (!editor || editor.isDestroyed) return;
     // 监听编辑器选区变化，同步字体属性状态
     const syncAttrs = () => {
-      const attrs = editorRef.current?.getAttributes('textStyle');
+      const attrs = editor.getAttributes('textStyle');
       // 使用 setState 更新，触发重渲染使 DropdownToolbarButton activeValue 生效
       setCurrentFontSize(attrs?.fontSize || null);
       setCurrentFontFamily(attrs?.fontFamily || null);
       setCurrentLineHeight(attrs?.lineHeight || null);
     };
-    editorRef.current?.on('selectionUpdate', syncAttrs);
-    editorRef.current?.on('transaction', syncAttrs);
+    editor.on('selectionUpdate', syncAttrs);
+    editor.on('transaction', syncAttrs);
     return () => {
-      editorRef.current?.off('selectionUpdate', syncAttrs);
-      editorRef.current?.off('transaction', syncAttrs);
+      editor.off('selectionUpdate', syncAttrs);
+      editor.off('transaction', syncAttrs);
     };
-  }, [editorRef.current]);
+  }, [editor]);
 
-  const editButtons = useMemo<ToolbarButtonItem[]>(
+  return useMemo<ToolbarButtonItem[]>(
     () => [
       {
         key: 'text-bold',
@@ -187,7 +209,9 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
         key: 'text-format',
         label: i18nText("app.article.editor.richtextcontext.7049b9d2"),
         icon: <FormatPainterOutlined />,
-        onClick: () => formatSelection(editorRef.current),
+        onClick: () => {
+          if (editorRef.current) formatSelection(editorRef.current);
+        },
       },
       {
         key: 'text-type',
@@ -237,7 +261,10 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
         renderCustom: () => (
           <DropdownToolbarButton
             icon={<TranslationOutlined />}
-            options={[
+            options={openTranslation ? [
+              {label: i18nText('app.article.editor.richtextcontext.e63a45fc'), value: 'translateSelection'},
+              {label: i18nText('app.article.editor.richtextcontext.6ee668d6'), value: 'translateParagraphs'},
+            ] : [
               { label: i18nText("app.article.editor.richtextcontext.e63a45fc"), value: 'translateSelection' },
               {
                 label: i18nText("app.article.editor.richtextcontext.8d0fb29e"),
@@ -255,6 +282,10 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
               { label: i18nText("app.article.editor.richtextcontext.386caa53"), value: 'translateAndInsertAsQuote' },
             ]}
             onSelect={(val) => {
+              if (openTranslation) {
+                openTranslation(val === 'translateParagraphs');
+                return;
+              }
               switch (val) {
                 case 'translateSelection':
                   editorRef.current?.chain().focus().translateSelection().run();
@@ -376,10 +407,7 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
         key: 'add-comment',
         label: i18nText("app.article.editor.richtextarea.772414d7"),
         icon: <CommentOutlined />,
-        onClick: () => {
-          setActivePanel('comments');
-          window.dispatchEvent(new CustomEvent(COMMENT_COMPOSER_OPEN_EVENT));
-        },
+        onClick: openComment,
       },
     ],
     [
@@ -388,22 +416,12 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
       currentFontSize,
       currentFontFamily,
       currentLineHeight,
-      setActivePanel,
+      openComment,
+      openTranslation,
+      editorRef,
     ],
   );
 
-  const value = useMemo(() => {
-    return {
-      editorRef,
-      editButtons,
-    };
-  }, [editButtons, editorRef]);
-
-  return (
-    <RichTextContext.Provider value={value}>
-      {children}
-    </RichTextContext.Provider>
-  );
 }
 
 // 自定义 hook 方便使用

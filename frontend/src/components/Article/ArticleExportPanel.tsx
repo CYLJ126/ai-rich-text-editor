@@ -10,9 +10,12 @@ import {
 import {articlePost, type ArticleTarget} from '@/services/arte-article/writing';
 import {errorText} from './ArticleDiscussionPanel';
 
-export function ArticleExportPanel({target, revisionNo, open, close}:
-                                   { target: ArticleTarget; revisionNo: number; open: boolean; close: () => void }) {
-  const [format, setFormat] = useState<FileFormat>('ZIP');
+export function ArticleExportPanel({target, revisionNo, open, close, fixedFormat}:
+                                   {
+                                     target: ArticleTarget; revisionNo: number; open: boolean; close: () => void;
+                                     fixedFormat?: FileFormat
+                                   }) {
+  const [format, setFormat] = useState<FileFormat>(fixedFormat ?? 'ZIP');
   const [job, setJob] = useState<ExportJob>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,12 +46,12 @@ export function ArticleExportPanel({target, revisionNo, open, close}:
     }
   };
 
-  return <Drawer open={open} onClose={close} title="导出正式修订">
+  return <Drawer open={open} onClose={close} title={fixedFormat === 'MARKDOWN' ? '导出 Markdown' : '导出正式修订'}>
     <Space direction="vertical" className="w-full">
       {error && <Alert type="warning" title={error} showIcon/>}
-      <Select value={format} options={formats} onChange={setFormat} className="w-full"/>
+      {!fixedFormat && <Select value={format} options={formats} onChange={setFormat} className="w-full"/>}
       {format !== 'ZIP' && <Alert type="info" title={format === 'JSON' ? '保留正文结构，含附件的文档请选择文章包。' :
-        '富文本结构与附件可能降级为文字。请选择文章包以保留内容。'}/>}
+        fixedFormat ? '富文本结构与附件可能转换为文字。' : '富文本结构与附件可能降级为文字。请选择文章包以保留内容。'}/>}
       <Button type="primary" loading={busy} disabled={job?.state === 'PENDING' && !error}
               onClick={() => void create()}>生成修订 {revisionNo} 的文件</Button>
       {job && <Space>

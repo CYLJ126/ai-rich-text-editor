@@ -37,6 +37,15 @@ class ArticleContractTest {
     }
 
     @Test
+    void coverAcceptsHttpsAndLocalImageStoragePaths() {
+        String local = "/arte/richText/file/local/image/2026/11/0123456789abcdef0123456789abcdef.png";
+        assertEquals(local, new ArticleWriting.Metadata("", local).cover());
+        assertDoesNotThrow(() -> new ArticleWriting.Metadata("", "https://example.com/cover.png"));
+        assertThrows(IllegalArgumentException.class, () -> new ArticleWriting.Metadata("", "//example.com/cover.png"));
+        assertThrows(IllegalArgumentException.class, () -> new ArticleWriting.Metadata("", local + ".svg"));
+    }
+
+    @Test
     void deliveryPolicyCanOnlyNarrowExplicitTenantAndWorkspaceRules() {
         ArticleDeliveryPolicy.Rule tenant = new ArticleDeliveryPolicy.Rule(1, true, Set.of("media.example", "internal.example"));
         ArticleDeliveryPolicy.Rule workspace = new ArticleDeliveryPolicy.Rule(3, false, Set.of("media.example", "extra.example"));

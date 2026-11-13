@@ -19,28 +19,33 @@ export default function ToolbarButtonGroup({
         display: 'flex',
         width: '100%',
         justifyContent: justify,
-        overflow: 'hidden',
+        overflowX: buttonBarType === 'fix' ? 'auto' : 'hidden',
+        scrollbarWidth: 'none',
       }}
     >
       <Space.Compact>
-        {buttons.map((button) =>
-          button.renderCustom ? (
-            <React.Fragment key={button.key}>
-              {button.renderCustom(buttonBarType)}
-            </React.Fragment>
-          ) : (
-            <Tooltip key={button.key} title={button.label} autoAdjustOverflow={false}
+        {buttons.map((button) => {
+          if (button.renderCustom) {
+            return <React.Fragment key={button.key}>{button.renderCustom(buttonBarType)}</React.Fragment>;
+          }
+          const control = <Button
+            size="small"
+            aria-label={button.label}
+            icon={button.icon}
+            disabled={button.disabled}
+            loading={button.loading}
+            onClick={button.onClick}
+            style={button.disabled ? {pointerEvents: 'none'} : undefined}
+          >
+            {button.children ?? null}
+          </Button>;
+          return (
+            <Tooltip key={button.key} title={button.tooltip ?? button.label} autoAdjustOverflow={false}
                      placement={buttonBarType === 'fix' ? 'bottom' : 'top'}>
-              <Button
-                size="small"
-                icon={button.icon}
-                onClick={button.onClick}
-              >
-                {button.children ?? null}
-              </Button>
+              {button.disabled ? <span style={{display: 'inline-flex'}}>{control}</span> : control}
             </Tooltip>
-          ),
-        )}
+          );
+        })}
       </Space.Compact>
     </div>
   );

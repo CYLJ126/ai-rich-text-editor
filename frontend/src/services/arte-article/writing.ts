@@ -36,6 +36,13 @@ export interface ArticleDetail {
   document: DocumentResult;
   characterCount: number;
   editable: boolean;
+  commentable?: boolean;
+  shareable?: boolean;
+  exportable?: boolean;
+  createdAt?: string;
+  fullControl?: boolean;
+  authorLoginName?: string | null;
+  updatedByLoginName?: string | null;
 }
 
 export interface RevisionSummary {
@@ -116,7 +123,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
     {method: 'GET', skipErrorHandler: true, signal});
 
 export const getWritingSession = (signal?: AbortSignal) =>
-  request<{ success: boolean; data: { subjectId: string } }>(`${ARTICLE_API}/session`,
+  request<{ success: boolean; data: { subjectId: string; loginName?: string | null } }>(`${ARTICLE_API}/session`,
     {method: 'GET', skipErrorHandler: true, signal});
 
 export async function articlePost<T>(path: string, body: object, signal?: AbortSignal, key?: string): Promise<T> {
@@ -135,6 +142,19 @@ export const locateWritingArticle = (articleId: string, signal?: AbortSignal) =>
   articlePost<ArticleDetail>('articles/locate', {articleId}, signal);
 export const getWritingArticle = (target: ArticleTarget, signal?: AbortSignal) =>
   articlePost<ArticleDetail>('articles/get', target, signal);
+
+export async function uploadWritingCover(target: ArticleTarget, file: File): Promise<string> {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('tenantId', target.scope.tenantId);
+  body.append('workspaceId', target.scope.workspaceId);
+  body.append('articleId', target.articleId);
+  const result = await request<{ success: boolean; data: string; message?: string }>(
+    '/arte/richText/file/uploadArticleCover', {method: 'POST', data: body, requestType: 'form'},
+  );
+  if (!result.success || !result.data) throw new Error(result.message || '上传封面失败');
+  return result.data;
+}
 export const getWritingHistory = (target: ArticleTarget, before?: number, signal?: AbortSignal) =>
   articlePost<RevisionSummary[]>('revisions/list', {target, before}, signal);
 export const getWritingRevision = (target: ArticleTarget, revisionNo: number, signal?: AbortSignal) =>

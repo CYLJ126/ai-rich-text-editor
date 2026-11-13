@@ -1,4 +1,4 @@
-import { i18nText } from '@/utils/i18n';
+import {i18nText} from '@/utils/i18n';
 import {
   EyeInvisibleOutlined,
   EyeOutlined,
@@ -9,7 +9,7 @@ import {
   VerticalAlignBottomOutlined,
   VerticalAlignTopOutlined,
 } from '@ant-design/icons';
-import React, { type RefObject, useState } from 'react';
+import React, {type RefObject, useState} from 'react';
 import styles from './FloatingQuickActions.less';
 
 export interface FloatingQuickActionsProps {
@@ -17,8 +17,8 @@ export interface FloatingQuickActionsProps {
   showScrollbar: boolean;
   onShowScrollbarChange: (show: boolean) => void;
   toggleShowMetaInfo: () => void;
-  onAskAi: () => void;
-  onShowHistory: () => void;
+  onAskAi?: () => void;
+  onShowHistory?: () => void;
 }
 
 const getScrollContainers = (container: HTMLDivElement | null) => {
@@ -90,7 +90,7 @@ export const FloatingQuickActions: React.FC<FloatingQuickActionsProps> = ({
       icon: <HistoryOutlined />,
       onClick: onShowHistory,
     },
-  ];
+  ].filter(item => item.onClick);
 
   return (
     <div
@@ -111,7 +111,9 @@ export const FloatingQuickActions: React.FC<FloatingQuickActionsProps> = ({
             type="button"
             className={styles.articleFloatingMenuItem}
             onClick={item.onClick}
-            role="menuitem"
+            role={item.key === 'scrollbar' ? 'menuitemcheckbox' : 'menuitem'}
+            aria-checked={item.key === 'scrollbar' ? showScrollbar : undefined}
+            aria-label={item.label}
           >
             {item.icon}
             <span>{item.label}</span>

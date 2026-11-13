@@ -96,6 +96,7 @@ const frozenTransition = (pending?: Pending) => pending && !['save', 'draftSave'
 export function useArticleWritingSession(
   subjectId: string, detail: ArticleDetail, recovered: RecoveryEntry | undefined,
   loadDocument: (json: JSONContent, undoable?: boolean) => void,
+  loginName?: string | null,
 ) {
   const target: ArticleTarget = {scope: detail.article.scope, articleId: detail.article.articleId};
   const credential = useRef(currentAiCredential());
@@ -116,6 +117,7 @@ export function useArticleWritingSession(
   const [status, setStatus] = useState<Status>(state.pending ? 'uncertain'
     : state.dirty && !state.draft && detail.article.articleVersion !== state.articleVersion ? 'conflict'
       : state.dirty ? 'dirty' : 'saved');
+  const [savedChanges, setSavedChanges] = useState(false);
   const [error, setError] = useState('');
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
@@ -163,7 +165,7 @@ export function useArticleWritingSession(
     publish();
   };
 
-  const finish = async (pending: Pending, result: WriteResult) => {
+  const finish = async (pending: Pending, result: WriteResult, completedAt: string | null) => {
     if (!isCurrent()) return;
     if (result.articleId !== target.articleId) throw new Error('保存回执的文章范围不匹配');
     if (pending.kind === 'draftCreate' || pending.kind === 'draftSave') {
@@ -179,17 +181,23 @@ export function useArticleWritingSession(
       state.articleVersion = fresh.article.articleVersion;
       state.revisionNo = fresh.article.revisionNo;
       loadDocument(state.json);
+      setSavedChanges(true);
     } else if (pending.kind === 'save') {
       const saved = result as SaveReceipt;
       state.articleVersion = saved.articleVersion;
       state.revisionNo = saved.revisionNo;
       if (!saved.noChange) {
         remoteDetail.current = {
-          ...remoteDetail.current, article: {
+          ...remoteDetail.current,
+          updatedByLoginName: loginName || (remoteDetail.current.article.updatedBy === subjectId
+            ? remoteDetail.current.updatedByLoginName : null),
+          article: {
             ...remoteDetail.current.article, updatedBy: subjectId, articleVersion: saved.articleVersion,
+            updatedAt: completedAt ?? remoteDetail.current.article.updatedAt,
             revisionNo: saved.revisionNo,
           }
         };
+        setSavedChanges(true);
       }
     }
     state.pending = undefined;
@@ -199,11 +207,11 @@ export function useArticleWritingSession(
     publish();
   };
 
-  const send = async (pending: Pending, lookup: boolean) => {
-    if (!isCurrent() || inFlight.current || composition.current) return;
+  const send = async (pending: Pending, lookup: boolean): Promise<boolean> => {
+    if (!isCurrent() || inFlight.current || composition.current) return false;
     if (!navigator.onLine) {
       setStatus('offline');
-      return;
+      return false;
     }
     state.pending = pending;
     inFlight.current = true;
@@ -221,12 +229,13 @@ export function useArticleWritingSession(
           if (!(error instanceof AiApiError) || error.httpStatus !== 404) throw error;
         }
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       receipt ??= await submitArticleWrite<WriteResult>(pending);
       accepted = true;
-      await finish(pending, receipt.value);
+      await finish(pending, receipt.value, receipt.completedAt);
+      return isCurrent();
     } catch (failure) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       const business = !accepted && failure instanceof AiApiError && failure.httpStatus >= 400 && failure.httpStatus < 500
         && failure.httpStatus !== 429;
       const conflict = business && failure.httpStatus === 409;
@@ -234,6 +243,7 @@ export function useArticleWritingSession(
       setStatus(conflict ? 'conflict' : business ? 'failed' : navigator.onLine ? 'uncertain' : 'offline');
       setError(failure instanceof Error ? failure.message : '保存请求未完成');
       publish();
+      return false;
     } finally {
       inFlight.current = false;
     }
@@ -247,7 +257,8 @@ export function useArticleWritingSession(
   const save = async (manual = true) => {
     if (!detail.editable || inFlight.current || composition.current) return;
     if (state.pending) return send(state.pending, true);
-    if (!state.dirty || status === 'conflict') return;
+    if (status === 'conflict' || state.markdown) return false;
+    if (!state.dirty) return true;
     if (state.draft) {
       return command('draftSave', {
         target, draftId: state.draft.draftId, editorInstance: state.instance,
@@ -414,7 +425,7 @@ export function useArticleWritingSession(
   };
 
   return {
-    model, status, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
+    model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
     retry, createDraft, openDraft, finishDraft, restore, updateMetadata, checkpoint, setMarkdownRecovery,
     remoteDetail, startComposition, endComposition, acceptOrganizationVersion, acceptAiAdoption,
   };

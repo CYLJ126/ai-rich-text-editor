@@ -4,7 +4,7 @@ import React, {useCallback, useState} from 'react';
 import {Editor} from "@tiptap/core";
 
 // ─── 插入表格弹窗 ───
-export function useInsertTable(editorRef: React.RefObject<Editor>) {
+export function useInsertTable(editorRef: React.RefObject<Editor | null>) {
     const [modalOpen, setModalOpen] = useState(false);
     const [form] = Form.useForm();
 
@@ -20,7 +20,7 @@ export function useInsertTable(editorRef: React.RefObject<Editor>) {
             .validateFields()
             .then((values) => {
                 const {rows, cols} = values;
-                if (!editorRef.current) {
+              if (!editorRef.current?.isEditable) {
                     message.error(i18nText("app.article.table.inserttablemodal.2dfbed4a")).then();
                     return;
                 }
