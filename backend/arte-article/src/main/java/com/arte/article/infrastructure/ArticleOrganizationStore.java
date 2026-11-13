@@ -84,6 +84,12 @@ public final class ArticleOrganizationStore {
     public record Relation(String articleId, long generation, long rank) {
     }
 
+    /**
+     * 仅用于鉴权和判断目录可达性，不对外返回。
+     */
+    public record CatalogCandidate(Scope scope, String id, String parentId, boolean placed) {
+    }
+
     public Optional<CollectionRow> collection(String tenant, String id, boolean current) {
         return jdbc.query("SELECT * FROM arte_article_collection WHERE tenant_id=? AND id=?" + lock(current),
                 COLLECTION_ROW, tenant, id).stream().findFirst();
@@ -173,6 +179,25 @@ public final class ArticleOrganizationStore {
         args.add(offset);
         return jdbc.query("SELECT * FROM arte_article_folder WHERE " + SCOPE + "state='ACTIVE' AND "
                 + nullable("parent_id", parent) + " ORDER BY sort_rank,id LIMIT ? OFFSET ?", FOLDER, args.toArray());
+    }
+
+    public List<CatalogCandidate> catalogFolders(String after, int limit) {
+        return jdbc.query("""
+                SELECT tenant_id, workspace_id, id, parent_id FROM arte_article_folder
+                WHERE id>? AND state='ACTIVE' ORDER BY id LIMIT ?
+                """, (row, index) -> new CatalogCandidate(scope(row), row.getString("id"),
+                row.getString("parent_id"), true), after, limit);
+    }
+
+    public List<CatalogCandidate> catalogArticles(String after, int limit) {
+        return jdbc.query("""
+                SELECT d.tenant_id, d.workspace_id, d.id, l.folder_id, l.article_id AS placed_id
+                FROM arte_article_document d
+                LEFT JOIN arte_article_location l ON l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id
+                    AND l.article_id=d.id
+                WHERE d.id>? AND d.state='ACTIVE' ORDER BY d.id LIMIT ?
+                """, (row, index) -> new CatalogCandidate(scope(row), row.getString("id"),
+                row.getString("folder_id"), row.getString("placed_id") != null), after, limit);
     }
 
     public List<FolderRow> trashedFolders(Scope scope, int limit, long offset) {

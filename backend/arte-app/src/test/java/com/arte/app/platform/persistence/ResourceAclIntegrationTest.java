@@ -1304,6 +1304,50 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
+    void detachedCatalogListsOnlyReadableRootsAndRedactsTheirParents() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        allowFolderCreation();
+        Folder hidden = fixture.organization().createFolder(alice, scope, meta("hidden"), "隐藏目录", null, 0).value();
+        Folder shared = fixture.organization().createFolder(alice, scope, meta("shared"), "单独授权目录", hidden.id(), 0).value();
+        Folder child = fixture.organization().createFolder(alice, scope, meta("shared-child"), "可读子目录", shared.id(), 0).value();
+        ResourceRef loose = createArticle(fixture, "上级不可见的文章");
+        ResourceRef inside = createArticle(fixture, "可从单独授权目录打开的文章");
+        ResourceRef normal = createArticle(fixture, "空间根目录文章");
+        fixture.organization().moveBatch(alice, scope, meta("move-loose"),
+                List.of(new ArticleOrganizationService.MoveItem(loose.resourceId(), 1, 0)), hidden.id(), null);
+        fixture.organization().moveBatch(alice, scope, meta("move-inside"),
+                List.of(new ArticleOrganizationService.MoveItem(inside.resourceId(), 1, 0)), child.id(), null);
+
+        resource = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, shared.id());
+        give("shared-folder", "bob", Set.of(ARTICLE_FOLDER_READ));
+        resource = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, child.id());
+        give("shared-child-folder", "bob", Set.of(ARTICLE_FOLDER_READ));
+        for (ResourceRef readable : List.of(loose, inside, normal)) {
+            resource = readable;
+            give("shared-article-" + readable.resourceId(), "bob", Set.of(ARTICLE_READ));
+        }
+
+        DetachedCatalogPage first = fixture.organization().detachedCatalog(bob, null, 1);
+        assertEquals(List.of(shared.id()), first.folders().stream().map(Folder::id).toList());
+        assertNull(first.folders().getFirst().parentId());
+        assertTrue(first.articles().isEmpty());
+        assertNotNull(first.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> fixture.organization().detachedCatalog(alice, first.nextCursor(), 1));
+        DetachedCatalogPage second = fixture.organization().detachedCatalog(bob, first.nextCursor(), 30);
+        assertTrue(second.folders().isEmpty());
+        assertEquals(List.of(loose.resourceId()), second.articles().stream().map(ArticleWriting.Summary::articleId).toList());
+        assertNull(second.nextCursor());
+        assertEquals(List.of(inside.resourceId()), fixture.organization().folderContents(bob, scope, child.id(), new PageQuery(1, 30))
+                .articles().stream().map(ArticleWriting.Summary::articleId).toList());
+
+        resource = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, hidden.id());
+        give("shared-formerly-hidden-folder", "bob", Set.of(ARTICLE_FOLDER_READ));
+        DetachedCatalogPage reachable = fixture.organization().detachedCatalog(bob, null, 30);
+        assertTrue(reachable.folders().isEmpty());
+        assertTrue(reachable.articles().isEmpty());
+    }
+
+    @Test
     void articleOrganizationCapabilityAssemblesAndUsesTheHttpMemberContract() throws Exception {
         OrganizationFixture fixture = organizationFixture();
         ResourceRef member = createArticle(fixture, "接口文章");
@@ -1338,6 +1382,10 @@ class ResourceAclIntegrationTest {
                     context.getBean(ArticleCapabilitiesController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
             mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC2"));
+            mvc.perform(post("/arte/article/folders/detached").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"limit\":30}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.folders").isEmpty())
+                    .andExpect(jsonPath("$.data.articles").isEmpty());
             String scopeJson = new PlatformJson().write(scope);
             String created = mvc.perform(post("/arte/article/collections/create").contextPath("/arte")
                             .header("Idempotency-Key", "http-collection").contentType(MediaType.APPLICATION_JSON)

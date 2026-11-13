@@ -1,15 +1,22 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {useState, useSyncExternalStore} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import ArticlePage from '@/pages/Article';
 import {commitImport, previewImport} from '@/services/arte-article/collaboration';
-import {listFolders, listOrganizedArticles} from '@/services/arte-article/organization';
+import {
+  getFolder,
+  getPosition,
+  listDetachedCatalog,
+  listFolders,
+  listOrganizedArticles
+} from '@/services/arte-article/organization';
 import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
   type ArticleSummary,
+  type ArticleTarget,
   createWritingArticle,
   getWritingCapabilities,
   getWritingSession,
@@ -28,15 +35,25 @@ vi.mock('@umijs/max', () => ({
     <output data-replace={replace}>{to.pathname}{to.search}{to.hash}</output>,
 }));
 vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
-  default: ({router: {params, setParams}}: {
-    router: { params: URLSearchParams; setParams: (value: URLSearchParams) => void }
-  }) =>
-    <section aria-label="文章详情">
+  default: ({router: {params, setParams}, onArticleLoaded}: {
+    router: { params: URLSearchParams; setParams: (value: URLSearchParams) => void };
+    onArticleLoaded: (article: ArticleTarget) => void;
+  }) => {
+    const articleId = params.get('articleId');
+    useEffect(() => {
+      const loaded = [article, otherArticle].find(item => item.articleId === articleId);
+      if (loaded) onArticleLoaded(loaded);
+    }, [articleId, onArticleLoaded]);
+    return <section aria-label="文章详情">
       <p>{params.get('articleId')} / {params.get('tenantId')} / {params.get('workspaceId')}</p>
       <button type="button" onClick={() => setParams(new URLSearchParams())}>返回主页</button>
-    </section>,
+    </section>;
+  },
 }));
-vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn(), listFolders: vi.fn()}));
+vi.mock('@/services/arte-article/organization', () => ({
+  articleFolderPageSize: 30, getFolder: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
+  listOrganizedArticles: vi.fn(), listFolders: vi.fn(),
+}));
 vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
@@ -148,6 +165,8 @@ describe('Article home', () => {
       success: true,
       data: {capabilities: {writing: true, keywordSearch: true, organization: true, governance: true}},
     });
+    vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: null, rank: 0, version: 1});
+    vi.mocked(listFolders).mockResolvedValue({folders: [], articles: []});
   });
   afterEach(() => {
     cleanup();
@@ -234,6 +253,131 @@ describe('Article home', () => {
     expect(catalogTab).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(sidebar).getByRole('button', {name: '章节'}));
     expect(within(sidebar).getByText('请先选择一篇文章')).toBeVisible();
+  });
+
+  it('browses a different workspace without filtering, then applies a folder search and keeps the tree when opening articles', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article: otherArticle}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    const folder = {scope: otherArticle.scope, id: 'project', parentId: null, name: '项目文档', rank: 0, version: 1};
+    vi.mocked(listFolders).mockImplementation(async (_scope, parent) => parent
+      ? {folders: [], articles: [otherArticle]}
+      : {folders: [folder], articles: []});
+    vi.mocked(getPosition).mockResolvedValue({
+      articleId: otherArticle.articleId,
+      folderId: folder.id,
+      rank: 0,
+      version: 1
+    });
+    vi.mocked(getFolder).mockResolvedValue(folder);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    expect(listFolders).not.toHaveBeenCalled();
+    fireEvent.click(catalog.getByRole('button', {name: '空间 B'}));
+    const folderRow = await catalog.findByRole('button', {name: '项目文档'});
+    fireEvent.click(folderRow);
+    const articleRow = await catalog.findByRole('button', {name: 'Beta'});
+    expect(search).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('空间 A');
+
+    fireEvent.click(catalog.getByRole('button', {name: '在此目录中搜索 · 空间 B / 项目文档'}));
+    expect(screen.getByText('搜索范围：空间 B / 项目文档（仅直属文章）')).toBeInTheDocument();
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [otherArticle.scope], filters: {catalogId: folder.id},
+    }), expect.any(AbortSignal)));
+    expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('空间 B');
+    fireEvent.click(articleRow);
+    const editor = await screen.findByRole('region', {name: '文章详情'});
+    expect(within(editor).getByText('article-02 / tenant / space-b')).toBeInTheDocument();
+    await waitFor(() => expect(articleRow).toHaveAttribute('aria-current', 'page'));
+    expect(catalog.queryByRole('button', {name: /在此目录中搜索/})).not.toBeInTheDocument();
+
+    fireEvent.click(within(editor).getByRole('button', {name: '返回主页'}));
+    expect(folderRow).toHaveAttribute('aria-expanded', 'true');
+    expect(articleRow).not.toHaveAttribute('aria-current');
+    expect(screen.getByText('搜索范围：空间 B / 项目文档（仅直属文章）')).toBeInTheDocument();
+  });
+
+  it('loads additional pages to reveal the current article and never assigns a hidden folder to the root', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article, otherArticle], nextCursor: null});
+    const parent = {scope: article.scope, id: 'parent', parentId: null, name: '资料', rank: 0, version: 1};
+    const child = {...parent, id: 'child', name: '设计', parentId: parent.id};
+    vi.mocked(getPosition).mockImplementation(async target => ({
+      articleId: target.articleId,
+      folderId: target.articleId === article.articleId ? child.id : null,
+      rank: 0,
+      version: 1,
+    }));
+    vi.mocked(getFolder).mockImplementation(async (_scope, id) => id === child.id ? child : parent);
+    vi.mocked(listFolders).mockImplementation(async (scope, id, page) => {
+      if (scope.workspaceId === otherArticle.scope.workspaceId) return {folders: [], articles: []};
+      if (id === child.id) return {folders: [], articles: [article]};
+      if (id === parent.id) return {folders: [child], articles: []};
+      return {
+        folders: page === 1 ? Array.from({length: 30}, (_, index) => ({...parent, id: `p${index}`})) : [parent],
+        articles: []
+      };
+    });
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    fireEvent.click((await screen.findByText('Alpha')).closest('.ant-card')!);
+    await screen.findByRole('region', {name: '文章详情'});
+    const sidebar = within(screen.getByRole('complementary'));
+    fireEvent.click(sidebar.getByRole('button', {name: '目录'}));
+    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, null, 2, expect.any(AbortSignal)));
+    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, parent.id, 1, expect.any(AbortSignal)));
+    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, child.id, 1, expect.any(AbortSignal)));
+    expect(await sidebar.findByRole('button', {name: 'Alpha'})).toHaveAttribute('aria-current', 'page');
+    expect(sidebar.getByRole('button', {name: '设计'})).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('button', {name: '返回主页'}));
+    fireEvent.click((await screen.findByText('Beta')).closest('.ant-card')!);
+    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(otherArticle.scope, null, 1, expect.any(AbortSignal)));
+    expect(sidebar.getByRole('button', {name: '空间 B'})).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebar.queryByRole('button', {name: 'Beta'})).not.toBeInTheDocument();
+  });
+
+  it('opens separately authorized folders and articles without rendering hidden ancestors', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const folder = {
+      scope: otherArticle.scope,
+      id: 'shared',
+      parentId: null,
+      name: '单独授权的目录',
+      rank: 0,
+      version: 1
+    };
+    const child = {...otherArticle, articleId: 'inside', title: '目录里的文章'};
+    vi.mocked(listDetachedCatalog)
+      .mockResolvedValueOnce({folders: [folder], articles: [], nextCursor: 'next'})
+      .mockResolvedValueOnce({folders: [folder], articles: [otherArticle], nextCursor: null});
+    vi.mocked(listFolders).mockImplementation(async (_scope, id) => ({
+      folders: [],
+      articles: id === folder.id ? [child] : []
+    }));
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    expect(listDetachedCatalog).not.toHaveBeenCalled();
+    fireEvent.click(catalog.getByRole('button', {name: '单独授权'}));
+    const folderRow = await catalog.findByRole('button', {name: folder.name});
+    expect(folderRow).toHaveAttribute('title', `单独授权 / ${folder.name}`);
+    fireEvent.click(folderRow);
+    expect(await catalog.findByRole('button', {name: child.title})).toBeVisible();
+    fireEvent.click(catalog.getByRole('button', {name: '下一页'}));
+    const articleRow = await catalog.findByRole('button', {name: otherArticle.title});
+    expect(listDetachedCatalog).toHaveBeenLastCalledWith('next', expect.any(AbortSignal));
+    expect(catalog.getAllByRole('button', {name: folder.name})).toHaveLength(1);
+    fireEvent.click(articleRow);
+    const editor = await screen.findByRole('region', {name: '文章详情'});
+    expect(within(editor).getByText('article-02 / tenant / space-b')).toBeInTheDocument();
+    await waitFor(() => expect(articleRow).toHaveAttribute('aria-current', 'page'));
+    fireEvent.click(within(editor).getByRole('button', {name: '返回主页'}));
+    expect(folderRow).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('follows the cursor across empty pages and passes the real scope and string ID on click', async () => {

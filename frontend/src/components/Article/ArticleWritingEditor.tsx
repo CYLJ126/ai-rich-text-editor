@@ -2,7 +2,7 @@ import type {Editor, JSONContent} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
-import {type ClipboardEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {type ClipboardEvent, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {
   type Anchor,
   collaborationWrite,
@@ -48,6 +48,7 @@ import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
+import {useArticleNavigation} from './ArticleSidebarLayout';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
 import {exportPdf} from '@/utils/fileUtil';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
@@ -411,38 +412,41 @@ function EditorSession({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const leave = () => {
+  const navigation = useArticleNavigation();
+  const leave = (proceed: () => void, dialogTitle: string) => {
     if (!model.dirty && !model.pending && !markdownDirty) {
-      onBackHome();
+      proceed();
       return;
     }
     if (classicLayout && editable && !markdownDirty && status !== 'conflict' && status !== 'saving') {
       const dialog = confirm.confirm({
-        title: '返回文章主页',
+        title: dialogTitle,
         content: writing.storageFailure ? '浏览器无法记录修改，请先保存或导出恢复副本。' : '未完成的修改已记录在本地。',
         footer: (_, {CancelBtn, OkBtn}) => <Space wrap>
           <CancelBtn/>
           {!writing.storageFailure && <Button onClick={() => {
             dialog.destroy();
-            onBackHome();
+            proceed();
           }}>保留本地修改并离开</Button>}
           <OkBtn/>
         </Space>,
         okText: '保存并离开',
         onOk: async () => {
           if (!await writing.save()) throw new Error('保存未完成');
-          onBackHome();
+          proceed();
         },
       });
       return;
     }
     confirm.confirm({
-      title: '返回文章主页',
+      title: dialogTitle,
       content: writing.storageFailure ? '浏览器无法记录修改，请先导出恢复副本。' : '未完成的修改已记录在本地，可重新打开文章恢复。',
       okButtonProps: {disabled: writing.storageFailure},
-      onOk: onBackHome,
+      onOk: proceed,
     });
   };
+  useImperativeHandle(navigation, () => proceed => leave(proceed, '切换文章'));
+  const backHome = () => leave(onBackHome, '返回文章主页');
 
   const clean = !model.dirty && !model.pending && !markdownDirty;
   const canWrite = editable && editing && !markdownDirty;
@@ -720,7 +724,7 @@ function EditorSession({
                              format={format} onFormat={selectFormat} markdown={markdown} markdownDirty={markdownDirty}
                              onMarkdown={setMarkdownText} onMarkdownPaste={pasteMarkdownFiles}
                              onApplyMarkdown={applyMarkdown} onResetMarkdown={resetMarkdown}
-                             onLeave={leave} onSave={() => void writing.save()}
+                             onLeave={backHome} onSave={() => void writing.save()}
                              hasCover={!!currentDetail.metadata.cover} coverDisabled={!canWrite || !clean}
                              onCover={editing && currentDetail.editable ? () => setCoverOpen(true) : undefined}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
@@ -767,7 +771,7 @@ function EditorSession({
                         }}/>}
     </> : <>
     <Space wrap>
-      <Button onClick={leave}>返回主页</Button>
+      <Button onClick={backHome}>返回主页</Button>
       <Button onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</Button>
       <Button onClick={() => setOutline(value => !value)}>大纲</Button>
       {aiWriting && <Button onMouseDown={event => event.preventDefault()}

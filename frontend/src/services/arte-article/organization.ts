@@ -154,9 +154,15 @@ export const listOrganizedArticles = (query: ArticleHomeQuery, view: FeedView, t
     view,
     tag
   }, signal);
+export const articleFolderPageSize = 30;
+export const listDetachedCatalog = (cursor?: string, signal?: AbortSignal) =>
+  articlePost<{ folders: Folder[]; articles: ArticleSummary[]; nextCursor: string | null }>('folders/detached',
+    {cursor, limit: articleFolderPageSize}, signal);
 export const listFolders = (scope: ArticleScope, parentId: string | null, current: number, signal?: AbortSignal) =>
   articlePost<{ folders: Folder[]; articles: ArticleSummary[] }>('folders/list',
-    {scope, parentId, page: {current, size: 30}}, signal);
+    {scope, parentId, page: {current, size: articleFolderPageSize}}, signal);
+export const getFolder = (scope: ArticleScope, id: string, signal?: AbortSignal) =>
+  articlePost<Folder>('folders/get', {scope, id}, signal);
 export const getPosition = (target: ArticleTarget, signal?: AbortSignal) =>
   articlePost<Position>('articles/position', target, signal);
 export const listCollections = (scope: ArticleScope, current = 1, signal?: AbortSignal) =>

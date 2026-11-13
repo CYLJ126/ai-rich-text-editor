@@ -9,6 +9,7 @@ import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
+import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogCandidate;
 import com.arte.article.infrastructure.ArticleOrganizationStore.FolderRow;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
 import com.arte.core.api.access.AuthorizationService;
@@ -16,6 +17,7 @@ import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
+import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
@@ -47,6 +49,7 @@ public final class ArticleOrganizationService {
 
     private static final int MAX_DEPTH = 32;
     private static final int BATCH = 100;
+    private static final int CATALOG_BATCHES = 5;
     private final ArticleOrganizationStore store;
     private final ArticleJdbcStore articles;
     private final ArticleResourceAccess descriptors;
@@ -63,6 +66,7 @@ public final class ArticleOrganizationService {
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryStore deliveries;
     private final ArticleGovernanceStore governance;
+    private final ArticleFeedCursor catalogCursors = new ArticleFeedCursor();
 
     public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
@@ -158,6 +162,87 @@ public final class ArticleOrganizationService {
             }
             return new FolderContents(visibleFolders, articles.withMetadata(visibleArticles));
         });
+    }
+
+    public DetachedCatalogPage detachedCatalog(TrustedActor actor, String cursor, int limit) {
+        PlatformChecks.require(limit >= 1 && limit <= BATCH, "invalid catalog page size");
+        return transactions.readOnly(() -> {
+            String subject = actor.principal().subjectId();
+            var boundary = catalogCursors.decodeCatalog(cursor, subject);
+            boolean articlePhase = boundary.articles();
+            String after = boundary.id();
+            List<Folder> folders = new ArrayList<>();
+            List<Summary> summaries = new ArrayList<>();
+            for (int batch = 0; batch < CATALOG_BATCHES; batch++) {
+                boolean readingArticles = articlePhase;
+                List<CatalogCandidate> candidates = readingArticles
+                        ? store.catalogArticles(after, BATCH) : store.catalogFolders(after, BATCH);
+                Set<AccessRequest> readable = catalogReadable(actor, candidates.stream()
+                        .map(candidate -> catalogItem(candidate, readingArticles)).toList());
+                Set<AccessRequest> readableParents = catalogReadable(actor, candidates.stream()
+                        .filter(candidate -> candidate.placed() && readable.contains(catalogItem(candidate, readingArticles)))
+                        .map(ArticleOrganizationService::catalogParent).distinct().toList());
+                for (CatalogCandidate candidate : candidates) {
+                    after = candidate.id();
+                    if (!readable.contains(catalogItem(candidate, articlePhase))
+                            || candidate.placed() && readableParents.contains(catalogParent(candidate))) {
+                        continue;
+                    }
+                    Scope scope = candidate.scope();
+                    if (articlePhase) {
+                        summaries.add(head(new Target(scope, after), false).view());
+                    } else {
+                        Folder folder = folder(scope, after, false).view();
+                        folders.add(new Folder(scope, after, null, folder.name(), folder.rank(), folder.version()));
+                    }
+                    if (folders.size() + summaries.size() == limit) {
+                        String next = readingArticles && candidate == candidates.getLast() && candidates.size() < BATCH
+                                ? null : catalogCursors.encodeCatalog(new ArticleFeedCursor.CatalogCursor(articlePhase, after), subject);
+                        return new DetachedCatalogPage(folders, articles.withMetadata(summaries), next);
+                    }
+                }
+                if (candidates.size() < BATCH) {
+                    if (articlePhase) {
+                        return new DetachedCatalogPage(folders, articles.withMetadata(summaries), null);
+                    }
+                    articlePhase = true;
+                    after = "";
+                }
+            }
+            String next = catalogCursors.encodeCatalog(new ArticleFeedCursor.CatalogCursor(articlePhase, after), subject);
+            return new DetachedCatalogPage(folders, articles.withMetadata(summaries), next);
+        });
+    }
+
+    private static AccessRequest catalogItem(CatalogCandidate candidate, boolean articlePhase) {
+        Scope scope = candidate.scope();
+        return articlePhase ? request(scope, article(scope, candidate.id()), ARTICLE_READ)
+                : request(scope, folderRef(scope, candidate.id()), ARTICLE_FOLDER_READ);
+    }
+
+    // A readable parent is already in either the workspace tree or this list's directory subtrees.
+    private static AccessRequest catalogParent(CatalogCandidate candidate) {
+        Scope scope = candidate.scope();
+        return candidate.parentId() == null ? request(scope, workspace(scope), WORKSPACE_READ)
+                : request(scope, folderRef(scope, candidate.parentId()), ARTICLE_FOLDER_READ);
+    }
+
+    private Set<AccessRequest> catalogReadable(TrustedActor actor, List<AccessRequest> checks) {
+        if (checks.isEmpty()) {
+            return Set.of();
+        }
+        List<AccessDecision> decisions = authorization.batchCheck(actor, checks);
+        Set<AccessRequest> readable = new HashSet<>();
+        for (int i = 0; i < decisions.size(); i++) {
+            AccessDecision decision = decisions.get(i);
+            if (decision.reason() == AccessReasonEnum.AUTHORITY_UNAVAILABLE) {
+                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+            }
+            if (decision.allowed()) {
+                readable.add(checks.get(i));
+            }
+        }
+        return readable;
     }
 
     public FolderContents trashedFolders(TrustedActor actor, Scope scope, PageQuery page) {

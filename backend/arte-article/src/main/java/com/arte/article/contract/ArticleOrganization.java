@@ -79,6 +79,12 @@ public final class ArticleOrganization {
     }
 
     /**
+     * 独立授权入口中的目录、文章和分页游标。目录只返回本身，不包含上级路径。
+     */
+    public record DetachedCatalogPage(List<Folder> folders, List<ArticleWriting.Summary> articles, String nextCursor) {
+    }
+
+    /**
      * 一篇文章的标签集合。
      *
      * @param articleId 文章标识

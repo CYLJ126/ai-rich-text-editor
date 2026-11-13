@@ -3,7 +3,7 @@ import {type ReactNode, useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
 import {ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import {currentAiCredential} from '@/services/arte-ai/request';
-import {getWritingCapabilities, getWritingSession,} from '@/services/arte-article/writing';
+import {type ArticleTarget, getWritingCapabilities, getWritingSession} from '@/services/arte-article/writing';
 import ArticleWritingPage from './ArticleWritingPage';
 
 export interface ArticleWritingRouter {
@@ -17,6 +17,7 @@ interface ArticleWritingEntryProps {
   chatUserId?: string;
   legacy: ReactNode;
   router?: ArticleWritingRouter;
+  onArticleLoaded?: (article: ArticleTarget) => void;
 }
 
 export default function ArticleWritingEntry(props: ArticleWritingEntryProps) {
@@ -38,6 +39,7 @@ function ArticleWritingContent({
                                  chatUserId,
                                  legacy,
                                  router,
+                                 onArticleLoaded,
                                }: ArticleWritingEntryProps & { router: ArticleWritingRouter }) {
   const {params, setParams} = router;
   const credential = currentAiCredential();
@@ -152,6 +154,7 @@ function ArticleWritingContent({
       keywordSearch={!!entry.keywordSearch}
       esProjection={!!entry.esProjection}
       router={router}
+      onArticleLoaded={onArticleLoaded}
     />
   ) : (
     legacy

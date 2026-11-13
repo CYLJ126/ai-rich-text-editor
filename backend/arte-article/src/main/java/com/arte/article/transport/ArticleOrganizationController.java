@@ -132,6 +132,15 @@ public class ArticleOrganizationController {
         return ResultContext.success(organization.folderContents(actors.currentActor(), body.scope(), body.parentId(), page(body.page())));
     }
 
+    /**
+     * 列出空间目录树之外、当前用户可以直接打开的目录和文章。
+     */
+    @PostMapping("/folders/detached")
+    public ResultContext<?> detachedFolders(@RequestBody DetachedCatalogInput body) {
+        return ResultContext.success(organization.detachedCatalog(actors.currentActor(), body.cursor(),
+                body.limit() == null ? 30 : body.limit()));
+    }
+
     /** 列出可作为目标的目录。 */
     @PostMapping("/folders/destinations")
     public ResultContext<?> destinations(@RequestBody FolderDestination body) {
@@ -482,6 +491,9 @@ public class ArticleOrganizationController {
      * @param page 页码、页大小等分页条件
      */
     public record FolderList(Scope scope, String parentId, PageQuery page) {
+    }
+
+    public record DetachedCatalogInput(String cursor, Integer limit) {
     }
 
     /**

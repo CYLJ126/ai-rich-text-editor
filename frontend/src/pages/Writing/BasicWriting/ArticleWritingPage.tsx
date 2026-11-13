@@ -8,7 +8,12 @@ import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import type {SearchMode} from '@/services/arte-article/search';
 import {governanceRead} from '@/services/arte-article/governance';
 import {type FeedView, organizationWrite} from '@/services/arte-article/organization';
-import {type ArticleDetail, createWritingArticle, locateWritingArticle} from '@/services/arte-article/writing';
+import {
+  type ArticleDetail,
+  type ArticleTarget,
+  createWritingArticle,
+  locateWritingArticle
+} from '@/services/arte-article/writing';
 import type {ArticleWritingRouter} from './ArticleWritingEntry';
 
 export default function ArticleWritingPage({
@@ -24,6 +29,7 @@ export default function ArticleWritingPage({
                                              automation,
                                              automationAgent,
                                              router,
+                                             onArticleLoaded,
                                            }: {
   subjectId: string;
   loginName?: string | null;
@@ -37,6 +43,7 @@ export default function ArticleWritingPage({
   keywordSearch: boolean;
   esProjection: boolean;
   router: ArticleWritingRouter;
+  onArticleLoaded?: (article: ArticleTarget) => void;
 }) {
   const {params, setParams, hash} = router;
   const articleId = params.get('articleId');
@@ -60,6 +67,7 @@ export default function ArticleWritingPage({
     if (articleId) locateWritingArticle(articleId, controller.signal).then(article => {
       if (!controller.signal.aborted) {
         setDetail(article);
+        onArticleLoaded?.(article.article);
         if (organization) {
           void organizationWrite('reading/update', {
             scope: article.article.scope, articleId: article.article.articleId,
@@ -70,7 +78,7 @@ export default function ArticleWritingPage({
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '文章不可用');
     });
     return () => controller.abort();
-  }, [articleId, subjectId, retry, organization]);
+  }, [articleId, subjectId, retry, organization, onArticleLoaded]);
 
   const open = (id: string, nodeId?: string) => {
     const next = new URLSearchParams(params);

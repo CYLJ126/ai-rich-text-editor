@@ -925,6 +925,7 @@ export default {
   'app.article.sidebar.spacetree.dd47a0d8': '當前權限：{value0}',
   'app.article.sidebar.spacetree.df1c9393': '退出共享失敗',
   'app.article.sidebar.spacetree.f817a1f4': '(無標題)',
+  'app.article.sidebar.catalog.detached': '單獨授權',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': '章節列表',

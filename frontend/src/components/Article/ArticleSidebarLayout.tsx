@@ -25,14 +25,29 @@ const sidebarTabs = [
 ];
 
 const ArticleOutlineTarget = createContext<HTMLDivElement | null>(null);
+const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
+
+export interface ArticleNavigationRef {
+  current: ((navigate: () => void) => void) | null;
+}
 
 export function useArticleOutlineTarget() {
   return useContext(ArticleOutlineTarget);
 }
 
-export function ArticleSidebarLayout({viewingArticle, children}: { viewingArticle: boolean; children: ReactNode }) {
+export function useArticleNavigation() {
+  return useContext(ArticleNavigation);
+}
+
+export function ArticleSidebarLayout({viewingArticle, children, catalog, navigation}: {
+  viewingArticle: boolean;
+  children: ReactNode;
+  catalog?: (active: boolean) => ReactNode;
+  navigation?: ArticleNavigationRef;
+}) {
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState('toc');
   const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
   const sidebarPanels: SidePanel[] = sidebarTabs.map(tab => ({
     ...tab,
@@ -41,17 +56,19 @@ export function ArticleSidebarLayout({viewingArticle, children}: { viewingArticl
       <div ref={setOutlineTarget} className="h-full">
         {!viewingArticle && <EmptySidebar/>}
       </div>
-    ) : null,
+    ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
 
   return <Splitter style={{height}} onCollapse={([, collapsed]) => setSidebarCollapsed(collapsed)}>
     <Splitter.Panel defaultSize="80%" min="30%" style={{minWidth: 0}}>
-      <ArticleOutlineTarget.Provider value={outlineTarget}>{children}</ArticleOutlineTarget.Provider>
+      <ArticleNavigation.Provider value={navigation ?? null}>
+        <ArticleOutlineTarget.Provider value={outlineTarget}>{children}</ArticleOutlineTarget.Provider>
+      </ArticleNavigation.Provider>
     </Splitter.Panel>
     <Splitter.Panel defaultSize="20%" min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
       <aside className="h-full" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
-        <RightSidebar panels={sidebarPanels}/>
+        <RightSidebar panels={sidebarPanels} onActiveIdChange={setActiveTab}/>
       </aside>
     </Splitter.Panel>
   </Splitter>;

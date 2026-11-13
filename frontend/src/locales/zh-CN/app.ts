@@ -925,6 +925,7 @@ export default {
   'app.article.sidebar.spacetree.dd47a0d8': '当前权限：{value0}',
   'app.article.sidebar.spacetree.df1c9393': '退出共享失败',
   'app.article.sidebar.spacetree.f817a1f4': '(无标题)',
+  'app.article.sidebar.catalog.detached': '单独授权',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': '章节列表',

@@ -1,0 +1,306 @@
+import {
+  DownOutlined,
+  FileTextOutlined,
+  FolderOpenOutlined,
+  FolderOutlined,
+  RightOutlined,
+  SearchOutlined
+} from '@ant-design/icons';
+import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import type {WorkspaceSelection} from '@/components/Workspace';
+import {sameScope} from '@/features/ainew/storage';
+import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
+import {AiApiError} from '@/services/arte-ai/request';
+import type {ArticleScope} from '@/services/arte-article/contract';
+import {
+  articleFolderPageSize,
+  type Folder,
+  getFolder,
+  getPosition,
+  listDetachedCatalog,
+  listFolders
+} from '@/services/arte-article/organization';
+import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writing';
+import {getWorkspace} from '@/services/platform/workspace';
+import {i18nText} from '@/utils/i18n';
+import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
+import styles from './ArticleCatalogSidebar.module.css';
+
+type SearchFolder = (selection: ArticleSearchFolder, workspace: WorkspaceSelection) => void;
+
+interface Props {
+  userId: string;
+  active: boolean;
+  currentArticle?: ArticleTarget;
+  onOpenArticle: (article: ArticleTarget) => void;
+  onSearchFolder?: SearchFolder;
+}
+
+const homeLabel = (id: string) => i18nText(`app.article.article.articlehome.${id}`);
+const detachedLabel = () => i18nText('app.article.sidebar.catalog.detached');
+const detachedKey = (userId: string) => ['article-catalog', userId, 'detached'];
+const scopeKey = ({tenantId, workspaceId}: ArticleScope) => JSON.stringify([tenantId, workspaceId]);
+const branchKey = (scope: ArticleScope, id: string | null) => JSON.stringify([scope.tenantId, scope.workspaceId, id]);
+const isHidden = (error: unknown) => error instanceof AiApiError &&
+  ([403, 404].includes(error.httpStatus) || error.code === 'NOT_FOUND');
+
+async function visibleFolderPath(target: ArticleTarget, signal: AbortSignal) {
+  const {scope} = target;
+  const position = await getPosition(target, signal);
+  const ancestors: Folder[] = [];
+  const visited = new Set<string>();
+  let id = position.folderId;
+  while (id) {
+    if (visited.has(id)) throw new Error('Invalid folder path');
+    visited.add(id);
+    const folder = await getFolder(scope, id, signal);
+    ancestors.unshift(folder);
+    id = folder.parentId;
+  }
+  return ancestors;
+}
+
+export default function ArticleCatalogSidebar(props: Props) {
+  const {userId, active, currentArticle} = props;
+  const directory = useWorkspaceDirectory(userId);
+  const scope = currentArticle?.scope;
+  const workspaces = new Map<string, WorkspaceSelection>(directory.records.map(workspace => [scopeKey(workspace.scope), workspace]));
+  if (directory.current) workspaces.set(scopeKey(directory.current.scope), directory.current);
+  const loadedWorkspace = scope && workspaces.get(scopeKey(scope));
+  const articleWorkspace = useQuery({
+    queryKey: ['article-catalog-workspace', userId, scope && scopeKey(scope)],
+    enabled: active && !!scope && !loadedWorkspace,
+    queryFn: async ({signal}) => {
+      const {body} = await getWorkspace(scope!, {signal});
+      return body.data;
+    },
+    retry: false,
+  });
+  const locatedWorkspace = articleWorkspace.isError ? undefined : articleWorkspace.data;
+  const [locatedWorkspaces, setLocatedWorkspaces] = useState<WorkspaceSelection[]>([]);
+  useEffect(() => {
+    if (!locatedWorkspace) return;
+    setLocatedWorkspaces(previous => [
+      ...previous.filter(workspace => !sameScope(workspace.scope, locatedWorkspace.scope)), locatedWorkspace,
+    ]);
+  }, [locatedWorkspace]);
+  for (const workspace of locatedWorkspaces) {
+    if (!workspaces.has(scopeKey(workspace.scope))) workspaces.set(scopeKey(workspace.scope), workspace);
+  }
+  const personalScope = directory.preference?.defaultScope;
+  const orderedWorkspaces = [...workspaces.values()].sort((a, b) =>
+    Number(sameScope(b.scope, personalScope)) - Number(sameScope(a.scope, personalScope)));
+  const location = useQuery({
+    queryKey: ['article-catalog-position', userId, scope && scopeKey(scope), currentArticle?.articleId],
+    enabled: active && !!currentArticle,
+    queryFn: ({signal}) => visibleFolderPath(currentArticle!, signal),
+    retry: false,
+  });
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [detachedOpen, setDetachedOpen] = useState(false);
+  const toggle = useCallback((key: string, open: boolean) => {
+    setOpened(previous => {
+      if (previous.has(key) === open) return previous;
+      const next = new Set(previous);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const autoPath = location.isError ? undefined : location.data;
+  const workspaceKey = scope && branchKey(scope, null);
+  useEffect(() => {
+    if (!active || !workspaceKey || !autoPath?.length) return;
+    setOpened(previous => new Set([...previous, workspaceKey, ...autoPath.map(folder => branchKey(folder.scope, folder.id))]));
+  }, [active, autoPath, workspaceKey]);
+
+  return <nav className={styles.catalog} aria-label={i18nText('app.article.basicwriting.373c02f4')}>
+    <ul className={styles.list}>
+      {orderedWorkspaces.map(workspace => <CatalogBranch key={scopeKey(workspace.scope)} {...props}
+                                                         scope={workspace.scope} workspace={workspace}
+                                                         path={[]} opened={opened} onToggle={toggle}
+                                                         autoPath={sameScope(workspace.scope, scope) ? autoPath : undefined}/>)}
+    </ul>
+    {directory.loading && <div className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</div>}
+    {!directory.loading && !!directory.error && <button type="button" className={styles.statusButton}
+                                                        onClick={() => void directory.load()}>{homeLabel('folderLoadFailed')}</button>}
+    {!directory.loading && !directory.error && directory.nextCursor &&
+      <button type="button" className={styles.statusButton}
+              onClick={() => void directory.loadMore()}>{homeLabel('moreWorkspaces')}</button>}
+    {!orderedWorkspaces.length && !directory.loading && !directory.error &&
+      <div className={styles.status}>{i18nText('app.common.noResults')}</div>}
+    <DetachedCatalog {...props} open={detachedOpen} onToggleOpen={() => setDetachedOpen(value => !value)}
+                     opened={opened} onToggle={toggle} autoPath={autoPath}/>
+  </nav>;
+}
+
+interface BranchProps extends Props {
+  scope: ArticleScope;
+  workspace?: WorkspaceSelection;
+  path: Folder[];
+  opened: ReadonlySet<string>;
+  onToggle: (key: string, open: boolean) => void;
+  autoPath?: Folder[];
+}
+
+function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...props}: Props & {
+  open: boolean;
+  onToggleOpen: () => void;
+  opened: ReadonlySet<string>;
+  onToggle: BranchProps['onToggle'];
+  autoPath?: Folder[];
+}) {
+  const client = useQueryClient();
+  const pages = useInfiniteQuery({
+    queryKey: detachedKey(props.userId),
+    enabled: props.active && open,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam, signal}) => listDetachedCatalog(pageParam, signal),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+    retry: false,
+  });
+  const data = pages.isError ? [] : pages.data?.pages ?? [];
+  const folders = new Map(data.flatMap(page => page.folders).map(folder => [branchKey(folder.scope, folder.id), folder]));
+  const articles = new Map(data.flatMap(page => page.articles).map(article => [branchKey(article.scope, article.articleId), article]));
+  const first = autoPath?.[0];
+
+  return <div className={styles.detached}>
+    <button type="button" className={styles.node} aria-expanded={open} onClick={onToggleOpen}>
+      <span className={styles.arrow} aria-hidden>{open ? <DownOutlined/> : <RightOutlined/>}</span>
+      <span className={styles.folderIcon} aria-hidden>{open ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
+      <span className={styles.name}>{detachedLabel()}</span>
+    </button>
+    {open && <ul className={styles.children}>
+      {[...folders].map(([key, folder]) => <CatalogBranch key={key} {...props} scope={folder.scope}
+                                                          path={[folder]} opened={opened} onToggle={onToggle}
+                                                          autoPath={first?.id === folder.id && sameScope(first.scope, folder.scope) ? autoPath : undefined}/>)}
+      {[...articles].map(([key, article]) => <CatalogArticleRow key={key} article={article} active={props.active}
+                                                                currentArticle={props.currentArticle}
+                                                                onOpenArticle={props.onOpenArticle}/>)}
+      {pages.isFetching && !data.length &&
+        <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
+      {pages.isError && <li>
+        <button type="button" className={styles.statusButton} onClick={() => {
+          // A continuation can expire while the sidebar stays open. Restart the list on a failed next page.
+          void client.resetQueries({queryKey: detachedKey(props.userId), exact: true});
+        }}>{homeLabel('folderLoadFailed')}</button>
+      </li>}
+      {!pages.isError && pages.hasNextPage && <li>
+        <button type="button" className={styles.statusButton}
+                disabled={pages.isFetching} onClick={() => void pages.fetchNextPage({cancelRefetch: false})}>
+          {homeLabel(pages.isFetching ? 'searchOptionsLoading' : 'moreFolders')}
+        </button>
+      </li>}
+      {pages.isSuccess && !pages.hasNextPage && !folders.size && !articles.size &&
+        <li className={styles.status}>{i18nText('app.common.noResults')}</li>}
+    </ul>}
+  </div>;
+}
+
+function CatalogBranch({
+                         userId, active, currentArticle, onOpenArticle, onSearchFolder, scope, workspace, path, opened,
+                         onToggle, autoPath
+                       }: BranchProps) {
+  const folder = path.at(-1);
+  const id = folder?.id ?? null;
+  const key = branchKey(scope, id);
+  const expanded = opened.has(key);
+  const autoChild = autoPath?.[path.length];
+  const soughtArticle = autoPath && autoPath.length === path.length ? currentArticle?.articleId : undefined;
+  // A null position can also represent a restricted folder. Verify root membership before expanding it.
+  const checkingRoot = !folder && !!soughtArticle;
+  const pages = useInfiniteQuery({
+    queryKey: ['article-catalog', userId, key],
+    enabled: active && (expanded || checkingRoot),
+    initialPageParam: 1,
+    queryFn: ({pageParam, signal}) => listFolders(scope, id, pageParam, signal),
+    getNextPageParam: (last, _pages, page) =>
+      last.folders.length === articleFolderPageSize || last.articles.length === articleFolderPageSize ? page + 1 : undefined,
+    retry: false,
+  });
+  const rows = pages.isError && isHidden(pages.error) ? [] : pages.data?.pages ?? [];
+  const folders = new Map(rows.flatMap(page => page.folders).map(item => [item.id, item]));
+  const articles = new Map(rows.flatMap(page => page.articles).map(item => [item.articleId, item]));
+  const locating = !!((autoChild && !folders.has(autoChild.id)) || (soughtArticle && !articles.has(soughtArticle)));
+  const selectedId = currentArticle && sameScope(currentArticle.scope, scope) && articles.has(currentArticle.articleId)
+    ? currentArticle.articleId : undefined;
+  useEffect(() => {
+    if (active && (expanded || checkingRoot) && locating && pages.hasNextPage && !pages.isFetching && !pages.isError) {
+      void pages.fetchNextPage({cancelRefetch: false});
+    }
+  }, [active, expanded, checkingRoot, locating, pages.hasNextPage, pages.isFetching, pages.isError, pages.fetchNextPage]);
+  useEffect(() => {
+    if (checkingRoot && selectedId) onToggle(key, true);
+    // Expand once when the current article is verified; the user can collapse it again afterwards.
+  }, [checkingRoot, selectedId, key, onToggle]);
+  const name = folder?.name ?? workspace?.name;
+  const fullPath = [workspace?.name ?? detachedLabel(), ...path.map(item => item.name)].join(' / ');
+  return <li>
+    <div className={styles.row}>
+      <button type="button" className={styles.node} aria-expanded={expanded} title={fullPath}
+              onClick={() => onToggle(key, !expanded)}>
+        <span className={styles.arrow} aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>
+        <span className={styles.folderIcon} aria-hidden>{expanded ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
+        <span className={styles.name}>{name}</span>
+      </button>
+      {folder && workspace && onSearchFolder &&
+        <button type="button" className={styles.search} title={homeLabel('searchInFolder')}
+                aria-label={`${homeLabel('searchInFolder')} · ${fullPath}`}
+                onClick={() => onSearchFolder({folder, path: fullPath}, workspace)}><SearchOutlined aria-hidden/>
+        </button>}
+    </div>
+    {expanded && <ul className={styles.children}>
+      {[...folders.values()].map(child => <CatalogBranch key={child.id} userId={userId} active={active}
+                                                         currentArticle={currentArticle} onOpenArticle={onOpenArticle}
+                                                         onSearchFolder={onSearchFolder} scope={scope}
+                                                         workspace={workspace}
+                                                         path={[...path, child]} opened={opened} onToggle={onToggle}
+                                                         autoPath={autoChild?.id === child.id ? autoPath : undefined}/>)}
+      {[...articles.values()].map(article => <CatalogArticleRow key={article.articleId} article={article}
+                                                                active={active}
+                                                                currentArticle={currentArticle}
+                                                                onOpenArticle={onOpenArticle}/>)}
+      {pages.isFetching && !rows.length &&
+        <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
+      {pages.isError && <li>
+        <button type="button" className={styles.statusButton} onClick={() => {
+          void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch());
+        }}>{homeLabel('folderLoadFailed')}</button>
+      </li>}
+      {!pages.isError && pages.hasNextPage && <li>
+        <button type="button" className={styles.statusButton}
+                disabled={pages.isFetching} onClick={() => void pages.fetchNextPage({cancelRefetch: false})}>
+          {homeLabel(pages.isFetching ? 'searchOptionsLoading' : 'moreFolders')}
+        </button>
+      </li>}
+      {pages.isSuccess && !folders.size && !articles.size &&
+        <li className={styles.status}>{i18nText('app.common.noResults')}</li>}
+    </ul>}
+  </li>;
+}
+
+function CatalogArticleRow({article, active, currentArticle, onOpenArticle}: {
+  article: ArticleSummary;
+} & Pick<Props, 'active' | 'currentArticle' | 'onOpenArticle'>) {
+  const selected = currentArticle?.articleId === article.articleId && sameScope(currentArticle.scope, article.scope);
+  const row = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!active || !selected) return;
+    const element = row.current;
+    const scroll = element?.closest('nav');
+    if (!element || !scroll) return;
+    const bounds = scroll.getBoundingClientRect();
+    const position = element.getBoundingClientRect();
+    if (position.top < bounds.top) scroll.scrollTop += position.top - bounds.top;
+    else if (position.bottom > bounds.bottom) scroll.scrollTop += position.bottom - bounds.bottom;
+  }, [active, selected]);
+  const title = article.title || i18nText('app.article.sidebar.spacetree.f817a1f4');
+  return <li>
+    <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
+            aria-current={selected ? 'page' : undefined} title={title} onClick={() => onOpenArticle(article)}>
+      <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
+    </button>
+  </li>;
+}

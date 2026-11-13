@@ -1,7 +1,7 @@
 import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
 import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ainew/storage';
@@ -36,8 +36,13 @@ import ArticleSkeleton from './components/article/ArticleSkeleton';
 
 export type ArticleHomeSelection = ArticleTarget & {nodeId?: string};
 
+export interface ArticleHomeRef {
+  searchInFolder: (selection: ArticleSearchFolder, workspace: WorkspaceSelection) => void;
+}
+
 interface ArticleHomeProps {
   userId: string;
+  ref?: Ref<ArticleHomeRef>;
   onArticleSelect?: (selection: ArticleHomeSelection) => void;
   onArticleCreated?: (article: ArticleTarget) => void;
 }
@@ -49,7 +54,24 @@ type CreateAttempt = {key: string; nodeId: string};
 type ImportRequest = { workspace?: WorkspaceSelection; credential: string | null };
 type ScopeNotice = 'folderOutOfScope' | 'folderUnavailable' | 'authorOutOfScope';
 
-export default function ArticleHome({userId, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
+export function useArticleHomeCapabilities(userId: string) {
+  return useQuery({
+    queryKey: ['article-home-capabilities', userId],
+    enabled: !!userId,
+    queryFn: async ({signal}) => {
+      const result = await getWritingCapabilities(signal);
+      const capabilities = result.data?.capabilities;
+      if (!result.success || typeof capabilities?.writing !== 'boolean') {
+        throw new Error('Invalid article capabilities');
+      }
+      return capabilities;
+    },
+    retry: false,
+    gcTime: 0,
+  });
+}
+
+export default function ArticleHome({userId, ref, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
   const workspace = useCurrentWorkspace(userId);
   const [selectedWorkspaces, setSelectedWorkspaces] = useState<WorkspaceSelection[]>();
   const workspaces = selectedWorkspaces ?? (workspace ? [workspace] : []);
@@ -80,26 +102,28 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const scroll = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const capabilities = useQuery({
-    queryKey: ['article-home-capabilities', userId],
-    enabled: !!userId,
-    queryFn: async ({signal}) => {
-      const result = await getWritingCapabilities(signal);
-      const capabilities = result.data?.capabilities;
-      if (!result.success || typeof capabilities?.writing !== 'boolean') {
-        throw new Error('Invalid article capabilities');
-      }
-      return capabilities;
-    },
-    retry: false,
-    gcTime: 0,
-  });
+  const capabilities = useArticleHomeCapabilities(userId);
   const writing = capabilities.data?.writing === true;
   const keywordSearch = writing && capabilities.data?.keywordSearch === true;
   const canSearchSemantically = keywordSearch && capabilities.data?.semanticSearch === true;
   const searchMode = canSearchSemantically && semanticSearch && !titleOnly ? 'HYBRID'
     : capabilities.data?.esProjection ? 'INDEXED' : 'SQL';
   const organization = writing && capabilities.data?.organization === true;
+  const applyFolder = (selection: ArticleSearchFolder) => {
+    setFolder(selection);
+    setFolderPickerOpen(false);
+    setScopeNotices([]);
+  };
+  useImperativeHandle(ref, () => ({
+    searchInFolder(selection, directoryWorkspace) {
+      if (!organization || !keywordSearch) return;
+      if (workspaces.length && !workspaces.some(item => sameScope(item.scope, selection.folder.scope))) {
+        setSelectedWorkspaces([directoryWorkspace]);
+      }
+      setConditionsExpanded(true);
+      applyFolder(selection);
+    },
+  }));
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
   const tag = organization ? submittedTag : '';
@@ -161,6 +185,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
 
   function articleCreated(article: ArticleTarget) {
     void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+    void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
     if (mounted.current) {
       toast.success(i18nText('app.article.article.articlehome.created'));
       onArticleCreated?.(article);
@@ -319,6 +344,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                                                void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
                                                void queryClient.invalidateQueries({queryKey: ['article-search-authors', userId]});
                                                void queryClient.invalidateQueries({queryKey: ['article-search-folders', userId]});
+                                               void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
+                                               void queryClient.invalidateQueries({queryKey: ['article-catalog-position', userId]});
                                              }}/>}
           <div className="ml-auto flex flex-wrap gap-2">
             {canImport && <Button autoInsertSpace={false} disabled={creating || !!templateRequest || !!activeImport}
@@ -395,11 +422,8 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
       </div>
 
       {folderPickerOpen && <ArticleSearchFolderPicker key={workspaceFilterKey} userId={userId} workspaces={workspaces}
-                                                      onClose={() => setFolderPickerOpen(false)} onSelect={value => {
-        setFolder(value);
-        setFolderPickerOpen(false);
-        setScopeNotices([]);
-      }}/>}
+                                                      onClose={() => setFolderPickerOpen(false)}
+                                                      onSelect={applyFolder}/>}
 
       {activeImport && !activeImport.workspace && <ArticleWorkspacePicker userId={userId} workspaces={workspaces}
                                                                           title={i18nText('app.article.article.articlehome.importWorkspace')}
@@ -421,6 +445,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
                                                                              });
                                                                            } else {
                                                                              void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+                                                                             void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
                                                                            }
                                                                          }}/>}
 

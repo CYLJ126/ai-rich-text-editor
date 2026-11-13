@@ -5,7 +5,7 @@ import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage'
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {type ArticleDetail, locateWritingArticle, submitArticleWrite} from '@/services/arte-article/writing';
 import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
-import {ArticleSidebarLayout} from './ArticleSidebarLayout';
+import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
@@ -37,9 +37,9 @@ const detail: ArticleDetail = {
   characterCount: 5, editable: true, commentable: false, shareable: false, exportable: false,
 };
 
-function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn()) {
+function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef) {
   return <LayoutMenuContextProvider>
-    <ArticleSidebarLayout viewingArticle>
+    <ArticleSidebarLayout viewingArticle navigation={navigation}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={false}
                           collaboration={collaboration}
                           governance aiWriting automation keywordSearch={false} esProjection={false}
@@ -285,6 +285,21 @@ describe('原版文章内容页', () => {
     expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveAttribute('readonly');
     expect((await screen.findByText('原来的正文')).closest('.tiptap')).toHaveAttribute('contenteditable', 'false');
     expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('切换目录文章前确认未保存的修改', async () => {
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    const navigation: ArticleNavigationRef = {current: null};
+    render(articlePage('doc', false, vi.fn(), navigation));
+    const title = await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.change(title, {target: {value: '修改后尚未保存'}});
+    const openNext = vi.fn();
+    act(() => navigation.current?.(openNext));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('切换文章');
+    expect(openNext).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', {name: '保留本地修改并离开'}));
+    expect(openNext).toHaveBeenCalledOnce();
   });
 
   it('复用章节树并定位同名标题，其他辅助栏 Tab 保持空页', async () => {

@@ -1001,6 +1001,7 @@ export default {
   'app.article.sidebar.spacetree.dd47a0d8': 'Current Permission: {value0}',
   'app.article.sidebar.spacetree.df1c9393': 'Failed to Leave Share',
   'app.article.sidebar.spacetree.f817a1f4': '(untitled)',
+  'app.article.sidebar.catalog.detached': 'Separately accessible',
 
   // components/Article/components/sidebar/TableOfContents.tsx
   'app.article.sidebar.tableofcontents.5738d1de': 'Chapter List',
