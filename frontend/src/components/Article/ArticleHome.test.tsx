@@ -1,10 +1,19 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import {listOrganizedArticles} from '@/services/arte-article/organization';
 import {searchArticles} from '@/services/arte-article/search';
-import {type ArticleSummary, getWritingCapabilities, listWritingArticles} from '@/services/arte-article/writing';
+import {
+  type ArticleSummary,
+  createWritingArticle,
+  getWritingCapabilities,
+  getWritingSession,
+  listWritingArticles
+} from '@/services/arte-article/writing';
+import type {WorkspaceScope} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 
 vi.mock('@umijs/max', () => ({
@@ -15,9 +24,21 @@ vi.mock('@umijs/max', () => ({
 }));
 vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn()}));
 vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn()}));
+vi.mock('@/features/article/governance/ArticleTemplatePicker', () => ({
+  default: ({scope, subjectId, onCreate}: {scope: WorkspaceScope; subjectId: string; onCreate: (id: string) => void}) =>
+    <button onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
+}));
 vi.mock('@/services/arte-article/writing', () => ({
+  createWritingArticle: vi.fn(),
   getWritingCapabilities: vi.fn(),
+  getWritingSession: vi.fn(),
   listWritingArticles: vi.fn(),
+}));
+vi.mock('sonner', () => ({toast: {success: vi.fn(), error: vi.fn()}}));
+vi.mock('@/features/workspace/useWorkspace', () => ({
+  useCurrentWorkspace: useSelectedWorkspace,
+  useWorkspaceDirectory: () => ({current: useSelectedWorkspace(), records: workspaces, exhausted: true, select: selectWorkspace}),
+  protectWorkspaceChange: (_userId: string, _scope: WorkspaceScope, proceed: () => void) => proceed(),
 }));
 
 const article: ArticleSummary = {
@@ -33,15 +54,30 @@ const article: ArticleSummary = {
   updatedAt: '2026-11-13T00:00:00Z',
 };
 const otherArticle = {...article, scope: {...article.scope, workspaceId: 'space-b'}, articleId: 'article-02', title: 'Beta'};
+const workspaces = [{scope: article.scope, name: '空间 A', state: 0}, {scope: otherArticle.scope, name: '空间 B', state: 0}];
+let currentWorkspace: (typeof workspaces)[number] | null = null;
+const selectWorkspace = vi.fn();
+function subscribeWorkspace() { return () => {}; }
+function useSelectedWorkspace() {
+  return useSyncExternalStore(subscribeWorkspace, () => currentWorkspace);
+}
 const capability = vi.mocked(getWritingCapabilities);
 const list = vi.mocked(listWritingArticles);
 const organized = vi.mocked(listOrganizedArticles);
 const search = vi.mocked(searchArticles);
+const create = vi.mocked(createWritingArticle);
+const creationReceipt = {
+  operationId: 'create-operation', status: 1 as const, delivery: 0 as const, resultVersion: 1,
+  acceptedAt: article.updatedAt, completedAt: article.updatedAt,
+  value: {articleId: otherArticle.articleId, articleVersion: 1, revisionNo: 1, contentDigest: 'digest', noChange: false},
+};
 
-function mount() {
+function mount(onArticleCreated?: (article: {scope: WorkspaceScope; articleId: string}) => void) {
   const select = vi.fn();
   const client = new QueryClient();
-  render(<QueryClientProvider client={client}><ArticleHome userId="owner" onArticleSelect={select}/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}>
+    <ArticleHome userId="owner" onArticleSelect={select} onArticleCreated={onArticleCreated}/>
+  </QueryClientProvider>);
   return select;
 }
 
@@ -59,6 +95,8 @@ describe('Article home', () => {
   let visible: (() => void) | undefined;
   beforeEach(() => {
     vi.resetAllMocks();
+    sessionStorage.clear();
+    currentWorkspace = null;
     visible = undefined;
     vi.stubGlobal('IntersectionObserver', class {
       constructor(callback: (entries: {isIntersecting: boolean}[]) => void) {
@@ -69,7 +107,7 @@ describe('Article home', () => {
     });
     capability.mockResolvedValue({
       success: true,
-      data: {capabilities: {writing: true, keywordSearch: true, organization: true}},
+      data: {capabilities: {writing: true, keywordSearch: true, organization: true, governance: true}},
     });
   });
   afterEach(() => {
@@ -95,6 +133,7 @@ describe('Article home', () => {
   });
 
   it('combines a submitted keyword and tag, renders a literal highlight and retains the matched node', async () => {
+    currentWorkspace = workspaces[0];
     list.mockResolvedValue({items: [article], nextCursor: null});
     organized.mockResolvedValue({items: [otherArticle], nextCursor: null});
     search.mockResolvedValue({items: [{article, excerpt: 'Result a+b here', nodeId: 'node-3'}],
@@ -103,18 +142,158 @@ describe('Article home', () => {
     await screen.findByText('Alpha');
     const keyword = screen.getByRole('searchbox');
     submit(keyword, ' a+b ');
-    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({keyword: 'a+b', tag: undefined}), expect.any(AbortSignal)));
+    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], keyword: 'a+b', tag: undefined,
+    }), expect.any(AbortSignal)));
     expect((await screen.findByText('a+b')).tagName).toBe('MARK');
     fireEvent.click(screen.getByText('Alpha'));
     expect(select).toHaveBeenCalledWith({scope: article.scope, articleId: article.articleId, nodeId: 'node-3'});
 
-    fireEvent.click(screen.getByRole('button', {name: /展开/}));
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    expect(screen.getByRole('button', {name: '收起更多条件'})).toHaveAttribute('aria-expanded', 'true');
     submit(screen.getByPlaceholderText('输入标签名称'), ' research ');
     await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({keyword: 'a+b', tag: 'research'}), expect.any(AbortSignal)));
     fireEvent.change(keyword, {target: {value: ''}});
     await screen.findByText('Beta');
-    expect(organized).toHaveBeenCalledWith(expect.objectContaining({workspaceFilters: [], limit: 10}), 'ALL', 'research', expect.any(AbortSignal));
-    fireEvent.click(screen.getByRole('button', {name: /收起/}));
+    expect(organized).toHaveBeenCalledWith(expect.objectContaining({workspaceFilters: [article.scope], limit: 10}), 'ALL', 'research', expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole('button', {name: '收起更多条件'}));
+    expect(screen.queryByPlaceholderText('输入标签名称')).not.toBeInTheDocument();
     await screen.findByText('Alpha');
+  });
+
+  it('filters list and search by multiple spaces and clears back to all readable articles', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValueOnce({items: [article], nextCursor: 'space-a-cursor'})
+      .mockResolvedValueOnce({items: [article, otherArticle], nextCursor: null})
+      .mockResolvedValueOnce({items: [otherArticle], nextCursor: null});
+    search.mockResolvedValueOnce({items: [{article: otherArticle}], nextCursor: 'space-b-search', scanLimited: false, mode: 'SQL'})
+      .mockResolvedValueOnce({items: [{article}, {article: otherArticle}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    mount();
+    const trigger = screen.getByRole('button', {name: '选择工作空间'});
+    const createButton = screen.getByRole('button', {name: '新建文章'});
+    const keyword = await screen.findByRole('searchbox');
+    expect(trigger.compareDocumentPosition(keyword) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await screen.findByText('Alpha');
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', {name: '空间 B'}));
+    await screen.findByText('Beta');
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(createButton).toBeDisabled();
+    expect(list).toHaveBeenLastCalledWith({workspaceFilters: [article.scope, otherArticle.scope], limit: 40, cursor: undefined}, expect.any(AbortSignal));
+    expect(screen.getByRole('menuitemcheckbox', {name: '空间 B'})).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', {name: '空间 A'}));
+    await screen.findByText('Beta');
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith({workspaceFilters: [otherArticle.scope], limit: 40, cursor: undefined}, expect.any(AbortSignal));
+
+    fireEvent.click(trigger);
+    submit(keyword, 'match');
+    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [otherArticle.scope], keyword: 'match', cursor: undefined,
+    }), expect.any(AbortSignal)));
+    await screen.findByText('Beta');
+    fireEvent.click(trigger);
+    await screen.findByRole('menuitemcheckbox', {name: '空间 B'});
+    expect(screen.queryByRole('menuitem', {name: '清空工作空间筛选'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '清空工作空间筛选'}));
+    await screen.findByText('Alpha');
+    expect(keyword).toHaveValue('match');
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(trigger).toHaveTextContent('全部空间');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(createButton).toBeDisabled();
+    expect(selectWorkspace).not.toHaveBeenCalled();
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [], keyword: 'match', cursor: undefined,
+    }), expect.any(AbortSignal));
+  });
+
+  it('creates a blank article in the selected workspace, calls the success hook and refreshes the list', async () => {
+    list.mockResolvedValue({items: [], nextCursor: null});
+    let complete!: (receipt: typeof creationReceipt) => void;
+    create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const onCreated = vi.fn();
+    mount(onCreated);
+    const button = screen.getByRole('button', {name: '新建文章'});
+    expect(button).toBeDisabled();
+    await screen.findByText('暂无文章');
+    expect(button.compareDocumentPosition(screen.getByRole('searchbox')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: '选择工作空间'}));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', {name: '空间 B'}));
+    await waitFor(() => expect(button).toBeEnabled());
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({workspaceFilters: [otherArticle.scope]}), expect.any(AbortSignal)));
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(create).toHaveBeenCalledExactlyOnceWith(otherArticle.scope, '', {
+      schemaVersion: 'article-tiptap-v1',
+      json: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: expect.any(String)}}]},
+    }, expect.any(String));
+    list.mockResolvedValue({items: [otherArticle], nextCursor: null});
+    await act(async () => complete(creationReceipt));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith({scope: otherArticle.scope, articleId: otherArticle.articleId});
+    await screen.findByText('Beta');
+  });
+
+  it('retries an unconfirmed creation with the original request after remounting', async () => {
+    currentWorkspace = workspaces[1];
+    list.mockResolvedValue({items: [], nextCursor: null});
+    create.mockRejectedValueOnce(new TypeError('connection lost')).mockResolvedValueOnce(creationReceipt);
+    mount();
+    await screen.findByText('暂无文章');
+    fireEvent.click(screen.getByRole('button', {name: '新建文章'}));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('重试原请求')));
+    cleanup();
+
+    const onCreated = vi.fn();
+    mount(onCreated);
+    await screen.findByText('暂无文章');
+    fireEvent.click(screen.getByRole('button', {name: '新建文章'}));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls).toEqual([create.mock.calls[0], create.mock.calls[0]]);
+  });
+
+  it('places the five article views before the search row and scopes list and keyword requests by view', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    organized.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    mount();
+    await screen.findByText('Alpha');
+    const views = ['全部', '我的创建', '与我共享', '最近阅读', '收藏'].map(name => screen.getByRole('radio', {name}));
+    const keyword = screen.getByRole('searchbox');
+    const controls = [screen.getByRole('button', {name: '选择工作空间'}), ...views,
+      screen.getByRole('button', {name: '展开更多条件'}), screen.getByRole('button', {name: '从模板创建'}),
+      screen.getByRole('button', {name: '新建文章'}), keyword];
+    controls.slice(1).forEach((item, index) => {
+      expect(controls[index].compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+    expect(views[0]).toBeChecked();
+    fireEvent.click(views[1]);
+    await waitFor(() => expect(organized).toHaveBeenCalledWith({workspaceFilters: [article.scope], limit: 40, cursor: undefined},
+      'CREATED', undefined, expect.any(AbortSignal)));
+    submit(keyword, 'match');
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], keyword: 'match', view: 'CREATED', cursor: undefined,
+    }), expect.any(AbortSignal)));
+    fireEvent.click(views[4]);
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], keyword: 'match', view: 'FAVORITES', cursor: undefined,
+    }), expect.any(AbortSignal)));
+    expect(keyword).toHaveValue('match');
+  });
+
+  it('opens templates for the selected workspace and forwards the created article', async () => {
+    currentWorkspace = workspaces[1];
+    list.mockResolvedValue({items: [], nextCursor: null});
+    vi.mocked(getWritingSession).mockResolvedValue({success: true, data: {subjectId: 'article-subject'}});
+    const onCreated = vi.fn();
+    mount(onCreated);
+    await screen.findByText('暂无文章');
+    expect(getWritingSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name: '从模板创建'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'article-subject / space-b'}));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith({scope: otherArticle.scope, articleId: 'template-article'});
+    expect(screen.queryByRole('button', {name: 'article-subject / space-b'})).not.toBeInTheDocument();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
 });

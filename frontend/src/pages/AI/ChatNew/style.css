@@ -419,22 +419,6 @@
   flex: 1 1 8rem;
 }
 
-.ainew-workspace-select.ant-btn {
-  min-width: 0;
-  padding-inline: 5px;
-}
-
-.ainew-workspace-select.ant-btn > .ainew-workspace-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ainew-workspace-select.ant-btn > .anticon {
-  flex-shrink: 0;
-}
-
 .ainew-directory-tools {
   gap: 0;
   flex: none;
@@ -543,10 +527,6 @@
 
 .ainew-settings .ant-typography {
   font-family: inherit;
-}
-
-.ainew-connection-form .ant-form-item:last-child {
-  margin-bottom: 0;
 }
 
 .ainew-access-instructions ol {

@@ -9,5 +9,5 @@ export default function ArticlePage() {
   const {initialState} = useModel('@@initialState');
   const user = initialState?.currentUser;
   const userId = String(user?.id ?? user?.userid ?? '');
-  return userId ? <ArticleHome key={userId} userId={userId} onArticleSelect={openArticle}/> : null;
+  return userId ? <ArticleHome key={userId} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}/> : null;
 }

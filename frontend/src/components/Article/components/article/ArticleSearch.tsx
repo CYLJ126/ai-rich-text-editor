@@ -16,6 +16,7 @@ export interface ArticleSearchInfo {
   onChange?: (param: ArticleSearchParam, expanded: boolean) => void; // 搜索条件变化时的回调
   onExpand?: (expanded: boolean) => void;// expanded 为 true 表示展开更多搜索条件
   homeSearch?: {
+    expanded: boolean;
     keywordSearch: boolean;
     tagSearch: boolean;
     onKeywordSearch: (keyword: string) => void;
@@ -126,13 +127,13 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
     const [catalogIds, setCatalogIds] = useState<number[]>([]);
     // 标签 ID 集合
     const [tags, setTags] = useState<number[]>([]);
-    const [tagName, setTagName] = useState('');
     // 字数范围
     const [characterCountRange, setCharacterCountRange] = useState<number[]>([0, MAX_CHARACTER_COUNT]);
     // 是否语义搜索，为 true 则与关键词相关的内容都会搜索到
     const [semanticSearch, setSemanticSearch] = useState<boolean>(false);
     // 搜索条件展开状态
-    const [expanded, setExpanded] = useState<boolean>(false);
+    const [localExpanded, setExpanded] = useState(false);
+    const expanded = homeSearch?.expanded ?? localExpanded;
 
     // 用户下拉
     const [authorOptions, setAuthorOptions] = useState<{ value: string; label: string }[]>([]);
@@ -207,10 +208,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
       const next = !expanded;
       setExpanded(next);
       onExpand?.(next);
-      if (!next && homeSearch) {
-        setTagName('');
-        homeSearch.onTagSearch('');
-      }
     };
 
     // ── TreeSelect 搜索过滤 ──
@@ -354,7 +351,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
       <div className="flex flex-col gap-3 mb-[20px]" style={{width}}>
         {/* ── 第 0 行：搜索框 + 收起/展开按钮 ── */}
         <div className="flex gap-2 items-center">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <Input.Search
               placeholder={i18nText("app.article.article.articlesearch.73e5f0c2")}
               enterButton={<SearchOutlined/>}
@@ -376,7 +373,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               size={size}
             />
           </div>
-          <Button
+          {!homeSearch && <Button
             size={size}
             icon={expanded ? <UpOutlined/> : <DownOutlined/>}
             onClick={toggleExpand}
@@ -384,7 +381,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
             style={{width: size === 'large' ? undefined : 70}}
           >
             {expanded ? i18nText("app.article.article.articlesearch.0e56f79c") : i18nText("app.article.article.articlesearch.05708f44")}
-          </Button>
+          </Button>}
         </div>
 
         {/* ── 展开区域 ── */}
@@ -425,8 +422,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
                 disabled={!homeSearch.tagSearch}
                 maxLength={100}
                 placeholder={i18nText("app.article.article.articlehome.tag")}
-                value={tagName}
-                onChange={event => setTagName(event.target.value)}
                 onSearch={homeSearch.onTagSearch}
               /> : <TreeSelect
                 multiple

@@ -26,7 +26,7 @@ export default function ConversationDirectoryHeader({
   searching?: boolean;
   onCreate: () => void; onCollapse: () => void;
   workspaceSelectOpen?: boolean; onWorkspaceSelectOpenChange?: (open: boolean) => void;
-  onConnect: () => void; onPlatformConfig: () => void;
+  onConnect: (scope: AiScope) => void; onPlatformConfig: () => void;
 }) {
   const [notice, setNotice] = useState('');
   const createLabel = pendingCreate ? '确认原创建操作' : '新建会话';

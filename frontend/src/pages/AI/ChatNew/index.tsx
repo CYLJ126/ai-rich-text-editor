@@ -9,8 +9,6 @@ import {
   Descriptions,
   Empty,
   Flex,
-  Form,
-  Input,
   Modal,
   Result,
   Segmented,
@@ -100,7 +98,7 @@ function WorkspaceChat({
   workspaceManager: React.ReactNode;
   workspaceRevision: number;
   onChooseWorkspace: () => void;
-  onConnect: () => void; onPlatformConfig: () => void;
+  onConnect: (scope: AiScope) => void; onPlatformConfig: () => void;
   workspace: Pick<WorkspaceView, 'scope' | 'name'> & { state: WorkspaceView['state'] | null };
   t: (key: string) => string;
   translate: (id: string) => string;
@@ -910,7 +908,6 @@ export default function ChatNewPage() {
   const t = (key: string) => translate(`app.aiChat.${key}`);
   const current = useCurrentWorkspace(userId);
   const protect = useRef<((proceed: () => void) => void) | null>(null);
-  const [connectionOpen, setConnectionOpen] = useState(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const catalogUnsafe = false;
   const [preparationUnsafe, setPreparationUnsafe] = useState(false);
@@ -921,8 +918,6 @@ export default function ChatNewPage() {
     if (!workspaceDetailsUnsafe) setWorkspaceDetailsWarning('');
   }, [workspaceDetailsUnsafe]);
   const aiPreparationRevision = 0;
-  const [tenantId, setTenantId] = useState('');
-  const [workspaceId, setWorkspaceId] = useState('');
   const fixedScopeKey = `arte.ainew.fixedScope.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
   const [legacy, setLegacy] = useState<{ userId: string; scope: AiScope } | null>(() => {
     const candidate = readValue<AiScope>(fixedScopeKey).value;
@@ -996,6 +991,10 @@ export default function ChatNewPage() {
     previousAccount.current = userId;
   }, [userId]);
   if (!userId) return <Alert type="info" title="请登录后使用 AI 聊天。"/>;
+  const connectWorkspace = (scope: AiScope) => {
+    writeValue(fixedScopeKey, scope);
+    setLegacy({userId, scope});
+  };
   const openModelConfiguration = () => {
     const source = workspace?.state !== null ? workspace?.scope : undefined;
     const proceed = () => history.push(aiLocation('models', userId, source ? {chat: source, returnTo: 'chat'} : {}));
@@ -1012,7 +1011,7 @@ export default function ChatNewPage() {
         userId={userId}
         scope={workspace?.scope}
         name={workspace?.name}
-        onConnect={() => setConnectionOpen(true)}
+        onConnect={connectWorkspace}
         onPlatformConfig={() => {
           const proceed = () => history.push('/AI/ModelPlans');
           if (protect.current) protect.current(proceed); else proceed();
@@ -1050,7 +1049,7 @@ export default function ChatNewPage() {
           protectRef={protect}
           onChooseWorkspace={() => setWorkspaceRevision(value => value + 1)}
           workspaceRevision={workspaceRevision}
-          onConnect={() => setConnectionOpen(true)} onPlatformConfig={() => {
+          onConnect={connectWorkspace} onPlatformConfig={() => {
           const proceed = () => history.push('/AI/ModelPlans');
           if (protect.current) protect.current(proceed); else proceed();
         }}
@@ -1060,36 +1059,5 @@ export default function ChatNewPage() {
         <Typography.Paragraph>请选择或初始化个人默认空间；也可连接当前账号已有的合法 AI 工作空间。</Typography.Paragraph>
         {workspaceFallback}
       </Flex>}
-    {/* 工作空间选择弹窗 */}
-    <Modal title="连接已有 AI 工作空间" open={connectionOpen} onCancel={() => setConnectionOpen(false)}
-           okButtonProps={{disabled: !chatScopeSchema.safeParse({tenantId, workspaceId}).success}} onOk={() => {
-      const scope = chatScopeSchema.parse({tenantId, workspaceId});
-      const proceed = () => {
-        writeValue(fixedScopeKey, scope);
-        setLegacy({userId, scope});
-        setConnectionOpen(false);
-      };
-      if (workspaceDetailsUnsafe) {
-        setWorkspaceDetailsWarning('请先保存或放弃空间详情修改，再离开或切换空间。');
-        return;
-      }
-      if (catalogUnsafe || preparationUnsafe) return;
-      if (protect.current) protect.current(proceed); else proceed();
-    }}>
-      <Typography.Paragraph>填写当前账号已有授权的真实范围。发现、会话及发送仍由后端授权检查。</Typography.Paragraph>
-      {/* 填写租户 ID 和工作空间 ID */}
-      <Form layout="vertical" name="ai-new-workspace-connection" component="div" className="ainew-connection-form">
-        <Form.Item label="租户 ID" htmlFor="ai-new-tenant-id" required>
-          <Input id="ai-new-tenant-id" aria-label="已有 AI 租户 ID" placeholder="租户 ID" maxLength={256}
-                 value={tenantId}
-                 onChange={event => setTenantId(event.target.value)}/>
-        </Form.Item>
-        <Form.Item label="工作空间 ID" htmlFor="ai-new-workspace-id" required>
-          <Input id="ai-new-workspace-id" aria-label="已有 AI 空间 ID" placeholder="工作空间 ID" maxLength={256}
-                 value={workspaceId}
-                 onChange={event => setWorkspaceId(event.target.value)}/>
-        </Form.Item>
-      </Form>
-    </Modal>
   </Flex>;
 }

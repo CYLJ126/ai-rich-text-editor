@@ -1,11 +1,23 @@
-import {ReadOutlined} from '@ant-design/icons';
-import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
-import {Alert, Button, Empty, Row, Spin, Typography} from 'antd';
+import {DownOutlined, ReadOutlined, UpOutlined} from '@ant-design/icons';
+import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Alert, Button, Empty, Row, Segmented, Spin, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
-import {allAccessibleArticles} from '@/services/arte-article/contract';
-import {listOrganizedArticles} from '@/services/arte-article/organization';
+import {toast} from 'sonner';
+import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
+import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
+import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
+import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
+import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
+import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
 import {type ArticleMatch, searchArticles} from '@/services/arte-article/search';
-import {type ArticleTarget, getWritingCapabilities, listWritingArticles} from '@/services/arte-article/writing';
+import {
+  type ArticleTarget,
+  createWritingArticle,
+  getWritingCapabilities,
+  getWritingSession,
+  listWritingArticles
+} from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import {ArticleCardPreview} from './components/article/ArticleCard';
@@ -17,13 +29,31 @@ export type ArticleHomeSelection = ArticleTarget & {nodeId?: string};
 interface ArticleHomeProps {
   userId: string;
   onArticleSelect?: (selection: ArticleHomeSelection) => void;
+  onArticleCreated?: (article: ArticleTarget) => void;
 }
 
 const {Title} = Typography;
+const MAX_WORKSPACE_FILTERS = 100;
+const FEED_VIEWS = ['ALL', 'CREATED', 'SHARED', 'RECENT', 'FAVORITES'] as const satisfies readonly FeedView[];
+type CreateAttempt = {key: string; nodeId: string};
 
-export default function ArticleHome({userId, onArticleSelect}: ArticleHomeProps) {
+export default function ArticleHome({userId, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
+  const workspace = useCurrentWorkspace(userId);
+  const [selectedWorkspaces, setSelectedWorkspaces] = useState<WorkspaceSelection[]>();
+  const workspaces = selectedWorkspaces ?? (workspace ? [workspace] : []);
+  const workspaceFilters = workspaces.map(item => item.scope);
+  const workspaceFilterKey = JSON.stringify(workspaceFilters.map(({tenantId, workspaceId}) => [tenantId, workspaceId]));
+  const creationWorkspace = workspaces.length === 1 ? workspaces[0] : undefined;
   const [submittedKeyword, setKeyword] = useState('');
   const [submittedTag, setTag] = useState('');
+  const [selectedView, setView] = useState<FeedView>('ALL');
+  const [conditionsExpanded, setConditionsExpanded] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [templateRequest, setTemplateRequest] = useState<{scope: ArticleScope; credential: string | null}>();
+  const createInFlight = useRef(false);
+  const pendingCreates = useRef(new Map<string, CreateAttempt>());
+  const mounted = useRef(false);
+  const queryClient = useQueryClient();
   const pageHeight = useComponentHeight(0, 500);
   const scroll = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -44,19 +74,88 @@ export default function ArticleHome({userId, onArticleSelect}: ArticleHomeProps)
   });
   const writing = capabilities.data?.writing === true;
   const keywordSearch = writing && capabilities.data?.keywordSearch === true;
-  const tagSearch = writing && capabilities.data?.organization === true;
+  const organization = writing && capabilities.data?.organization === true;
+  const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
-  const tag = tagSearch ? submittedTag : '';
-  const showRecent = !keyword && !tag;
+  const tag = organization ? submittedTag : '';
+  const showCards = !keyword && !tag;
+  const canCreate = writing && creationWorkspace?.state === 0;
+  const templatesEnabled = writing && capabilities.data?.governance === true;
+  const templateSession = useQuery({
+    queryKey: ['article-home-template-session', userId],
+    enabled: !!templateRequest,
+    queryFn: async ({signal}) => {
+      const session = await getWritingSession(signal);
+      if (!session.success || !session.data?.subjectId) throw new Error('Missing article subject');
+      return session.data.subjectId;
+    },
+    retry: false,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function articleCreated(article: ArticleTarget) {
+    void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+    if (mounted.current) {
+      toast.success(i18nText('app.article.article.articlehome.created'));
+      onArticleCreated?.(article);
+    }
+  }
+
+  async function createArticle() {
+    const scope = creationWorkspace?.scope;
+    if (!scope || !canCreate || createInFlight.current) return;
+    createInFlight.current = true;
+    setCreating(true);
+    const credential = currentAiCredential();
+    const recoveryKey = storageKey({userId, scope}, 'article-home-create');
+    const stillCurrent = () => mounted.current && currentAiCredential() === credential;
+    const clearAttempt = () => {
+      pendingCreates.current.delete(recoveryKey);
+      removeValue(recoveryKey);
+    };
+    let created: ArticleTarget;
+    try {
+      const stored = readValue<CreateAttempt>(recoveryKey).value;
+      const attempt = pendingCreates.current.get(recoveryKey)
+        ?? (typeof stored?.key === 'string' && typeof stored.nodeId === 'string' ? stored
+          : {key: crypto.randomUUID(), nodeId: crypto.randomUUID()});
+      pendingCreates.current.set(recoveryKey, attempt);
+      writeValue(recoveryKey, attempt);
+      const receipt = await createWritingArticle(scope, '', {
+        schemaVersion: ARTICLE_SCHEMA.schemaVersion,
+        json: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: attempt.nodeId}}]},
+      }, attempt.key);
+      if (!receipt.value?.articleId) throw new Error('Missing article ID');
+      created = {scope, articleId: receipt.value.articleId};
+      clearAttempt();
+    } catch (error) {
+      const rejected = error instanceof AiApiError && error.httpStatus >= 400 && error.httpStatus < 500
+        && error.httpStatus !== 408 && error.httpStatus !== 429;
+      if (rejected) clearAttempt();
+      if (stillCurrent()) toast.error(rejected
+        ? error.message : i18nText('app.article.article.articlehome.createUnconfirmed'));
+      return;
+    } finally {
+      createInFlight.current = false;
+      if (mounted.current) setCreating(false);
+    }
+    if (currentAiCredential() !== credential) return;
+    articleCreated(created);
+  }
+
   const feed = useInfiniteQuery({
-    queryKey: ['article-home', userId, keyword, tag],
+    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag],
     enabled: writing,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}) => {
-      const query = {...allAccessibleArticles(), limit: showRecent ? 40 : 10, cursor};
-      if (keyword) return searchArticles({...query, keyword, tag: tag || undefined, mode: 'SQL', view: 'ALL'}, signal);
-      const page = tag
-        ? await listOrganizedArticles(query, 'ALL', tag, signal)
+      const query = {...allAccessibleArticles(), workspaceFilters, limit: showCards ? 40 : 10, cursor};
+      if (keyword) return searchArticles({...query, keyword, tag: tag || undefined, mode: 'SQL', view}, signal);
+      const page = tag || view !== 'ALL'
+        ? await listOrganizedArticles(query, view, tag || undefined, signal)
         : await listWritingArticles(query, signal);
       return {...page, items: page.items.map((article): ArticleMatch => ({article}))};
     },
@@ -69,7 +168,7 @@ export default function ArticleHome({userId, onArticleSelect}: ArticleHomeProps)
   const pageCount = data?.pages.length ?? 0;
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [keyword, tag]);
+  }, [workspaceFilterKey, view, keyword, tag]);
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
@@ -106,17 +205,62 @@ export default function ArticleHome({userId, onArticleSelect}: ArticleHomeProps)
           {i18nText('app.article.article.articlehome.327a85a5')}
         </Title>
       </div>
-      <div className={`flex justify-center ${showRecent ? 'mb-7.5' : ''}`}>
+      <div className={`mx-auto flex w-4/5 min-w-0 flex-col gap-3 ${showCards ? 'mb-7.5' : ''}`}>
+        <div className="flex flex-wrap items-start gap-2">
+          <WorkspaceDropdown userId={userId} allowClear multiple maxSelected={MAX_WORKSPACE_FILTERS}
+                             value={workspaces} onChange={setSelectedWorkspaces}/>
+          <div className="max-w-full overflow-x-auto">
+            <Segmented<FeedView> value={view} onChange={setView} disabled={!organization}
+                                 options={FEED_VIEWS.map(value => ({
+              value, label: i18nText(`app.article.article.articlehome.view.${value}`),
+            }))}/>
+          </div>
+          <Button aria-expanded={conditionsExpanded}
+                  icon={conditionsExpanded ? <UpOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
+                  onClick={() => {
+                    setConditionsExpanded(!conditionsExpanded);
+                    if (conditionsExpanded) setTag('');
+                  }}>
+            {i18nText(conditionsExpanded ? 'app.article.article.articlehome.collapseConditions' : 'app.article.article.articlehome.expandConditions')}
+          </Button>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button disabled={!canCreate || !templatesEnabled || creating || !!templateRequest}
+                    onClick={() => {
+                      if (creationWorkspace) setTemplateRequest({scope: creationWorkspace.scope, credential: currentAiCredential()});
+                    }}>
+              {i18nText('app.article.article.articlehome.createFromTemplate')}
+            </Button>
+            <Button type="primary" disabled={!canCreate || !!templateRequest} loading={creating}
+                    title={workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined}
+                    onClick={() => void createArticle()}>
+              {i18nText('app.article.article.articlehome.create')}
+            </Button>
+          </div>
+        </div>
         <ArticleSearch
-          width="80%"
           homeSearch={{
+            expanded: conditionsExpanded,
             keywordSearch,
-            tagSearch,
+            tagSearch: organization,
             onKeywordSearch: value => setKeyword(value.trim()),
             onTagSearch: value => setTag(value.trim()),
           }}
         />
       </div>
+
+      {templateRequest && templateRequest.credential === currentAiCredential() && (templateSession.data
+        ? <ArticleTemplatePicker scope={templateRequest.scope} subjectId={templateSession.data} initialTitle=""
+                                 onClose={() => setTemplateRequest(undefined)} onCreate={articleId => {
+          if (!mounted.current || templateRequest.credential !== currentAiCredential()) return;
+          setTemplateRequest(undefined);
+          articleCreated({scope: templateRequest.scope, articleId});
+        }}/>
+        : <Alert type={templateSession.isError ? 'error' : 'info'} showIcon className="mx-auto mb-3 w-[80%]"
+                 title={i18nText(templateSession.isError ? 'app.article.article.articlehome.templateSessionFailed' : 'app.article.article.articlehome.templateSessionLoading')}
+                 closable={{onClose: () => setTemplateRequest(undefined)}}
+                 action={templateSession.isError && <Button size="small" onClick={() => void templateSession.refetch()}>
+                   {i18nText('app.article.article.articlehome.retry')}
+                 </Button>}/>)}
 
       {failed && <Alert type="error" showIcon className="mx-auto mb-3 w-[80%]"
                         title={i18nText('app.article.article.articlehome.loadFailed')}
@@ -124,23 +268,23 @@ export default function ArticleHome({userId, onArticleSelect}: ArticleHomeProps)
       {unavailable && <Alert type="info" showIcon className="mx-auto mb-3 w-[80%]"
         title={i18nText('app.article.article.articlehome.unavailable')}/>}
 
-      {loading && (showRecent ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
+      {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}
 
       {writing && feed.isSuccess && !hasNextPage && articles.size === 0 &&
         <Empty description={i18nText('app.article.article.articlehome.da627558')}/>}
 
-      {!showRecent && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">
+      {!showCards && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">
         {i18nText(hasNextPage ? 'app.article.article.articlehome.loaded' : 'app.article.article.articlehome.c9824fab')}{' '}
         {articles.size} {i18nText('app.article.article.articlehome.fff6d41f')}
       </div>}
 
       <div ref={scroll} className="flex-1 min-h-0 overflow-y-auto scrollbar-none">
-        <div className={`flex flex-wrap gap-3.75 ${!showRecent ? 'justify-center' : ''}`}>
+        <div className={`flex flex-wrap gap-3.75 ${!showCards ? 'justify-center' : ''}`}>
           {Array.from(articles, ([key, {article, excerpt, nodeId}]) => (
             <ArticleCardPreview
               key={key}
-              showType={showRecent ? 'card' : 'list'}
+              showType={showCards ? 'card' : 'list'}
               title={article.title}
               cover={article.cover ?? undefined}
               summary={article.summary ?? undefined}

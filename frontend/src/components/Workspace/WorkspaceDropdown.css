@@ -1,0 +1,79 @@
+.workspace-dropdown {
+  width: 182px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workspace-dropdown-trigger.ant-btn {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+.workspace-dropdown-field {
+  position: relative;
+}
+
+.workspace-dropdown-field[data-clearable] .workspace-dropdown-trigger.ant-btn {
+  padding-inline-end: 28px;
+}
+
+.workspace-dropdown-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 3px;
+  display: grid;
+  width: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ant-color-text-quaternary, #999);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workspace-dropdown-clear:hover,
+.workspace-dropdown-clear:focus-visible {
+  color: var(--ant-color-text-secondary, #555);
+}
+
+.workspace-dropdown-trigger > .anticon {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.workspace-dropdown-name,
+.workspace-dropdown-ownership {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-dropdown-popup {
+  min-width: min(182px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+}
+
+.workspace-dropdown-popup .ant-dropdown-menu {
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
+}
+
+.workspace-dropdown-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 20px;
+}
+
+.workspace-dropdown-ownership {
+  color: var(--ant-color-text-secondary, #888);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.workspace-connection-form .ant-form-item:last-child {
+  margin-bottom: 0;
+}

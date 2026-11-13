@@ -339,7 +339,7 @@ export function ArticleWritingHome({
     <Typography.Title level={2}><ReadOutlined className="mr-2"/>文章主页</Typography.Title>
     {error && <Alert type="error" title={error} showIcon/>}
     <Space wrap>
-      <Select placeholder="全部可读工作空间" allowClear value={filter && scopeKey(filter)}
+      <Select placeholder="全部空间" allowClear value={filter && scopeKey(filter)}
               onChange={key => onFilter(workspaces.find(w => scopeKey(w.scope) === key)?.scope)}
               options={filter && !options.some(option => option.value === scopeKey(filter))
                 ? [...options, {label: filter.workspaceId, value: scopeKey(filter), disabled: false}] : options}
