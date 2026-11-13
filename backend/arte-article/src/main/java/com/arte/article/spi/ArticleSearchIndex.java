@@ -87,6 +87,12 @@ public interface ArticleSearchIndex {
         return List.of();
     }
 
+    default List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit,
+                                        Filters filters, boolean titleOnly) {
+        if (titleOnly) throw new IllegalStateException("Title-only search is unavailable");
+        return searchTitles(scopes, keyword, excludedKeys, limit, filters);
+    }
+
     static String projectionKey(String articleId, String generation) {
         return ContentDigests.key(articleId, generation);
     }

@@ -2,6 +2,8 @@ package com.arte.article.spi;
 
 import com.arte.core.pojo.platform.TrustedActor;
 
+import java.util.Optional;
+
 /**
  * 从当前 HTTP 会话取得可信的文章操作身份。
  *
@@ -19,4 +21,11 @@ public interface ArticleActorResolver {
      * 必须在调用方原写事务中复核当前账户、会话及稳定主体。
      */
     TrustedActor currentActorInTransaction();
+
+    /**
+     * 显示调用方已经有权读取的文章作者。
+     */
+    default Optional<String> authorName(String author) {
+        return Optional.empty();
+    }
 }

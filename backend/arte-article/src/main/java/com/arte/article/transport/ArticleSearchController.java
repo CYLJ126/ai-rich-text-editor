@@ -2,8 +2,11 @@ package com.arte.article.transport;
 
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSearchService;
+import com.arte.article.application.ArticleWritingService;
+import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.Query;
+import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
@@ -15,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
@@ -29,13 +33,15 @@ public class ArticleSearchController {
 
     private final ArticleSearchService search;
     private final ArticleProjectionService projection;
+    private final ArticleWritingService writing;
     private final ArticleActorResolver actors;
     private final PublicTransactionRunner tx;
 
-    public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
+    public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection, ArticleWritingService writing,
                                    ArticleActorResolver actors, PublicTransactionRunner tx) {
         this.search = search;
         this.projection = projection;
+        this.writing = writing;
         this.actors = actors;
         this.tx = tx;
     }
@@ -50,11 +56,29 @@ public class ArticleSearchController {
     public record RebuildCommand(Scope scope, String action, long expectedVersion) {
     }
 
+    public record AuthorOption(String value, String label) {
+    }
+
+    public record AuthorOptions(List<AuthorOption> items, String nextCursor) {
+    }
+
     /** 在可访问空间内搜索文章。 */
     @PostMapping("/search/query")
     public ResponseEntity<?> query(@RequestBody Query query) {
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
                 .body(ResultContext.success(search.query(actors.currentActor(), query)));
+    }
+
+    /**
+     * 从当前有权读取的文章中列出作者选项。
+     */
+    @PostMapping("/search/authors")
+    public ResponseEntity<?> authors(@RequestBody HomeQuery query) {
+        var page = writing.list(actors.currentActor(), query);
+        List<AuthorOption> options = page.items().stream().map(Summary::author).filter(author -> !author.isBlank())
+                .distinct().map(author -> new AuthorOption(author, actors.authorName(author).orElse(author))).toList();
+        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
+                .body(ResultContext.success(new AuthorOptions(options, page.nextCursor())));
     }
 
     /** 读取当前空间的索引同步状态。 */

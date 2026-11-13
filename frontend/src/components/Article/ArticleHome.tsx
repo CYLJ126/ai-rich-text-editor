@@ -1,16 +1,22 @@
-import {DownOutlined, ReadOutlined, UpOutlined} from '@ant-design/icons';
+import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, Button, Empty, Row, Segmented, Spin, Typography} from 'antd';
-import {useEffect, useRef, useState} from 'react';
+import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
-import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
 import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
-import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
-import {type ArticleMatch, type ArticleSearchPage, searchArticles} from '@/services/arte-article/search';
+import {type FeedView, type Folder, listOrganizedArticles} from '@/services/arte-article/organization';
+import {
+  type ArticleAuthorOption,
+  type ArticleMatch,
+  type ArticleSearchFilters,
+  type ArticleSearchPage,
+  searchArticles
+} from '@/services/arte-article/search';
 import {
   type ArticleTarget,
   createWritingArticle,
@@ -21,7 +27,8 @@ import {
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import {ArticleCardPreview} from './components/article/ArticleCard';
-import ArticleSearch from './components/article/ArticleSearch';
+import ArticleHomeFilters from './ArticleHomeFilters';
+import ArticleSearchFolderPicker from './ArticleSearchFolderPicker';
 import ArticleSkeleton from './components/article/ArticleSkeleton';
 
 export type ArticleHomeSelection = ArticleTarget & {nodeId?: string};
@@ -44,9 +51,15 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const workspaceFilters = workspaces.map(item => item.scope);
   const workspaceFilterKey = JSON.stringify(workspaceFilters.map(({tenantId, workspaceId}) => [tenantId, workspaceId]));
   const creationWorkspace = workspaces.length === 1 ? workspaces[0] : undefined;
+  const [keywordInput, setKeywordInput] = useState('');
   const [submittedKeyword, setKeyword] = useState('');
   const [submittedTag, setTag] = useState('');
+  const [titleOnly, setTitleOnly] = useState(false);
   const [semanticSearch, setSemanticSearch] = useState(false);
+  const [folder, setFolder] = useState<Folder>();
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [author, setAuthor] = useState<ArticleAuthorOption>();
+  const [characterCount, setCharacterCount] = useState<Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>>({});
   const [selectedView, setView] = useState<FeedView>('ALL');
   const [conditionsExpanded, setConditionsExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -76,13 +89,22 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const writing = capabilities.data?.writing === true;
   const keywordSearch = writing && capabilities.data?.keywordSearch === true;
   const canSearchSemantically = keywordSearch && capabilities.data?.semanticSearch === true;
-  const searchMode = canSearchSemantically && semanticSearch ? 'HYBRID'
+  const searchMode = canSearchSemantically && semanticSearch && !titleOnly ? 'HYBRID'
     : capabilities.data?.esProjection ? 'INDEXED' : 'SQL';
   const organization = writing && capabilities.data?.organization === true;
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
   const tag = organization ? submittedTag : '';
-  const showCards = !keyword && !tag;
+  const selectedFolder = organization && keywordSearch && folder
+  && (!workspaces.length || workspaces.some(item => sameScope(item.scope, folder.scope))) ? folder : undefined;
+  const searchWorkspaceFilters = selectedFolder ? [selectedFolder.scope] : workspaceFilters;
+  const filters = useMemo(() => {
+    const values: ArticleSearchFilters = {author: author?.value, catalogId: selectedFolder?.id, ...characterCount};
+    return keywordSearch && Object.values(values).some(value => value !== undefined) ? values : undefined;
+  }, [keywordSearch, author, selectedFolder, characterCount]);
+  const showCards = !keyword && !tag && !filters;
+  const effectiveMode = keyword ? searchMode : 'SQL';
+  const restrictToTitle = !!keyword && titleOnly;
   const canCreate = writing && creationWorkspace?.state === 0;
   const templatesEnabled = writing && capabilities.data?.governance === true;
   const templateSession = useQuery({
@@ -152,13 +174,19 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   }
 
   const feed = useInfiniteQuery({
-    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, searchMode],
+    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters],
     enabled: writing,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
       Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {
-      const query = {...allAccessibleArticles(), workspaceFilters, limit: showCards ? 40 : 10, cursor};
-      if (keyword) return searchArticles({...query, keyword, tag: tag || undefined, mode: searchMode, view}, signal);
+      const query = {
+        ...allAccessibleArticles(), workspaceFilters: searchWorkspaceFilters,
+        limit: showCards ? 40 : 10, cursor
+      };
+      if (keyword || filters) return searchArticles({
+        ...query, keyword, tag: tag || undefined, mode: effectiveMode, view,
+        titleOnly: restrictToTitle || undefined, filters
+      }, signal);
       const page = tag || view !== 'ALL'
         ? await listOrganizedArticles(query, view, tag || undefined, signal)
         : await listWritingArticles(query, signal);
@@ -173,7 +201,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const pageCount = data?.pages.length ?? 0;
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [workspaceFilterKey, view, keyword, tag, searchMode]);
+  }, [workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters]);
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
@@ -215,21 +243,21 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
       <div className={`mx-auto flex w-4/5 min-w-0 flex-col gap-3 ${showCards ? 'mb-7.5' : ''}`}>
         <div className="flex flex-wrap items-start gap-2">
           <WorkspaceDropdown userId={userId} allowClear multiple maxSelected={MAX_WORKSPACE_FILTERS}
-                             value={workspaces} onChange={setSelectedWorkspaces}/>
+                             value={workspaces} onChange={next => {
+            setSelectedWorkspaces(next);
+            if (next.length && !next.some(item => sameScope(item.scope, folder?.scope))) setFolder(undefined);
+          }}/>
           <div className="max-w-full overflow-x-auto">
             <Segmented<FeedView> value={view} onChange={setView} disabled={!organization}
                                  options={FEED_VIEWS.map(value => ({
               value, label: i18nText(`app.article.article.articlehome.view.${value}`),
             }))}/>
           </div>
-          <Button aria-expanded={conditionsExpanded}
+          {(organization || keywordSearch) && <Button aria-expanded={conditionsExpanded}
                   icon={conditionsExpanded ? <UpOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
-                  onClick={() => {
-                    setConditionsExpanded(!conditionsExpanded);
-                    if (conditionsExpanded) setTag('');
-                  }}>
+                                                      onClick={() => setConditionsExpanded(!conditionsExpanded)}>
             {i18nText(conditionsExpanded ? 'app.article.article.articlehome.collapseConditions' : 'app.article.article.articlehome.expandConditions')}
-          </Button>
+          </Button>}
           <div className="ml-auto flex flex-wrap gap-2">
             <Button disabled={!canCreate || !templatesEnabled || creating || !!templateRequest}
                     onClick={() => {
@@ -244,18 +272,36 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
             </Button>
           </div>
         </div>
-        <ArticleSearch
-          homeSearch={{
-            expanded: conditionsExpanded,
-            keywordSearch,
-            tagSearch: organization,
-            semanticSearch: searchMode === 'HYBRID',
-            onSemanticSearch: canSearchSemantically ? setSemanticSearch : undefined,
-            onKeywordSearch: value => setKeyword(value.trim()),
-            onTagSearch: value => setTag(value.trim()),
-          }}
-        />
+        <Input.Search placeholder={i18nText('app.article.article.articlesearch.73e5f0c2')}
+                      enterButton={<SearchOutlined/>} size="large" value={keywordInput} maxLength={100}
+                      allowClear disabled={!keywordSearch} onChange={event => {
+          setKeywordInput(event.target.value);
+          if (!event.target.value) setKeyword('');
+        }} onSearch={value => setKeyword(value.trim())}/>
+        {conditionsExpanded && <ArticleHomeFilters userId={userId} workspaceFilters={searchWorkspaceFilters}
+                                                   tag={tag} tagSearch={organization} onTag={setTag}
+                                                   keywordSearch={keywordSearch}
+                                                   titleOnly={titleOnly} onTitleOnly={value => {
+          setTitleOnly(value);
+          if (value) setSemanticSearch(false);
+        }} semanticSearch={searchMode === 'HYBRID'}
+                                                   onSemanticSearch={canSearchSemantically ? setSemanticSearch : undefined}
+                                                   folderName={selectedFolder?.name}
+                                                   onChooseFolder={organization && keywordSearch ? () => setFolderPickerOpen(true) : undefined}
+                                                   onClearFolder={() => setFolder(undefined)} author={author}
+                                                   onAuthor={setAuthor}
+                                                   characterCount={characterCount}
+                                                   onCharacterCount={setCharacterCount}/>}
+        {!conditionsExpanded && (tag || filters || restrictToTitle || effectiveMode === 'HYBRID') &&
+          <Typography.Text
+            type="secondary">{i18nText('app.article.article.articlehome.filtersActive')}</Typography.Text>}
       </div>
+
+      {folderPickerOpen && <ArticleSearchFolderPicker userId={userId} workspaces={workspaces}
+                                                      onClose={() => setFolderPickerOpen(false)} onSelect={value => {
+        setFolder(value);
+        setFolderPickerOpen(false);
+      }}/>}
 
       {templateRequest && templateRequest.credential === currentAiCredential() && (templateSession.data
         ? <ArticleTemplatePicker scope={templateRequest.scope} subjectId={templateSession.data} initialTitle=""
@@ -281,6 +327,10 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
         <Typography.Text type="secondary" className="ml-[10%] mb-3">
           {i18nText('app.article.article.articlehome.hybridCoverage')}
         </Typography.Text>}
+
+      {data?.pages.some(page => page.scanLimited) && <Typography.Text type="secondary" className="ml-[10%] mb-3">
+        {i18nText('app.article.article.articlehome.searchLimited')}
+      </Typography.Text>}
 
       {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}

@@ -101,6 +101,7 @@ public final class ArticleSemanticSearchService {
         List<String> fields = new ArrayList<>(List.of("article-search", subject, projection.model().key(), query.mode().name(),
                 query.keyword(), query.view().name(), tag == null ? "" : tag, Integer.toString(query.limit())));
         if (query.filters() != null) fields.add(query.filters().cursorDigest());
+        if (query.titleOnly()) fields.add("title-only");
         String binding = ContentDigests.key(fields.toArray(String[]::new));
         String encodedCursor = query.cursor();
         if (encodedCursor != null && !encodedCursor.startsWith("s.")) {
@@ -114,7 +115,9 @@ public final class ArticleSemanticSearchService {
         boolean limited = false;
         try {
             if (query.mode() != Mode.SEMANTIC) {
-                limited = recall(text, excluded -> index.fullText(projection.model(), scopes, query.keyword(), excluded, CHUNK_WINDOW));
+                if (!query.titleOnly()) {
+                    limited = recall(text, excluded -> index.fullText(projection.model(), scopes, query.keyword(), excluded, CHUNK_WINDOW));
+                }
                 limited |= recallTitles(query, titleHits);
             }
             if (query.mode() != Mode.INDEXED) {
@@ -148,7 +151,9 @@ public final class ArticleSemanticSearchService {
         if (titles == null) return false;
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAX_WINDOWS; i++) {
-            List<TitleHit> page = titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters());
+            List<TitleHit> page = query.titleOnly()
+                    ? titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters(), true)
+                    : titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters());
             hits.addAll(page);
             page.forEach(hit -> seen.add(ArticleSearchIndex.projectionKey(hit.target().articleId(), hit.generation())));
             if (page.size() < CHUNK_WINDOW) return false;

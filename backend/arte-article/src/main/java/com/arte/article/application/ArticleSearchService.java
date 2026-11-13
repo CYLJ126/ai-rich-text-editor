@@ -29,9 +29,9 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 
 /**
  * 检索当前用户可读的站内文章和已发布内容。
@@ -80,6 +80,12 @@ public final class ArticleSearchService {
     }
 
     public Results query(TrustedActor actor, Query query) {
+        if (query.filters() != null && query.filters().catalogId() != null) {
+            requireSearchableFolder(actor, query.workspaceFilters(), query.filters().catalogId());
+        }
+        if (query.keyword().isEmpty()) {
+            return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
+        }
         if (query.mode() == Mode.SEMANTIC || query.mode() == Mode.HYBRID) {
             if (semantic == null || !semantic.semanticAvailable()) throw new ArticleFailure(INDEX_NOT_READY);
             return semantic.query(actor, query);
@@ -87,12 +93,24 @@ public final class ArticleSearchService {
         if (query.mode() == Mode.INDEXED && semantic != null) {
             return semantic.query(actor, query);
         }
-        Mode mode = index == null ? Mode.SQL : query.mode();
+        Mode mode = index == null || query.titleOnly() ? Mode.SQL : query.mode();
         try {
             return tx.readOnly(() -> query(actor, query, mode, false));
         } catch (IndexUnavailable failure) {
             return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
         }
+    }
+
+    private void requireSearchableFolder(TrustedActor actor, List<Scope> scopes, String catalogId) {
+        tx.readOnly(() -> {
+            Scope scope = articles.catalogScope(catalogId).filter(value -> scopes.isEmpty() || scopes.contains(value))
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            ResourceRef folder = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, catalogId);
+            if (!authorization.check(actor, new AccessRequest(scope, folder, ARTICLE_FOLDER_READ, "article-search-folder")).allowed()) {
+                throw new ArticleFailure(NOT_FOUND);
+            }
+            return null;
+        });
     }
 
     ResourceRetrievalProvider.Candidates aiCandidates(TrustedActor actor, Scope scope, ResourceRetrievalProvider.Query request) {
@@ -121,12 +139,14 @@ public final class ArticleSearchService {
         List<String> bindingFields = new ArrayList<>(List.of(subject, query.keyword(), query.view().name(),
                 Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
         if (query.filters() != null) bindingFields.add(query.filters().cursorDigest());
+        if (query.titleOnly()) bindingFields.add("title-only");
         String binding = DefaultCommandExecutor.digest(bindingFields);
         String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
         Cursor cursor = cursors.decode(query.cursor(), binding, scopes);
         List<Match> matches = new ArrayList<>();
         for (int batch = 0; batch < MAX_WINDOWS; batch++) {
-            List<FeedRow> rows = articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag);
+            List<FeedRow> rows = query.filters() == null ? articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag)
+                    : articles.filteredCandidates(scopes, cursor, WINDOW, query.view(), subject, tag, query.filters());
             List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
             List<Summary> allowed = new ArrayList<>();
             List<AccessDecision> decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
@@ -142,7 +162,8 @@ public final class ArticleSearchService {
                 Set<String> candidatesInIndex = indexed(Kind.PRIVATE, allowed, query.keyword());
                 allowed.removeIf(article -> !candidatesInIndex.contains(article.articleId()));
             }
-            Set<String> matched = articles.keywordMatches(allowed, query.keyword());
+            Set<String> matched = query.keyword().isEmpty() ? allowed.stream().map(Summary::articleId).collect(Collectors.toSet())
+                    : query.titleOnly() ? articles.titleMatches(allowed, query.keyword()) : articles.keywordMatches(allowed, query.keyword());
             for (int i = 0; i < rows.size(); i++) {
                 Summary article = candidates.get(i);
                 cursor = new Cursor(rows.get(i).orderTime(), article.articleId());
@@ -287,6 +308,7 @@ public final class ArticleSearchService {
         if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
         String keyword = query.keyword();
         Summary preview = article.withMetadata(revision.view().metadata());
+        if (query.titleOnly() || keyword.isEmpty()) return new Match(preview, preview.summary(), null);
         ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
         if (location != null) {
             return new Match(preview, location.excerpt(), location.nodeId());

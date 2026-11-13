@@ -116,9 +116,9 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection,
+    ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection, ArticleWritingService writing,
                                                     ArticleActorResolver actors, ArticlePersistenceContext context) {
-        return new ArticleSearchController(search, projection, actors, context.transactions());
+        return new ArticleSearchController(search, projection, writing, actors, context.transactions());
     }
 
     @Bean

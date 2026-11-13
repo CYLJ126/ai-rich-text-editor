@@ -58,18 +58,28 @@ public final class ArticleSearch {
      * @param view             当前记录对调用方可见的业务信息
      * @param tag              用于筛选的文章标签
      * @param filters          可选的文章元信息筛选
+     * @param titleOnly        仅匹配文章标题
      */
     public record Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
-                        FeedView view, String tag, Filters filters) {
+                        FeedView view, String tag, Filters filters, Boolean titleOnly) {
         public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode, FeedView view, String tag) {
-            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, null);
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, null, false);
+        }
+
+        public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
+                     FeedView view, String tag, Filters filters) {
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, filters, false);
         }
 
         public Query {
             HomeQuery home = new HomeQuery(workspaceFilters == null ? List.of() : workspaceFilters, cursor, limit);
             workspaceFilters = home.workspaceFilters();
-            keyword = checkedKeyword(keyword);
+            keyword = filters != null && (keyword == null || keyword.isBlank()) ? "" : checkedKeyword(keyword);
             mode = mode == null ? Mode.SQL : mode;
+            titleOnly = Boolean.TRUE.equals(titleOnly);
+            if (titleOnly && (mode == Mode.SEMANTIC || mode == Mode.HYBRID)) {
+                throw new IllegalArgumentException("title-only search requires keyword mode");
+            }
             view = view == null ? FeedView.ALL : view;
             if (tag != null && tag.length() > 100) {
                 throw new IllegalArgumentException("invalid article tag");

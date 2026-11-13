@@ -4,8 +4,8 @@ import {useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
-import {listOrganizedArticles} from '@/services/arte-article/organization';
-import {searchArticles} from '@/services/arte-article/search';
+import {listFolders, listOrganizedArticles} from '@/services/arte-article/organization';
+import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
   type ArticleSummary,
   createWritingArticle,
@@ -22,8 +22,8 @@ vi.mock('@umijs/max', () => ({
   Navigate: ({to, replace}: {to: {pathname: string; search: string; hash: string}; replace: boolean}) =>
     <output data-replace={replace}>{to.pathname}{to.search}{to.hash}</output>,
 }));
-vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn()}));
-vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn()}));
+vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: vi.fn(), listFolders: vi.fn()}));
+vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
 vi.mock('@/features/article/governance/ArticleTemplatePicker', () => ({
   default: ({scope, subjectId, onCreate}: {scope: WorkspaceScope; subjectId: string; onCreate: (id: string) => void}) =>
     <button onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
@@ -158,7 +158,63 @@ describe('Article home', () => {
     expect(organized).toHaveBeenCalledWith(expect.objectContaining({workspaceFilters: [article.scope], limit: 10}), 'ALL', 'research', expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', {name: '收起更多条件'}));
     expect(screen.queryByPlaceholderText('输入标签名称')).not.toBeInTheDocument();
+    expect(await screen.findByText('Beta')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    expect(screen.getByPlaceholderText('输入标签名称')).toHaveValue('research');
+  });
+
+  it('combines folder, author and an inclusive character range with both search modes', async () => {
+    currentWorkspace = workspaces[0];
+    capability.mockResolvedValue({
+      success: true, data: {
+        capabilities: {
+          writing: true, keywordSearch: true, organization: true, esProjection: true, semanticSearch: true,
+        }
+      }
+    });
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article}], nextCursor: null, scanLimited: false, mode: 'INDEXED'});
+    vi.mocked(listArticleAuthors).mockResolvedValue({
+      items: [{value: 'stable-owner', label: '张三'}],
+      nextCursor: null
+    });
+    const folder = {scope: article.scope, id: 'folder-01', parentId: null, name: '项目文档', rank: 0, version: 1};
+    vi.mocked(listFolders).mockResolvedValueOnce({folders: [folder], articles: []})
+      .mockResolvedValueOnce({folders: [], articles: []});
+    mount();
     await screen.findByText('Alpha');
+    const keyword = screen.getByRole('searchbox');
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    fireEvent.click(screen.getByRole('button', {name: '在此目录中搜索'}));
+    fireEvent.click(await screen.findByRole('button', {name: '项目文档'}));
+    fireEvent.click(screen.getAllByRole('button', {name: '在此目录中搜索'}).at(-1)!);
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], keyword: '', mode: 'SQL', filters: {catalogId: folder.id},
+    }), expect.any(AbortSignal)));
+
+    fireEvent.mouseDown(screen.getByRole('combobox', {name: '作者'}));
+    fireEvent.click(await screen.findByText('张三'));
+    const minimum = screen.getByRole('spinbutton', {name: '最少字数'});
+    const maximum = screen.getByRole('spinbutton', {name: '最多字数'});
+    fireEvent.change(minimum, {target: {value: '0'}});
+    fireEvent.blur(minimum);
+    fireEvent.change(maximum, {target: {value: '1500'}});
+    fireEvent.blur(maximum);
+    const filters = {catalogId: folder.id, author: 'stable-owner', minCharacterCount: 0, maxCharacterCount: 1500};
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({filters}), expect.any(AbortSignal)));
+
+    submit(keyword, '计划');
+    fireEvent.click(screen.getByRole('checkbox', {name: '相关性搜索'}));
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: '计划',
+      mode: 'HYBRID',
+      filters
+    }), expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('checkbox', {name: '仅标题'}));
+    expect(screen.getByRole('checkbox', {name: '相关性搜索'})).toBeDisabled();
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: '计划', mode: 'INDEXED', titleOnly: true, filters,
+    }), expect.any(AbortSignal)));
   });
 
   it('filters list and search by multiple spaces and clears back to all readable articles', async () => {

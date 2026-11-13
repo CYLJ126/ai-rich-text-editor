@@ -71,6 +71,9 @@ class ArticleElasticsearchSemanticIndexTest {
                         .getFirst().target().articleId());
                 assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "分享 流程", List.of(), 10)
                         .getFirst().target().articleId());
+                assertTrue(metadata.searchTitles(List.of(article.scope()), "分享 流程", List.of(), 10, null, true).isEmpty());
+                assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10, null, true)
+                        .getFirst().target().articleId());
                 assertTrue(metadata.searchTitles(List.of(other.scope()), "共享 权限", List.of(), 10).isEmpty());
                 var filters = new Filters("作者", "folder-1", 0, 0, List.of("tag-1"), List.of("协作"), updated, updated, created, created);
                 assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10, filters)

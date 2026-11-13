@@ -8,6 +8,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.Optional;
+
 /**
  * 复用既有稳定主体与当前会话校验；文章不依赖 app，也不从客户端绑定 actor。
  *
@@ -29,6 +31,11 @@ public class ArticleIdentityConfiguration {
             @Override
             public TrustedActor currentActorInTransaction() {
                 return identities.actorCurrent(SecurityContextHolder.getContext().getAuthentication());
+            }
+
+            @Override
+            public Optional<String> authorName(String author) {
+                return identities.subjectName(author);
             }
         };
     }

@@ -93,6 +93,12 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     @Override
     public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit, Filters facets) {
+        return searchTitles(scopes, keyword, excludedKeys, limit, facets, false);
+    }
+
+    @Override
+    public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit,
+                                       Filters facets, boolean titleOnly) {
         List<Object> filters = new ArrayList<>();
         filters.add(term("tombstone", false));
         if (!scopes.isEmpty()) {
@@ -118,7 +124,9 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                 "size", limit, "track_total_hits", false,
                 "sort", List.of(Map.of("_score", "desc"), Map.of("resource_id", "asc"), Map.of("projection_key", "asc")),
                 "_source", List.of("tenant_id", "workspace_id", "resource_id", "generation", "content_version"),
-                "query", Map.of("bool", Map.of("filter", filters, "must", titleQuery(keyword))))));
+                "query", Map.of("bool", Map.of("filter", filters, "must", titleOnly
+                        ? Map.of("match", Map.of("title", Map.of("query", keyword, "operator", "and")))
+                        : titleQuery(keyword))))));
         try {
             Response response = client.performRequest(request);
             if (response.getStatusCode() >= 300) throw new IllegalStateException("Article metadata search failed");

@@ -771,6 +771,7 @@ class ResourceAclIntegrationTest {
     @Test
     void articleSearchAssemblesSqlHttpAndNoticesWithoutElasticsearch() throws Exception {
         CollaborationFixture fixture = collaborationFixture(null, new TestArticleIndex());
+        allowFolderCreation();
         String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("search-http-doc"), scope, null,
                 "搜索装配", articleDocument("搜索 HTTP 正文"))).value().articleId();
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
@@ -789,6 +790,32 @@ class ResourceAclIntegrationTest {
                                     {"workspaceFilters":[],"keyword":"搜索","limit":20,"mode":"SQL"}
                                     """))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
+            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"keyword":"HTTP","limit":20,"titleOnly":true}
+                                    """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"keyword":"","limit":20,"filters":{"author":"alice","minCharacterCount":1}}
+                                    """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
+            Folder folder = context.getBean(ArticleOrganizationService.class)
+                    .createFolder(alice, scope, meta("search-folder"), "检索目录", null, 0).value();
+            String inFolder = context.getBean(ArticleWritingService.class).create(alice,
+                            new ArticleContracts.Create(meta("search-in-folder"), scope, folder.id(), "目录内文章", articleDocument("正文")))
+                    .value().articleId();
+            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"keyword":"","limit":20,"filters":{"catalogId":"%s","maxCharacterCount":2}}
+                                    """.formatted(folder.id())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
+                    .andExpect(jsonPath("$.data.items[0].article.articleId").value(inFolder));
+            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"limit":50}
+                                    """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
             mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
                             .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));

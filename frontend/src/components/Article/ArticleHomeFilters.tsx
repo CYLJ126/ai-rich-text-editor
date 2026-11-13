@@ -1,0 +1,113 @@
+import {useInfiniteQuery} from '@tanstack/react-query';
+import {Button, Checkbox, Input, InputNumber, Select} from 'antd';
+import {useState} from 'react';
+import type {ArticleScope} from '@/services/arte-article/contract';
+import {type ArticleAuthorOption, type ArticleSearchFilters, listArticleAuthors} from '@/services/arte-article/search';
+import {i18nText} from '@/utils/i18n';
+
+const label = (name: string) => i18nText(`app.article.article.articlehome.${name}`);
+
+export default function ArticleHomeFilters({
+                                             userId, workspaceFilters, tag, tagSearch, onTag, keywordSearch,
+                                             titleOnly, onTitleOnly, semanticSearch, onSemanticSearch,
+                                             folderName, onChooseFolder, onClearFolder, author, onAuthor,
+                                             characterCount, onCharacterCount
+                                           }: {
+  userId: string;
+  workspaceFilters: ArticleScope[];
+  tag: string;
+  tagSearch: boolean;
+  onTag: (value: string) => void;
+  keywordSearch: boolean;
+  titleOnly: boolean;
+  onTitleOnly: (value: boolean) => void;
+  semanticSearch: boolean;
+  onSemanticSearch?: (value: boolean) => void;
+  folderName?: string;
+  onChooseFolder?: () => void;
+  onClearFolder: () => void;
+  author?: ArticleAuthorOption;
+  onAuthor: (value?: ArticleAuthorOption) => void;
+  characterCount: Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>;
+  onCharacterCount: (value: Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>) => void;
+}) {
+  const [tagInput, setTagInput] = useState(tag);
+  const [authorOpen, setAuthorOpen] = useState(false);
+  const [min, setMin] = useState(characterCount.minCharacterCount);
+  const [max, setMax] = useState(characterCount.maxCharacterCount);
+  const invalidRange = min !== undefined && max !== undefined && min > max;
+  const authors = useInfiniteQuery({
+    queryKey: ['article-search-authors', userId, workspaceFilters],
+    enabled: keywordSearch && authorOpen,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam, signal}) => listArticleAuthors({workspaceFilters, limit: 50, cursor: pageParam}, signal),
+    getNextPageParam: page => page.nextCursor ?? undefined,
+    retry: false,
+    gcTime: 0,
+  });
+  const authorOptions = new Map<string, ArticleAuthorOption>();
+  for (const page of authors.data?.pages ?? []) {
+    for (const item of page.items) authorOptions.set(item.value, item);
+  }
+  if (author) authorOptions.set(author.value, author);
+
+  const applyCharacterCount = () => {
+    if (!invalidRange) onCharacterCount({minCharacterCount: min, maxCharacterCount: max});
+  };
+
+  return <div className="flex flex-col gap-3 rounded-lg border border-[#f0f0f0] px-4 py-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {tagSearch && <Input.Search aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
+                                  value={tagInput} onChange={event => {
+        setTagInput(event.target.value);
+        if (!event.target.value) onTag('');
+      }} onSearch={value => {
+        const submitted = value.trim();
+        setTagInput(submitted);
+        onTag(submitted);
+      }}/>}
+      {onChooseFolder && <div className="flex min-w-0 gap-2">
+        <Button className="min-w-0 flex-1" onClick={onChooseFolder} title={folderName}>
+          <span className="truncate">{folderName ?? label('searchInFolder')}</span>
+        </Button>
+        {folderName && <Button onClick={onClearFolder}>{label('clearFolder')}</Button>}
+      </div>}
+      {keywordSearch && <Select aria-label={label('author')} placeholder={label('author')} value={author?.value}
+                                allowClear showSearch={{optionFilterProp: 'label'}}
+                                options={Array.from(authorOptions.values())}
+                                onOpenChange={setAuthorOpen} loading={authors.isFetching}
+                                onChange={value => onAuthor(value ? authorOptions.get(value) : undefined)}
+                                notFoundContent={label(authors.isError ? 'authorLoadFailed' : authors.isLoading ? 'searchOptionsLoading' : 'noAuthors')}
+                                popupRender={menu => <>{menu}{(authors.isError || authors.hasNextPage) &&
+                                  <div className="p-2">
+                                    <Button block size="small" loading={authors.isFetching}
+                                            onMouseDown={event => event.preventDefault()}
+                                            onClick={() => void (authors.isError && !authors.isFetchNextPageError ? authors.refetch() : authors.fetchNextPage())}>
+                                      {label(authors.isError ? 'retry' : 'moreAuthors')}
+                                    </Button>
+                                  </div>}</>}/>}
+      {keywordSearch && <div>
+        <fieldset className="flex min-w-0 items-center gap-2" aria-label={label('characterCount')}>
+          <InputNumber aria-label={label('minCharacters')} placeholder={label('minCharacters')} min={0} max={2147483647}
+                       className="!w-full" precision={0} value={min ?? null} status={invalidRange ? 'error' : undefined}
+                       onChange={value => setMin(value ?? undefined)} onBlur={applyCharacterCount}
+                       onPressEnter={event => event.currentTarget.blur()}/>
+          <span aria-hidden>–</span>
+          <InputNumber aria-label={label('maxCharacters')} placeholder={label('maxCharacters')} min={0} max={2147483647}
+                       className="!w-full" precision={0} value={max ?? null} status={invalidRange ? 'error' : undefined}
+                       onChange={value => setMax(value ?? undefined)} onBlur={applyCharacterCount}
+                       onPressEnter={event => event.currentTarget.blur()}/>
+        </fieldset>
+        {invalidRange && <div role="alert" className="mt-1 text-red-600">{label('invalidCharacterCount')}</div>}
+      </div>}
+    </div>
+    {keywordSearch && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <Checkbox checked={titleOnly}
+                onChange={event => onTitleOnly(event.target.checked)}>{label('titleOnly')}</Checkbox>
+      {onSemanticSearch && <Checkbox checked={semanticSearch} disabled={titleOnly}
+                                     onChange={event => onSemanticSearch(event.target.checked)}>
+        {i18nText('app.article.article.articlesearch.d8d78e37')}
+      </Checkbox>}
+    </div>}
+  </div>;
+}

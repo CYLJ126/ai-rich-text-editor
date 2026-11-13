@@ -6,6 +6,18 @@ import {articlePost, type ArticleSummary, type ArticleTarget} from './writing';
 
 export type SearchMode = 'SQL' | 'INDEXED' | 'SEMANTIC' | 'HYBRID';
 
+export interface ArticleSearchFilters {
+  author?: string;
+  catalogId?: string;
+  minCharacterCount?: number;
+  maxCharacterCount?: number;
+}
+
+export interface ArticleAuthorOption {
+  value: string;
+  label: string;
+}
+
 export interface ArticleMatch {
   article: ArticleSummary;
   excerpt?: string | null;
@@ -42,8 +54,11 @@ export interface ArticleNoticePage {
 }
 
 export const searchArticles = (query: ArticleHomeQuery & {
-  keyword: string; mode: SearchMode; view: FeedView; tag?: string
+  keyword: string; mode: SearchMode; view: FeedView; tag?: string; titleOnly?: boolean; filters?: ArticleSearchFilters
 }, signal: AbortSignal) => articlePost<ArticleSearchPage>('search/query', query, signal);
+
+export const listArticleAuthors = (query: ArticleHomeQuery, signal: AbortSignal) =>
+  articlePost<{ items: ArticleAuthorOption[]; nextCursor: string | null }>('search/authors', query, signal);
 
 export const articleProjectionStatus = (scope: ArticleScope, signal?: AbortSignal) =>
   articlePost<ArticleProjectionStatus>('search/status', scope, signal);

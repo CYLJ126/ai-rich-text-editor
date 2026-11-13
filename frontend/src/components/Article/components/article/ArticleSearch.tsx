@@ -1,13 +1,13 @@
 import {i18nText} from '@/utils/i18n';
 import React, {forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
-import {ArticleSearchParam, ArticleType, articleTypeOptions} from '@/types/rt.type';
+import {type ArticleSearchParam, type ArticleType, articleTypeOptions} from '@/types/rt.type';
 import {DownOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {Button, Checkbox, Input, InputNumber, Select, Slider, TreeSelect} from 'antd';
 import {MAX_CHARACTER_COUNT} from '@/components/Article/components';
 import {listRecursive} from '@/services/ant-design-pro/base';
 import {listUser} from '@/services/ant-design-pro/rbac';
 import {listSpaceCatalogs} from '@/services/share';
-import {SizeType} from "antd/es/config-provider/SizeContext";
+import type {SizeType} from "antd/es/config-provider/SizeContext";
 
 export interface ArticleSearchInfo {
   width?: number | string; // 宽度
@@ -15,15 +15,6 @@ export interface ArticleSearchInfo {
   expandedSearchKeys?: string[]; // 展开时显示哪些搜索条件
   onChange?: (param: ArticleSearchParam, expanded: boolean) => void; // 搜索条件变化时的回调
   onExpand?: (expanded: boolean) => void;// expanded 为 true 表示展开更多搜索条件
-  homeSearch?: {
-    expanded: boolean;
-    keywordSearch: boolean;
-    tagSearch: boolean;
-    semanticSearch?: boolean;
-    onSemanticSearch?: (enabled: boolean) => void;
-    onKeywordSearch: (keyword: string) => void;
-    onTagSearch: (tag: string) => void;
-  };
 }
 
 export interface ArticleSearchRef {
@@ -115,7 +106,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
      size = 'large',
      onChange,
      onExpand,
-     homeSearch,
    }, ref) => {
     // 关键词，支持空格分隔多个关键词
     const [searchBingoText, setSearchBingoText] = useState<string>('');
@@ -134,8 +124,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
     // 是否语义搜索，为 true 则与关键词相关的内容都会搜索到
     const [semanticSearch, setSemanticSearch] = useState<boolean>(false);
     // 搜索条件展开状态
-    const [localExpanded, setExpanded] = useState(false);
-    const expanded = homeSearch?.expanded ?? localExpanded;
+    const [expanded, setExpanded] = useState(false);
 
     // 用户下拉
     const [authorOptions, setAuthorOptions] = useState<{ value: string; label: string }[]>([]);
@@ -278,7 +267,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
           <span className="flex-shrink-0">{i18nText("app.article.article.articlesearch.6f323566")}</span>
           <Slider
             range
-            disabled={!!homeSearch}
             step={500}
             min={0}
             max={MAX_CHARACTER_COUNT}
@@ -300,7 +288,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
       return <div className="col-span-2 flex items-center gap-2 flex-1">
         <span className="flex-shrink-0">{i18nText("app.article.article.articlesearch.6f323566")}</span>
         <InputNumber
-          disabled={!!homeSearch}
           className="w-[130px]"
           min={0}
           max={MAX_CHARACTER_COUNT}
@@ -318,7 +305,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
         />
         <span className="text-gray-400 shrink-0">~</span>
         <InputNumber
-          disabled={!!homeSearch}
           className="w-[130px]"
           min={0}
           max={MAX_CHARACTER_COUNT}
@@ -335,14 +321,14 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
           onBlur={() => onChange?.(assembleSearch(), expanded)}
         />
       </div>;
-    }, [characterCountRange, onChange, assembleSearch, expanded, homeSearch]);
+    }, [characterCountRange, onChange, assembleSearch, expanded]);
 
     useEffect(() => {
-      if (!homeSearch && !searchBingoText && !expanded) {
+      if (!searchBingoText && !expanded) {
         // 其他条件未展开，且内容为空时触发，这样写不是太优雅，逻辑很突兀，不是组件的合理逻辑，后续可考虑履行
         onChange?.(assembleSearch(), expanded);
       }
-    }, [searchBingoText, expanded, assembleSearch, homeSearch]);
+    }, [searchBingoText, expanded, assembleSearch]);
 
     // 暴露方法给父组件
     useImperativeHandle(ref, () => ({
@@ -358,24 +344,14 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               placeholder={i18nText("app.article.article.articlesearch.73e5f0c2")}
               enterButton={<SearchOutlined/>}
               value={searchBingoText}
-              allowClear={!!homeSearch}
-              disabled={homeSearch?.keywordSearch === false}
-              maxLength={homeSearch ? 100 : undefined}
               // 输入时只更新文本，不触发搜索
-              onChange={(e) => {
-                const value = e.target.value;
-                setSearchBingoText(value);
-                if (homeSearch && !value) homeSearch.onKeywordSearch('');
-              }}
+              onChange={(e) => setSearchBingoText(e.target.value)}
               // 按 Enter 或点击搜索按钮时才触发
-              onSearch={(value) => {
-                if (homeSearch) homeSearch.onKeywordSearch(value);
-                else onChange?.(assembleSearch(), expanded);
-              }}
+              onSearch={() => onChange?.(assembleSearch(), expanded)}
               size={size}
             />
           </div>
-          {!homeSearch && <Button
+          <Button
             size={size}
             icon={expanded ? <UpOutlined/> : <DownOutlined/>}
             onClick={toggleExpand}
@@ -383,7 +359,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
             style={{width: size === 'large' ? undefined : 70}}
           >
             {expanded ? i18nText("app.article.article.articlesearch.0e56f79c") : i18nText("app.article.article.articlesearch.05708f44")}
-          </Button>}
+          </Button>
         </div>
 
         {/* ── 展开区域 ── */}
@@ -394,7 +370,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               {/* 文章类型 */}
               <Select
                 allowClear
-                disabled={!!homeSearch}
                 mode="multiple"
                 placeholder={i18nText("app.article.article.articlesearch.ce187aeb")}
                 options={articleTypeOptions}
@@ -406,7 +381,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               {/* 作者 */}
               <Select
                 allowClear
-                disabled={!!homeSearch}
                 mode="multiple"
                 placeholder={i18nText("app.article.article.articlesearch.f13fb86b")}
                 loading={authorLoading}
@@ -419,13 +393,7 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               />
 
               {/* 标签：treeCheckable=false，multiple，点击节点（含父节点）均可选中 */}
-              {homeSearch ? <Input.Search
-                allowClear
-                disabled={!homeSearch.tagSearch}
-                maxLength={100}
-                placeholder={i18nText("app.article.article.articlehome.tag")}
-                onSearch={homeSearch.onTagSearch}
-              /> : <TreeSelect
+              <TreeSelect
                 multiple
                 allowClear
                 placeholder={i18nText("app.article.article.articlesearch.55a9f9a5")}
@@ -439,13 +407,12 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
                 maxTagCount="responsive"
                 // 不使用 treeCheckable，点击父节点仅选中父节点自身
                 treeCheckable={false}
-              />}
+              />
 
               {/* 目录：同标签 */}
               <TreeSelect
                 multiple
                 allowClear
-                disabled={!!homeSearch}
                 placeholder={i18nText("app.article.article.articlesearch.fe2c3a26")}
                 treeData={catalogTree}
                 loading={catalogLoading}
@@ -462,7 +429,6 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
             {/* 第 2 行：搜索标题 + 相关性搜索 + 字数范围 */}
             <div className={`grid gap-3  ${size === 'large' ? 'grid-cols-4' : 'grid-cols-2'}`}>
               <Checkbox
-                disabled={!!homeSearch}
                 checked={searchTitle}
                 onChange={(e) => handleSearchTitleChange(e.target.checked)}
                 className="flex-shrink-0 whitespace-nowrap"
@@ -471,12 +437,8 @@ const ArticleSearch = forwardRef<ArticleSearchRef, ArticleSearchInfo>(
               </Checkbox>
 
               <Checkbox
-                disabled={!!homeSearch && !homeSearch.onSemanticSearch}
-                checked={homeSearch ? !!homeSearch.semanticSearch : semanticSearch}
-                onChange={(e) => {
-                  if (homeSearch) homeSearch.onSemanticSearch?.(e.target.checked);
-                  else handleSemanticChange(e.target.checked);
-                }}
+                checked={semanticSearch}
+                onChange={(e) => handleSemanticChange(e.target.checked)}
                 className="flex-shrink-0 whitespace-nowrap"
               >
                 {i18nText("app.article.article.articlesearch.d8d78e37")}

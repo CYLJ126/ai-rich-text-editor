@@ -12,6 +12,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
 import com.arte.article.infrastructure.ArticleSemanticStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
 import com.arte.article.spi.ArticleEmbeddingPort;
+import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.spi.ArticleSemanticIndex.Hit;
 import com.arte.core.api.access.AuthorizationService;
@@ -35,6 +36,7 @@ import java.util.function.Supplier;
 
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleOrganization.FeedView.ALL;
 import static com.arte.core.enums.platform.PrincipalKindEnum.USER;
 import static com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE;
@@ -184,6 +186,63 @@ class ArticleSemanticSearchTest {
         assertEquals(List.of("both"), filtered.items().stream().map(item -> item.article().articleId()).toList());
         verify(articles, never()).keywordMatches(anyList(), anyString());
         verify(articles, never()).revision(eq(hidden), anyLong());
+    }
+
+    @Test
+    void titleOnlyIndexedSearchUsesOnlyTheTitleIndex() {
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
+        ArticleSemanticIndex chunks = mock(ArticleSemanticIndex.class);
+        ArticleSearchIndex metadata = mock(ArticleSearchIndex.class);
+        ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
+        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+        when(embedding.dimension()).thenReturn(3);
+        when(embedding.modelVersion()).thenReturn("test-model");
+        var projection = new ArticleSemanticProjection(embedding, chunks, null, null, null, tx, Clock.systemUTC());
+        var semantic = new ArticleSemanticSearchService(projection, chunks, null, null, null, tx, null, metadata, null);
+        var service = new ArticleSearchService(articles, null, null, null, authorization, tx, metadata, null, semantic);
+        var filters = new Filters("作者", "folder-1", 0, 100, null, null, null, null, null, null);
+        when(articles.catalogScope("folder-1")).thenReturn(Optional.of(SCOPE));
+        when(authorization.check(eq(ACTOR), any(AccessRequest.class))).thenReturn(allowed(true));
+
+        var results = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.INDEXED, ALL, null, filters, true));
+
+        assertTrue(results.items().isEmpty());
+        verify(metadata).searchTitles(eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), eq(filters), eq(true));
+        verifyNoInteractions(chunks);
+        verify(embedding, never()).embed(anyString());
+    }
+
+    @Test
+    void metadataOnlySearchUsesCurrentDataAndReadPermissionsWithoutAKeyword() {
+        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        AuthorizationService authorization = mock(AuthorizationService.class);
+        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+        var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null);
+        var filters = new Filters("作者", "folder-1", 0, 100, null, null, null, null, null, null);
+        var revision = new RevisionData(new Revision(new RevisionSummary(2, "共享说明", "SAVE", "owner", NOW,
+                List.of()), new Metadata("文章摘要", null, null), new DocumentInput(SCHEMA_VERSION, DOCUMENT)), "digest", "撤销文章共享");
+        when(articles.catalogScope("folder-1")).thenReturn(Optional.of(SCOPE));
+        when(authorization.check(eq(ACTOR), any(AccessRequest.class))).thenReturn(allowed(false), allowed(true));
+        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters))).thenReturn(
+                List.of(new ArticleJdbcStore.FeedRow(head("hidden"), NOW), new ArticleJdbcStore.FeedRow(head("wrong-folder"), NOW),
+                        new ArticleJdbcStore.FeedRow(head("matching"), NOW)));
+        when(authorization.batchCheck(eq(ACTOR), anyList())).thenReturn(List.of(allowed(false), allowed(true), allowed(true)));
+        when(articles.revision(any(Target.class), eq(2L))).thenReturn(Optional.of(revision));
+        when(articles.matchesFacets(new Target(SCOPE, "matching"), revision, filters)).thenReturn(true);
+
+        var query = new Query(List.of(SCOPE), "", null, 10, Mode.INDEXED, ALL, null, filters);
+        assertEquals(NOT_FOUND, assertThrows(ArticleFailure.class, () -> service.query(ACTOR, query)).code());
+        verify(articles, never()).filteredCandidates(anyList(), any(), anyInt(), any(), anyString(), any(), any());
+        var results = service.query(ACTOR, query);
+
+        assertEquals(Mode.SQL, results.mode());
+        assertEquals(List.of("matching"), results.items().stream().map(item -> item.article().articleId()).toList());
+        assertEquals("文章摘要", results.items().getFirst().excerpt());
+        verify(articles, never()).revision(eq(new Target(SCOPE, "hidden")), anyLong());
+        verify(articles, never()).keywordMatches(anyList(), anyString());
     }
 
     private static Head head(String id) {

@@ -173,6 +173,11 @@ public final class ArticleJdbcStore {
                 .stream().findFirst();
     }
 
+    public Optional<Scope> catalogScope(String folderId) {
+        return jdbc.query("SELECT tenant_id,workspace_id FROM arte_article_folder WHERE id=? AND state='ACTIVE'",
+                (row, index) -> scope(row), folderId).stream().findFirst();
+    }
+
     public List<FolderOption> folderCandidates(Scope scope, String after, int limit) {
         return jdbc.query("SELECT id,name FROM arte_article_folder WHERE " + TARGET
                         + "state='ACTIVE' AND id>? ORDER BY id ASC LIMIT ?",
@@ -185,16 +190,21 @@ public final class ArticleJdbcStore {
     }
 
     public List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag) {
-        return candidates(filters, cursor, limit, view, subject, tag, List.of());
+        return candidates(filters, cursor, limit, view, subject, tag, List.of(), null);
+    }
+
+    public List<FeedRow> filteredCandidates(List<Scope> scopes, Cursor cursor, int limit, FeedView view, String subject,
+                                            String tag, Filters filters) {
+        return candidates(scopes, cursor, limit, view, subject, tag, List.of(), filters);
     }
 
     public List<Head> semanticCandidates(List<Scope> filters, List<String> ids, FeedView view, String subject, String tag) {
         if (ids.isEmpty()) return List.of();
-        return candidates(filters, null, ids.size(), view, subject, tag, ids).stream().map(FeedRow::head).toList();
+        return candidates(filters, null, ids.size(), view, subject, tag, ids, null).stream().map(FeedRow::head).toList();
     }
 
     private List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag,
-                                     List<String> ids) {
+                                     List<String> ids, Filters facets) {
         String timeColumn = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -209,6 +219,17 @@ public final class ArticleJdbcStore {
             args.add(subject);
         }
         sql.append(" WHERE d.state='ACTIVE'");
+        if (facets != null && facets.author() != null) {
+            sql.append(" AND d.author_display=?");
+            args.add(facets.author());
+        }
+        if (facets != null && facets.catalogId() != null) {
+            sql.append("""
+                     AND EXISTS (SELECT 1 FROM arte_article_location l
+                     WHERE l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id AND l.folder_id=?)
+                    """);
+            args.add(facets.catalogId());
+        }
         if (!ids.isEmpty()) {
             sql.append(" AND d.id IN (").append(String.join(",", Collections.nCopies(ids.size(), "?"))).append(")");
             args.addAll(ids);
@@ -372,21 +393,33 @@ public final class ArticleJdbcStore {
     }
 
     public Set<String> keywordMatches(List<Summary> candidates, String keyword) {
+        return keywordMatches(candidates, keyword, false);
+    }
+
+    public Set<String> titleMatches(List<Summary> candidates, String keyword) {
+        return keywordMatches(candidates, keyword, true);
+    }
+
+    private Set<String> keywordMatches(List<Summary> candidates, String keyword, boolean titleOnly) {
         if (candidates.isEmpty()) {
             return Set.of();
         }
-        List<Object> args = new ArrayList<>(List.of(keyword, keyword));
+        List<Object> args = new ArrayList<>();
+        args.add(keyword);
+        if (!titleOnly) args.add(keyword);
         for (Summary article : candidates) {
             args.addAll(List.of(article.scope().tenantId(), article.scope().workspaceId(), article.articleId(), article.revisionNo()));
         }
         String slots = String.join(",", Collections.nCopies(candidates.size(), "(?,?,?,?)"));
+        String textMatch = titleOnly ? "locate(lower(?),lower(d.title))>0"
+                : "(locate(lower(?),lower(d.title))>0 OR locate(lower(?),lower(coalesce(r.plain_text,'')))>0)";
         return Set.copyOf(jdbc.queryForList("""
                 SELECT d.id FROM arte_article_document d JOIN arte_article_revision r
                   ON r.tenant_id=d.tenant_id AND r.workspace_id=d.workspace_id AND r.article_id=d.id
                   AND r.revision_no=d.current_revision
-                WHERE d.state='ACTIVE' AND (locate(lower(?),lower(d.title))>0 OR locate(lower(?),lower(coalesce(r.plain_text,'')))>0)
-                  AND (d.tenant_id,d.workspace_id,d.id,d.current_revision) IN (
-                """ + slots + ")", String.class, args.toArray()));
+                        WHERE d.state='ACTIVE' AND
+                        """ + textMatch + " AND (d.tenant_id,d.workspace_id,d.id,d.current_revision) IN (" + slots + ")",
+                String.class, args.toArray()));
     }
 
     /**
