@@ -1,4 +1,5 @@
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
@@ -281,6 +282,96 @@ describe('原版文章内容页', () => {
     expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveAttribute('readonly');
     expect((await screen.findByText('原来的正文')).closest('.tiptap')).toHaveAttribute('contenteditable', 'false');
     expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('复用章节树并定位同名标题，其他辅助栏 Tab 保持空页', async () => {
+    openArticle({
+      document: {
+        ...detail.document, canonicalJson: JSON.stringify({
+          type: 'doc', content: [
+            {type: 'heading', attrs: {nodeId: 'parent', level: 1}, content: [{type: 'text', text: '同名标题'}]},
+            {type: 'heading', attrs: {nodeId: 'child', level: 2}, content: [{type: 'text', text: '同名标题'}]},
+          ],
+        }),
+      },
+    });
+    const sidebar = within(await screen.findByRole('complementary'));
+    expect(sidebar.getByRole('button', {name: '章节'})).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(sidebar.getAllByText('同名标题')).toHaveLength(2));
+    const parentRow = sidebar.getByText('同名标题', {selector: '[data-toc-id="parent"] span.toc-item-label'});
+    const childRow = sidebar.getByText('同名标题', {selector: '[data-toc-id="child"] span.toc-item-label'});
+    expect(childRow.closest('[data-toc-id]')).toHaveStyle({paddingLeft: '20px'});
+
+    const headings = screen.getAllByRole('heading', {name: '同名标题'});
+    const firstScroll = vi.spyOn(headings[0], 'scrollIntoView');
+    const secondScroll = vi.spyOn(headings[1], 'scrollIntoView');
+    const previousUrl = window.location.href;
+    try {
+      fireEvent.click(childRow);
+      expect(secondScroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'start'});
+      expect(firstScroll).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#child');
+
+      fireEvent.mouseEnter(screen.getByRole('button', {name: '左右屏切换'}));
+      fireEvent.click(await screen.findByText('纯文本显示'));
+      const source = screen.getByRole('textbox', {name: 'Markdown 正文'});
+      const unsavedMarkdown = `${(source as HTMLTextAreaElement).value}\n\n待应用内容`;
+      fireEvent.change(source, {target: {value: unsavedMarkdown}});
+      fireEvent.click(parentRow);
+      expect(firstScroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'start'});
+      expect(source).toHaveValue(unsavedMarkdown);
+      expect(headings[0]).toBeVisible();
+
+      for (const name of ['目录', 'AI Chat', '批注', '管理', '标签', '版本']) {
+        const tab = sidebar.getByRole('button', {name});
+        fireEvent.click(tab);
+        expect(tab).toHaveAttribute('aria-pressed', 'true');
+        expect(sidebar.getByText('章节列表')).not.toBeVisible();
+      }
+      fireEvent.click(sidebar.getByRole('button', {name: '章节'}));
+      expect(parentRow).toBeVisible();
+      expect(screen.getAllByRole('heading', {name: '同名标题'})).toHaveLength(2);
+    } finally {
+      window.history.replaceState(window.history.state, '', previousUrl);
+    }
+  });
+
+  it('拖动辅助栏分隔线并恢复收起前的宽度和选中页', async () => {
+    openArticle();
+    const sidebar = await screen.findByRole('complementary');
+    const panel = sidebar.parentElement!;
+    const splitter = panel.parentElement!;
+    Object.defineProperty(splitter, 'offsetWidth', {value: 1000});
+    const boxSize = [{inlineSize: 1000, blockSize: 0}];
+    await act(async () => notifySplitterResize([{
+      target: splitter,
+      contentRect: new DOMRect(0, 0, 1000, 0),
+      borderBoxSize: boxSize,
+      contentBoxSize: boxSize,
+      devicePixelContentBoxSize: boxSize,
+    }]));
+    expect(panel).toHaveStyle({flexBasis: '200px'});
+
+    const dragger = panel.previousElementSibling!.querySelector('[role="separator"]')!;
+    const down = new MouseEvent('mousedown', {clientX: 800, bubbles: true});
+    const move = new MouseEvent('mousemove', {clientX: 650});
+    Object.defineProperty(down, 'pageX', {value: 800});
+    Object.defineProperty(move, 'pageX', {value: 650});
+    fireEvent(dragger, down);
+    fireEvent(window, move);
+    fireEvent.mouseUp(window);
+    expect(Number.parseFloat(panel.style.flexBasis)).toBeCloseTo(350);
+
+    fireEvent.click(within(sidebar).getByRole('button', {name: '目录'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Toggle end panel'}));
+    expect(panel).toHaveStyle({flexBasis: '0px'});
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.getByText('原来的正文')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Toggle start panel'}));
+    expect(Number.parseFloat(panel.style.flexBasis)).toBeCloseTo(350);
+    expect(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}))
+      .toHaveAttribute('aria-pressed', 'true');
   });
 
   it('在新版正文中挂载原画布编辑入口', async () => {

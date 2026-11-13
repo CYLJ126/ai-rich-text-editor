@@ -42,10 +42,10 @@ const useStyles = createStyles(({ token, css }) => ({
   `,
 
   tabBar: css`
-    // 不知道 Tab 栏为什么会短15px，所以这里加15px
-    width: calc(100% + 15px);
+    width: 100%;
+    box-sizing: border-box;
     height: 33px;
-    padding-left: 7px;
+    padding-inline: 7px;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -53,6 +53,7 @@ const useStyles = createStyles(({ token, css }) => ({
     background: ${token.colorBgContainer};
     flex-shrink: 0;
     overflow-x: auto;
+    overflow-y: hidden;
 
     /* 滚动条细化 */
     &::-webkit-scrollbar {
@@ -67,9 +68,13 @@ const useStyles = createStyles(({ token, css }) => ({
   tabItem: css`
     height: 26px;
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: 4px;
     padding: 3px;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
     font-size: 13px;
     cursor: pointer;
     color: ${token.colorTextSecondary};
@@ -157,17 +162,19 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
       {panels.length > 1 && (
         <div className={styles.tabBar}>
           {panels.map((panel) => (
-            <div
+            <button
               key={panel.id}
+              type="button"
+              aria-pressed={panel.id === activePanel.id}
               className={cx(
                 styles.tabItem,
                 panel.id === activePanel.id && styles.tabItemActive,
               )}
               onClick={() => handleTabClick(panel.id)}
             >
-              {panel.icon && <span>{panel.icon}</span>}
+              {panel.icon && <span aria-hidden="true">{panel.icon}</span>}
               <span>{panel.name}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}

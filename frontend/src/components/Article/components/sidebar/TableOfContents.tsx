@@ -2,6 +2,7 @@ import {i18nText} from '@/utils/i18n';
 import {CaretDownOutlined, CaretRightOutlined, MenuOutlined,} from '@ant-design/icons';
 import {Tooltip} from 'antd';
 import {createStyles} from 'antd-style';
+import type {Editor, EditorEvents} from '@tiptap/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
 import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
@@ -316,16 +317,32 @@ const TocTree: React.FC<TocTreeProps> = ({
   );
 };
 
+interface TableOfContentsProps {
+  editor?: Editor | null;
+  richTextVisible?: boolean;
+  onRevealEditor?: () => void;
+}
+
+function headingElementId(element: HTMLElement): string {
+  return element.getAttribute('data-nodeId') || element.dataset.id || element.id;
+}
+
 // 主组件：文章章节目录
-const TableOfContents: React.FC = () => {
+const TableOfContents: React.FC<TableOfContentsProps> = ({
+                                                           editor: providedEditor,
+                                                           richTextVisible = true,
+                                                           onRevealEditor,
+                                                         }) => {
   const { styles } = useStyles();
-  const editor = useEditorStore((state) => state.editor);
-  const articleInfo = useArticleInfoStore((state) => state.articleInfo);
+  const storedEditor = useEditorStore((state) => providedEditor === undefined ? state.editor : undefined);
+  const articleInfo = useArticleInfoStore((state) => providedEditor === undefined ? state.articleInfo : undefined);
+  const editor = providedEditor === undefined ? storedEditor : providedEditor;
 
   // 目录树数据
   const [tocItems, setTocItems] = useState<TocItem[]>([]);
   // 当前高亮的 heading id
   const [activeId, setActiveId] = useState<string>('');
+  const [pendingHeadingId, setPendingHeadingId] = useState<string>();
   // 展开的节点 id 集合
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   // 目录自身的滚动区域，用于让当前章节始终保持可见
@@ -345,7 +362,7 @@ const TableOfContents: React.FC = () => {
       const text = node.textContent.trim();
       if (text) {
         flatHeadings.push({
-          id: (node.attrs.id as string) || textToId(text),
+          id: node.attrs.nodeId || node.attrs.id || textToId(text),
           text,
           level: node.attrs.level ?? 1,
         });
@@ -380,27 +397,29 @@ const TableOfContents: React.FC = () => {
     });
   }, [editor]);
 
-  // ── 2. 绑定 editor update 事件 ──
+  // ── 2. 监听文档变化，包括不触发 update 的内容替换 ──
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     refreshToc();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const scheduleRefresh = () => {
+    const scheduleRefresh = ({transaction, appendedTransactions}: EditorEvents['transaction']) => {
+      if (!transaction.docChanged && !appendedTransactions.some(item => item.docChanged)) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = undefined;
         refreshToc();
       }, 300);
     };
-    editor.on('update', scheduleRefresh);
+    editor.on('transaction', scheduleRefresh);
     return () => {
       if (timer) clearTimeout(timer);
-      editor.off('update', scheduleRefresh);
+      editor.off('transaction', scheduleRefresh);
     };
   }, [refreshToc, editor, articleInfo?.id]);
 
   // ── 3. 根据编辑器滚动位置更新当前章节 ──
   useEffect(() => {
+    if (!richTextVisible) return;
     if (!editor || editor.isDestroyed || headingIdsRef.current.length === 0) {
       setActiveId('');
       return;
@@ -420,7 +439,7 @@ const TableOfContents: React.FC = () => {
       );
       const headingById = new Map(
         headingElements.map((element) => [
-          element.dataset.id || element.id,
+          headingElementId(element),
           element,
         ]),
       );
@@ -460,7 +479,7 @@ const TableOfContents: React.FC = () => {
       editorScrollRoot.removeEventListener('scroll', scheduleUpdate);
       window.removeEventListener('resize', scheduleUpdate);
     };
-  }, [editor, tocItems]);
+  }, [editor, richTextVisible, tocItems]);
 
   // 当前章节被折叠或滚出目录视口时，自动展开父级并滚动到可见位置。
   useEffect(() => {
@@ -510,25 +529,39 @@ const TableOfContents: React.FC = () => {
   }, [activeId, tocItems]);
 
   // ── 4. 点击目录项定位到文档 ──
-  const handleNavigate = useCallback(
+  const navigateToHeading = useCallback(
     (id: string) => {
       if (!editor || editor.isDestroyed) return;
       const el = Array.from(
         editor.view.dom.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'),
-      ).find((heading) => (heading.dataset.id || heading.id) === id);
+      ).find((heading) => headingElementId(heading) === id);
       if (!el) return;
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `#${encodeURIComponent(id)}`,
-      );
+      const url = new URL(window.location.href);
+      if (providedEditor && url.searchParams.has('node')) url.searchParams.set('node', id);
+      url.hash = encodeURIComponent(id);
+      window.history.replaceState(window.history.state, '', url);
       setActiveId(id);
       // 短暂聚焦，方便键盘继续操作
       el.setAttribute('tabindex', '-1');
     },
-    [editor],
+    [editor, providedEditor],
   );
+
+  const handleNavigate = (id: string) => {
+    if (richTextVisible) {
+      navigateToHeading(id);
+    } else {
+      setPendingHeadingId(id);
+      onRevealEditor?.();
+    }
+  };
+
+  useEffect(() => {
+    if (!richTextVisible || !pendingHeadingId) return;
+    navigateToHeading(pendingHeadingId);
+    setPendingHeadingId(undefined);
+  }, [navigateToHeading, pendingHeadingId, richTextVisible]);
 
   // ── 5. 折叠/展开 ──
   const handleToggle = useCallback((id: string) => {
@@ -556,7 +589,7 @@ const TableOfContents: React.FC = () => {
     });
   }, [parentIds]);
 
-  if (!articleInfo) {
+  if (providedEditor === undefined && !articleInfo) {
     return <EmptySidebar />;
   }
 

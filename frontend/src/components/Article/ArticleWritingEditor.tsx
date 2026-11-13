@@ -255,8 +255,8 @@ function EditorSession({
     }
     const scroll = editor.view.dom.closest<HTMLElement>('.tiptap-editor-content');
     if (headingId) {
-      const heading = Array.from(editor.view.dom.querySelectorAll<HTMLElement>('[data-node-id]'))
-        .find(element => element.dataset.nodeId === headingId);
+      const heading = Array.from(editor.view.dom.querySelectorAll<HTMLElement>('[data-nodeId]'))
+        .find(element => element.getAttribute('data-nodeId') === headingId);
       heading?.scrollIntoView({block: 'start'});
     } else if (scroll) {
       try {

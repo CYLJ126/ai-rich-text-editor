@@ -6,21 +6,28 @@ import {
   DownloadOutlined,
   EditOutlined,
   FileUnknownOutlined,
+  FileWordOutlined,
+  FolderOutlined,
+  HistoryOutlined,
   HomeOutlined,
   LayoutOutlined,
   MediumOutlined,
+  MenuOutlined,
+  MessageOutlined,
   PictureOutlined,
   SaveOutlined,
   SendOutlined,
   ShareAltOutlined,
   SplitCellsOutlined,
   TableOutlined,
+  TagsOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
 import {Button, Checkbox, Input, Popover, Slider, Splitter} from 'antd';
 import {type ClipboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState} from 'react';
 import MyColorPicker from '@/components/MyColorPicker';
+import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
 import {useLayoutMenu} from '@/contexts/LayoutMenuContext';
 import type {OperationMode, PasteStyleStorage, ToolbarButtonItem} from '@/types/rt.type';
 import {i18nText} from '@/utils/i18n';
@@ -31,6 +38,7 @@ import {DropdownToolbarButton} from './components/editor/menus/DropdownToolbarBu
 import ToolbarButtonGroup from './components/editor/menus/ToolbarButtonGroup';
 import {useRichTextToolbar} from './components/editor/RichTextContext';
 import rawStyles from './components/editor/RawTextArea.less';
+import TableOfContents from './components/sidebar/TableOfContents';
 import {useInsertTable} from './extension/table/InsertTableModal';
 import styles from './RichTextEditor.less';
 
@@ -48,6 +56,15 @@ const pasteOptions = [
 const viewOptions = [
   {value: 'markdown', label: title('a1f72f28')}, {value: 'split', label: title('4c0f72e8')},
   {value: 'rich', label: title('085675d0')},
+];
+const sidebarTabs = [
+  {id: 'toc', name: i18nText('app.article.basicwriting.3b9e7e6b'), icon: <MenuOutlined/>},
+  {id: 'catalog', name: i18nText('app.article.basicwriting.373c02f4'), icon: <FolderOutlined/>},
+  {id: 'aiChat', name: 'AI Chat', icon: <MessageOutlined/>},
+  {id: 'comments', name: i18nText('app.article.basicwriting.3ce391de'), icon: <CommentOutlined/>},
+  {id: 'writeManage', name: i18nText('app.article.basicwriting.574a5bae'), icon: <FileWordOutlined/>},
+  {id: 'tagManage', name: i18nText('app.article.basicwriting.01999ddb'), icon: <TagsOutlined/>},
+  {id: 'versionManage', name: i18nText('app.article.basicwriting.2467722a'), icon: <HistoryOutlined/>},
 ];
 
 function readPreference<T>(key: string, fallback: T): T {
@@ -136,6 +153,7 @@ export function ArticleRichTextLayout({
   const [background, setBackground] = useState(() => readPreference('richText-editor-style', {backgroundColor: ''}));
   const [pasteStyles, setPasteStyles] = useState<string[]>(() => readPreference('paste-style-on-paste', []));
   const [splitSizes, setSplitSizes] = useState<(number | string)[]>(['50%', '50%']);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const {insertTableModal, handleOpenInsertModal} = useInsertTable(editorRef);
   const editorButtons = useRichTextToolbar(editorRef, onComment, onTranslate);
   const richEditable = canWrite && format !== 'markdown';
@@ -279,8 +297,16 @@ export function ArticleRichTextLayout({
     },
   ];
   const paperStyle = {width: width || '100%', backgroundColor: background.backgroundColor || undefined};
+  const sidebarPanels: SidePanel[] = sidebarTabs.map(tab => ({
+    ...tab,
+    noPadding: true,
+    component: tab.id === 'toc' ? (
+      <TableOfContents editor={editor} richTextVisible={format !== 'markdown'}
+                       onRevealEditor={() => onFormat(markdownDirty ? 'split' : 'rich')}/>
+    ) : null,
+  }));
 
-  return <div ref={containerRef} className={styles.classicEditor} data-show-scrollbar={showScrollbar}>
+  const article = <div ref={containerRef} className={styles.classicEditor} data-show-scrollbar={showScrollbar}>
     <Splitter className={styles.classicToolbar}>
       <Splitter.Panel defaultSize="30%" min="10%" max="50%" className={styles.classicToolbarPanel}>
         <ToolbarButtonGroup buttons={operationButtons}/>
@@ -341,4 +367,16 @@ export function ArticleRichTextLayout({
                           }} toggleShowMetaInfo={() => setShowMeta(value => !value)}/>
     {insertTableModal}
   </div>;
+
+  return <Splitter className="min-h-0 flex-1" onCollapse={([, collapsed]) => setSidebarCollapsed(collapsed)}>
+    <Splitter.Panel defaultSize="80%" min="30%" className={styles.classicArticlePanel}>
+      {article}
+    </Splitter.Panel>
+    <Splitter.Panel defaultSize="20%" min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
+                    collapsible={{start: true, showCollapsibleIcon: true}}>
+      <aside className="h-full" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
+        <RightSidebar panels={sidebarPanels}/>
+      </aside>
+    </Splitter.Panel>
+  </Splitter>;
 }
