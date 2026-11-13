@@ -26,9 +26,11 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleOrganization.FeedView.ALL;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
@@ -43,6 +45,7 @@ public final class ArticleSearchService {
 
     private static final int WINDOW = 50;
     private static final int MAX_WINDOWS = 8;
+    private static final int AUTHOR_WINDOW = 50;
     private final ArticleJdbcStore articles;
     private final ArticleDeliveryStore deliveryRows;
     private final ArticleDeliveryService deliveries;
@@ -81,7 +84,7 @@ public final class ArticleSearchService {
 
     public Results query(TrustedActor actor, Query query) {
         if (query.filters() != null && query.filters().catalogId() != null) {
-            requireSearchableFolder(actor, query.workspaceFilters(), query.filters().catalogId());
+            tx.readOnly(() -> requireSearchableFolder(actor, query.workspaceFilters(), query.filters().catalogId()));
         }
         if (query.keyword().isEmpty()) {
             return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
@@ -101,16 +104,67 @@ public final class ArticleSearchService {
         }
     }
 
-    private void requireSearchableFolder(TrustedActor actor, List<Scope> scopes, String catalogId) {
-        tx.readOnly(() -> {
-            Scope scope = articles.catalogScope(catalogId).filter(value -> scopes.isEmpty() || scopes.contains(value))
-                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            ResourceRef folder = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, catalogId);
-            if (!authorization.check(actor, new AccessRequest(scope, folder, ARTICLE_FOLDER_READ, "article-search-folder")).allowed()) {
-                throw new ArticleFailure(NOT_FOUND);
+    private Scope requireSearchableFolder(TrustedActor actor, List<Scope> scopes, String catalogId) {
+        Scope scope = articles.catalogScope(catalogId).filter(value -> scopes.isEmpty() || scopes.contains(value))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        ResourceRef folder = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, catalogId);
+        if (!authorization.check(actor, new AccessRequest(scope, folder, ARTICLE_FOLDER_READ, "article-search-folder")).allowed()) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return scope;
+    }
+
+    public AuthorOptions authors(TrustedActor actor, AuthorsQuery query, Function<String, Optional<String>> name) {
+        return tx.readOnly(() -> {
+            String catalog = query.catalogId();
+            List<Scope> scopes = catalog == null ? query.workspaceFilters()
+                    : List.of(requireSearchableFolder(actor, query.workspaceFilters(), catalog));
+            if (query.author() != null) {
+                String author = query.author();
+                List<AuthorOption> selected = hasReadableArticle(actor, scopes, catalog, author)
+                        ? List.of(new AuthorOption(author, name.apply(author).orElse(author))) : List.of();
+                return new AuthorOptions(selected, null);
             }
-            return null;
+            String binding = DefaultCommandExecutor.digest(List.of("article-authors", actor.principal().subjectId(),
+                    Objects.toString(catalog, ""), query.keyword()));
+            String after = cursors.decodeAuthor(query.cursor(), binding, scopes);
+            String keyword = query.keyword().toLowerCase(Locale.ROOT);
+            List<AuthorOption> options = new ArrayList<>();
+            for (int batch = 0; !keyword.isEmpty() || batch < MAX_WINDOWS; batch++) {
+                List<String> values = articles.searchAuthors(scopes, catalog, after, AUTHOR_WINDOW);
+                for (int i = 0; i < values.size(); i++) {
+                    String author = values.get(i);
+                    after = author;
+                    if (!hasReadableArticle(actor, scopes, catalog, author)) continue;
+                    String label = name.apply(author).orElse(author);
+                    if (!label.toLowerCase(Locale.ROOT).contains(keyword) && !author.toLowerCase(Locale.ROOT).contains(keyword))
+                        continue;
+                    options.add(new AuthorOption(author, label));
+                    if (options.size() == query.limit()) {
+                        String next = i + 1 < values.size() || values.size() == AUTHOR_WINDOW
+                                ? cursors.encodeAuthor(after, binding, scopes) : null;
+                        return new AuthorOptions(options, next);
+                    }
+                }
+                if (values.size() < AUTHOR_WINDOW) return new AuthorOptions(options, null);
+            }
+            return new AuthorOptions(options, cursors.encodeAuthor(after, binding, scopes));
         });
+    }
+
+    private boolean hasReadableArticle(TrustedActor actor, List<Scope> scopes, String catalog, String author) {
+        Filters filters = new Filters(author, catalog, null, null, null, null, null, null, null, null);
+        Cursor after = null;
+        while (true) {
+            List<FeedRow> rows = articles.filteredCandidates(scopes, after, WINDOW, ALL, actor.principal().subjectId(), null, filters);
+            if (rows.isEmpty()) return false;
+            List<AccessDecision> decisions = authorization.batchCheck(actor, rows.stream()
+                    .map(row -> access(target(row.head().view()))).toList());
+            if (decisions.stream().anyMatch(AccessDecision::allowed)) return true;
+            if (rows.size() < WINDOW) return false;
+            FeedRow last = rows.getLast();
+            after = new Cursor(last.orderTime(), last.head().view().articleId());
+        }
     }
 
     ResourceRetrievalProvider.Candidates aiCandidates(TrustedActor actor, Scope scope, ResourceRetrievalProvider.Query request) {

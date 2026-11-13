@@ -9,17 +9,23 @@ import {i18nText} from '@/utils/i18n';
 const label = (name: string) => i18nText(`app.article.article.articlehome.${name}`);
 const scopeKey = ({scope}: WorkspaceSelection) => JSON.stringify([scope.tenantId, scope.workspaceId]);
 
+export interface ArticleSearchFolder {
+  folder: Folder;
+  path: string;
+}
+
 export default function ArticleSearchFolderPicker({userId, workspaces, onSelect, onClose}: {
   userId: string;
   workspaces: WorkspaceSelection[];
-  onSelect: (folder: Folder) => void;
+  onSelect: (folder: ArticleSearchFolder) => void;
   onClose: () => void;
 }) {
   const directory = useWorkspaceDirectory(userId);
   const available = workspaces.length ? workspaces : directory.records;
   const [workspaceKey, setWorkspaceKey] = useState<string>();
-  const scope = (available.find(item => scopeKey(item) === workspaceKey)
-    ?? (available.length === 1 ? available[0] : undefined))?.scope;
+  const workspace = available.find(item => scopeKey(item) === workspaceKey)
+    ?? (available.length === 1 ? available[0] : undefined);
+  const scope = workspace?.scope;
   const [parents, setParents] = useState<Folder[]>([]);
   const [page, setPage] = useState(1);
   const current = parents.at(-1);
@@ -54,7 +60,9 @@ export default function ArticleSearchFolderPicker({userId, workspaces, onSelect,
           <span>{parents.map(folder => folder.name).join(' / ') || label('rootFolder')}</span>
         </div>
         {current && <div className="flex items-center gap-3">
-          <Button type="primary" onClick={() => onSelect(current)}>{label('searchInFolder')}</Button>
+          <Button type="primary" onClick={() => onSelect({
+            folder: current, path: [workspace?.name, ...parents.map(folder => folder.name)].join(' / '),
+          })}>{label('searchInFolder')}</Button>
           <span>{label('directFolderArticles')}</span>
         </div>}
         {folders.isPending && <span>{label('searchOptionsLoading')}</span>}

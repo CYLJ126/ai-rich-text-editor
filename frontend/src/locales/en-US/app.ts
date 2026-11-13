@@ -450,6 +450,12 @@ export default {
   'app.ai.tokenbadge.c668c14a': 'Total:',
 
   // components/Article/ArticleHome.tsx
+  'app.article.article.articlehome.folderUnavailable': 'Folder filter cleared because the folder is missing or no longer accessible.',
+  'app.article.article.articlehome.folderSearchScope': 'Search scope: {path} (direct articles only)',
+  'app.article.article.articlehome.folderOutOfScope': 'Folder filter cleared because the folder is outside the selected workspaces.',
+  'app.article.article.articlehome.authorOutOfScope': 'Author filter cleared because this author has no readable articles in the current scope.',
+  'app.article.article.articlehome.authorValidationFailed': 'Could not validate the author in the current scope.',
+  'app.article.article.articlehome.clearAuthor': 'Clear author',
   'app.article.article.articlehome.directFolderArticles': 'Search articles directly in this folder',
   'app.article.article.articlehome.titleOnly': 'Title only',
   'app.article.article.articlehome.searchInFolder': 'Search in this folder',

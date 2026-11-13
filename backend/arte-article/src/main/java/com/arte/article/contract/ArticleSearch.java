@@ -88,6 +88,26 @@ public final class ArticleSearch {
     }
 
     /**
+     * 在同一搜索范围内列出作者，或检查单个已选作者。
+     */
+    public record AuthorsQuery(List<Scope> workspaceFilters, String catalogId, String keyword, String author,
+                               String cursor, int limit) {
+        public AuthorsQuery {
+            workspaceFilters = new HomeQuery(workspaceFilters == null ? List.of() : workspaceFilters, cursor, limit).workspaceFilters();
+            if (catalogId != null) ArticleContracts.resourceId(catalogId);
+            if (author != null && (author.isBlank() || author.length() > 256))
+                throw new IllegalArgumentException("invalid author");
+            keyword = keyword == null || keyword.isBlank() ? "" : checkedKeyword(keyword);
+        }
+    }
+
+    public record AuthorOption(String value, String label) {
+    }
+
+    public record AuthorOptions(List<AuthorOption> items, String nextCursor) {
+    }
+
+    /**
      * 站内文章元信息筛选。字数和时间区间的边界均包含。
      */
     public record Filters(String author, String catalogId, Integer minCharacterCount, Integer maxCharacterCount,

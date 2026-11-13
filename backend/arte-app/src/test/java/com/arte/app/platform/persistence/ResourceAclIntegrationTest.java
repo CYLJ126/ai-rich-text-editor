@@ -665,9 +665,12 @@ class ResourceAclIntegrationTest {
         resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
         ArticleSearch.Query sql = new ArticleSearch.Query(List.of(), "检索词", null, 20, ArticleSearch.Mode.SQL, null, null);
         ArticleSearch.Query indexed = new ArticleSearch.Query(List.of(), "检索词", null, 20, ArticleSearch.Mode.INDEXED, null, null);
+        var authorLookup = new ArticleSearch.AuthorsQuery(List.of(scope), null, null, "alice", null, 1);
         assertTrue(fixture.search().query(bob, sql).items().isEmpty());
+        assertTrue(fixture.search().authors(bob, authorLookup, Optional::of).items().isEmpty());
         assertThrows(ArticleFailure.class, () -> fixture.search().notices(bob, target, 0L));
         var grant = give("search-doc-read", "bob", Set.of(ARTICLE_READ)).value().grants().getFirst();
+        assertEquals("alice", fixture.search().authors(bob, authorLookup, Optional::of).items().getFirst().value());
         ArticleSearch.Match match = fixture.search().query(bob, sql).items().getFirst();
         assertEquals(id, match.article().articleId());
         assertNotEquals(hidden, match.article().articleId());
@@ -695,6 +698,7 @@ class ResourceAclIntegrationTest {
                 published.id(), published.version(), "revoke", null, List.of(), null);
         assertTrue(fixture.search().publicQuery("检索词", null, 20, true).items().isEmpty());
         revoke(grant, "revoke-search-doc");
+        assertTrue(fixture.search().authors(bob, authorLookup, Optional::of).items().isEmpty());
         assertThrows(ArticleFailure.class, () -> fixture.search().notices(bob, target, notice));
         assertTrue(fixture.search().query(bob, new ArticleSearch.Query(List.of(scope), "替换正文", null, 20,
                 ArticleSearch.Mode.SQL, null, null)).items().isEmpty());
@@ -816,6 +820,21 @@ class ResourceAclIntegrationTest {
                                     {"workspaceFilters":[],"limit":50}
                                     """))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
+            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"catalogId":"%s","keyword":"LIC","limit":1}
+                                    """.formatted(folder.id())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
+            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[],"catalogId":"%s","author":"bob","limit":1}
+                                    """.formatted(folder.id())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"workspaceFilters":[{"tenantId":"%s","workspaceId":"other"}],"catalogId":"%s","limit":50}
+                                    """.formatted(scope.tenantId(), folder.id())))
+                    .andExpect(status().isNotFound());
             mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
                             .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));

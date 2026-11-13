@@ -10,6 +10,8 @@ import com.arte.article.contract.ArticleSearch.Results;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
+import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.infrastructure.ArticleSemanticStore;
@@ -48,6 +50,7 @@ public final class ArticleSemanticSearchService {
     private static final int CHUNK_WINDOW = 128;
     private static final int MAX_WINDOWS = 4;
     private static final int AUTHORIZATION_BATCH = 100;
+    private static final int SCOPE_BATCH = 512;
     private static final int RRF_OFFSET = 60;
     private static final Comparator<Hit> RANK = Comparator.comparingDouble(Hit::score).reversed()
             .thenComparing(hit -> hit.target().articleId()).thenComparing(Hit::chunkId).thenComparingInt(Hit::from);
@@ -114,24 +117,65 @@ public final class ArticleSemanticSearchService {
         List<TitleHit> titleHits = new ArrayList<>();
         boolean limited = false;
         try {
-            if (query.mode() != Mode.SEMANTIC) {
-                if (!query.titleOnly()) {
-                    limited = recall(text, excluded -> index.fullText(projection.model(), scopes, query.keyword(), excluded, CHUNK_WINDOW));
-                }
-                limited |= recallTitles(query, titleHits);
+            if (!query.titleOnly()) {
+                limited = query.filters() != null && (query.filters().catalogId() != null || query.filters().author() != null)
+                        ? recallWithinScope(actor, query, tag, text, vectors)
+                        : recallPassages(query, null, query.mode() == Mode.INDEXED ? null : projection.queryVector(query.keyword()), text, vectors);
             }
-            if (query.mode() != Mode.INDEXED) {
-                float[] vector = projection.queryVector(query.keyword());
-                limited |= recall(vectors, excluded -> query.mode() == Mode.HYBRID
-                        ? index.nearest(projection.model(), scopes, vector, excluded, CHUNK_WINDOW, true)
-                        : index.nearest(projection.model(), scopes, vector, excluded, CHUNK_WINDOW));
-            }
+            if (query.mode() != Mode.SEMANTIC) limited |= recallTitles(query, titleHits);
         } catch (IllegalStateException | IllegalArgumentException failure) {
             LOG.debug("Article search unavailable ({})", failure.getClass().getSimpleName());
             throw new ArticleFailure(INDEX_NOT_READY);
         }
         boolean scanLimited = limited;
         return tx.readOnly(() -> results(actor, query, tag, cursor, binding, text, vectors, titleHits, scanLimited));
+    }
+
+    private boolean recallWithinScope(TrustedActor actor, Query query, String tag,
+                                      Map<Version, Hit> text, Map<Version, Hit> vectors) {
+        Cursor cursor = null;
+        float[] vector = null;
+        boolean limited = false;
+        while (true) {
+            Cursor after = cursor;
+            List<FeedRow> rows = tx.readOnly(() -> articles.filteredCandidates(query.workspaceFilters(), after, SCOPE_BATCH,
+                    query.view(), actor.principal().subjectId(), tag, query.filters()));
+            if (rows.isEmpty()) return limited;
+            List<String> ids = tx.readOnly(() -> readable(actor, rows.stream().map(row -> row.head().view()).toList())
+                    .keySet().stream().map(Target::articleId).toList());
+            if (!ids.isEmpty()) {
+                if (vector == null && query.mode() != Mode.INDEXED) vector = projection.queryVector(query.keyword());
+                limited |= recallPassages(query, ids, vector, text, vectors);
+                limited |= keepBest(text);
+                limited |= keepBest(vectors);
+            }
+            if (rows.size() < SCOPE_BATCH) return limited;
+            FeedRow last = rows.getLast();
+            cursor = new Cursor(last.orderTime(), last.head().view().articleId());
+        }
+    }
+
+    private boolean recallPassages(Query query, List<String> ids, float[] vector,
+                                   Map<Version, Hit> text, Map<Version, Hit> vectors) {
+        List<Scope> scopes = query.workspaceFilters();
+        boolean limited = query.mode() != Mode.SEMANTIC && recall(text, excluded -> ids == null
+                ? index.fullText(projection.model(), scopes, query.keyword(), excluded, CHUNK_WINDOW)
+                : index.fullText(projection.model(), scopes, query.keyword(), excluded, CHUNK_WINDOW, ids));
+        if (vector == null) return limited;
+        boolean hybrid = query.mode() == Mode.HYBRID;
+        return recall(vectors, excluded -> {
+            if (ids != null)
+                return index.nearest(projection.model(), scopes, vector, excluded, CHUNK_WINDOW, hybrid, ids);
+            return hybrid ? index.nearest(projection.model(), scopes, vector, excluded, CHUNK_WINDOW, true)
+                    : index.nearest(projection.model(), scopes, vector, excluded, CHUNK_WINDOW);
+        }) || limited;
+    }
+
+    private static boolean keepBest(Map<Version, Hit> hits) {
+        int limit = CHUNK_WINDOW * MAX_WINDOWS;
+        if (hits.size() <= limit) return false;
+        hits.values().stream().sorted(RANK).skip(limit).map(Version::new).toList().forEach(hits::remove);
+        return true;
     }
 
     private static boolean recall(Map<Version, Hit> ranked, Function<Set<String>, List<Hit>> query) {
@@ -254,6 +298,10 @@ public final class ArticleSemanticSearchService {
         List<Summary> articlesInView = articles.semanticCandidates(query.workspaceFilters(), ids, query.view(),
                         actor.principal().subjectId(), tag).stream().map(Head::view)
                 .filter(article -> targets.contains(new Target(article.scope(), article.articleId()))).toList();
+        return readable(actor, articlesInView);
+    }
+
+    private Map<Target, Summary> readable(TrustedActor actor, List<Summary> articlesInView) {
         Map<Target, Summary> allowed = new HashMap<>();
         for (int start = 0; start < articlesInView.size(); start += AUTHORIZATION_BATCH) {
             List<Summary> batch = articlesInView.subList(start, Math.min(start + AUTHORIZATION_BATCH, articlesInView.size()));

@@ -181,9 +181,18 @@ class ArticleSemanticSearchTest {
         var hybrid = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null));
         assertEquals(List.of("both", "text"), hybrid.items().stream().map(item -> item.article().articleId()).toList());
         var filters = new Filters("作者", null, null, null, null, null, NOW, null, null, null);
+        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters)))
+                .thenReturn(List.of(new ArticleJdbcStore.FeedRow(head("both"), NOW), new ArticleJdbcStore.FeedRow(head("hidden"), NOW)));
+        when(index.fullText(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), eq(List.of("both"))))
+                .thenReturn(List.of(bothHit));
+        when(index.nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt(),
+                eq(true), eq(List.of("both")))).thenReturn(List.of(bothHit));
         when(articles.matchesFacets(both, revision, filters)).thenReturn(true);
         var filtered = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null, filters));
         assertEquals(List.of("both"), filtered.items().stream().map(item -> item.article().articleId()).toList());
+        verify(index).fullText(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), eq(List.of("both")));
+        verify(index).nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt(),
+                eq(true), eq(List.of("both")));
         verify(articles, never()).keywordMatches(anyList(), anyString());
         verify(articles, never()).revision(eq(hidden), anyLong());
     }

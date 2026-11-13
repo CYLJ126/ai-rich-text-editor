@@ -1,6 +1,6 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Button, Checkbox, Input, InputNumber, Select} from 'antd';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {type ArticleAuthorOption, type ArticleSearchFilters, listArticleAuthors} from '@/services/arte-article/search';
 import {i18nText} from '@/utils/i18n';
@@ -8,13 +8,14 @@ import {i18nText} from '@/utils/i18n';
 const label = (name: string) => i18nText(`app.article.article.articlehome.${name}`);
 
 export default function ArticleHomeFilters({
-                                             userId, workspaceFilters, tag, tagSearch, onTag, keywordSearch,
+                                             userId, workspaceFilters, catalogId, tag, tagSearch, onTag, keywordSearch,
                                              titleOnly, onTitleOnly, semanticSearch, onSemanticSearch,
                                              folderName, onChooseFolder, onClearFolder, author, onAuthor,
                                              characterCount, onCharacterCount
                                            }: {
   userId: string;
   workspaceFilters: ArticleScope[];
+  catalogId?: string;
   tag: string;
   tagSearch: boolean;
   onTag: (value: string) => void;
@@ -31,25 +32,32 @@ export default function ArticleHomeFilters({
   characterCount: Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>;
   onCharacterCount: (value: Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>) => void;
 }) {
-  const [tagInput, setTagInput] = useState(tag);
   const [authorOpen, setAuthorOpen] = useState(false);
+  const [authorInput, setAuthorInput] = useState('');
+  const [authorKeyword, setAuthorKeyword] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setAuthorKeyword(authorInput.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [authorInput]);
+  const waitingForAuthorKeyword = authorInput.trim() !== authorKeyword;
   const [min, setMin] = useState(characterCount.minCharacterCount);
   const [max, setMax] = useState(characterCount.maxCharacterCount);
   const invalidRange = min !== undefined && max !== undefined && min > max;
   const authors = useInfiniteQuery({
-    queryKey: ['article-search-authors', userId, workspaceFilters],
-    enabled: keywordSearch && authorOpen,
+    queryKey: ['article-search-authors', userId, workspaceFilters, catalogId, authorKeyword],
+    enabled: keywordSearch && authorOpen && !waitingForAuthorKeyword,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({pageParam, signal}) => listArticleAuthors({workspaceFilters, limit: 50, cursor: pageParam}, signal),
+    queryFn: ({pageParam, signal}) => listArticleAuthors({
+      workspaceFilters, catalogId, keyword: authorKeyword || undefined, limit: 50, cursor: pageParam,
+    }, signal),
     getNextPageParam: page => page.nextCursor ?? undefined,
     retry: false,
     gcTime: 0,
   });
   const authorOptions = new Map<string, ArticleAuthorOption>();
-  for (const page of authors.data?.pages ?? []) {
+  for (const page of waitingForAuthorKeyword ? [] : authors.data?.pages ?? []) {
     for (const item of page.items) authorOptions.set(item.value, item);
   }
-  if (author) authorOptions.set(author.value, author);
 
   const applyCharacterCount = () => {
     if (!invalidRange) onCharacterCount({minCharacterCount: min, maxCharacterCount: max});
@@ -57,15 +65,8 @@ export default function ArticleHomeFilters({
 
   return <div className="flex flex-col gap-3 rounded-lg border border-[#f0f0f0] px-4 py-3">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {tagSearch && <Input.Search aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
-                                  value={tagInput} onChange={event => {
-        setTagInput(event.target.value);
-        if (!event.target.value) onTag('');
-      }} onSearch={value => {
-        const submitted = value.trim();
-        setTagInput(submitted);
-        onTag(submitted);
-      }}/>}
+      {tagSearch && <Input aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
+                           value={tag} onChange={event => onTag(event.target.value)}/>}
       {onChooseFolder && <div className="flex min-w-0 gap-2">
         <Button className="min-w-0 flex-1" onClick={onChooseFolder} title={folderName}>
           <span className="truncate">{folderName ?? label('searchInFolder')}</span>
@@ -73,12 +74,21 @@ export default function ArticleHomeFilters({
         {folderName && <Button onClick={onClearFolder}>{label('clearFolder')}</Button>}
       </div>}
       {keywordSearch && <Select aria-label={label('author')} placeholder={label('author')} value={author?.value}
-                                allowClear showSearch={{optionFilterProp: 'label'}}
+                                allowClear labelRender={option => author?.label ?? option.label}
+                                showSearch={{
+                                  filterOption: false,
+                                  searchValue: authorInput,
+                                  onSearch: value => setAuthorInput(value.slice(0, 100))
+                                }}
                                 options={Array.from(authorOptions.values())}
-                                onOpenChange={setAuthorOpen} loading={authors.isFetching}
+                                onOpenChange={open => {
+                                  setAuthorOpen(open);
+                                  if (!open) setAuthorInput('');
+                                }} loading={authors.isFetching || waitingForAuthorKeyword}
                                 onChange={value => onAuthor(value ? authorOptions.get(value) : undefined)}
-                                notFoundContent={label(authors.isError ? 'authorLoadFailed' : authors.isLoading ? 'searchOptionsLoading' : 'noAuthors')}
-                                popupRender={menu => <>{menu}{(authors.isError || authors.hasNextPage) &&
+                                notFoundContent={label(waitingForAuthorKeyword || authors.isLoading ? 'searchOptionsLoading'
+                                  : authors.isError ? 'authorLoadFailed' : 'noAuthors')}
+                                popupRender={menu => <>{menu}{!waitingForAuthorKeyword && (authors.isError || authors.hasNextPage) &&
                                   <div className="p-2">
                                     <Button block size="small" loading={authors.isFetching}
                                             onMouseDown={event => event.preventDefault()}

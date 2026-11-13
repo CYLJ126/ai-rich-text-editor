@@ -126,22 +126,37 @@ final class ArticleElasticsearchSemanticIndex implements ArticleSemanticIndex {
     @Override
     public List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit,
                              boolean missingAllowed) {
+        return nearest(model, scopes, query, excludedVersions, limit, missingAllowed, null);
+    }
+
+    @Override
+    public List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit,
+                             boolean missingAllowed, List<String> articleIds) {
+        if (articleIds != null && articleIds.isEmpty()) return List.of();
         return search(model, limit, "knn", Map.of("field", "vector", "query_vector", query, "k", limit,
-                "num_candidates", limit * 3, "filter", filters(scopes, excludedVersions)), missingAllowed);
+                "num_candidates", limit * 3, "filter", filters(scopes, excludedVersions, articleIds)), missingAllowed);
     }
 
     @Override
     public List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit) {
+        return fullText(model, scopes, query, excludedVersions, limit, null);
+    }
+
+    @Override
+    public List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit,
+                              List<String> articleIds) {
+        if (articleIds != null && articleIds.isEmpty()) return List.of();
         List<Object> textMatches = List.of(
                 Map.of("match", Map.of("content", Map.of("query", query, "operator", "and"))),
                 Map.of("match", Map.of("content", Map.of("query", query, "operator", "and", "analyzer", "ik_max_word"))));
-        return search(model, limit, "query", Map.of("bool", Map.of("filter", filters(scopes, excludedVersions),
+        return search(model, limit, "query", Map.of("bool", Map.of("filter", filters(scopes, excludedVersions, articleIds),
                 "should", textMatches, "minimum_should_match", 1)), true);
     }
 
-    private List<Object> filters(List<Scope> scopes, Collection<String> excludedVersions) {
+    private List<Object> filters(List<Scope> scopes, Collection<String> excludedVersions, List<String> articleIds) {
         List<Object> filters = new ArrayList<>();
         if (!scopes.isEmpty()) filters.add(terms("scope", scopes.stream().map(ArticleElasticsearchSemanticIndex::scope).toList()));
+        if (articleIds != null) filters.add(terms("article_id", articleIds));
         if (!excludedVersions.isEmpty()) filters.add(Map.of("bool", Map.of("must_not", terms("article_key", excludedVersions))));
         return filters;
     }

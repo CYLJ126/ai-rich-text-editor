@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
@@ -26,7 +26,7 @@ vi.mock('@/services/arte-article/organization', () => ({listOrganizedArticles: v
 vi.mock('@/services/arte-article/search', () => ({searchArticles: vi.fn(), listArticleAuthors: vi.fn()}));
 vi.mock('@/features/article/governance/ArticleTemplatePicker', () => ({
   default: ({scope, subjectId, onCreate}: {scope: WorkspaceScope; subjectId: string; onCreate: (id: string) => void}) =>
-    <button onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
+    <button type="button" onClick={() => onCreate('template-article')}>{subjectId} / {scope.workspaceId}</button>,
 }));
 vi.mock('@/services/arte-article/writing', () => ({
   createWritingArticle: vi.fn(),
@@ -151,9 +151,16 @@ describe('Article home', () => {
 
     fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
     expect(screen.getByRole('button', {name: '收起更多条件'})).toHaveAttribute('aria-expanded', 'true');
-    submit(screen.getByPlaceholderText('输入标签名称'), ' research ');
-    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({keyword: 'a+b', tag: 'research'}), expect.any(AbortSignal)));
-    fireEvent.change(keyword, {target: {value: ''}});
+    const tag = screen.getByRole('textbox', {name: '输入标签名称'});
+    submit(tag, ' research ');
+    expect(screen.getAllByRole('searchbox')).toHaveLength(1);
+    expect(search).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', {name: 'search'}));
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: 'a+b',
+      tag: 'research'
+    }), expect.any(AbortSignal)));
+    fireEvent.change(screen.getByRole('searchbox'), {target: {value: ''}});
     await screen.findByText('Beta');
     expect(organized).toHaveBeenCalledWith(expect.objectContaining({workspaceFilters: [article.scope], limit: 10}), 'ALL', 'research', expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', {name: '收起更多条件'}));
@@ -161,6 +168,28 @@ describe('Article home', () => {
     expect(await screen.findByText('Beta')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
     expect(screen.getByPlaceholderText('输入标签名称')).toHaveValue('research');
+  });
+
+  it('submits and clears a tag with the main search when only organization is enabled', async () => {
+    capability.mockResolvedValue({success: true, data: {capabilities: {writing: true, organization: true}}});
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    organized.mockResolvedValue({items: [otherArticle], nextCursor: null});
+    mount();
+    await screen.findByText('Alpha');
+    const mainSearch = screen.getByRole('searchbox');
+    expect(mainSearch).toHaveAttribute('readonly');
+    const searchButton = screen.getByRole('button', {name: 'search'});
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    const tag = screen.getByRole('textbox', {name: '输入标签名称'});
+    fireEvent.change(tag, {target: {value: ' research '}});
+    expect(organized).not.toHaveBeenCalled();
+    fireEvent.click(searchButton);
+    await screen.findByText('Beta');
+    expect(organized).toHaveBeenLastCalledWith(expect.anything(), 'ALL', 'research', expect.any(AbortSignal));
+    fireEvent.change(tag, {target: {value: ''}});
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    fireEvent.click(searchButton);
+    await screen.findByText('Alpha');
   });
 
   it('combines folder, author and an inclusive character range with both search modes', async () => {
@@ -187,13 +216,16 @@ describe('Article home', () => {
     fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
     fireEvent.click(screen.getByRole('button', {name: '在此目录中搜索'}));
     fireEvent.click(await screen.findByRole('button', {name: '项目文档'}));
-    fireEvent.click(screen.getAllByRole('button', {name: '在此目录中搜索'}).at(-1)!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: '在此目录中搜索'}));
     await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
       workspaceFilters: [article.scope], keyword: '', mode: 'SQL', filters: {catalogId: folder.id},
     }), expect.any(AbortSignal)));
 
     fireEvent.mouseDown(screen.getByRole('combobox', {name: '作者'}));
     fireEvent.click(await screen.findByText('张三'));
+    expect(listArticleAuthors).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], catalogId: folder.id,
+    }), expect.any(AbortSignal));
     const minimum = screen.getByRole('spinbutton', {name: '最少字数'});
     const maximum = screen.getByRole('spinbutton', {name: '最多字数'});
     fireEvent.change(minimum, {target: {value: '0'}});
@@ -203,10 +235,12 @@ describe('Article home', () => {
     const filters = {catalogId: folder.id, author: 'stable-owner', minCharacterCount: 0, maxCharacterCount: 1500};
     await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({filters}), expect.any(AbortSignal)));
 
-    submit(keyword, '计划');
     fireEvent.click(screen.getByRole('checkbox', {name: '相关性搜索'}));
+    fireEvent.change(screen.getByRole('textbox', {name: '输入标签名称'}), {target: {value: '项目'}});
+    submit(keyword, '计划');
     await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
       keyword: '计划',
+      tag: '项目',
       mode: 'HYBRID',
       filters
     }), expect.any(AbortSignal)));
@@ -214,6 +248,91 @@ describe('Article home', () => {
     expect(screen.getByRole('checkbox', {name: '相关性搜索'})).toBeDisabled();
     await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
       keyword: '计划', mode: 'INDEXED', titleOnly: true, filters,
+    }), expect.any(AbortSignal)));
+  });
+
+  it('uses the folder path and revalidates the author before searching after a scope change', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    const author = {value: 'stable-owner', label: '张三'};
+    const authorPage = {items: [author], nextCursor: null};
+    const oldValidation = Promise.withResolvers<typeof authorPage>();
+    vi.mocked(listArticleAuthors).mockImplementation(query => {
+      if (!query.author) return Promise.resolve(query.keyword ? authorPage : {...authorPage, items: []});
+      if (query.catalogId) return Promise.resolve(authorPage);
+      if (query.workspaceFilters.length === 2) return oldValidation.promise;
+      return Promise.resolve({...authorPage, items: []});
+    });
+    const folder = {scope: article.scope, id: 'folder-01', parentId: null, name: '项目文档', rank: 0, version: 1};
+    vi.mocked(listFolders).mockImplementation(async (_scope, parent) => ({
+      folders: parent ? [] : [folder],
+      articles: []
+    }));
+    mount();
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    const input = screen.getByRole('combobox', {name: '作者'});
+    fireEvent.mouseDown(input);
+    fireEvent.change(input, {target: {value: '张'}});
+    fireEvent.click(await screen.findByText('张三'));
+    expect(listArticleAuthors).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], keyword: '张',
+    }), expect.any(AbortSignal));
+
+    fireEvent.click(screen.getByRole('button', {name: '在此目录中搜索'}));
+    fireEvent.click(await screen.findByRole('button', {name: '项目文档'}));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: '在此目录中搜索'}));
+    expect(screen.getByText('搜索范围：空间 A / 项目文档（仅直属文章）')).toBeInTheDocument();
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope], filters: {catalogId: folder.id, author: author.value},
+    }), expect.any(AbortSignal)));
+
+    fireEvent.click(screen.getByRole('button', {name: '选择工作空间'}));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', {name: '空间 B'}));
+    fireEvent.click(screen.getByRole('button', {name: '清除目录'}));
+    await waitFor(() => expect(listArticleAuthors).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope, otherArticle.scope], catalogId: undefined, author: author.value,
+    }), expect.any(AbortSignal)));
+    expect(search).not.toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope, otherArticle.scope],
+    }), expect.any(AbortSignal));
+
+    if (!screen.queryByRole('menuitemcheckbox', {name: '空间 A'})) {
+      fireEvent.click(screen.getByRole('button', {name: '选择工作空间'}));
+    }
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', {name: '空间 A'}));
+    expect(await screen.findByText('原作者在当前范围内没有可读文章，已清除作者筛选。')).toBeInTheDocument();
+    await act(async () => oldValidation.resolve(authorPage));
+    expect(screen.getByText('作者', {selector: '.ant-select-placeholder'})).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [otherArticle.scope],
+    }), expect.any(AbortSignal));
+  });
+
+  it('clears an out-of-scope directory and restores the remaining workspace selection', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    search.mockResolvedValue({items: [{article}], nextCursor: null, scanLimited: false, mode: 'SQL'});
+    const folder = {scope: article.scope, id: 'folder-01', parentId: null, name: '项目文档', rank: 0, version: 1};
+    vi.mocked(listFolders).mockImplementation(async (_scope, parent) => ({
+      folders: parent ? [] : [folder],
+      articles: []
+    }));
+    mount();
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    fireEvent.click(screen.getByRole('button', {name: '在此目录中搜索'}));
+    fireEvent.click(await screen.findByRole('button', {name: '项目文档'}));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: '在此目录中搜索'}));
+    await waitFor(() => expect(search).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', {name: '选择工作空间'}));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', {name: '空间 B'}));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', {name: '空间 A'}));
+    expect(await screen.findByText('原目录不在所选空间内，已清除目录筛选。')).toBeInTheDocument();
+    expect(screen.queryByText('搜索范围：空间 A / 项目文档（仅直属文章）')).not.toBeInTheDocument();
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceFilters: [otherArticle.scope],
     }), expect.any(AbortSignal)));
   });
 

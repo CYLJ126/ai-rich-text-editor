@@ -93,8 +93,15 @@ class ArticleElasticsearchSemanticIndexTest {
                         () -> index.nearest(model, List.of(article.scope()), new float[]{1, 0, 0}, List.of(), 10));
                 index.put(model, article, 1, 1, 1, List.of(passage("one", "c1", "same")));
                 assertEquals("c1", index.fullText(model, List.of(article.scope()), "共享 权限", List.of(), 10).getFirst().chunkId());
+                assertTrue(index.fullText(model, List.of(article.scope()), "共享 权限", List.of(), 10, List.of(other.articleId())).isEmpty());
+                assertEquals("c1", index.fullText(model, List.of(article.scope()), "共享 权限", List.of(), 10, List.of(article.articleId()))
+                        .getFirst().chunkId());
                 assertTrue(index.nearest(model, List.of(article.scope()), new float[]{1, 0, 0}, List.of(), 10).isEmpty());
                 index.putVectors(model, List.of(vector("one")));
+                assertTrue(index.nearest(model, List.of(article.scope()), new float[]{1, 0, 0}, List.of(), 10,
+                        false, List.of(other.articleId())).isEmpty());
+                assertEquals("c1", index.nearest(model, List.of(article.scope()), new float[]{1, 0, 0}, List.of(), 10,
+                        false, List.of(article.articleId())).getFirst().chunkId());
                 var response = client.performRequest(new Request("GET", "/" + name + "/_doc/one"));
                 assertEquals(200, response.getStatusCode());
                 try (var content = response.getEntity().getContent()) {

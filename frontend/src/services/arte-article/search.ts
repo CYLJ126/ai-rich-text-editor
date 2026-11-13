@@ -57,7 +57,11 @@ export const searchArticles = (query: ArticleHomeQuery & {
   keyword: string; mode: SearchMode; view: FeedView; tag?: string; titleOnly?: boolean; filters?: ArticleSearchFilters
 }, signal: AbortSignal) => articlePost<ArticleSearchPage>('search/query', query, signal);
 
-export const listArticleAuthors = (query: ArticleHomeQuery, signal: AbortSignal) =>
+export const listArticleAuthors = (query: ArticleHomeQuery & {
+  catalogId?: string;
+  keyword?: string;
+  author?: string
+}, signal: AbortSignal) =>
   articlePost<{ items: ArticleAuthorOption[]; nextCursor: string | null }>('search/authors', query, signal);
 
 export const articleProjectionStatus = (scope: ArticleScope, signal?: AbortSignal) =>

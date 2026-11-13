@@ -425,6 +425,12 @@ export default {
   'app.ai.tokenbadge.c668c14a': '合计：',
 
   // components/Article/ArticleHome.tsx
+  'app.article.article.articlehome.folderUnavailable': '目录已不存在或不可访问，已清除目录筛选。',
+  'app.article.article.articlehome.folderSearchScope': '搜索范围：{path}（仅直属文章）',
+  'app.article.article.articlehome.folderOutOfScope': '原目录不在所选空间内，已清除目录筛选。',
+  'app.article.article.articlehome.authorOutOfScope': '原作者在当前范围内没有可读文章，已清除作者筛选。',
+  'app.article.article.articlehome.authorValidationFailed': '无法校验当前范围内的作者。',
+  'app.article.article.articlehome.clearAuthor': '清除作者',
   'app.article.article.articlehome.directFolderArticles': '搜索该目录下的直属文章',
   'app.article.article.articlehome.titleOnly': '仅标题',
   'app.article.article.articlehome.searchInFolder': '在此目录中搜索',

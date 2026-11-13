@@ -203,6 +203,21 @@ public final class ArticleJdbcStore {
         return candidates(filters, null, ids.size(), view, subject, tag, ids, null).stream().map(FeedRow::head).toList();
     }
 
+    public List<String> searchAuthors(List<Scope> scopes, String catalogId, String after, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT DISTINCT d.author_display FROM arte_article_document d"
+                + " WHERE d.state='ACTIVE' AND d.author_display<>''");
+        List<Object> args = new ArrayList<>();
+        appendWorkspaceFilters(sql, args, scopes);
+        appendCatalogFilter(sql, args, catalogId);
+        if (after != null) {
+            sql.append(" AND d.author_display>?");
+            args.add(after);
+        }
+        sql.append(" ORDER BY d.author_display LIMIT ?");
+        args.add(limit);
+        return jdbc.queryForList(sql.toString(), String.class, args.toArray());
+    }
+
     private List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag,
                                      List<String> ids, Filters facets) {
         String timeColumn = switch (view) {
@@ -223,13 +238,7 @@ public final class ArticleJdbcStore {
             sql.append(" AND d.author_display=?");
             args.add(facets.author());
         }
-        if (facets != null && facets.catalogId() != null) {
-            sql.append("""
-                     AND EXISTS (SELECT 1 FROM arte_article_location l
-                     WHERE l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id AND l.folder_id=?)
-                    """);
-            args.add(facets.catalogId());
-        }
+        appendCatalogFilter(sql, args, facets == null ? null : facets.catalogId());
         if (!ids.isEmpty()) {
             sql.append(" AND d.id IN (").append(String.join(",", Collections.nCopies(ids.size(), "?"))).append(")");
             args.addAll(ids);
@@ -247,6 +256,30 @@ public final class ArticleJdbcStore {
                     """);
             args.add(tag);
         }
+        appendWorkspaceFilters(sql, args, filters);
+        if (cursor != null) {
+            sql.append(" AND (").append(timeColumn).append("<? OR (").append(timeColumn).append("=? AND d.id<?))");
+            Timestamp time = Timestamp.from(cursor.updatedAt());
+            args.add(time);
+            args.add(time);
+            args.add(cursor.articleId());
+        }
+        sql.append(" ORDER BY ").append(timeColumn).append(" DESC,d.id DESC LIMIT ?");
+        args.add(limit);
+        return jdbc.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.mapRow(row, index),
+                row.getTimestamp("feed_time").toInstant()), args.toArray());
+    }
+
+    private static void appendCatalogFilter(StringBuilder sql, List<Object> args, String catalogId) {
+        if (catalogId == null) return;
+        sql.append("""
+                 AND EXISTS (SELECT 1 FROM arte_article_location l
+                 WHERE l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id AND l.folder_id=?)
+                """);
+        args.add(catalogId);
+    }
+
+    private static void appendWorkspaceFilters(StringBuilder sql, List<Object> args, List<Scope> filters) {
         if (!filters.isEmpty()) {
             sql.append(" AND (");
             for (int i = 0; i < filters.size(); i++) {
@@ -259,17 +292,6 @@ public final class ArticleJdbcStore {
             }
             sql.append(")");
         }
-        if (cursor != null) {
-            sql.append(" AND (").append(timeColumn).append("<? OR (").append(timeColumn).append("=? AND d.id<?))");
-            Timestamp time = Timestamp.from(cursor.updatedAt());
-            args.add(time);
-            args.add(time);
-            args.add(cursor.articleId());
-        }
-        sql.append(" ORDER BY ").append(timeColumn).append(" DESC,d.id DESC LIMIT ?");
-        args.add(limit);
-        return jdbc.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.mapRow(row, index),
-                row.getTimestamp("feed_time").toInstant()), args.toArray());
     }
 
     /**

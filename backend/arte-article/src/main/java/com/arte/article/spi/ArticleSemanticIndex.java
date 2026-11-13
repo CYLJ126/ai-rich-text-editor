@@ -60,6 +60,12 @@ public interface ArticleSemanticIndex {
 
     List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit);
 
+    List<Hit> nearest(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions, int limit,
+                      boolean missingAllowed, List<String> articleIds);
+
+    List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit,
+                       List<String> articleIds);
+
     static String articleKey(String articleId, long version, long fence) {
         return ContentDigests.key(articleId, Long.toString(version), Long.toString(fence));
     }

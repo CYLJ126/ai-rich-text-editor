@@ -9,12 +9,13 @@ import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplate
 import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
-import {type FeedView, type Folder, listOrganizedArticles} from '@/services/arte-article/organization';
+import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
 import {
   type ArticleAuthorOption,
   type ArticleMatch,
   type ArticleSearchFilters,
   type ArticleSearchPage,
+  listArticleAuthors,
   searchArticles
 } from '@/services/arte-article/search';
 import {
@@ -28,7 +29,7 @@ import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
-import ArticleSearchFolderPicker from './ArticleSearchFolderPicker';
+import ArticleSearchFolderPicker, {type ArticleSearchFolder} from './ArticleSearchFolderPicker';
 import ArticleSkeleton from './components/article/ArticleSkeleton';
 
 export type ArticleHomeSelection = ArticleTarget & {nodeId?: string};
@@ -43,6 +44,7 @@ const {Title} = Typography;
 const MAX_WORKSPACE_FILTERS = 100;
 const FEED_VIEWS = ['ALL', 'CREATED', 'SHARED', 'RECENT', 'FAVORITES'] as const satisfies readonly FeedView[];
 type CreateAttempt = {key: string; nodeId: string};
+type ScopeNotice = 'folderOutOfScope' | 'folderUnavailable' | 'authorOutOfScope';
 
 export default function ArticleHome({userId, onArticleSelect, onArticleCreated}: ArticleHomeProps) {
   const workspace = useCurrentWorkspace(userId);
@@ -53,12 +55,14 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const creationWorkspace = workspaces.length === 1 ? workspaces[0] : undefined;
   const [keywordInput, setKeywordInput] = useState('');
   const [submittedKeyword, setKeyword] = useState('');
+  const [tagInput, setTagInput] = useState('');
   const [submittedTag, setTag] = useState('');
   const [titleOnly, setTitleOnly] = useState(false);
   const [semanticSearch, setSemanticSearch] = useState(false);
-  const [folder, setFolder] = useState<Folder>();
+  const [folder, setFolder] = useState<ArticleSearchFolder>();
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
-  const [author, setAuthor] = useState<ArticleAuthorOption>();
+  const [author, setAuthor] = useState<{ option: ArticleAuthorOption; scopeKey: string }>();
+  const [scopeNotices, setScopeNotices] = useState<ScopeNotice[]>([]);
   const [characterCount, setCharacterCount] = useState<Pick<ArticleSearchFilters, 'minCharacterCount' | 'maxCharacterCount'>>({});
   const [selectedView, setView] = useState<FeedView>('ALL');
   const [conditionsExpanded, setConditionsExpanded] = useState(false);
@@ -95,13 +99,38 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
   const tag = organization ? submittedTag : '';
-  const selectedFolder = organization && keywordSearch && folder
-  && (!workspaces.length || workspaces.some(item => sameScope(item.scope, folder.scope))) ? folder : undefined;
-  const searchWorkspaceFilters = selectedFolder ? [selectedFolder.scope] : workspaceFilters;
+  const folderOutsideWorkspace = !!folder && workspaces.length > 0
+    && !workspaces.some(item => sameScope(item.scope, folder.folder.scope));
+  const selectedFolder = organization && keywordSearch && !folderOutsideWorkspace ? folder : undefined;
+  const catalogId = selectedFolder?.folder.id;
+  const searchWorkspaceFilters = selectedFolder ? [selectedFolder.folder.scope] : workspaceFilters;
+  const authorScopeKey = JSON.stringify([searchWorkspaceFilters.map(({tenantId, workspaceId}) =>
+    JSON.stringify([tenantId, workspaceId])).sort(), catalogId ?? null]);
+  const authorNeedsValidation = keywordSearch && !!author && author.scopeKey !== authorScopeKey;
+  const authorValidation = useQuery({
+    queryKey: ['article-search-author-validation', userId, authorScopeKey, author?.option.value],
+    enabled: authorNeedsValidation,
+    queryFn: ({signal}) => listArticleAuthors({
+      workspaceFilters: searchWorkspaceFilters, catalogId, author: author?.option.value, limit: 1,
+    }, signal),
+    retry: false,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (!folderOutsideWorkspace) return;
+    setFolder(undefined);
+    setScopeNotices(['folderOutOfScope']);
+  }, [folderOutsideWorkspace]);
+  useEffect(() => {
+    if (!authorNeedsValidation || !authorValidation.isSuccess || authorValidation.isFetching) return;
+    const selected = authorValidation.data.items[0];
+    setAuthor(selected ? {option: selected, scopeKey: authorScopeKey} : undefined);
+    if (!selected) setScopeNotices(notices => [...notices, 'authorOutOfScope']);
+  }, [authorNeedsValidation, authorScopeKey, authorValidation.data, authorValidation.isFetching, authorValidation.isSuccess]);
   const filters = useMemo(() => {
-    const values: ArticleSearchFilters = {author: author?.value, catalogId: selectedFolder?.id, ...characterCount};
+    const values: ArticleSearchFilters = {author: author?.option.value, catalogId, ...characterCount};
     return keywordSearch && Object.values(values).some(value => value !== undefined) ? values : undefined;
-  }, [keywordSearch, author, selectedFolder, characterCount]);
+  }, [keywordSearch, author?.option.value, catalogId, characterCount]);
   const showCards = !keyword && !tag && !filters;
   const effectiveMode = keyword ? searchMode : 'SQL';
   const restrictToTitle = !!keyword && titleOnly;
@@ -175,7 +204,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
 
   const feed = useInfiniteQuery({
     queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters],
-    enabled: writing,
+    enabled: writing && !authorNeedsValidation,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
       Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {
@@ -197,7 +226,14 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
     gcTime: 0,
   });
   const {hasNextPage, isFetching, isFetchNextPageError, fetchNextPage} = feed;
-  const data = writing ? feed.data : undefined;
+  const folderUnavailable = !!catalogId && [feed.error, authorValidation.error]
+    .some(error => error instanceof AiApiError && error.code === 'NOT_FOUND');
+  useEffect(() => {
+    if (!folderUnavailable) return;
+    setFolder(undefined);
+    setScopeNotices(notices => [...notices, 'folderUnavailable']);
+  }, [folderUnavailable]);
+  const data = writing && !authorNeedsValidation ? feed.data : undefined;
   const pageCount = data?.pages.length ?? 0;
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -205,13 +241,13 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
-    if (!writing || !root || !target || !hasNextPage || isFetching || feed.isError) return;
+    if (!writing || authorNeedsValidation || !root || !target || !hasNextPage || isFetching || feed.isError) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) void fetchNextPage({cancelRefetch: false});
     }, {root, rootMargin: '0px 0px 100px 0px'});
     observer.observe(target);
     return () => observer.disconnect();
-  }, [feed.isError, fetchNextPage, hasNextPage, isFetching, pageCount, writing]);
+  }, [authorNeedsValidation, feed.isError, fetchNextPage, hasNextPage, isFetching, pageCount, writing]);
 
   const articles = new Map<string, ArticleMatch>();
   for (const page of data?.pages ?? []) {
@@ -221,9 +257,9 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
     }
   }
 
-  const loading = capabilities.isLoading || feed.isLoading;
+  const loading = capabilities.isLoading || feed.isLoading || (authorNeedsValidation && !authorValidation.isError);
   const unavailable = capabilities.isSuccess && !writing;
-  const failed = capabilities.isError || feed.isError;
+  const failed = capabilities.isError || (!authorNeedsValidation && feed.isError);
   const semanticUnavailable = searchMode === 'HYBRID' && !!keyword
     && feed.error instanceof AiApiError && feed.error.code === 'INDEX_NOT_READY';
   const retry = () => {
@@ -245,7 +281,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
           <WorkspaceDropdown userId={userId} allowClear multiple maxSelected={MAX_WORKSPACE_FILTERS}
                              value={workspaces} onChange={next => {
             setSelectedWorkspaces(next);
-            if (next.length && !next.some(item => sameScope(item.scope, folder?.scope))) setFolder(undefined);
+            setScopeNotices([]);
           }}/>
           <div className="max-w-full overflow-x-auto">
             <Segmented<FeedView> value={view} onChange={setView} disabled={!organization}
@@ -274,22 +310,50 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
         </div>
         <Input.Search placeholder={i18nText('app.article.article.articlesearch.73e5f0c2')}
                       enterButton={<SearchOutlined/>} size="large" value={keywordInput} maxLength={100}
-                      allowClear disabled={!keywordSearch} onChange={event => {
+                      allowClear disabled={!keywordSearch && !organization} readOnly={!keywordSearch}
+                      onChange={event => {
           setKeywordInput(event.target.value);
           if (!event.target.value) setKeyword('');
-        }} onSearch={value => setKeyword(value.trim())}/>
-        {conditionsExpanded && <ArticleHomeFilters userId={userId} workspaceFilters={searchWorkspaceFilters}
-                                                   tag={tag} tagSearch={organization} onTag={setTag}
+                      }} onSearch={(value, _event, info) => {
+          if (info?.source === 'clear') return;
+          setKeyword(value.trim());
+          const submitted = tagInput.trim();
+          setTagInput(submitted);
+          setTag(submitted);
+        }}/>
+        {selectedFolder && <Typography.Text type="secondary">
+          {i18nText('app.article.article.articlehome.folderSearchScope', {path: selectedFolder.path})}
+        </Typography.Text>}
+        {scopeNotices.length > 0 && <Typography.Text type="secondary" role="status">
+          {scopeNotices.map(notice => i18nText(`app.article.article.articlehome.${notice}`)).join(' ')}
+        </Typography.Text>}
+        {authorNeedsValidation && authorValidation.isError && <Alert type="warning"
+                                                                     title={i18nText('app.article.article.articlehome.authorValidationFailed')}
+                                                                     action={<div className="flex gap-2">
+                                                                       <Button size="small"
+                                                                               onClick={() => void authorValidation.refetch()}>{i18nText('app.article.article.articlehome.retry')}</Button>
+                                                                       <Button size="small"
+                                                                               onClick={() => setAuthor(undefined)}>{i18nText('app.article.article.articlehome.clearAuthor')}</Button>
+                                                                     </div>}/>}
+        {conditionsExpanded &&
+          <ArticleHomeFilters userId={userId} workspaceFilters={searchWorkspaceFilters} catalogId={catalogId}
+                              tag={tagInput} tagSearch={organization} onTag={setTagInput}
                                                    keywordSearch={keywordSearch}
                                                    titleOnly={titleOnly} onTitleOnly={value => {
           setTitleOnly(value);
           if (value) setSemanticSearch(false);
         }} semanticSearch={searchMode === 'HYBRID'}
                                                    onSemanticSearch={canSearchSemantically ? setSemanticSearch : undefined}
-                                                   folderName={selectedFolder?.name}
+                              folderName={selectedFolder?.folder.name}
                                                    onChooseFolder={organization && keywordSearch ? () => setFolderPickerOpen(true) : undefined}
-                                                   onClearFolder={() => setFolder(undefined)} author={author}
-                                                   onAuthor={setAuthor}
+                              onClearFolder={() => {
+                                setFolder(undefined);
+                                setScopeNotices([]);
+                              }} author={author?.option}
+                              onAuthor={option => {
+                                setAuthor(option ? {option, scopeKey: authorScopeKey} : undefined);
+                                setScopeNotices([]);
+                              }}
                                                    characterCount={characterCount}
                                                    onCharacterCount={setCharacterCount}/>}
         {!conditionsExpanded && (tag || filters || restrictToTitle || effectiveMode === 'HYBRID') &&
@@ -297,10 +361,11 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
             type="secondary">{i18nText('app.article.article.articlehome.filtersActive')}</Typography.Text>}
       </div>
 
-      {folderPickerOpen && <ArticleSearchFolderPicker userId={userId} workspaces={workspaces}
+      {folderPickerOpen && <ArticleSearchFolderPicker key={workspaceFilterKey} userId={userId} workspaces={workspaces}
                                                       onClose={() => setFolderPickerOpen(false)} onSelect={value => {
         setFolder(value);
         setFolderPickerOpen(false);
+        setScopeNotices([]);
       }}/>}
 
       {templateRequest && templateRequest.credential === currentAiCredential() && (templateSession.data
@@ -335,7 +400,7 @@ export default function ArticleHome({userId, onArticleSelect, onArticleCreated}:
       {loading && (showCards ? <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}
 
-      {writing && feed.isSuccess && !hasNextPage && articles.size === 0 &&
+      {writing && !authorNeedsValidation && feed.isSuccess && !hasNextPage && articles.size === 0 &&
         <Empty description={i18nText('app.article.article.articlehome.da627558')}/>}
 
       {!showCards && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">
