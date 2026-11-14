@@ -1,14 +1,22 @@
 import type {JSONContent} from '@tiptap/core';
-import type {ReactNode} from 'react';
+import {Fragment, type ReactNode} from 'react';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 
-export function ArticleSnapshot({canonical, asset}: { canonical: string; asset?: (id: string) => string | undefined }) {
+export function ArticleSnapshot({canonical, asset, referencedImage}: {
+  canonical: string;
+  asset?: (id: string) => string | undefined;
+  referencedImage?: (id: string, alt: string) => ReactNode;
+}) {
   const node: JSONContent = JSON.parse(canonical);
-  return <div className="prose max-w-none break-words dark:prose-invert">{render(node, asset)}</div>;
+  return <div className="prose max-w-none break-words dark:prose-invert">{render(node, asset, referencedImage)}</div>;
 }
 
-function render(node: JSONContent, asset?: (id: string) => string | undefined): ReactNode {
-  const children = node.content?.map((child, index) => <span key={index}
-                                                             style={{display: 'contents'}}>{render(child, asset)}</span>);
+function render(node: JSONContent, asset?: (id: string) => string | undefined,
+                referencedImage?: (id: string, alt: string) => ReactNode): ReactNode {
+  const children = node.content?.map((child, index) => <Fragment key={index}>
+    {render(child, asset, referencedImage)}
+  </Fragment>);
   switch (node.type) {
     case 'text': {
       let value: ReactNode = node.text;
@@ -75,9 +83,25 @@ function render(node: JSONContent, asset?: (id: string) => string | undefined): 
     case 'tableHeader':
       return <th colSpan={node.attrs?.colspan} rowSpan={node.attrs?.rowspan}>{children}</th>;
     case 'image': {
-      const url = asset?.(node.attrs?.attachmentId);
+      const id = node.attrs?.attachmentId;
       const alt = node.attrs?.alt || '图片';
+      if (id && referencedImage) return referencedImage(id, alt);
+      const url = asset?.(id);
       return url ? <img src={url} alt={alt} referrerPolicy="no-referrer"/> : <p>［{alt}］</p>;
+    }
+    case 'inlineMath':
+    case 'blockMath': {
+      const latex = node.attrs?.latex ?? '';
+      try {
+        const Tag = node.type === 'blockMath' ? 'div' : 'span';
+        return <Tag dangerouslySetInnerHTML={{
+          __html: katex.renderToString(latex, {
+            displayMode: node.type === 'blockMath', throwOnError: false, trust: false,
+          })
+        }}/>;
+      } catch {
+        return <code>{latex}</code>;
+      }
     }
     case 'audio':
     case 'video':

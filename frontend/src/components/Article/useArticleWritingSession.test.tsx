@@ -4,7 +4,9 @@ import {AiApiError} from '@/services/arte-ai/request';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {
   type ArticleDetail,
+  type DraftReceipt,
   getArticleWriteReceipt,
+  getWritingArticle,
   type SaveReceipt,
   submitArticleWrite
 } from '@/services/arte-article/writing';
@@ -124,5 +126,44 @@ describe('AC1 save and recovery', () => {
     unmount();
     expect(articleRecoveryEntries('alice', detail.article)[0].value.markdown).toEqual(markdown);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('checks the original private draft submission receipt and reloads formal content (no change: %s)', async noChange => {
+    const draft: DraftReceipt = {
+      draftId: 'draft-1', draftRevision: 2, baseRevision: 1, baseArticleVersion: 1,
+      articleId: detail.article.articleId, state: 'EDITING'
+    };
+    const applied = receipt(noChange ? 1 : 2);
+    applied.value.noChange = noChange;
+    const fresh = {
+      ...detail, article: {
+        ...detail.article, revisionNo: applied.value.revisionNo,
+        articleVersion: applied.value.articleVersion
+      }, document: {...detail.document, canonicalJson: JSON.stringify(doc('formal'))}
+    };
+    send.mockRejectedValueOnce(new TypeError('response lost after commit'));
+    lookup.mockResolvedValueOnce(applied);
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(fresh);
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    act(() => {
+      expect(result.current.openDraft({
+        draft, editorInstance: 'draft-editor',
+        document: {...detail.document, canonicalJson: JSON.stringify(doc('private'))}
+      })).toBe(true);
+    });
+    await act(async () => {
+      await result.current.finishDraft(true, draft);
+    });
+    expect(result.current.status).toBe('uncertain');
+    expect(result.current.model.draft?.draftId).toBe(draft.draftId);
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(lookup).toHaveBeenCalledWith(detail.article.scope, send.mock.calls[0][0]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(result.current.model.draft).toBeUndefined();
+    expect(result.current.model.json).toEqual(doc('formal'));
+    expect(result.current.draftCommitResult).toEqual(applied.value);
+    expect(result.current.draftReceipt?.draft.state).toBe('COMMITTED');
   });
 });

@@ -18,6 +18,10 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     NOT_FOUND(404, "资源不存在或不可见"),
     // 当前身份缺少所需权限
     ACCESS_DENIED(403, "权限不足"),
+    // 空间交付规则需要先配置租户上限
+    TENANT_DELIVERY_POLICY_REQUIRED(403, "先切换到租户上限，进行租户政策设置"),
+    // 空间交付规则超出当前租户交付政策允许的范围
+    DELIVERY_POLICY_EXCEEDS_TENANT(403, "空间交付政策超出租户上限，请先检查对应的租户政策或调低空间设置"),
     // 正式文章版本已变化
     VERSION_CONFLICT(409, "文章版本冲突"),
     // 私有草稿版本已变化

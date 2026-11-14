@@ -50,6 +50,7 @@ export interface RevisionSummary {
   title: string;
   origin: string;
   createdBy: string;
+  createdByLoginName?: string | null;
   createdAt: string;
   checkpointNames: string[];
 }

@@ -1,12 +1,19 @@
 import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import type {Editor} from '@tiptap/core';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {ConfigProvider} from 'antd';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
-import {type Anchor, collaborationWrite, digest, type Discussion} from '@/services/arte-article/collaboration';
+import {
+  type Anchor,
+  collaborationWrite,
+  deliveryRequest,
+  digest,
+  type Discussion
+} from '@/services/arte-article/collaboration';
 import {
   getArticleTagBindings,
   getTagNode,
@@ -16,13 +23,57 @@ import {
 import {getTags, organizationWrite} from '@/services/arte-article/organization';
 import {
   type ArticleDetail,
+  type ArticleDraft,
   articlePost,
+  type DraftReceipt,
+  getArticleWriteReceipt,
   getWritingArticle,
+  getWritingDraft,
+  getWritingDrafts,
+  getWritingHistory,
+  getWritingRevision,
   locateWritingArticle,
+  type RevisionSummary,
   submitArticleWrite
 } from '@/services/arte-article/writing';
 import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import type {CommandReceipt} from '@/services/platform/workspaceTypes';
+import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
+import {articleRecoveryEntries} from './useArticleWritingSession';
+
+const diff = vi.hoisted(() => ({
+  failToLoad: false,
+  revealOriginal: vi.fn(),
+  revealModified: vi.fn(),
+}));
+vi.mock('@monaco-editor/react', async () => {
+  const {useEffect} = await import('react');
+  return {
+    loader: {init: () => Object.assign(diff.failToLoad ? Promise.reject(new Error('CDN unavailable')) : Promise.resolve(), {cancel: vi.fn()})},
+    DiffEditor: ({original, modified, onMount, options}: import('@monaco-editor/react').DiffEditorProps) => {
+      useEffect(() => {
+        if (diff.failToLoad || !onMount) return;
+        onMount({
+          getLineChanges: () => original === modified ? [] : [
+            {originalStartLineNumber: 0, modifiedStartLineNumber: 1},
+            {originalStartLineNumber: 4, modifiedStartLineNumber: 6},
+          ],
+          onDidUpdateDiff: () => ({dispose: vi.fn()}),
+          getModel: () => null,
+          setModel: vi.fn(),
+          getOriginalEditor: () => ({revealLineInCenter: diff.revealOriginal}),
+          getModifiedEditor: () => ({revealLineInCenter: diff.revealModified}),
+        } as unknown as Parameters<typeof onMount>[0], {} as Parameters<typeof onMount>[1]);
+      }, [original, modified, onMount]);
+      return <div data-testid="monaco-diff" data-inline={options?.useInlineViewWhenSpaceIsLimited}>
+        <pre>{original}</pre>
+        <pre>{modified}</pre>
+      </div>;
+    },
+  };
+});
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
 vi.mock('@/services/arte-ai', async original => ({
@@ -32,7 +83,12 @@ vi.mock('@/services/arte-ai', async original => ({
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
   articlePost: vi.fn(async () => []),
+  getArticleWriteReceipt: vi.fn(),
   getWritingArticle: vi.fn(),
+  getWritingDraft: vi.fn(),
+  getWritingDrafts: vi.fn(async () => []),
+  getWritingHistory: vi.fn(),
+  getWritingRevision: vi.fn(),
   locateWritingArticle: vi.fn(),
   submitArticleWrite: vi.fn(),
 }));
@@ -47,6 +103,7 @@ vi.mock('@/services/platform/resourceTags', async original => ({
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   collaborationWrite: vi.fn(),
+  deliveryRequest: vi.fn(),
 }));
 vi.mock('@/services/arte-article/governance', async original => ({
   ...await original<typeof import('@/services/arte-article/governance')>(),
@@ -77,8 +134,8 @@ const detail: ArticleDetail = {
 };
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
-                     organization = false, publicTags = false) {
-  return <LayoutMenuContextProvider>
+                     organization = false, publicTags = false, queryClient = new QueryClient()) {
+  return <QueryClientProvider client={queryClient}><LayoutMenuContextProvider>
     <ArticleSidebarLayout viewingArticle navigation={navigation}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
                           publicTags={publicTags}
@@ -90,7 +147,7 @@ function articlePage(articleId: string, collaboration: boolean, setParams = vi.f
                             setParams
                           }}/>
     </ArticleSidebarLayout>
-  </LayoutMenuContextProvider>;
+  </LayoutMenuContextProvider></QueryClientProvider>;
 }
 
 function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = false, organization = false) {
@@ -116,13 +173,651 @@ function addTag(input: HTMLElement, name: string) {
 }
 
 describe('原版文章内容页', () => {
+  beforeEach(() => {
+    const records = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return records.size;
+      },
+      getItem: (key: string) => records.get(key) ?? null,
+      setItem: (key: string, value: string) => records.set(key, value),
+      removeItem: (key: string) => records.delete(key),
+      key: (index: number) => [...records.keys()][index] ?? null,
+    });
+  });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
     vi.mocked(articlePost).mockResolvedValue([]);
     vi.mocked(organizationWrite).mockReset().mockResolvedValue({} as never);
     vi.mocked(getTags).mockReset();
     vi.mocked(getWritingArticle).mockReset();
+    vi.mocked(getWritingDraft).mockReset();
+    vi.mocked(getWritingDrafts).mockReset().mockResolvedValue([]);
+    vi.mocked(getWritingHistory).mockReset();
+    vi.mocked(getWritingRevision).mockReset();
+    vi.mocked(getArticleWriteReceipt).mockReset();
+    vi.mocked(submitArticleWrite).mockReset();
+    vi.mocked(deliveryRequest).mockReset();
+    diff.failToLoad = false;
+  });
+
+  const revision = (revisionNo: number, overrides: Partial<RevisionSummary> = {}): RevisionSummary => ({
+    revisionNo, title: `版本标题 ${revisionNo}`, origin: 'AUTO_SAVE', createdBy: 'owner',
+    createdAt: '2026-11-12T00:00:00Z', checkpointNames: [], ...overrides,
+  });
+  const version = (number: number) => ({
+    summary: revision(number), metadata: {...detail.metadata, summary: `摘要 ${number}`},
+    document: {
+      ...detail.document, canonicalJson: JSON.stringify({
+        type: 'doc', content: [{
+          type: 'paragraph',
+          content: [{type: 'text', text: `快照正文 ${number}`}]
+        }]
+      })
+    },
+  });
+
+  async function openVersions() {
+    await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '版本'}));
+    return within(await screen.findByRole('region', {name: '版本'}));
+  }
+
+  const savedVersion = (number: number, resourceVersion: number, content = number): ArticleDetail => ({
+    ...detail,
+    article: {
+      ...detail.article,
+      title: version(content).summary.title,
+      revisionNo: number,
+      articleVersion: resourceVersion
+    },
+    metadata: version(content).metadata,
+    document: version(content).document,
+  });
+
+  const versionWriteReceipt = <T, >(value: T): CommandReceipt<T> => ({
+    operationId: 'version-op', status: 1, delivery: 0, resultVersion: 0,
+    acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt, value,
+  });
+
+  const privateDraft = (revision = 0, state: DraftReceipt['state'] = 'EDITING'): DraftReceipt => ({
+    articleId: 'doc',
+    draftId: 'private-draft-1',
+    draftRevision: revision,
+    baseRevision: 3,
+    baseArticleVersion: 5,
+    state,
+  });
+
+  it('预览后提交同步草稿，刷新正式版和草稿列表，固定公开版仍显示原修订', async () => {
+    const draft = privateDraft(1);
+    const source = {scope: detail.article.scope, resource: {tenantId: 'team', resourceId: 'doc', type: 'article'}};
+    vi.mocked(articlePost).mockImplementation(async path => path === 'publication/list' ? [{
+      id: 'publication',
+      source,
+      mode: 'FIXED',
+      state: 'ACTIVE',
+      updateState: 'READY',
+      version: 1,
+      hasUnpublishedChanges: false,
+      updatedAt: detail.article.updatedAt,
+      label: '',
+      items: [{articleId: 'doc', revisionNo: 3, title: '公开正文', deliverable: true}]
+    }] as never : [] as never);
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3)]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(detail).mockResolvedValueOnce(savedVersion(4, 6, 2));
+    vi.mocked(getWritingDrafts).mockResolvedValue([{draft, updatedAt: detail.article.updatedAt}]);
+    vi.mocked(getWritingDraft).mockResolvedValue({
+      draft,
+      editorInstance: 'private-editor',
+      document: version(2).document
+    });
+    vi.mocked(submitArticleWrite).mockImplementationOnce(async () => {
+      vi.mocked(getWritingDrafts).mockResolvedValue([]);
+      vi.mocked(getWritingHistory).mockResolvedValue([revision(4, {origin: 'DRAFT_COMMIT'}), revision(3)]);
+      return versionWriteReceipt({
+        articleId: 'doc',
+        revisionNo: 4,
+        articleVersion: 6,
+        noChange: false,
+        contentDigest: 'digest'
+      });
+    });
+    openArticle({}, true);
+    const panel = await openVersions();
+    const drafts = within(panel.getByRole('region', {name: '我的私有草稿'}));
+    expect(await panel.findByText('当前公开版 R3')).toBeInTheDocument();
+    fireEvent.click(await drafts.findByRole('button', {name: '继续编辑'}));
+    fireEvent.click(await drafts.findByRole('button', {name: '预览提交'}));
+    const comparison = within(await screen.findByRole('region', {name: '草稿对比'}));
+    expect(await comparison.findByText('快照正文 3')).toBeInTheDocument();
+    expect(comparison.getByText('快照正文 2')).toBeInTheDocument();
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+    const confirmSubmission = comparison.getByRole('button', {name: '确认提交…'});
+    await waitFor(() => expect(confirmSubmission).toBeEnabled());
+    fireEvent.click(confirmSubmission);
+    const dialog = within(await screen.findByRole('dialog', {name: '提交私有草稿为正式版？'}));
+    fireEvent.click(dialog.getByRole('button', {name: '提交为正式版'}));
+    await panel.findByText('草稿已提交为正式版 R4');
+    await drafts.findByText('没有已同步的私有草稿');
+    expect(panel.getByText('当前公开版 R3')).toBeInTheDocument();
+    expect(await panel.findByText('有未发布修改')).toBeInTheDocument();
+    expect(screen.getByText('快照正文 2', {selector: '.tiptap p'})).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'drafts/commit', body: expect.objectContaining({
+        draftId: draft.draftId, expectedDraftRevision: 1, expectedArticleVersion: 5,
+      })
+    }));
+    const manage = panel.getByRole('button', {name: '发布管理'});
+    expect(manage).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(manage);
+    const publication = within(panel.getByRole('region', {name: '发布管理'}));
+    expect(publication.getByRole('combobox', {name: '发布版本选择'})).toBeInTheDocument();
+    expect(publication.getByRole('button', {name: '预览并发布'})).toBeInTheDocument();
+    expect(publication.getByRole('button', {name: '刷新状态'})).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', {name: '公开发布'})).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', {name: '收起'}));
+    expect(panel.queryByRole('region', {name: '发布管理'})).not.toBeInTheDocument();
+  });
+
+  it('在弹窗中确认发布，复制地址并仅刷新公开链接卡片', async () => {
+    const copy = vi.spyOn(ClipboardUtil, 'writeText').mockResolvedValue(true);
+    const source = {
+      scope: detail.article.scope,
+      resource: {tenantId: 'team', resourceId: 'doc', type: 'article'}
+    } as const;
+    const record = {
+      id: 'public-doc', source, mode: 'FIXED', state: 'ACTIVE', updateState: 'READY', version: 1,
+      hasUnpublishedChanges: false, updatedAt: detail.article.updatedAt, label: '',
+      items: [{articleId: 'doc', revisionNo: 3, title: '公开预览', deliverable: true}]
+    } as const;
+    let published = false;
+    const list = vi.fn(() => published ? [record] : []);
+    vi.mocked(articlePost).mockImplementation(async path => {
+      if (path === 'publication/list') return list() as never;
+      if (path === 'publication/preview') return {
+        items: [{
+          articleId: 'doc', revisionNo: 3,
+          title: '公开预览', canonicalJson: version(3).document.canonicalJson, attachments: []
+        }]
+      } as never;
+      return [] as never;
+    });
+    vi.mocked(deliveryRequest).mockImplementationOnce(async () => {
+      published = true;
+      return {receipt: versionWriteReceipt({...record, items: [...record.items]})};
+    });
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3)]);
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', true)}</ConfigProvider>);
+    const panel = await openVersions();
+    fireEvent.click(await panel.findByRole('button', {name: '发布管理'}));
+    const inline = within(panel.getByRole('region', {name: '发布管理'}));
+    const initialQueries = list.mock.calls.length;
+    fireEvent.click(inline.getByRole('button', {name: '刷新状态'}));
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(initialQueries));
+    await waitFor(() => expect(inline.getByRole('button', {name: '预览并发布'})).toBeEnabled());
+    fireEvent.click(inline.getByRole('button', {name: '预览并发布'}));
+    const modalTitle = await screen.findByText('发布预览');
+    const modal = modalTitle.closest<HTMLElement>('[role="dialog"]');
+    if (!modal) throw new Error('发布预览弹窗缺失');
+    const preview = within(modal);
+    expect(preview.getByText('快照正文 3')).toBeInTheDocument();
+    expect(inline.queryByText('快照正文 3')).not.toBeInTheDocument();
+    expect(deliveryRequest).not.toHaveBeenCalled();
+    expect(copy).not.toHaveBeenCalled();
+    const payload = {source, mode: 'FIXED', items: [{articleId: 'doc', revisionNo: 3}]};
+    expect(articlePost).toHaveBeenCalledWith('publication/preview', expect.objectContaining(payload));
+    const historyQueries = vi.mocked(getWritingHistory).mock.calls.length;
+    const draftQueries = vi.mocked(getWritingDrafts).mock.calls.length;
+    const publicationQueries = list.mock.calls.length;
+    fireEvent.click(preview.getByRole('button', {name: '确认交付'}));
+    expect(await screen.findByText('发布成功，文章地址已复制到粘贴板')).toBeInTheDocument();
+    expect(await panel.findByText('当前公开版 R3')).toBeInTheDocument();
+    const address = `${location.origin}/article-read/index.html?channel=publications&id=public-doc`;
+    expect(copy).toHaveBeenCalledExactlyOnceWith(address);
+    expect(inline.getByRole('link', {name: '打开公开页面'})).toHaveAttribute('href', address);
+    expect(panel.queryByText('公开地址已生成')).not.toBeInTheDocument();
+    await waitFor(() => expect(modal).not.toBeVisible());
+    expect(list).toHaveBeenCalledTimes(publicationQueries + 1);
+    expect(getWritingHistory).toHaveBeenCalledTimes(historyQueries);
+    expect(getWritingDrafts).toHaveBeenCalledTimes(draftQueries);
+    expect(deliveryRequest).toHaveBeenCalledWith('publication', 'publish', expect.objectContaining(payload), expect.any(String));
+    copy.mockRestore();
+  });
+
+  it('提交遇到并发正式更新时保护原草稿，支持查看原基准并从最新版另建草稿', async () => {
+    const draft = privateDraft(1);
+    const old = {draft, editorInstance: 'private-editor', document: version(2).document};
+    const current = savedVersion(4, 6);
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3)]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(detail).mockResolvedValue(current);
+    vi.mocked(getWritingDrafts).mockResolvedValue([{draft, updatedAt: detail.article.updatedAt}]);
+    vi.mocked(getWritingDraft).mockResolvedValue(old);
+    vi.mocked(submitArticleWrite).mockImplementationOnce(async () => {
+      vi.mocked(getWritingHistory).mockResolvedValue([revision(4), revision(3)]);
+      throw new AiApiError(409, {code: 'VERSION_CONFLICT'});
+    }).mockImplementationOnce(async () => {
+      const next = {...draft, draftId: 'draft-for-r4', draftRevision: 0, baseRevision: 4, baseArticleVersion: 6};
+      vi.mocked(getWritingDrafts).mockResolvedValue([{draft: next, updatedAt: detail.article.updatedAt}, {
+        draft,
+        updatedAt: detail.article.updatedAt
+      }]);
+      return versionWriteReceipt(next);
+    });
+    openArticle();
+    const panel = await openVersions();
+    const drafts = within(panel.getByRole('region', {name: '我的私有草稿'}));
+    fireEvent.click(await drafts.findByRole('button', {name: '继续编辑'}));
+    fireEvent.click(await drafts.findByRole('button', {name: '预览提交'}));
+    const comparison = within(await screen.findByRole('region', {name: '草稿对比'}));
+    fireEvent.click(await comparison.findByRole('button', {name: '确认提交…'}));
+    fireEvent.click(within(await screen.findByRole('dialog', {name: '提交私有草稿为正式版？'}))
+      .getByRole('button', {name: '提交为正式版'}));
+    expect(await comparison.findByRole('alert')).toHaveTextContent('当前草稿已保留');
+    expect(comparison.queryByRole('button', {name: '确认提交…'})).not.toBeInTheDocument();
+    fireEvent.click(comparison.getByRole('button', {name: '刷新对比'}));
+    expect(await comparison.findByText('快照正文 4')).toBeInTheDocument();
+    fireEvent.change(comparison.getByRole('combobox', {name: '草稿对比基准'}), {target: {value: 'base'}});
+    expect(await comparison.findByText('快照正文 3')).toBeInTheDocument();
+    expect(comparison.getByText('快照正文 2')).toBeInTheDocument();
+    fireEvent.click(comparison.getByRole('button', {name: '基于最新正式版新建草稿'}));
+    await drafts.findByText('正在编辑草稿 · D0');
+    expect(drafts.getByText('草稿 D1')).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenCalledTimes(2);
+    expect(submitArticleWrite).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: 'drafts/create', body: expect.objectContaining({
+        baseRevision: 4, baseArticleVersion: 6,
+      })
+    }));
+  });
+
+  it('从正式版创建并同步私有草稿，保留返回后可重开、查看基准差异及确认丢弃', async () => {
+    vi.mocked(getWritingArticle).mockResolvedValue(detail);
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3), revision(2)]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    let branch: ArticleDraft | undefined;
+    vi.mocked(getWritingDrafts).mockImplementation(async () => branch?.draft.state === 'EDITING'
+      ? [{draft: branch.draft, updatedAt: detail.article.updatedAt}] : []);
+    vi.mocked(getWritingDraft).mockImplementation(async () => branch!);
+    vi.mocked(submitArticleWrite).mockImplementation(async pending => {
+      if (pending.path === 'drafts/create') {
+        const body = pending.body as { editorInstance: string };
+        branch = {draft: privateDraft(), editorInstance: body.editorInstance, document: detail.document};
+      } else if (pending.path === 'drafts/save') {
+        const body = pending.body as { document: { json: object } };
+        branch = {
+          ...branch!,
+          draft: privateDraft(1),
+          document: {...detail.document, canonicalJson: JSON.stringify(body.document.json)}
+        };
+      } else if (pending.path === 'drafts/discard') {
+        branch = {...branch!, draft: privateDraft(2, 'DISCARDED')};
+      } else throw new Error(`Unexpected write ${pending.path}`);
+      return versionWriteReceipt(branch.draft);
+    });
+    openArticle();
+    expect(getWritingDrafts).not.toHaveBeenCalled();
+    const panel = await openVersions();
+    const drafts = within(panel.getByRole('region', {name: '我的私有草稿'}));
+    fireEvent.click(await drafts.findByRole('button', {name: '创建私有草稿'}));
+    await drafts.findByText('正在编辑草稿 · D0');
+    expect(await screen.findByText('私有草稿 · 仅本人可见 · 基于 R3')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveAttribute('readonly');
+    fireEvent.click(screen.getByRole('button', {name: '转换为 Markdown 纯文本'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Markdown 正文'}), {target: {value: '草稿中已同步的内容'}});
+    fireEvent.click(screen.getByRole('button', {name: '应用 Markdown'}));
+    const conversion = screen.queryByRole('dialog', {name: '确认使用 Markdown 修改'});
+    if (conversion) fireEvent.click(within(conversion).getByRole('button', {name: /OK|确\s*定/}));
+    await screen.findByText('草稿中已同步的内容', {selector: '.tiptap p'});
+    fireEvent.click(await drafts.findByRole('button', {name: '保留草稿并返回正式版'}));
+    expect(await drafts.findByRole('button', {name: '继续编辑'})).toBeInTheDocument();
+    expect(await drafts.findByText('草稿 D1')).toBeInTheDocument();
+    expect(drafts.getByTitle('最近同步时间')).toHaveAttribute('datetime', detail.article.updatedAt);
+    expect(screen.getByText('原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      path: 'drafts/create',
+      body: expect.objectContaining({baseRevision: 3, baseArticleVersion: 5})
+    }));
+    expect(submitArticleWrite).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      path: 'drafts/save',
+      body: expect.objectContaining({draftId: 'private-draft-1', expectedDraftRevision: 0})
+    }));
+
+    fireEvent.click(drafts.getByRole('button', {name: '与基准对比'}));
+    const diffView = within(await screen.findByRole('region', {name: '草稿对比'}));
+    expect(await diffView.findByText('草稿中已同步的内容')).toBeInTheDocument();
+    expect(diffView.getByText('快照正文 3')).toBeInTheDocument();
+    fireEvent.click(diffView.getByRole('button', {name: '返回文章'}));
+    fireEvent.click(drafts.getByRole('button', {name: '继续编辑'}));
+    await drafts.findByText('正在编辑草稿 · D1');
+    fireEvent.click(drafts.getByRole('button', {name: '丢弃草稿'}));
+    expect(submitArticleWrite).toHaveBeenCalledTimes(2);
+    const confirm = within(await screen.findByRole('dialog', {name: '丢弃这份私有草稿？'}));
+    fireEvent.click(confirm.getByRole('button', {name: '丢弃草稿'}));
+    await drafts.findByText('没有已同步的私有草稿');
+    expect(screen.getByText('原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      path: 'drafts/discard',
+      body: expect.objectContaining({draftId: 'private-draft-1', expectedDraftRevision: 1})
+    }));
+    expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R3');
+  });
+
+  it('未应用的 Markdown 留在本机，重新打开文章后可恢复草稿', async () => {
+    const draft = privateDraft();
+    vi.mocked(getWritingArticle).mockResolvedValue(detail);
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3)]);
+    vi.mocked(getWritingDrafts).mockResolvedValue([{draft, updatedAt: detail.article.updatedAt}]);
+    vi.mocked(getWritingDraft).mockResolvedValue({draft, editorInstance: 'private-editor', document: detail.document});
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    const initial = render(articlePage('doc', false));
+    const panel = await openVersions();
+    const drafts = within(panel.getByRole('region', {name: '我的私有草稿'}));
+    fireEvent.click(await drafts.findByRole('button', {name: '继续编辑'}));
+    await drafts.findByText('正在编辑草稿 · D0');
+    fireEvent.click(screen.getByRole('button', {name: '转换为 Markdown 纯文本'}));
+    const markdown = screen.getByRole('textbox', {name: 'Markdown 正文'});
+    fireEvent.change(markdown, {target: {value: '本机尚未应用的草稿'}});
+    fireEvent.click(drafts.getByRole('button', {name: '保留本地修改并返回正式版'}));
+    await drafts.findByRole('button', {name: '恢复本地修改'});
+    expect(articleRecoveryEntries('owner', detail.article).find(entry => entry.value.draft?.draftId === draft.draftId)?.value.markdown?.text)
+      .toBe('本机尚未应用的草稿');
+    expect(screen.getByText('原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
+    initial.unmount();
+    render(articlePage('doc', false));
+    fireEvent.click(await screen.findByRole('button', {name: '恢复私有草稿 · 基于 R3'}));
+    expect(await screen.findByRole('textbox', {name: 'Markdown 正文'})).toHaveValue('本机尚未应用的草稿');
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('命名固定修订，原请求结果待确认时用同一键核对，列表显示名称并保留原修订号', async () => {
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3), revision(2)]);
+    vi.mocked(submitArticleWrite).mockRejectedValueOnce(new TypeError('响应丢失'));
+    vi.mocked(getArticleWriteReceipt).mockImplementationOnce(async () => {
+      vi.mocked(getWritingHistory).mockResolvedValue([revision(3, {checkpointNames: ['交付初稿']}), revision(2)]);
+      return versionWriteReceipt({articleId: 'doc', revisionNo: 3, checkpointId: 'checkpoint-a', name: '交付初稿'});
+    });
+    openArticle();
+    const panel = await openVersions();
+    fireEvent.click(await panel.findByRole('button', {name: '命名当前修订'}));
+    const modal = within(await screen.findByRole('dialog', {name: '命名当前修订'}));
+    expect(modal.getByText(/已保存的 R3/)).toBeInTheDocument();
+    const name = modal.getByRole('textbox', {name: '修订名称'});
+    expect(name).toHaveAttribute('maxlength', '100');
+    expect(modal.getByRole('button', {name: '保存名称'})).toBeDisabled();
+    fireEvent.change(name, {target: {value: '  交付初稿  '}});
+    fireEvent.click(modal.getByRole('button', {name: '保存名称'}));
+    expect(await modal.findByRole('alert')).toHaveTextContent('写入结果待确认');
+    expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'revisions/checkpoint',
+      body: {target: {articleId: 'doc', scope: detail.article.scope}, revisionNo: 3, name: '交付初稿'},
+    }));
+    const pending = vi.mocked(submitArticleWrite).mock.calls[0][0];
+    const checkReceipt = modal.getByRole('button', {name: '核对原操作回执'});
+    expect(checkReceipt).toBeEnabled();
+    fireEvent.click(checkReceipt);
+    expect(await panel.findByText('交付初稿')).toBeInTheDocument();
+    expect(getArticleWriteReceipt).toHaveBeenCalledWith(detail.article.scope, pending);
+    expect(submitArticleWrite).toHaveBeenCalledTimes(1);
+    expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R3');
+    expect(panel.getByText('已为 R3 添加名称')).toBeInTheDocument();
+  });
+
+  it('恢复先预览正文和属性，冲突后须重新对比确认，成功后保留已有修订并显示恢复结果', async () => {
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3), revision(2, {origin: 'MANUAL_SAVE'}), revision(1, {origin: 'CREATE'})]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(savedVersion(3, 5))
+      .mockResolvedValueOnce(savedVersion(4, 6)).mockResolvedValueOnce(savedVersion(5, 7, 2));
+    vi.mocked(submitArticleWrite).mockImplementationOnce(async () => {
+      vi.mocked(getWritingHistory).mockResolvedValue([revision(4), revision(3), revision(2), revision(1)]);
+      throw new AiApiError(409, {code: 'VERSION_CONFLICT'});
+    }).mockImplementationOnce(async () => {
+      vi.mocked(getWritingHistory).mockResolvedValue([revision(5, {origin: 'RESTORE'}), revision(4), revision(3), revision(2), revision(1)]);
+      return versionWriteReceipt({
+        articleId: 'doc',
+        revisionNo: 5,
+        articleVersion: 7,
+        noChange: false,
+        contentDigest: 'digest'
+      });
+    });
+    openArticle();
+    const panel = await openVersions();
+    fireEvent.click(await panel.findByRole('button', {name: '恢复 R2'}));
+    const preview = within(await screen.findByRole('region', {name: '恢复预览'}));
+    expect(await preview.findByText('快照正文 2')).toBeInTheDocument();
+    expect(preview.getByText('快照正文 3')).toBeInTheDocument();
+    expect(preview.getByText('文章属性变更 · 2 项')).toBeInTheDocument();
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+    fireEvent.click(preview.getByRole('button', {name: '确认恢复…'}));
+    const modal = within(await screen.findByRole('dialog', {name: '确认将历史内容恢复为新版本'}));
+    expect(modal.getByText('恢复范围包括正文、标题、摘要、封面和文章类型。')).toBeInTheDocument();
+    fireEvent.click(modal.getByRole('button', {name: '恢复为新版本'}));
+    expect(await modal.findByRole('alert')).toHaveTextContent('请重新对比后再确认恢复');
+    expect(modal.getByRole('button', {name: '恢复为新版本'})).toBeDisabled();
+    expect(submitArticleWrite).toHaveBeenCalledTimes(1);
+    fireEvent.click(modal.getByRole('button', {name: '与最新正式版重新对比'}));
+    await preview.findByText('当前 R4 → 恢复自 R2');
+    expect(await preview.findByText('快照正文 4')).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenCalledTimes(1);
+    fireEvent.click(preview.getByRole('button', {name: '确认恢复…'}));
+    fireEvent.click(within(await screen.findByRole('dialog', {name: '确认将历史内容恢复为新版本'}))
+      .getByRole('button', {name: '恢复为新版本'}));
+    await waitFor(() => expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R5'));
+    expect(screen.queryByRole('region', {name: '恢复预览'})).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveValue('版本标题 2');
+    expect(panel.getByText('已恢复并生成正式版 R5')).toBeInTheDocument();
+    expect(panel.getByText('恢复历史版本')).toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      path: 'revisions/restore',
+      body: {target: {articleId: 'doc', scope: detail.article.scope}, revisionNo: 2, expectedVersion: 5}
+    }));
+    expect(submitArticleWrite).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      path: 'revisions/restore',
+      body: {target: {articleId: 'doc', scope: detail.article.scope}, revisionNo: 2, expectedVersion: 6}
+    }));
+    expect(vi.mocked(submitArticleWrite).mock.calls[0][0].key).not.toBe(vi.mocked(submitArticleWrite).mock.calls[1][0].key);
+  });
+
+  it('只读预览历史快照，退出后保留未应用的 Markdown、选区和滚动位置', async () => {
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3), revision(2), revision(1, {origin: 'CREATE'})]);
+    vi.mocked(getWritingRevision).mockResolvedValue(version(1));
+    openArticle();
+    await screen.findByText('原来的正文');
+    fireEvent.click(screen.getByRole('button', {name: '转换为 Markdown 纯文本'}));
+    const source = screen.getByRole<HTMLTextAreaElement>('textbox', {name: 'Markdown 正文'});
+    fireEvent.change(source, {target: {value: '一段未应用到正文的 Markdown 草稿'}});
+    source.setSelectionRange(2, 5);
+    const scroll = screen.getByText('原来的正文').closest<HTMLElement>('.tiptap-editor-content')!;
+    scroll.scrollTop = 90;
+    const panel = await openVersions();
+    expect(await panel.findByRole('button', {name: '命名当前修订'})).toBeDisabled();
+    expect(panel.getByRole('button', {name: '恢复 R1'})).toBeDisabled();
+    expect(getWritingRevision).not.toHaveBeenCalled();
+    fireEvent.click(await panel.findByRole('button', {name: '预览 R1'}));
+    const preview = within(screen.getByRole('region', {name: '版本预览'}));
+    expect(await preview.findByText('快照正文 1')).toBeInTheDocument();
+    expect(preview.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', {name: 'Markdown 正文'})).not.toBeInTheDocument();
+    expect(getWritingRevision).toHaveBeenCalledWith({
+      scope: detail.article.scope,
+      articleId: 'doc'
+    }, 1, expect.any(AbortSignal));
+    fireEvent.click(preview.getByRole('button', {name: '返回文章'}));
+    expect(screen.getByRole('textbox', {name: 'Markdown 正文'})).toBe(source);
+    expect(source).toHaveValue('一段未应用到正文的 Markdown 草稿');
+    expect(source.selectionStart).toBe(2);
+    expect(source.selectionEnd).toBe(5);
+    expect(scroll.scrollTop).toBe(90);
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('发现新版时保留已选快照，用户确认后才切换，Monaco 加载失败仍能核对正文', async () => {
+    vi.mocked(getWritingHistory).mockResolvedValue([revision(3), revision(2)]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    const queryClient = new QueryClient();
+    vi.mocked(locateWritingArticle).mockResolvedValue({...detail, editable: false});
+    render(articlePage('doc', false, vi.fn(), undefined, false, false, queryClient));
+    const panel = await openVersions();
+    diff.failToLoad = true;
+    fireEvent.click(await panel.findByRole('button', {name: '对比 R2'}));
+    const compare = within(screen.getByRole('region', {name: '版本对比'}));
+    expect(await compare.findByRole('alert')).toHaveTextContent('差异编辑器暂不可用');
+    expect(compare.getByText('快照正文 3')).toBeInTheDocument();
+    await act(async () => {
+      queryClient.setQueryData(['article-revisions', 'owner', {scope: detail.article.scope, articleId: 'doc'}], {
+        pages: [[revision(4), revision(3), revision(2)]], pageParams: [undefined],
+      });
+    });
+    expect(await compare.findByText('已有正式版 R4')).toBeInTheDocument();
+    expect(compare.getByRole('combobox', {name: '右侧文章版本'})).toHaveValue('3');
+    expect(getWritingRevision).not.toHaveBeenCalledWith(expect.anything(), 4, expect.anything());
+    fireEvent.click(compare.getByRole('button', {name: '右侧切换到最新版'}));
+    await waitFor(() => expect(compare.getByText('快照正文 4')).toBeInTheDocument());
+    expect(compare.getByText('快照正文 2')).toBeInTheDocument();
+  });
+
+  it('允许读者固定并切换对比快照，翻页选更早修订并跳转差异', async () => {
+    const firstPage = Array.from({length: 50}, (_, index) => revision(52 - index, {origin: 'MANUAL_SAVE'}));
+    vi.mocked(getWritingHistory).mockResolvedValueOnce(firstPage).mockResolvedValueOnce([revision(2), revision(1)]);
+    vi.mocked(getWritingRevision).mockImplementation(async (_target, number) => version(number));
+    openArticle({editable: false});
+    const panel = await openVersions();
+    fireEvent.click(await panel.findByRole('button', {name: '对比 R51'}));
+    expect(panel.queryByRole('button', {name: '命名当前修订'})).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', {name: '恢复 R51'})).not.toBeInTheDocument();
+    const compare = within(screen.getByRole('region', {name: '版本对比'}));
+    const left = compare.getByRole('combobox', {name: '左侧文章版本'});
+    const right = compare.getByRole('combobox', {name: '右侧文章版本'});
+    expect(left).toHaveValue('51');
+    expect(right).toHaveValue('52');
+    expect(await compare.findByTestId('monaco-diff')).toHaveAttribute('data-inline', 'true');
+    fireEvent.click(compare.getByRole('button', {name: '下一个差异'}));
+    expect(diff.revealOriginal).toHaveBeenLastCalledWith(1);
+    expect(compare.getByText('1/2')).toBeInTheDocument();
+    fireEvent.click(compare.getByRole('button', {name: '上一个差异'}));
+    expect(diff.revealModified).toHaveBeenLastCalledWith(6);
+    expect(compare.getByText('2/2')).toBeInTheDocument();
+    fireEvent.click(compare.getByRole('button', {name: '加载更早的对比版本'}));
+    await compare.findAllByRole('option', {name: 'R1'});
+    fireEvent.change(right, {target: {value: '1'}});
+    expect(await compare.findByText('快照正文 1')).toBeInTheDocument();
+    expect(compare.getByText('快照正文 51')).toBeInTheDocument();
+    expect(compare.queryByText('快照正文 52')).not.toBeInTheDocument();
+    expect(compare.getByText('文章属性变更 · 2 项')).toBeInTheDocument();
+    fireEvent.change(compare.getByRole('combobox', {name: '显示方式'}), {target: {value: 'structure'}});
+    expect(compare.getByTestId('monaco-diff')).toHaveTextContent('"type": "doc"');
+    fireEvent.change(compare.getByRole('combobox', {name: '显示方式'}), {target: {value: 'preview'}});
+    expect(compare.queryByTestId('monaco-diff')).not.toBeInTheDocument();
+    expect(compare.getByText('快照正文 1')).toBeInTheDocument();
+    fireEvent.keyDown(compare.getByRole('button', {name: '返回文章'}), {key: 'Escape'});
+    expect(screen.queryByRole('region', {name: '版本对比'})).not.toBeInTheDocument();
+  });
+
+  it.each([{editable: false, commentable: false}, {editable: false, commentable: true}, {
+    editable: true,
+    commentable: true
+  }])(
+    '打开版本 Tab 后，按文章实际空间读取正式修订 $editable/$commentable', async permissions => {
+      vi.mocked(getWritingHistory).mockResolvedValueOnce([
+        revision(5, {origin: 'MANUAL_SAVE', createdByLoginName: 'revision-author'}),
+        revision(4), revision(3),
+        revision(2, {checkpointNames: ['初稿完成']}), revision(1, {origin: 'CREATE'}),
+      ]);
+      openArticle(permissions, true);
+      await screen.findByRole('textbox', {name: '文章标题'});
+      expect(getWritingHistory).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '版本'}));
+      const panel = within(await screen.findByRole('region', {name: '版本'}));
+      const current = (await panel.findByRole('heading', {name: '当前正式版'})).parentElement!;
+      expect(current).toHaveTextContent('R5');
+      expect(current).toHaveTextContent('revision-author');
+      expect(current.querySelector('time')).toHaveAttribute('datetime', '2026-11-12T00:00:00Z');
+      expect(getWritingHistory).toHaveBeenCalledWith({scope: detail.article.scope, articleId: 'doc'}, undefined,
+        expect.any(AbortSignal));
+      const autosaves = panel.getByText('连续自动保存 · 2 条').closest('details')!;
+      expect(autosaves).not.toHaveAttribute('open');
+      fireEvent.click(autosaves.querySelector('summary')!);
+      expect(autosaves).toHaveAttribute('open');
+      expect(within(autosaves).getByText('R4')).toBeInTheDocument();
+      expect(within(autosaves).getByText('R3')).toBeInTheDocument();
+      expect(panel.getByText('初稿完成')).toBeInTheDocument();
+      expect(panel.getByText('手动保存')).toBeInTheDocument();
+      expect(panel.getByText('创建文章')).toBeInTheDocument();
+      expect(screen.getByText('原来的正文')).toBeInTheDocument();
+    },
+  );
+
+  it('按最后一个修订游标翻页，切换文章时取消旧请求并清空历史面板', async () => {
+    vi.mocked(locateWritingArticle).mockImplementation(async articleId => ({
+      ...detail, article: {...detail.article, articleId}, editable: false,
+    }));
+    let oldPageSignal: AbortSignal | undefined;
+    let finishOldPage: ((value: RevisionSummary[]) => void) | undefined;
+    vi.mocked(getWritingHistory)
+      .mockResolvedValueOnce(Array.from({length: 50}, (_, index) => revision(100 - index)))
+      .mockImplementationOnce((_target, _before, signal) => {
+        oldPageSignal = signal;
+        return new Promise(resolve => {
+          finishOldPage = resolve;
+        });
+      })
+      .mockResolvedValueOnce([revision(1, {title: '另一篇的新建版本'})]);
+    const queryClient = new QueryClient();
+    const view = render(articlePage('doc', false, vi.fn(), undefined, false, false, queryClient));
+    await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '版本'}));
+    fireEvent.click(await screen.findByRole('button', {name: '加载更早版本'}));
+    await waitFor(() => expect(getWritingHistory).toHaveBeenLastCalledWith({
+        scope: detail.article.scope,
+        articleId: 'doc'
+      }, 51,
+      expect.any(AbortSignal)));
+    view.rerender(articlePage('other-doc', false, vi.fn(), undefined, false, false, queryClient));
+    await screen.findByText('另一篇的新建版本');
+    expect(oldPageSignal?.aborted).toBe(true);
+    await act(async () => finishOldPage?.([revision(50, {title: '上一篇的迟到结果'})]));
+    const panel = within(screen.getByRole('region', {name: '版本'}));
+    expect(panel.queryByText('上一篇的迟到结果')).not.toBeInTheDocument();
+    expect(panel.queryByText('R100')).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', {name: '加载更早版本'})).not.toBeInTheDocument();
+    expect(panel.getByText('暂无历史版本')).toBeInTheDocument();
+  });
+
+  it('加载更早版本失败时保留历史，保存正文后刷新当前正式版', async () => {
+    const firstPage = Array.from({length: 50}, (_, index) => revision(52 - index));
+    const older = [revision(2), revision(1, {origin: 'CREATE'})];
+    vi.mocked(getWritingHistory)
+      .mockResolvedValueOnce(firstPage)
+      .mockRejectedValueOnce(new Error('暂时不可用'))
+      .mockResolvedValueOnce(older)
+      .mockResolvedValueOnce([revision(53, {origin: 'MANUAL_SAVE'}), ...firstPage.slice(0, 49)])
+      .mockResolvedValueOnce([firstPage[49], ...older]);
+    vi.mocked(submitArticleWrite).mockResolvedValueOnce({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 53, contentDigest: 'digest', noChange: false},
+    });
+    openArticle({article: {...detail.article, revisionNo: 52}});
+    const title = await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '版本'}));
+    const panel = within(await screen.findByRole('region', {name: '版本'}));
+    fireEvent.click(await panel.findByRole('button', {name: '加载更早版本'}));
+    await panel.findByText('无法读取更早版本');
+    expect(panel.getByText('R52')).toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', {name: '加载更早版本'}));
+    await panel.findByText('创建文章');
+    expect(panel.queryByRole('button', {name: '加载更早版本'})).not.toBeInTheDocument();
+    fireEvent.change(title, {target: {value: '新的标题'}});
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await panel.findByText('R53');
+    expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R53');
+    expect(panel.getByText('创建文章')).toBeInTheDocument();
   });
 
   it('从文章路由打开，使用原版工具栏和后端文章范围保存标题及 Markdown 修改', async () => {

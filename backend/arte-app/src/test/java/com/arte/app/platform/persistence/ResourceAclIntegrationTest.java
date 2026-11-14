@@ -1039,8 +1039,14 @@ class ResourceAclIntegrationTest {
                 DeliveryMode.FOLLOW, expires, "", first).secret());
         String token = fixture.deliveries().exchange(link, linked.secret()).value();
         assertThrows(ArticleFailure.class, () -> fixture.deliveries().content(DeliveryKind.LINK, link, null));
-        fixture.writing().save(alice, new ArticleContracts.Save(meta("second"), scope, id, 1,
-                ArticleContracts.SaveReason.MANUAL_SAVE, "第二版", articleDocument("正文二")));
+        var draft = fixture.writing().createDraft(alice, meta("delivery-draft"), target, "delivery-editor", 1, 1,
+                articleDocument("正文二")).value();
+        fixture.deliveries().processCandidates();
+        assertEquals(1, fixture.deliveries().content(DeliveryKind.LINK, link, token).items().getFirst().revisionNo());
+        var committed = fixture.writing().commitDraft(alice, meta("second"), target, draft.draftId(), draft.draftRevision(), 1);
+        assertEquals(2, committed.value().revisionNo());
+        assertEquals(committed.operationId(), fixture.writing().commitDraft(alice, meta("second"), target, draft.draftId(),
+                draft.draftRevision(), 1).operationId());
         fixture.deliveries().processCandidates();
         assertEquals(2, fixture.deliveries().content(DeliveryKind.LINK, link, token).items().getFirst().revisionNo());
         assertEquals(1, fixture.deliveries().content(DeliveryKind.PUBLICATION, published.id(), null).items().getFirst().revisionNo());
@@ -1055,8 +1061,14 @@ class ResourceAclIntegrationTest {
         String replacement = fixture.deliveries().exchange(link, rotated.secret()).value();
         resource = source.resource();
         give("editor-without-egress", "bob", Set.of(ARTICLE_READ, ARTICLE_EDIT));
+        var stale = fixture.writing().createDraft(alice, meta("stale-delivery-draft"), target, "stale-editor", 2, 2,
+                articleDocument("应保留的私稿")).value();
         fixture.writing().save(bob, new ArticleContracts.Save(meta("editor-third"), scope, id, 2,
                 ArticleContracts.SaveReason.MANUAL_SAVE, "第三版", articleDocument("未经外链授权的编辑")));
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () -> fixture.writing().commitDraft(
+                alice, meta("stale-submit"), target, stale.draftId(), stale.draftRevision(), stale.baseArticleVersion())).code());
+        assertTrue(fixture.writing().draft(alice, target, stale.draftId()).document().canonicalJson().contains("应保留的私稿"));
+        assertTrue(fixture.writing().get(alice, target).document().canonicalJson().contains("未经外链授权的编辑"));
         fixture.deliveries().processCandidates();
         assertEquals(2, fixture.deliveries().content(DeliveryKind.LINK, link, replacement).items().getFirst().revisionNo());
         assertEquals("NEEDS_CONFIRMATION", fixture.deliveries().list(alice, source, DeliveryKind.LINK).getFirst().updateState());
@@ -1141,8 +1153,6 @@ class ResourceAclIntegrationTest {
         CollaborationFixture fixture = collaborationFixture();
         allowArticleFiles();
         LinkRules rules = new LinkRules(Duration.ofHours(2), false, true);
-        fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-delivery"), true, 0, true, true, rules, Set.of());
-        fixture.deliveries().changePolicy(alice, scope, meta("http-space-delivery"), false, 0, true, true, rules, Set.of());
         String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("http-ac3-article"), scope, null, "公开文章",
                 articleDocument("公开正文"))).value().articleId();
         Container container = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
@@ -1154,8 +1164,46 @@ class ResourceAclIntegrationTest {
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC3"));
+            String workspacePolicyJson = """
+                    {"scope":%s,"tenant":false,"expectedVersion":0,"publicPublication":true,
+                     "publicFollowLatest":false,"shareLinks":null,"remoteImageHosts":[]}
+                    """.formatted(scopeJson);
+            mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
+                            .header("Idempotency-Key", "http-space-before-tenant").contentType(MediaType.APPLICATION_JSON)
+                            .content(workspacePolicyJson))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("TENANT_DELIVERY_POLICY_REQUIRED"))
+                    .andExpect(jsonPath("$.desc").value("先切换到租户上限，进行租户政策设置"));
+            fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-disabled"), true, 0, false, false, null, Set.of());
+            mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
+                            .header("Idempotency-Key", "http-space-over-tenant-limit").contentType(MediaType.APPLICATION_JSON)
+                            .content(workspacePolicyJson))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("DELIVERY_POLICY_EXCEEDS_TENANT"));
+            fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-delivery"), true, 1, true, true, rules, Set.of());
+            fixture.deliveries().changePolicy(alice, scope, meta("http-space-delivery"), false, 0, true, true, rules, Set.of());
             mvc.perform(post("/arte/article/delivery/policy/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                     .content(scopeJson)).andExpect(status().isOk()).andExpect(jsonPath("$.data.effective.publicPublication").value(true));
+            Delivery publication = fixture.deliveries().create(alice, meta("http-publication"), container,
+                            DeliveryKind.PUBLICATION, DeliveryMode.FOLLOW, null, "", List.of(new ItemSelection(id, 1, null)))
+                    .receipt().value();
+            String sourceJson = new PlatformJson().write(container);
+            String modeChangeJson = """
+                    {"source":%s,"id":"%s","expectedVersion":%d,"mode":"%s"}
+                    """;
+            mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
+                            .header("Idempotency-Key", "http-publication-set-fixed").contentType(MediaType.APPLICATION_JSON)
+                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version(), "FIXED")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.receipt.value.mode").value("FIXED"))
+                    .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
+            mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
+                            .header("Idempotency-Key", "http-publication-set-follow").contentType(MediaType.APPLICATION_JSON)
+                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version() + 1, "FOLLOW")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.receipt.value.mode").value("FOLLOW"))
+                    .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
+            mvc.perform(get("/arte/article-public/publications/" + publication.id() + "/content").contextPath("/arte"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
             var linked = fixture.deliveries().create(alice, meta("http-link"), container, DeliveryKind.LINK, DeliveryMode.FIXED,
                     now.get().plus(Duration.ofMinutes(2)), "", List.of(new ItemSelection(id, 1, null)));
             String path = "/arte/article-public/links/" + linked.receipt().value().id();
@@ -1753,6 +1801,13 @@ class ResourceAclIntegrationTest {
         var committed = writing.commitDraft(alice, meta("draft-commit"), target, draft.draftId(),
                 synced.draftRevision(), synced.baseArticleVersion()).value();
         assertTrue(writing.get(bob, target).document().canonicalJson().contains("已同步"));
+        var conflict = assertThrows(ArticleFailure.class, () -> writing.restore(alice, meta("restore-stale"), target,
+                saved.value().articleVersion(), 1));
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, conflict.code());
+        assertEquals(committed.revisionNo(), writing.get(bob, target).article().revisionNo());
+        assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                assertThrows(PlatformException.class, () -> writing.restore(bob, meta("reader-restore"), target,
+                        committed.articleVersion(), 1)).getCode());
         var restored = writing.restore(alice, meta("restore-first"), target, committed.articleVersion(), 1).value();
         assertEquals(4, restored.revisionNo());
         assertEquals(List.of(4L, 3L, 2L, 1L), writing.history(bob, target, null).stream()
@@ -1872,6 +1927,16 @@ class ResourceAclIntegrationTest {
                 .andExpect(jsonPath("$.data.authorLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.updatedByLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.document.schemaVersion").value(ArticleContracts.SCHEMA_VERSION));
+        mvc.perform(post("/arte/article/revisions/list").contextPath("/arte")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"target":{"scope":%s,"articleId":"%s"}}
+                                """.formatted(scopeJson, id)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].revisionNo").value(1))
+                .andExpect(jsonPath("$.data[0].origin").value("CREATE"))
+                .andExpect(jsonPath("$.data[0].createdBy").value(alice.principal().subjectId()))
+                .andExpect(jsonPath("$.data[0].createdByLoginName").value("alice-login"))
+                .andExpect(jsonPath("$.data[0].checkpointNames").isEmpty());
         mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
                         .header("Idempotency-Key", "http-invalid").contentType(MediaType.APPLICATION_JSON)
                         .content(input.replace("\"paragraph\"", "\"unknownNode\"")))

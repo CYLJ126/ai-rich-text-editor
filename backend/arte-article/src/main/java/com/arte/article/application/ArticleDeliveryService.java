@@ -184,7 +184,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                                 || rule.publicFollowLatest() != effective.publicFollowLatest()
                                 || !Objects.equals(rule.shareLinks(), effective.shareLinks())
                                 || !rule.remoteImageHosts().equals(effective.remoteImageHosts())) {
-                            throw new ArticleFailure(ACCESS_DENIED);
+                            throw new ArticleFailure(upper == null ? TENANT_DELIVERY_POLICY_REQUIRED : DELIVERY_POLICY_EXCEEDS_TENANT);
                         }
                     }
                     expect(store.setPolicy(scope, tenant, expected, rule, previous.isPresent()));
@@ -319,9 +319,13 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         if (itemId != null) {
             ArticleContracts.resourceId(itemId);
         }
-        if (!Set.of("update", "setMode", "revoke", "rotate", "revokeItem").contains(operationKind)) {
-            throw new IllegalArgumentException("unknown delivery operation");
-        }
+        String operationName = switch (operationKind) {
+            case "setMode" -> "set-mode";
+            case "revokeItem" -> "revoke-item";
+            case "update", "revoke", "rotate" -> operationKind;
+            default -> throw new IllegalArgumentException("unknown delivery operation");
+        };
+        String commandType = "article:delivery:" + operationName;
         if (operationKind.equals("update")) {
             validateSelection(source, DeliveryMode.FIXED, selection);
         } else if (operationKind.equals("setMode") && mode == null) {
@@ -334,7 +338,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         boolean reducing = operationKind.equals("revoke") || operationKind.equals("revokeItem");
         AccessRequest gate = reducing ? request(scope, workspace(scope), WORKSPACE_READ)
                 : request(scope, source.resource(), sourceRead(source));
-        CommandReceipt<Delivery> receipt = commands.execute(actor, scope, meta, "article:delivery:" + operationKind,
+        CommandReceipt<Delivery> receipt = commands.execute(actor, scope, meta, commandType,
                 DELIVERY_RESULT, Delivery.class, fields, List.of(gate),
                 old -> checkChangePermission(actor, source, kind, operationKind, itemId), operation -> {
                     checkChangePermission(actor, source, kind, operationKind, itemId);
@@ -399,7 +403,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     if (items != null) {
                         saveSnapshot(next, items);
                     }
-                    commands.changed(actor, scope, "article:delivery:" + operationKind, operation, id, next.version());
+                    commands.changed(actor, scope, commandType, operation, id, next.version());
                     return new Result<>(next, next.version());
                 });
         return new Issued(receipt, issued.get());

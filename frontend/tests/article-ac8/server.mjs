@@ -24,7 +24,7 @@ const summary = (articleId, scope, title) => ({
 });
 const article = {
   article: summary('article-r1-demo', scope, '写作验收文章'),
-  metadata: {}, document: document('初始正文'), characterCount: 4,
+  metadata: {summary: '', cover: null, articleType: 'generic'}, document: document('初始正文'), characterCount: 4,
 };
 const other = summary('article-r1-other', secondScope, '另一空间文章');
 
@@ -52,6 +52,15 @@ export async function startArticleFixture() {
     automationAdvances: 0
   };
   const receipts = new Map();
+  const revisions = [];
+  const recordRevision = (origin, title = article.article.title) => revisions.unshift({
+    summary: {
+      revisionNo: article.article.revisionNo, title, origin, createdBy: 'writer',
+      createdAt: at, checkpointNames: []
+    },
+    metadata: article.metadata, document: article.document,
+  });
+  recordRevision('CREATE', '初始修订');
   const target = {scope, articleId: article.article.articleId};
   const outlineDigest = 'b'.repeat(64);
   const automation = {
@@ -160,18 +169,13 @@ export async function startArticleFixture() {
               return body.articleId === article.article.articleId
                 ? send(envelope(detail())) : send(failure('文章不可见'), 404);
             case '/arte/article/revisions/list':
-              return send(envelope([{
-                revisionNo: article.article.revisionNo,
-                title: article.article.title,
-                origin: 'CREATE',
-                createdBy: 'writer',
-                createdAt: at,
-                checkpointNames: []
-              }]));
-            case '/arte/article/revisions/get':
-              return body.target?.articleId === target.articleId && body.revisionNo === 1
-                ? send(envelope({summary: {title: '初始修订', revisionNo: 1}, document: document('初始正文')}))
-                : send(failure('修订不可见'), 404);
+              return send(envelope(revisions.map(revision => revision.summary)
+                .filter(revision => body.before == null || revision.revisionNo < body.before).slice(0, 50)));
+            case '/arte/article/revisions/get': {
+              const snapshot = body.target?.articleId === target.articleId &&
+                revisions.find(revision => revision.summary.revisionNo === body.revisionNo);
+              return snapshot ? send(envelope(snapshot)) : send(failure('修订不可见'), 404);
+            }
             case '/arte/article/governance/references/list':
               return send(envelope({incoming: [], outgoing: []}));
             case '/arte/article/governance/templates/list':
@@ -206,6 +210,7 @@ export async function startArticleFixture() {
                 schemaVersion: body.document.schemaVersion,
                 canonicalJson: JSON.stringify(body.document.json)
               };
+              recordRevision(body.reason);
               const receipt = {
                 operationId: 'save-fixture-' + state.saves, status: 'APPLIED', delivery: 'APPLIED',
                 value: {...article.article, contentDigest: 'a'.repeat(64), noChange: false}

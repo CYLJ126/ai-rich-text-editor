@@ -27,6 +27,11 @@ const sidebarTabs = [
 
 const ArticleOutlineTarget = createContext<HTMLDivElement | null>(null);
 const ArticlePropertiesSlot = createContext<{ target: HTMLDivElement | null; active: boolean } | null>(null);
+const ArticleVersionsSlot = createContext<{
+  target: HTMLDivElement | null;
+  active: boolean;
+  open: () => void
+} | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
 const ArticleDiscussionSlot = createContext<{
   target: HTMLDivElement | null;
@@ -50,6 +55,10 @@ export function useArticleOutlineTarget() {
 
 export function useArticlePropertiesSlot() {
   return useContext(ArticlePropertiesSlot);
+}
+
+export function useArticleVersionsSlot() {
+  return useContext(ArticleVersionsSlot);
 }
 
 export function useArticleNavigation() {
@@ -80,10 +89,15 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
   const [discussionTarget, setDiscussionTarget] = useState<HTMLDivElement | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
+  const [versionsTarget, setVersionsTarget] = useState<HTMLDivElement | null>(null);
   const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
   const openDiscussions = useCallback(() => {
     setSidebarWidth(width => width || expandedWidth.current);
     setActiveTab('comments');
+  }, []);
+  const openVersions = useCallback(() => {
+    setSidebarWidth(width => width || expandedWidth.current);
+    setActiveTab('versionManage');
   }, []);
   const resizeSidebar = ([main, side]: number[]) => {
     if (main + side <= 0) return;
@@ -110,6 +124,10 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
       <div ref={setTagsTarget} className="h-full min-h-0">
         {!viewingArticle && activeTab === 'tagManage' && <EmptySidebar/>}
       </div>
+    ) : tab.id === 'versionManage' ? (
+      <div ref={setVersionsTarget} className="h-full min-h-0">
+        {!viewingArticle && activeTab === 'versionManage' && <EmptySidebar/>}
+      </div>
     ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
 
@@ -128,7 +146,12 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
               <ArticlePropertiesSlot.Provider value={{
                 target: propertiesTarget, active: viewingArticle && activeTab === 'writeManage' && !sidebarCollapsed,
               }}>
-                {children}
+                <ArticleVersionsSlot.Provider value={{
+                  target: versionsTarget, active: viewingArticle && activeTab === 'versionManage' && !sidebarCollapsed,
+                  open: openVersions,
+                }}>
+                  {children}
+                </ArticleVersionsSlot.Provider>
               </ArticlePropertiesSlot.Provider>
             </ArticleTagsSlot.Provider>
           </ArticleDiscussionSlot.Provider>

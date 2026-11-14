@@ -2,7 +2,16 @@ import type {Editor, JSONContent} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
-import {type ClipboardEvent, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {
+  type ClipboardEvent,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import {createPortal} from 'react-dom';
 import {
   collaborationWrite,
@@ -16,6 +25,7 @@ import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import {type ChatTestConfig} from '@/features/ainew/config';
+import {currentAiCredential} from '@/services/arte-ai/request';
 import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {
@@ -37,6 +47,7 @@ import {ARTICLE_SCHEMA, supportsArticleSchema} from '@/services/arte-article/con
 import {
   type ArticleDetail,
   type ArticleRevision,
+  type DraftReceipt,
   type DraftSummary,
   getWritingArticle,
   getWritingDraft,
@@ -65,13 +76,20 @@ import {
   useArticleDiscussionSlot,
   useArticleNavigation,
   useArticlePropertiesSlot,
-  useArticleTagsSlot
+  useArticleTagsSlot,
+  useArticleVersionsSlot
 } from './ArticleSidebarLayout';
 import {ArticlePropertiesPanel} from './ArticlePropertiesPanel';
+import {type ArticleVersionSelection, ArticleVersionView} from './ArticleVersionView';
+import {type ArticleVersionAction, ArticleVersionActions} from './ArticleVersionActions';
+import {ArticleDraftsPanel, draftMessage, useArticleDrafts} from './ArticleDraftsPanel';
+import {ArticlePublicationVersion, useArticlePublicationVersion} from './ArticlePublicationVersion';
+import {ArticleVersionsPanel, useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleTagsPanel} from './ArticleTagsPanel';
 import {ArticlePublicTagsPanel, type ArticleTagWrites} from './ArticlePublicTagsPanel';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
 import {exportPdf} from '@/utils/fileUtil';
+import {i18nText} from '@/utils/i18n';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
 import ArticleCoverModal from './components/article/ArticleCoverModal';
 import editorStyles from './components/editor/RichTextArea.less';
@@ -102,32 +120,72 @@ type EditorAiTask = 'POLISH' | 'TRANSLATE' | 'CONTINUE';
 export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
   const {detail, subjectId} = props;
   const [recovery, setRecovery] = useState<RecoveryEntry>();
+  const [recoveryConflict, setRecoveryConflict] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+  const recoveryRead = useRef<AbortController | null>(null);
+  useEffect(() => () => recoveryRead.current?.abort(), []);
   const [decided, setDecided] = useState(false);
   const entries = useMemo(() => articleRecoveryEntries(subjectId, detail.article)
-      .filter(({value}) => !props.classicLayout || !value.draft && !value.pending?.kind.startsWith('draft')),
+      .filter(({value}) => !props.classicLayout || value.dirty || value.markdown || value.pending),
     [subjectId, detail.article, props.classicLayout]);
+
+  async function recover(entry: RecoveryEntry) {
+    if (recoveryRead.current) return;
+    const local = entry.value;
+    if (props.classicLayout && local.draft) {
+      const controller = new AbortController();
+      const credential = currentAiCredential();
+      recoveryRead.current = controller;
+      setRecoveryBusy(true);
+      setRecoveryError('');
+      try {
+        const saved = await getWritingDraft({
+          scope: detail.article.scope,
+          articleId: detail.article.articleId
+        }, local.draft.draftId, controller.signal);
+        if (controller.signal.aborted || credential !== currentAiCredential()) return;
+        if (saved.draft.articleId !== detail.article.articleId || saved.draft.draftId !== local.draft.draftId
+          || !supportsArticleSchema(saved.document.schemaVersion)) throw new Error('Draft unavailable');
+        setRecoveryConflict(saved.draft.state !== 'EDITING' || saved.draft.draftRevision !== local.draft.draftRevision);
+      } catch {
+        if (controller.signal.aborted || credential !== currentAiCredential()) return;
+        setRecoveryError(draftMessage('recoverFailed'));
+        return;
+      } finally {
+        if (recoveryRead.current === controller) {
+          recoveryRead.current = null;
+          setRecoveryBusy(false);
+        }
+      }
+    }
+    setRecovery(entry);
+    setDecided(true);
+  }
   if (!supportsArticleSchema(detail.document.schemaVersion)) return <div className="p-5">
     <Button onClick={props.onBackHome}>返回文章主页</Button>
     <Alert type="warning" title="此文章使用更新的正文格式，请升级编辑器后打开。"/>
   </div>;
   if (!decided && detail.editable && entries.length) return <div className="p-5">
     <Alert type="info" title="发现本地写作记录" description="恢复时会先核对原操作和文章版本。"/>
+    {recoveryError && <Alert type="warning" title={recoveryError}/>}
     <Space wrap className="mt-3">
-      {entries.map(({key, value}) => <Button key={key} onClick={() => {
-        setRecovery({key, value});
-        setDecided(true);
-      }}>恢复{value.draft ? '私有草稿' : '本地正文'} · 基准 v{value.articleVersion}</Button>)}
-      <Button onClick={() => setDecided(true)}>打开服务端版本</Button>
+      {entries.map(entry => <Button key={entry.key} disabled={recoveryBusy} onClick={() => void recover(entry)}>
+        {entry.value.draft ? draftMessage('recoverLocal', {revision: entry.value.draft.baseRevision})
+          : `恢复本地正文 · 基准 v${entry.value.articleVersion}`}
+      </Button>)}
+      <Button disabled={recoveryBusy} onClick={() => setDecided(true)}>打开服务端版本</Button>
       <Button onClick={props.onBackHome}>返回主页</Button>
     </Space>
   </div>;
-  return <EditorSession {...props} recovered={recovery}/>;
+  return <EditorSession {...props} recovered={recovery} recoveryConflict={recoveryConflict}/>;
 }
 
 const labels = {
   saved: '已保存', dirty: '本地有修改', saving: '保存中', offline: '离线，仅保留本地',
   uncertain: '保存结果待确认', conflict: '版本冲突，本地修改已保留', failed: '保存失败',
 } as const;
+const versionMessage = (key: string, values?: Record<string, number>) => i18nText(`app.article.versions.${key}`, values);
 
 function EditorSession({
                          detail,
@@ -138,6 +196,7 @@ function EditorSession({
                          onOpenCopy,
                          headingId,
                          recovered,
+                         recoveryConflict,
                          organization,
                          publicTags,
                          collaboration,
@@ -150,7 +209,7 @@ function EditorSession({
                          onOpenArticle,
                          classicLayout,
                        }:
-                         ArticleWritingEditorProps & { recovered?: RecoveryEntry }) {
+                         ArticleWritingEditorProps & { recovered?: RecoveryEntry; recoveryConflict: boolean }) {
   const [confirm, modalContext] = Modal.useModal();
   const editorRef = useRef<Editor | null>(null);
   const [derivedMarkdown, setMarkdown] = useState('');
@@ -166,7 +225,7 @@ function EditorSession({
       }
       setMarkdown(instance.getMarkdown());
     }
-  }, loginName);
+  }, loginName, recoveryConflict);
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
   const currentDetail = writing.remoteDetail.current;
@@ -485,6 +544,34 @@ function EditorSession({
   const discussionSlot = useArticleDiscussionSlot();
   const tagsSlot = useArticleTagsSlot();
   const propertiesSlot = useArticlePropertiesSlot();
+  const versionsSlot = useArticleVersionsSlot();
+  const [versionSelection, setVersionSelection] = useState<ArticleVersionSelection>();
+  const [versionAction, setVersionAction] = useState<ArticleVersionAction>();
+  const [versionActionBusy, setVersionActionBusy] = useState(false);
+  const [versionError, setVersionError] = useState<string>();
+  const [restoreConflict, setRestoreConflict] = useState(false);
+  const restoreRead = useRef<AbortController | null>(null);
+  useEffect(() => () => restoreRead.current?.abort(), []);
+  const focusBeforeVersion = useRef<HTMLElement | null>(null);
+  const versionOpen = !!versionSelection;
+  const showVersion = (selection?: ArticleVersionSelection) => {
+    if (restoreRead.current) {
+      restoreRead.current.abort();
+      restoreRead.current = null;
+      setVersionActionBusy(false);
+    }
+    if (selection && !versionOpen && document.activeElement instanceof HTMLElement) {
+      focusBeforeVersion.current = document.activeElement;
+    }
+    setVersionError(undefined);
+    setRestoreConflict(false);
+    setVersionSelection(selection);
+  };
+  useLayoutEffect(() => {
+    if (versionOpen) return;
+    focusBeforeVersion.current?.focus({preventScroll: true});
+    focusBeforeVersion.current = null;
+  }, [versionOpen]);
   const [propertiesVisited, setPropertiesVisited] = useState(false);
   useEffect(() => {
     if (propertiesSlot?.active) setPropertiesVisited(true);
@@ -564,11 +651,327 @@ function EditorSession({
   const attachmentLoader = useCallback((id: string, signal: AbortSignal) => {
     const local = localFiles.current.get(id);
     if (local && local.revision === readRevision && local.draftId === draftId) return Promise.resolve(local.file);
-    if (local) localFiles.current.delete(id);
     return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
+  const knownRevision = Math.max(currentDetail.article.revisionNo, remoteRevision ?? 0);
+  const versionHistory = useArticleVersionHistory(target, subjectId, knownRevision,
+    !!classicLayout && (!!versionsSlot?.active || versionOpen));
+  const versionPermission = currentDetail.editable && !model.draft && !versionHistory.accessLost;
+  const draftQuery = useArticleDrafts(target, subjectId, !!classicLayout && !!versionsSlot?.active
+    && currentDetail.editable && !versionHistory.accessLost);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState<string>();
+  const draftRead = useRef<AbortController | null>(null);
+  useEffect(() => () => draftRead.current?.abort(), []);
+  const refetchDrafts = draftQuery.refetch;
+  const {draftReceipt} = writing;
+  const {draftCommitResult, draftCommitConflict} = writing;
+  const [commitConflict, setCommitConflict] = useState<string>();
+  const [migrationDraftId, setMigrationDraftId] = useState<string>();
+  const publication = useArticlePublicationVersion(shareTarget, subjectId, !!classicLayout && !!collaboration
+    && !!versionsSlot?.active && !versionHistory.accessLost);
+  const refetchPublication = publication.refetch;
+  const [commitConfirmation, setCommitConfirmation] = useState(false);
+  const [commitBusy, setCommitBusy] = useState(false);
+  useEffect(() => {
+    if (classicLayout && draftReceipt) void refetchDrafts();
+  }, [classicLayout, draftReceipt, refetchDrafts]);
+  useEffect(() => {
+    if (!classicLayout || !model.draft) return;
+    setMode('edit');
+    versionsSlot?.open();
+  }, [classicLayout, model.draft?.draftId, versionsSlot?.open]);
+  const versionBlocked = !versionPermission || !clean || versionActionBusy || draftBusy;
+  const latestFormal = Math.max(knownRevision, versionHistory.revisions[0]?.revisionNo ?? 0);
+  const draftOperationPending = model.pending?.kind.startsWith('draft');
+  const maySwitchDraft = currentDetail.editable && !versionHistory.accessLost && !model.pending
+    && !versionActionBusy && !uploading && !publicTagWrites.current?.locked();
+  const mayEnterDraft = maySwitchDraft && !model.draft && clean;
+  const localDraftIds = new Set(versionsSlot?.active ? articleRecoveryEntries(subjectId, target).flatMap(({value}) =>
+    value.draft && (value.dirty || value.markdown || value.pending) ? [value.draft.draftId] : []) : []);
+  const draftStatus = markdownDirty ? draftMessage('markdownPending') : status === 'saved' ? draftMessage('synced') : labels[status];
+  const draftSubmission = versionSelection?.kind === 'draft' ? versionSelection.submission : undefined;
+  const currentDraft = model.draft;
+  const mayCommitDraft = !!currentDraft && maySwitchDraft && clean && (status !== 'conflict' || !!commitConflict);
+  const submissionConflict = draftSubmission && (commitConflict ||
+    (latestFormal > draftSubmission.latest ? draftMessage('commitConflict') : undefined));
+  const draftCommitBlocked = !mayCommitDraft || draftBusy || commitBusy;
+  const canSubmitDraft = !!currentDraft && versionSelection?.kind === 'draft'
+    && versionSelection.revision === currentDraft.draftRevision && versionSelection.draftId === currentDraft.draftId;
+  const draftCommitNotice = draftCommitResult && draftMessage(draftCommitResult.noChange ? 'commitNoChange' : 'commitSuccess',
+    {revision: draftCommitResult.revisionNo});
+
+  async function withDraftRead(action: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>) {
+    if (draftRead.current) return;
+    const controller = new AbortController();
+    const credential = currentAiCredential();
+    const isCurrent = () => !controller.signal.aborted && credential === currentAiCredential();
+    draftRead.current = controller;
+    setDraftBusy(true);
+    setDraftError(undefined);
+    try {
+      await action(controller.signal, isCurrent);
+    } catch {
+      if (isCurrent()) setDraftError(draftMessage('actionFailed'));
+    } finally {
+      if (draftRead.current === controller) {
+        draftRead.current = null;
+        setDraftBusy(false);
+      }
+    }
+  }
+
+  function enterDraft() {
+    showVersion();
+    setMode('edit');
+    setEditorAction(undefined);
+    setCommitConflict(undefined);
+  }
+
+  function createPrivateDraft() {
+    if (!mayEnterDraft) return;
+    void withDraftRead(async (signal, isCurrent) => {
+      const formal = await getWritingArticle(target, signal);
+      if (!isCurrent()) return;
+      if (await writing.createDraft(formal)) enterDraft();
+      else if (isCurrent()) setDraftError(draftMessage('createFailed'));
+    });
+  }
+
+  function openPrivateDraft(draft: DraftReceipt, recoverLocal: boolean) {
+    if (!mayEnterDraft) return;
+    void withDraftRead(async (signal, isCurrent) => {
+      const fresh = await getWritingDraft(target, draft.draftId, signal);
+      if (!isCurrent()) return;
+      if (fresh.draft.draftId === draft.draftId && writing.openDraft(fresh, recoverLocal)) {
+        enterDraft();
+        if (recoverLocal) setFormat('split');
+      } else setDraftError(draftMessage('recoverFailed'));
+    });
+  }
+
+  function comparePrivateDraft(id: string) {
+    void withDraftRead(async (signal, isCurrent) => {
+      const fresh = await getWritingDraft(target, id, signal);
+      if (!isCurrent()) return;
+      if (fresh.draft.articleId !== articleId || fresh.draft.draftId !== id || fresh.draft.state !== 'EDITING'
+        || !supportsArticleSchema(fresh.document.schemaVersion) || JSON.parse(fresh.document.canonicalJson)?.type !== 'doc') {
+        setDraftError(draftMessage('actionFailed'));
+        return;
+      }
+      showVersion({
+        kind: 'draft', base: fresh.draft.baseRevision, draftId: id,
+        revision: fresh.draft.draftRevision, document: fresh.document
+      });
+    });
+  }
+
+  function prepareDraftCommit() {
+    if (!mayCommitDraft || !currentDraft) return;
+    void withDraftRead(async (signal, isCurrent) => {
+      const [formal, fresh] = await Promise.all([
+        getWritingArticle(target, signal), getWritingDraft(target, currentDraft.draftId, signal),
+      ]);
+      if (!isCurrent()) return;
+      if (!formal.editable || formal.article.articleId !== articleId || formal.article.scope.tenantId !== tenantId
+        || formal.article.scope.workspaceId !== workspaceId || fresh.draft.articleId !== articleId || fresh.draft.draftId !== currentDraft.draftId
+        || fresh.draft.state !== 'EDITING' || !supportsArticleSchema(fresh.document.schemaVersion)
+        || JSON.parse(fresh.document.canonicalJson)?.type !== 'doc') {
+        setDraftError(draftMessage('commitUnavailable'));
+        return;
+      }
+      const staleDraft = fresh.draft.draftRevision !== currentDraft.draftRevision;
+      const staleBase = fresh.draft.baseArticleVersion !== formal.article.articleVersion
+        || fresh.draft.baseRevision !== formal.article.revisionNo;
+      setCommitConflict(staleBase ? draftMessage('commitConflict') : staleDraft ? draftMessage('commitDraftChanged') : undefined);
+      setRemoteRevision(previous => Math.max(formal.article.revisionNo, previous ?? 0));
+      showVersion({
+        kind: 'draft', base: fresh.draft.baseRevision, draftId: fresh.draft.draftId,
+        revision: fresh.draft.draftRevision, document: fresh.document,
+        submission: {latest: formal.article.revisionNo, left: 'latest'}
+      });
+    });
+  }
+
+  async function submitDraftCommit() {
+    if (draftCommitBlocked || !canSubmitDraft || draftSubmission?.left !== 'latest' || submissionConflict || !currentDraft) return;
+    setCommitConfirmation(false);
+    setDraftError(undefined);
+    setCommitBusy(true);
+    try {
+      if (!(await writing.finishDraft(true, currentDraft))) setDraftError(draftMessage('commitFailed'));
+    } finally {
+      setCommitBusy(false);
+    }
+  }
+
+  function draftFromLatest() {
+    if (!currentDraft || !maySwitchDraft || versionSelection?.kind !== 'draft') return;
+    const source = versionSelection;
+    void withDraftRead(async (signal, isCurrent) => {
+      const formal = await getWritingArticle(target, signal);
+      if (!isCurrent()) return;
+      if (!formal.editable) {
+        setDraftError(draftMessage('createFailed'));
+        return;
+      }
+      if (!writing.leaveDraft(formal, true)) {
+        setDraftError(draftMessage('returnFailed'));
+        return;
+      }
+      setCommitConflict(undefined);
+      showVersion();
+      const created = await writing.createDraft(formal);
+      if (!isCurrent()) return;
+      if (created) {
+        setMigrationDraftId(source.draftId);
+        enterDraft();
+      } else setDraftError(draftMessage('createFailed'));
+    });
+  }
+
+  function leavePrivateDraft(keepLocal: boolean) {
+    if (!maySwitchDraft || !model.draft) return;
+    void withDraftRead(async (signal, isCurrent) => {
+      if (!keepLocal && !clean && !(await writing.save())) {
+        if (isCurrent()) setDraftError(draftMessage('syncFailed'));
+        return;
+      }
+      if (!isCurrent()) return;
+      const fresh = await getWritingArticle(target, signal);
+      if (!isCurrent()) return;
+      if (!writing.leaveDraft(fresh, keepLocal)) {
+        setDraftError(draftMessage('returnFailed'));
+        return;
+      }
+      showVersion();
+      setEditorAction(undefined);
+    });
+  }
+
+  function confirmDiscardDraft(draft: DraftReceipt) {
+    if (!maySwitchDraft) return;
+    const active = model.draft?.draftId === draft.draftId;
+    confirm.confirm({
+      title: draftMessage('discardTitle'), content: draftMessage('discardDescription'),
+      okText: draftMessage('discard'), okButtonProps: {danger: true}, cancelText: versionMessage('cancelAction'),
+      onOk: async () => {
+        setDraftError(undefined);
+        if (!active && articleRecoveryEntries(subjectId, target).some(({value}) =>
+          value.draft?.draftId === draft.draftId && !!value.pending)) {
+          setDraftError(draftMessage('resolveLocalFirst'));
+          return;
+        }
+        const confirmed = active ? await writing.finishDraft(false, draft) : await writing.discardDraft(draft);
+        if (!confirmed) setDraftError(draftMessage('discardFailed'));
+        else if (active) {
+          showVersion();
+          setEditorAction(undefined);
+        }
+      },
+    });
+  }
+
+  const {versionReceipt} = writing;
+  const refetchVersionHistory = versionHistory.history.refetch;
+  useEffect(() => {
+    if (!classicLayout || !draftCommitResult) return;
+    setVersionSelection(undefined);
+    setCommitConfirmation(false);
+    setCommitConflict(undefined);
+    setMigrationDraftId(undefined);
+    setDraftError(undefined);
+    setEditorAction(undefined);
+    void refetchVersionHistory();
+    if (collaboration) void refetchPublication({cancelRefetch: false});
+  }, [classicLayout, collaboration, draftCommitResult, refetchPublication, refetchVersionHistory]);
+  useEffect(() => {
+    if (!classicLayout || !draftCommitConflict) return;
+    setCommitConflict(draftMessage('commitConflict'));
+    void refetchVersionHistory();
+    void refetchDrafts();
+  }, [classicLayout, draftCommitConflict, refetchDrafts, refetchVersionHistory]);
+  useEffect(() => {
+    if (publication.isEnabled && knownRevision > 0) void refetchPublication({cancelRefetch: false});
+  }, [knownRevision, publication.isEnabled, refetchPublication]);
+  useEffect(() => {
+    if (!classicLayout || !versionReceipt) return;
+    setVersionAction(undefined);
+    setVersionError(undefined);
+    setRestoreConflict(false);
+    if (versionReceipt.kind === 'restore') setVersionSelection(undefined);
+    void refetchVersionHistory();
+  }, [classicLayout, refetchVersionHistory, versionReceipt]);
+  const versionNotice = versionReceipt && versionMessage(versionReceipt.kind === 'checkpoint' ? 'namedSuccess' : 'restoredSuccess',
+    {revision: versionReceipt.value.revisionNo});
+  const pendingVersionAction = model.pending?.kind === 'checkpoint' || model.pending?.kind === 'restore';
+  const versionRecovery = (pendingVersionAction || model.pending?.kind === 'draftCommit') && status !== 'saving' && !versionAction ? <>
+    {versionMessage('receiptUncertain')}{' '}
+    <Button size="small" onClick={() => void writing.retry()}>{versionMessage('checkReceipt')}</Button>
+  </> : undefined;
+  const versionFeedback = versionRecovery ?? (!versionAction &&
+    (restoreConflict ? versionMessage('restoreConflict') : versionError || draftCommitNotice || versionNotice));
+
+  async function prepareVersionRestore(source: number) {
+    if (versionBlocked || restoreRead.current) return;
+    const controller = new AbortController();
+    const credential = currentAiCredential();
+    restoreRead.current = controller;
+    setVersionAction(undefined);
+    setVersionError(undefined);
+    setVersionActionBusy(true);
+    try {
+      const fresh = await getWritingArticle(target, controller.signal);
+      if (controller.signal.aborted || credential !== currentAiCredential()) return;
+      const {revisionNo, articleVersion} = fresh.article;
+      if (!fresh.editable || !supportsArticleSchema(fresh.document.schemaVersion)
+        || fresh.article.articleId !== articleId || fresh.article.scope.tenantId !== tenantId
+        || fresh.article.scope.workspaceId !== workspaceId || revisionNo <= source) {
+        setVersionError(versionMessage('restoreUnavailable'));
+        return;
+      }
+      setRemoteRevision(previous => Math.max(revisionNo, previous ?? 0));
+      restoreRead.current = null;
+      setVersionActionBusy(false);
+      showVersion({kind: 'restore', source, base: {revision: revisionNo, version: articleVersion}});
+    } catch {
+      if (!controller.signal.aborted && credential === currentAiCredential()) setVersionError(versionMessage('restoreReadFailed'));
+    } finally {
+      if (restoreRead.current === controller) {
+        restoreRead.current = null;
+        setVersionActionBusy(false);
+      }
+    }
+  }
+
+  async function submitVersionAction(action: ArticleVersionAction) {
+    if (versionActionBusy || status === 'saving') return;
+    const retry = model.pending?.kind === action.kind;
+    if (!retry && versionBlocked) return;
+    if (!retry && action.kind === 'restore' && latestFormal > action.base.revision) {
+      setRestoreConflict(true);
+      return;
+    }
+    setVersionError(undefined);
+    setVersionActionBusy(true);
+    try {
+      const saved = retry ? await writing.retry() : action.kind === 'restore'
+        ? await writing.restore(action.source, action.base.version)
+        : await writing.checkpoint(action.name, action.revision);
+      if (!saved) setVersionError(versionMessage(action.kind === 'restore' ? 'restoreFailed' : 'nameFailed'));
+    } finally {
+      setVersionActionBusy(false);
+    }
+  }
+
+  const {restoreConflictKey} = writing;
+  useEffect(() => {
+    if (!classicLayout || !restoreConflictKey) return;
+    setRestoreConflict(true);
+    void refetchVersionHistory();
+  }, [classicLayout, refetchVersionHistory, restoreConflictKey]);
   const currentRevision = useRef(model.revisionNo);
   currentRevision.current = model.revisionNo;
   const reloadDiscussions = useRef(discussions.reload);
@@ -799,6 +1202,14 @@ function EditorSession({
     </div>
   </div>;
   const feedback = <>
+    {classicLayout && model.draft && <Alert type="info" showIcon
+                                            title={draftMessage('branch', {revision: model.draft.baseRevision})}
+                                            description={draftStatus}
+                                            action={versionsSlot && <Button size="small"
+                                                                            onClick={versionsSlot.open}>{draftMessage('manage')}</Button>}/>}
+    {classicLayout && draftError && !versionsSlot?.active && <Alert type="warning" title={draftError}/>}
+    {classicLayout && !versionsSlot?.active && (draftCommitNotice || versionNotice) && !model.pending &&
+      <p role="status">{draftCommitNotice || versionNotice}</p>}
     {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
       <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
              action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
@@ -820,29 +1231,31 @@ function EditorSession({
     : currentDetail.commentable ? 'COMMENT' : 'READ';
 
   return <div
-    className={`flex h-full min-h-0 w-full flex-col bg-white dark:bg-[#141414] ${classicLayout ? '' : 'gap-3 p-4'} ${fullscreen ? 'fixed inset-0 z-50' : ''}`}
+    className={`flex h-full min-h-0 w-full flex-col bg-white dark:bg-[#141414] ${classicLayout ? '' : 'gap-3 p-4'} ${fullscreen ? 'fixed inset-0 z-50' : 'relative'}`}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented) {
         event.preventDefault();
-        if (canWrite) void writing.save();
+        if (canWrite && !versionOpen) void writing.save();
       }
     }}>
     {modalContext}
     {classicLayout ? <>
-      <ArticleRichTextLayout editor={editor} editorRef={editorRef} articleTitle={model.title}
+      <div className={versionOpen ? 'contents invisible' : 'contents'} inert={versionOpen} aria-hidden={versionOpen}>
+        <ArticleRichTextLayout editor={editor} editorRef={editorRef} articleTitle={model.title}
+                               titleReadOnly={!!model.draft}
                              onTitle={value => writing.edit(model.json, value)} mode={mode} onMode={setMode}
                              format={format} onFormat={selectFormat} markdown={markdown} markdownDirty={markdownDirty}
                              onMarkdown={setMarkdownText} onMarkdownPaste={pasteMarkdownFiles}
                              onApplyMarkdown={applyMarkdown} onResetMarkdown={resetMarkdown}
                              onLeave={backHome} onSave={() => void writing.save()}
                              hasCover={!!currentDetail.metadata.cover} coverDisabled={!canWrite || !clean}
-                             onCover={editing && currentDetail.editable ? () => setCoverOpen(true) : undefined}
+                               onCover={editing && currentDetail.editable && !model.draft ? () => setCoverOpen(true) : undefined}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
-                             onComment={canRevise ? () => void openDiscussions() : undefined}
+                               onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
                              onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
                              onContinue={aiWriting ? () => openEditorAction('CONTINUE') : undefined}
                              onPolish={aiWriting ? () => openEditorAction('POLISH') : undefined}
-                             onExport={currentDetail.exportable ? value => void exportArticle(value) : undefined}
+                               onExport={currentDetail.exportable && !model.draft ? value => void exportArticle(value) : undefined}
                              markdownExportable={!!collaboration}
                              editable={editable} canWrite={canWrite} saving={status === 'saving'}
                              richContent={editorBody} feedback={feedback}
@@ -856,6 +1269,49 @@ function EditorSession({
                                savingState: markdownDirty ? 4 : savingState[status],
                                savingDetail: markdownDirty ? 'Markdown 修改待应用' : ['offline', 'uncertain', 'conflict'].includes(status) ? labels[status] : undefined
                              }}/>
+      </div>
+      {versionSelection && <ArticleVersionView target={target} subjectId={subjectId} selection={versionSelection}
+                                               onSelect={setVersionSelection} onClose={() => showVersion()}
+                                               versionHistory={versionHistory} knownRevision={knownRevision}
+                                               onRestore={versionPermission ? revision => void prepareVersionRestore(revision) : undefined}
+                                               onConfirmRestore={() => {
+                                                 if (versionSelection.kind !== 'restore') return;
+                                                 setVersionError(undefined);
+                                                 setVersionAction(versionSelection);
+                                               }}
+                                               onRefreshRestore={() => {
+                                                 if (versionSelection.kind === 'restore') void prepareVersionRestore(versionSelection.source);
+                                               }}
+                                               restoreBlocked={versionBlocked} restoreBusy={versionActionBusy}
+                                               restoreConflict={restoreConflict}
+                                               restoreNotice={versionError} pendingRecovery={versionRecovery}
+                                               draftSubmission={draftSubmission && {
+                                                 blocked: draftCommitBlocked, canConfirm: canSubmitDraft,
+                                                 conflict: canSubmitDraft ? submissionConflict : submissionConflict ?? draftMessage('migrationHint'),
+                                                 error: draftError,
+                                                 onConfirm: () => setCommitConfirmation(true),
+                                                 onRefresh: prepareDraftCommit, onCreateFromLatest: draftFromLatest
+                                               }}/>}
+      {commitConfirmation && draftSubmission && <Modal open title={draftMessage('commitTitle')}
+                                                       okText={draftMessage('commit')}
+                                                       cancelText={versionMessage('cancelAction')}
+                                                       mask={{closable: false}}
+                                                       onCancel={() => setCommitConfirmation(false)}
+                                                       onOk={() => void submitDraftCommit()}
+                                                       okButtonProps={{
+                                                         'aria-label': draftMessage('commit'),
+                                                         disabled: draftCommitBlocked || !canSubmitDraft || !!submissionConflict
+                                                       }}>
+        <p>{draftMessage('commitDescription', {revision: draftSubmission.latest})}</p>
+        <p>{draftMessage('commitPublication')}</p>
+        {submissionConflict && <p role="alert">{submissionConflict}</p>}
+      </Modal>}
+      <ArticleVersionActions action={versionAction} waiting={versionActionBusy} error={versionError}
+                             blocked={versionBlocked} conflict={restoreConflict || (versionAction?.kind === 'restore'
+        && latestFormal > versionAction.base.revision)} writing={writing}
+                             setAction={setVersionAction}
+                             onSubmit={action => void submitVersionAction(action)}
+                             onRecompare={source => void prepareVersionRestore(source)}/>
       {coverOpen && <ArticleCoverModal visible cover={currentDetail.metadata.cover} onClose={() => setCoverOpen(false)}
                                        uploadCover={file => uploadWritingCover(target, file)}
                                        saveCover={async cover => {
@@ -910,6 +1366,63 @@ function EditorSession({
                                 onRetrySave={writing.retry}
                                 onGenerateSummary={modelKey => setEditorAction({task: 'SUMMARIZE', modelKey})}/>,
         propertiesSlot.target)}
+      {versionsSlot?.active && versionsSlot.target && createPortal(
+        <ArticleVersionsPanel versionHistory={versionHistory}
+                              onPreview={revision => showVersion({kind: 'preview', revision})}
+                              onCompare={(left, right) => showVersion({
+                                kind: 'compare',
+                                left,
+                                right,
+                                latestAtOpen: right
+                              })}
+                              onCheckpoint={versionPermission ? revision => {
+                                setVersionError(undefined);
+                                setRestoreConflict(false);
+                                setVersionAction({kind: 'checkpoint', revision, name: ''});
+                              } : undefined}
+                              onRestore={versionPermission ? revision => void prepareVersionRestore(revision) : undefined}
+                              blocked={versionBlocked} notice={versionOpen ? undefined : versionFeedback}
+                              publication={collaboration && !versionHistory.accessLost &&
+                                <ArticlePublicationVersion query={publication} source={shareTarget}
+                                                           latest={latestFormal}/>}
+                              drafts={currentDetail.editable && !versionHistory.accessLost &&
+                                <ArticleDraftsPanel drafts={draftQuery} current={model.draft} receipt={draftReceipt}
+                                                    localDrafts={localDraftIds} latest={latestFormal}
+                                                    latestVersion={currentDetail.article.articleVersion}
+                                                    status={draftStatus}
+                                                    busy={draftBusy || !!draftOperationPending} error={draftError}
+                                                    pending={!!draftOperationPending && status !== 'saving' &&
+                                                      (!versionOpen || model.pending?.kind !== 'draftCommit')}
+                                                    onRetry={() => void writing.retry()}
+                                                    canEnter={mayEnterDraft}
+                                                    canDiscard={maySwitchDraft && (clean || !!model.draft)}
+                                                    activeActions={<>
+                                                      {currentDraft &&
+                                                        <Button type="text" size="small" disabled={draftCommitBlocked}
+                                                                onClick={prepareDraftCommit}>{draftMessage('commitPreview')}</Button>}
+                                                      {migrationDraftId && currentDraft?.draftId !== migrationDraftId &&
+                                                        <Button type="text" size="small"
+                                                                onClick={() => comparePrivateDraft(migrationDraftId)}>
+                                                          {draftMessage('comparePrevious')}
+                                                        </Button>}
+                                                      {!clean && !markdownDirty && status !== 'conflict' && !model.pending &&
+                                                        <Button type="text" size="small"
+                                                                disabled={!maySwitchDraft || draftBusy}
+                                                                onClick={() => void writing.save()}>{draftMessage('syncNow')}</Button>}
+                                                      {!markdownDirty && status !== 'conflict' &&
+                                                        <Button type="text" size="small"
+                                                                disabled={!maySwitchDraft || draftBusy}
+                                                                onClick={() => leavePrivateDraft(false)}>
+                                                          {draftMessage('saveAndReturn')}
+                                                        </Button>}
+                                                      {!clean && <Button type="text" size="small"
+                                                                         disabled={!maySwitchDraft || draftBusy}
+                                                                         onClick={() => leavePrivateDraft(true)}>{draftMessage('keepLocalAndReturn')}</Button>}
+                                                    </>}
+                                                    onCreate={createPrivateDraft} onOpen={openPrivateDraft}
+                                                    onCompare={draft => comparePrivateDraft(draft.draftId)}
+                                                    onDiscard={confirmDiscardDraft}/>}/>,
+        versionsSlot.target)}
       {editorAction && aiWriting &&
         <ArticleAiPanel key={editorAction.task} open close={() => setEditorAction(undefined)} target={target}
                         subjectId={subjectId}
@@ -1103,11 +1616,12 @@ function EditorSession({
            onCancel={() => setCheckpointName(undefined)} okButtonProps={{disabled: !checkpointName?.trim() || !clean}}
            onOk={async () => {
              if (!checkpointName?.trim()) return;
-             setCheckpointName(undefined);
-             await writing.checkpoint(checkpointName.trim());
-             void showHistory();
+             if (await writing.checkpoint(checkpointName)) {
+               setCheckpointName(undefined);
+               void showHistory();
+             }
            }}>
-      <Input aria-label="修订名称" maxLength={255} value={checkpointName}
+      <Input aria-label="修订名称" maxLength={100} value={checkpointName}
              onChange={event => setCheckpointName(event.target.value)}/>
     </Modal>
     <Modal open={!!media} title="插入链接" onCancel={() => setMedia(undefined)}
@@ -1144,9 +1658,10 @@ function EditorSession({
                                                                     confirm.confirm({
                                                                       title: '将历史内容恢复为新修订？',
                                                                       onOk: async () => {
-                                                                        await writing.restore(rev);
-                                                                        setCompare(undefined);
-                                                                        void showHistory();
+                                                                        if (await writing.restore(rev)) {
+                                                                          setCompare(undefined);
+                                                                          void showHistory();
+                                                                        }
                                                                       }
                                                                     });
                                                                   }}>恢复为新修订</Button> : null}>

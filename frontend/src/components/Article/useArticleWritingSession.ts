@@ -2,7 +2,7 @@ import type {JSONContent} from '@tiptap/core';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
-import {ARTICLE_SCHEMA, articleRecoveryKey} from '@/services/arte-article/contract';
+import {ARTICLE_SCHEMA, articleRecoveryKey, supportsArticleSchema} from '@/services/arte-article/contract';
 import {
   type ArticleDetail,
   type ArticleDraft,
@@ -16,6 +16,7 @@ import {
   type SaveReceipt,
   submitArticleWrite,
 } from '@/services/arte-article/writing';
+import {i18nText} from '@/utils/i18n';
 
 const operations = {
   save: ['articles/save', 'article:save'],
@@ -30,6 +31,7 @@ const operations = {
 type Kind = keyof typeof operations;
 type Pending = PendingArticleWrite & { kind: Kind; generation: number };
 type WriteResult = SaveReceipt | DraftReceipt | CheckpointReceipt;
+type VersionReceipt = { kind: 'restore'; value: SaveReceipt } | { kind: 'checkpoint'; value: CheckpointReceipt };
 type Status = 'saved' | 'dirty' | 'saving' | 'offline' | 'uncertain' | 'conflict' | 'failed';
 
 interface Journal {
@@ -91,12 +93,24 @@ function matchesTarget(pending: Pending, target: ArticleTarget) {
     && stored.scope?.workspaceId === target.scope.workspaceId;
 }
 
+function clearDiscardedDraftRecords(subjectId: string, target: ArticleTarget, draftId: string) {
+  for (const {key, value} of articleRecoveryEntries(subjectId, target)) {
+    if (value.draft?.draftId !== draftId) continue;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // The confirmed server state still prevents resuming this draft.
+    }
+  }
+}
+
 const frozenTransition = (pending?: Pending) => pending && !['save', 'draftSave'].includes(pending.kind);
 
 export function useArticleWritingSession(
   subjectId: string, detail: ArticleDetail, recovered: RecoveryEntry | undefined,
   loadDocument: (json: JSONContent, undoable?: boolean) => void,
   loginName?: string | null,
+  draftRecoveryConflict = false,
 ) {
   const target: ArticleTarget = {scope: detail.article.scope, articleId: detail.article.articleId};
   const credential = useRef(currentAiCredential());
@@ -115,10 +129,15 @@ export function useArticleWritingSession(
   const state = journal.current;
   const lastKey = useRef<string | undefined>(recovered?.key);
   const [status, setStatus] = useState<Status>(state.pending ? 'uncertain'
-    : state.dirty && !state.draft && detail.article.articleVersion !== state.articleVersion ? 'conflict'
+    : draftRecoveryConflict || state.dirty && !state.draft && detail.article.articleVersion !== state.articleVersion ? 'conflict'
       : state.dirty ? 'dirty' : 'saved');
   const [savedChanges, setSavedChanges] = useState(false);
-  const [error, setError] = useState('');
+  const [versionReceipt, setVersionReceipt] = useState<VersionReceipt>();
+  const [restoreConflictKey, setRestoreConflictKey] = useState<string>();
+  const [draftReceipt, setDraftReceipt] = useState<{ draft: DraftReceipt; updatedAt: string | null }>();
+  const [draftCommitResult, setDraftCommitResult] = useState<SaveReceipt>();
+  const [draftCommitConflict, setDraftCommitConflict] = useState<string>();
+  const [error, setError] = useState(() => draftRecoveryConflict && !state.pending ? i18nText('app.article.drafts.localConflict') : '');
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
   const inFlight = useRef(false);
@@ -132,6 +151,7 @@ export function useArticleWritingSession(
   const isCurrent = () => mounted.current && credential.current === currentAiCredential();
 
   const publish = (persist = true) => {
+    let stored = false;
     if (persist && credential.current === currentAiCredential()) {
       const key = articleRecoveryKey(subjectId, target.scope, target.articleId, state.instance, state.draft?.draftId);
       try {
@@ -139,12 +159,14 @@ export function useArticleWritingSession(
         else localStorage.removeItem(key);
         if (lastKey.current && lastKey.current !== key) localStorage.removeItem(lastKey.current);
         lastKey.current = key;
+        stored = true;
         if (mounted.current) setStorageFailure(false);
       } catch {
         if (mounted.current) setStorageFailure(true);
       }
     }
     if (mounted.current) setModel({...state});
+    return stored;
   };
 
   const edit = (json: JSONContent, title = state.title) => {
@@ -166,23 +188,42 @@ export function useArticleWritingSession(
     publish();
   };
 
+  function loadFormal(fresh: ArticleDetail) {
+    const article = fresh.article;
+    if (article.articleId !== target.articleId || article.scope.tenantId !== target.scope.tenantId
+      || article.scope.workspaceId !== target.scope.workspaceId || !supportsArticleSchema(fresh.document.schemaVersion)) {
+      throw new Error('无法打开当前正式正文');
+    }
+    const json = JSON.parse(fresh.document.canonicalJson) as JSONContent;
+    loadDocument(json);
+    remoteDetail.current = fresh;
+    Object.assign(state, {
+      draft: undefined, json, title: article.title, articleVersion: article.articleVersion,
+      revisionNo: article.revisionNo, markdown: undefined
+    });
+  }
+
   const finish = async (pending: Pending, result: WriteResult, completedAt: string | null) => {
     if (!isCurrent()) return;
     if (result.articleId !== target.articleId) throw new Error('保存回执的文章范围不匹配');
+    if (pending.kind === 'draftDiscard') clearDiscardedDraftRecords(subjectId, target, (result as DraftReceipt).draftId);
     if (pending.kind === 'draftCreate' || pending.kind === 'draftSave') {
       state.draft = result as DraftReceipt;
+      setDraftReceipt({draft: state.draft, updatedAt: completedAt});
+    } else if (pending.kind === 'draftDiscard' && state.draft?.draftId !== (result as DraftReceipt).draftId) {
+      setDraftReceipt({draft: result as DraftReceipt, updatedAt: completedAt});
     } else if (pending.kind === 'draftCommit' || pending.kind === 'draftDiscard' || pending.kind === 'restore'
       || pending.kind === 'metadata') {
       const fresh = await getWritingArticle(target);
       if (!isCurrent()) return;
-      remoteDetail.current = fresh;
-      state.draft = undefined;
-      state.json = JSON.parse(fresh.document.canonicalJson);
-      state.title = fresh.article.title;
-      state.articleVersion = fresh.article.articleVersion;
-      state.revisionNo = fresh.article.revisionNo;
-      loadDocument(state.json);
-      setSavedChanges(true);
+      const draft = state.draft;
+      loadFormal(fresh);
+      if (pending.kind === 'draftCommit' && draft) {
+        setDraftReceipt({draft: {...draft, state: 'COMMITTED'}, updatedAt: completedAt});
+        setDraftCommitResult(result as SaveReceipt);
+      }
+      if (pending.kind === 'draftDiscard') setDraftReceipt({draft: result as DraftReceipt, updatedAt: completedAt});
+      else setSavedChanges(true);
     } else if (pending.kind === 'save') {
       const saved = result as SaveReceipt;
       state.articleVersion = saved.articleVersion;
@@ -205,6 +246,8 @@ export function useArticleWritingSession(
     state.dirty = state.generation !== pending.generation;
     firstDirty.current = state.dirty ? lastEdit.current : 0;
     setStatus(state.dirty ? 'dirty' : 'saved');
+    if (pending.kind === 'checkpoint') setVersionReceipt({kind: 'checkpoint', value: result as CheckpointReceipt});
+    if (pending.kind === 'restore') setVersionReceipt({kind: 'restore', value: result as SaveReceipt});
     publish();
   };
 
@@ -241,6 +284,8 @@ export function useArticleWritingSession(
         && failure.httpStatus !== 429;
       const conflict = business && failure.httpStatus === 409;
       if (business) state.pending = undefined;
+      if (pending.kind === 'restore' && conflict) setRestoreConflictKey(pending.key);
+      if (pending.kind === 'draftCommit' && conflict) setDraftCommitConflict(pending.key);
       setStatus(conflict ? 'conflict' : business ? 'failed' : navigator.onLine ? 'uncertain' : 'offline');
       setError(failure instanceof Error ? failure.message : '保存请求未完成');
       publish();
@@ -324,43 +369,88 @@ export function useArticleWritingSession(
     };
   }, [state]);
 
-  const createDraft = () => {
-    if (inFlight.current || state.pending || state.draft || state.markdown || status === 'conflict') return;
+  const createDraft = (fresh?: ArticleDetail) => {
+    if (fresh) {
+      if (!canWriteVersion() || !fresh.editable || !navigator.onLine) return undefined;
+      loadFormal(fresh);
+    } else if (inFlight.current || state.pending || state.draft || state.markdown || status === 'conflict') return undefined;
     return command('draftCreate', {
       target, editorInstance: state.instance, baseArticleVersion: state.articleVersion,
       baseRevision: state.revisionNo, document: documentEnvelope(state.json),
     });
   };
 
-  const finishDraft = (commit: boolean) => {
-    if (!state.draft || state.pending || inFlight.current || state.markdown || (commit && state.dirty)) return;
+  const finishDraft = (commit: boolean, shownDraft?: DraftReceipt) => {
+    if (!state.draft || state.pending || inFlight.current || (state.markdown && (commit || !shownDraft))
+      || (commit && state.dirty)) return;
+    if (shownDraft && (!remoteDetail.current.editable || !isCurrent() || composition.current || tagWriteInFlight.current)) return;
+    if (shownDraft && (state.draft.draftId !== shownDraft.draftId || state.draft.draftRevision !== shownDraft.draftRevision)) return;
     return command(commit ? 'draftCommit' : 'draftDiscard', {
       target, draftId: state.draft.draftId, expectedDraftRevision: state.draft.draftRevision,
       expectedArticleVersion: state.draft.baseArticleVersion,
     });
   };
 
-  const openDraft = (draft: ArticleDraft) => {
-    if (!detail.editable || !isCurrent() || state.draft || state.dirty || state.pending || state.markdown || inFlight.current
-      || draft.draft.articleId !== target.articleId || draft.draft.state !== 'EDITING') return false;
+  const openDraft = (draft: ArticleDraft, recoverLocal = false) => {
+    if (!canWriteVersion() || draft.draft.articleId !== target.articleId || draft.draft.state !== 'EDITING'
+      || !supportsArticleSchema(draft.document.schemaVersion)) return false;
     const cached = articleRecoveryEntries(subjectId, target).find(entry => entry.value.draft?.draftId === draft.draft.draftId);
-    if (cached && (cached.value.dirty || cached.value.pending || cached.value.markdown)) return false;
+    const local = cached && (cached.value.dirty || cached.value.pending || cached.value.markdown) ? cached : undefined;
+    if (local && !recoverLocal) return false;
+    if (local) {
+      const conflict = local.value.draft?.draftRevision !== draft.draft.draftRevision;
+      Object.assign(state, local.value, {pending: local.value.pending, markdown: local.value.markdown});
+      lastKey.current = local.key;
+      lastEdit.current = Date.now();
+      firstDirty.current = state.dirty ? lastEdit.current : 0;
+      loadDocument(state.json);
+      setError(conflict && !state.pending ? i18nText('app.article.drafts.localConflict') : '');
+      setStatus(state.pending ? 'uncertain' : conflict ? 'conflict' : state.dirty ? 'dirty' : 'saved');
+      publish();
+      return true;
+    }
+    const json = JSON.parse(draft.document.canonicalJson);
+    loadDocument(json);
     state.instance = draft.editorInstance;
     state.draft = draft.draft;
     state.articleVersion = draft.draft.baseArticleVersion;
     state.revisionNo = draft.draft.baseRevision;
-    state.json = JSON.parse(draft.document.canonicalJson);
-    loadDocument(state.json);
+    state.json = json;
     setStatus('saved');
     setError('');
     publish();
     return true;
   };
 
-  const restore = (revisionNo: number) => {
-    if (state.draft || state.dirty || state.pending || state.markdown || inFlight.current) return;
+  const leaveDraft = (fresh: ArticleDetail, keepLocal: boolean) => {
+    if (!state.draft || !isCurrent() || state.pending || inFlight.current || composition.current) return false;
+    const unsynced = state.dirty || !!state.markdown;
+    if (unsynced && (!keepLocal || !publish())) return false;
+    loadFormal(fresh);
+    if (unsynced) lastKey.current = undefined;
+    state.instance = crypto.randomUUID();
+    state.dirty = false;
+    firstDirty.current = 0;
+    setSavedChanges(false);
+    setError('');
+    setStatus('saved');
+    publish();
+    return true;
+  };
+
+  const discardDraft = (draft: DraftReceipt) => {
+    if (!canWriteVersion() || draft.articleId !== target.articleId || draft.state !== 'EDITING') return undefined;
+    return command('draftDiscard', {target, draftId: draft.draftId, expectedDraftRevision: draft.draftRevision});
+  };
+
+  const canWriteVersion = () => remoteDetail.current.editable && isCurrent()
+    && !state.draft && !state.dirty && !state.pending && !state.markdown && !inFlight.current
+    && !tagWriteInFlight.current && !composition.current;
+
+  const restore = (revisionNo: number, expectedVersion = state.articleVersion) => {
+    if (!canWriteVersion()) return;
     return command('restore', {
-      target, revisionNo, expectedVersion: state.articleVersion,
+      target, revisionNo, expectedVersion,
     });
   };
 
@@ -371,9 +461,10 @@ export function useArticleWritingSession(
     });
   };
 
-  const checkpoint = (name: string) => {
-    if (state.draft || state.dirty || state.pending || state.markdown || inFlight.current) return;
-    return command('checkpoint', {target, revisionNo: state.revisionNo, name});
+  const checkpoint = (name: string, revisionNo = state.revisionNo) => {
+    const trimmed = name.trim();
+    if (!canWriteVersion() || !trimmed || trimmed.length > 100) return;
+    return command('checkpoint', {target, revisionNo, name: trimmed});
   };
 
   const startComposition = useCallback(() => {
@@ -383,8 +474,8 @@ export function useArticleWritingSession(
     composition.current = false;
   }, []);
   const retry = () => {
-    if (status === 'offline' && !state.pending) resume.current();
-    else void save();
+    if (status !== 'offline' || state.pending) return save();
+    return resume.current();
   };
 
   const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase) => {
@@ -403,6 +494,7 @@ export function useArticleWritingSession(
     state.json = next;
     state.title = fresh.article.title;
     state.draft = draft?.draft;
+    if (draft) setDraftReceipt({draft: draft.draft, updatedAt: null});
     state.instance = draft?.editorInstance ?? state.instance;
     state.articleVersion = value.articleVersion;
     state.revisionNo = value.revisionNo;
@@ -457,7 +549,21 @@ export function useArticleWritingSession(
 
   return {
     model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
-    retry, createDraft, openDraft, finishDraft, restore, updateMetadata, checkpoint, setMarkdownRecovery,
+    retry,
+    createDraft,
+    openDraft,
+    leaveDraft,
+    discardDraft,
+    finishDraft,
+    draftReceipt,
+    draftCommitResult,
+    draftCommitConflict,
+    restore,
+    updateMetadata,
+    checkpoint,
+    versionReceipt,
+    restoreConflictKey,
+    setMarkdownRecovery,
     remoteDetail,
     startComposition,
     endComposition,

@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Metadata;
+import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
@@ -22,8 +23,8 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.List;
-import java.util.UUID;
+import java.time.Instant;
+import java.util.*;
 import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
@@ -126,7 +127,17 @@ public class ArticleWritingController {
     /** 分页查询文章修订历史。 */
     @PostMapping("/revisions/list")
     public ResultContext<?> history(@RequestBody HistoryInput body) {
-        return ResultContext.success(service.history(actors.currentActor(), body.target(), body.before()));
+        List<RevisionSummary> history = service.history(actors.currentActor(), body.target(), body.before());
+        Map<String, Optional<String>> names = new HashMap<>();
+        return ResultContext.success(history.stream().map(revision -> new HistoryItem(revision.revisionNo(),
+                revision.title(), revision.origin(), revision.createdBy(),
+                names.computeIfAbsent(revision.createdBy(), actors::authorName).orElse(null),
+                revision.createdAt(), revision.checkpointNames())).toList());
+    }
+
+    private record HistoryItem(long revisionNo, String title, String origin, String createdBy,
+                               String createdByLoginName,
+                               Instant createdAt, List<String> checkpointNames) {
     }
 
     /** 读取一份固定的历史修订。 */

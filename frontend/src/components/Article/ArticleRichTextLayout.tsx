@@ -67,6 +67,7 @@ interface Props {
   editorRef: RefObject<Editor | null>;
   articleTitle: string;
   onTitle: (value: string) => void;
+  titleReadOnly?: boolean;
   mode: OperationMode;
   onMode: (value: OperationMode) => void;
   format: Format;
@@ -102,6 +103,7 @@ export function ArticleRichTextLayout({
                                         editorRef,
                                         articleTitle,
                                         onTitle,
+                                        titleReadOnly,
                                         mode,
                                         onMode,
                                         format,
@@ -297,7 +299,8 @@ export function ArticleRichTextLayout({
       <Splitter.Panel defaultSize="40%" min="20%"
                       className={`${styles.classicToolbarPanel} ${styles.classicTitlePanel}`}>
         <Input aria-label="文章标题" placeholder={title('9f25c632')} variant="borderless"
-               className={styles.classicTitle} readOnly={!canWrite} maxLength={500} value={articleTitle}
+               className={styles.classicTitle} readOnly={!canWrite || titleReadOnly} maxLength={500}
+               value={articleTitle}
                onChange={event => onTitle(event.target.value)}/>
       </Splitter.Panel>
       <Splitter.Panel min="20%" className={styles.classicToolbarPanel}>

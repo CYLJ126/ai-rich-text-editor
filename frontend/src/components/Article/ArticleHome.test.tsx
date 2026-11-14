@@ -16,6 +16,7 @@ import {
 } from '@/services/arte-article/organization';
 import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
+  articlePost,
   type ArticleSummary,
   type ArticleTarget,
   createWritingArticle,
@@ -28,6 +29,7 @@ import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 import {getTagNode} from '@/services/platform/resourceTags';
 import {useArticleTagsSlot} from './ArticleSidebarLayout';
+import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
 
 vi.mock('@umijs/max', () => ({
   request: vi.fn(),
@@ -208,6 +210,20 @@ describe('Article home', () => {
     expect(clear).toHaveBeenCalledWith(undefined);
   });
 
+
+  it('loads the tenant defaults when switching between two unconfigured delivery policies', async () => {
+    vi.mocked(articlePost).mockResolvedValueOnce({tenant: null, workspace: null});
+    render(<ArticleWorkspaceCollaboration kind="policy" scope={article.scope} close={vi.fn()} onOpen={vi.fn()}/>);
+
+    const publish = await screen.findByRole('switch', {name: '允许公开发布'});
+    expect(publish).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(publish);
+    expect(publish).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByText('租户上限'));
+    expect(publish).toHaveAttribute('aria-checked', 'false');
+  });
 
   it('opens enabled management panels for the single workspace and hides denied actions', async () => {
     currentWorkspace = workspaces[0];

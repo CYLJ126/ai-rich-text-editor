@@ -210,7 +210,7 @@ function Policy({scope}: { scope: ArticleScope }) {
       linkFollow: rule.shareLinks?.followLatest ?? false,
       hosts: rule.remoteImageHosts.join('\n')
     });
-  }, [rule]);
+  }, [level, rule]);
   const submit = async () => {
     setBusy(true);
     setError('');
@@ -235,7 +235,10 @@ function Policy({scope}: { scope: ArticleScope }) {
   return <Space direction="vertical" className="w-full">
     {error && <Alert type="warning" title={error} showIcon/>}
     {view && <>
-      <Select value={level} onChange={setLevel} className="w-full"
+      <Select value={level} onChange={next => {
+        setLevel(next);
+        setError('');
+      }} className="w-full"
               options={[{value: 'workspace', label: '空间政策'}, {value: 'tenant', label: '租户上限'}]}/>
       <Typography.Text type="secondary">公开发布与免登录链接分别配置。租户和空间均允许时生效。</Typography.Text>
       <Space><Switch aria-label="允许公开发布" checked={draft.publication}
