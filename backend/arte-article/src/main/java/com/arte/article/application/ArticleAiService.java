@@ -583,7 +583,7 @@ public final class ArticleAiService {
                 properties.releaseRef(), aiKey(key), deadline, work);
     }
 
-    private <T> Mono<T> readContext(Authentication auth, Target target, boolean conversation,
+    <T> Mono<T> readContext(Authentication auth, Target target, boolean conversation,
                                     java.util.function.Function<ExecutionContext, Mono<T>> work) {
         ArticleAiExecutionContext.Operation operation = conversation ? ArticleAiExecutionContext.Operation.CHAT_RECEIPT : ArticleAiExecutionContext.Operation.ACTION_RECEIPT;
         return contexts.prepare(auth, target, operation, READ_TIMEOUT, null, properties.releaseRef(), null, work);
@@ -597,7 +597,7 @@ public final class ArticleAiService {
         return actor.principal().subjectId();
     }
 
-    private static void sameActor(TrustedActor actor, ExecutionContext current) {
+    static void sameActor(TrustedActor actor, ExecutionContext current) {
         if (!Objects.equals(subject(actor), current.authorization().principal().subjectId())) {
             throw new ArticleFailure(ACCESS_DENIED);
         }

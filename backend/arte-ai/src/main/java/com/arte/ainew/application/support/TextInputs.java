@@ -48,7 +48,7 @@ public final class TextInputs {
                 || !snapshot.modelBinding().equals(invocation.request().binding())
                 || !snapshot.messages().equals(generation.messages())
                 || !generation.sources().equals(snapshot.sources())
-                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources()))) {
+                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources(), snapshot.lineage()))) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
         }
         Invocation.ConversationLink link = invocation.conversation();
@@ -145,6 +145,10 @@ public final class TextInputs {
     /**
      * Turn 只保存用户显式输入。
      */
+    public static ChatMessage.Text rewritePart(String text) {
+        return new ChatMessage.Text(CanonicalJson.encode(CanonicalJson.fields("originalAnswer", text)));
+    }
+
     public static ChatMessage userMessage(ContextSnapshot snapshot) {
         ChatMessage message = snapshot.messages().getLast();
         int userParts = message.content().size() - snapshot.fragments().size();
@@ -152,9 +156,9 @@ public final class TextInputs {
                 .equals(snapshot.fragments().stream().map(TextInputs::resourcePart).toList())) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
         }
-        if (snapshot.fragments().isEmpty()) {
-            return message;
-        }
+        if (snapshot.lineage() != null && snapshot.lineage().rewriteSource() != null) userParts--;
+        if (userParts <= 0) throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+        if (userParts == message.content().size()) return message;
         return new ChatMessage(message.messageId(), message.role(), message.content().subList(0, userParts), List.of(), null);
     }
 
@@ -165,6 +169,13 @@ public final class TextInputs {
         }
         return CanonicalJson.digest(CanonicalJson.fields("messages", semanticMessages(messages),
                 "fragments", fragments, "truncations", truncations, "historySources", historySources));
+    }
+
+    public static String snapshotDigest(List<ChatMessage> messages, List<ContextSnapshot.Fragment> fragments,
+                                        List<ContextSnapshot.Truncation> truncations, List<SourceRef> historySources,
+                                        com.arte.ainew.pojo.context.ChatLineage lineage) {
+        String legacy = snapshotDigest(messages, fragments, truncations, historySources);
+        return lineage == null ? legacy : CanonicalJson.digest(CanonicalJson.fields("input", legacy, "lineage", lineage));
     }
 
     public static void verify(ContextSnapshot snapshot, ResolvedBinding binding, NewAiProperties.Limits limits) {
@@ -183,7 +194,7 @@ public final class TextInputs {
                 || snapshot.fragments().stream().filter(fragment -> fragment.origin() == ContextSnapshot.Origin.TARGET).count() > 1
                 || snapshot.budget().contextWindowTokens() != binding.contextWindowTokens()
                 || snapshot.budget().reservedToolTokens() != 0
-                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources()))
+                || !snapshot.contentDigest().equals(snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources(), snapshot.lineage()))
                 || snapshot.inputTokens() != estimatedTokens(snapshot.messages()) || !snapshot.estimatedTokens()
                 || !TOKENIZER.equals(snapshot.tokenizerVersion())) {
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);

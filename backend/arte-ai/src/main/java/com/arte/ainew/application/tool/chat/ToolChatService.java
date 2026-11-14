@@ -105,20 +105,22 @@ public final class ToolChatService {
     }
 
     private Mono<AcceptedExecution> create(ToolChatSubmission input, ToolManagementAccess.Session session, ExecutionContext current, boolean readOnly) {
-        return prepare(input, session, current, readOnly, null, null)
+        return prepare(input, session, current, readOnly, null, null, null)
                 .flatMap(snapshot -> submitPrepared(input, snapshot, UUID.randomUUID().toString(), current));
     }
 
     public Mono<ToolChatRunSnapshot> prepareCommand(ToolChatSubmission input, ToolManagementAccess.Session session,
                                                     ExecutionContext current, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
-                                                    com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit) {
+                                                    com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit,
+                                                    ContextRequest.HistoryMode historyMode) {
         return authorization.prepare(current, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION), true,
-                trusted -> prepare(input, session, trusted, false, java.util.Objects.requireNonNull(settings), limit));
+                trusted -> prepare(input, session, trusted, false, java.util.Objects.requireNonNull(settings), limit, historyMode));
     }
 
     private Mono<ToolChatRunSnapshot> prepare(ToolChatSubmission input, ToolManagementAccess.Session session, ExecutionContext current,
                                               boolean readOnly, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
-                                              com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit) {
+                                              com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit,
+                                              ContextRequest.HistoryMode historyMode) {
         var received = clock.instant();
         return conversations.find(input.conversationId(), current).flatMap(conversation -> {
             if (conversation.state() != Conversation.State.ACTIVE || settings == null && conversation.chatProfile() != null
@@ -137,10 +139,12 @@ public final class ToolChatService {
                         ChatMessage.Role.USER, List.of(new ChatMessage.Text(input.text())), List.of(), null);
                 var capacity = new ContextBudget(model.contextWindowTokens(), input.maxInputTokens(), input.generation().maxOutputTokens(), 0);
                 var selection = new ContextRequest(List.of(user), new ContextRequest.HistorySelection(input.conversationId(),
-                        input.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS), List.of(), List.of(), null, capacity);
+                        input.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS), List.of(), List.of(), null, capacity, historyMode);
                 var initial = settings == null || settings.assistant() == null ? contexts.assemble(selection, model, current)
                         : contexts.assembleForAssistant(selection, model, current, settings.assistant());
                 return policies.current(current).flatMap(policy -> initial.flatMap(snapshot -> {
+                    if (historyMode != null && (snapshot.lineage() == null || snapshot.lineage().unknown() || !snapshot.sources().isEmpty()))
+                        throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
                     var fixedInput = ToolChatInputs.snapshot(snapshot.snapshotId(), snapshot, snapshot.messages(), set, snapshot.createdAt(),
                             ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
                     var deadline = current.deadline().isBefore(received.plus(input.limits().timeout()))

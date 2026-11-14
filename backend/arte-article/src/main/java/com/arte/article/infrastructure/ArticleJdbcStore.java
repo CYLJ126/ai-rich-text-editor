@@ -482,13 +482,19 @@ public final class ArticleJdbcStore {
      * 只核验当前仍属于本人的固定草稿内容及可选基准版本。
      */
     public boolean matchesDraft(Target target, String id, String actor, Long baseRevision, String digest, boolean current) {
+        return matchesDraft(target, id, actor, baseRevision, digest, null, current);
+    }
+
+    public boolean matchesDraft(Target target, String id, String actor, Long baseRevision, String digest,
+                                Long draftRevision, boolean current) {
         List<Object> args = new ArrayList<>(List.of(target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), id, actor, digest));
         if (baseRevision != null) {
             args.add(baseRevision);
         }
+        if (draftRevision != null) args.add(draftRevision);
         return !jdbc.queryForList("SELECT draft_revision FROM arte_article_draft WHERE " + TARGET
                         + "article_id=? AND id=? AND subject_id=? AND state='EDITING' AND digest=?"
-                        + (baseRevision == null ? "" : " AND base_revision=?") + (current ? " FOR UPDATE" : ""),
+                        + (baseRevision == null ? "" : " AND base_revision=?") + (draftRevision == null ? "" : " AND draft_revision=?") + (current ? " FOR UPDATE" : ""),
                 Long.class, args.toArray()).isEmpty();
     }
 

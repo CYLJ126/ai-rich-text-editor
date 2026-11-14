@@ -9,6 +9,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.pojo.context.AssistantSource;
+import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.conversation.Conversation;
@@ -16,6 +17,7 @@ import com.arte.ainew.pojo.conversation.ConversationPage;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
+import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
@@ -55,7 +57,10 @@ public final class ChatHistoryLoader {
      * @param selection 实际选入历史的会话版本及 Turn ID 列表；没有选入历史时为 null。
      */
     public record Loaded(List<ChatMessage> messages, ContextRequest.HistorySelection selection,
-                         AssistantSource assistant, List<SourceRef> sources) {
+                         AssistantSource assistant, List<SourceRef> sources, ChatLineage lineage) {
+        public Loaded(List<ChatMessage> messages, ContextRequest.HistorySelection selection, AssistantSource assistant, List<SourceRef> sources) {
+            this(messages, selection, assistant, sources, null);
+        }
         public Loaded(List<ChatMessage> messages, ContextRequest.HistorySelection selection) {
             this(messages, selection, null, List.of());
         }
@@ -67,7 +72,16 @@ public final class ChatHistoryLoader {
      * @param turn   已校验关联关系的原历史轮次，提供用户消息和轮次标识。
      * @param answer 从完整成功结果中按原顺序合并得到的纯文本 ASSISTANT 消息。
      */
-    private record Completed(Turn turn, ChatMessage answer, List<SourceRef> sources) {
+    private record Completed(Turn turn, ChatMessage answer, List<SourceRef> sources, ChatLineage.Candidate candidate,
+                             boolean unknown, List<ChatLineage.ToolOutcome> tools, boolean truncated,
+                             boolean toolRestricted) {
+        private Completed(Turn turn, ChatMessage answer, List<SourceRef> sources) {
+            this(turn, answer, sources, null, true, List.of(), false, false);
+        }
+
+        private boolean managedOrUnknown() {
+            return unknown || !sources.isEmpty();
+        }
     }
 
     /**
@@ -127,11 +141,23 @@ public final class ChatHistoryLoader {
      * 而非空 Mono；权限、版本、幂等冲突或历史数据异常通过 onError 返回。
      */
     public Mono<Loaded> load(ContextRequest.HistorySelection selection, String capabilityId, ExecutionContext executionContext) {
+        return load(selection, capabilityId, executionContext, null);
+    }
+
+    public Mono<Loaded> load(ContextRequest.HistorySelection selection, String capabilityId, ExecutionContext executionContext,
+                             ContextRequest.HistoryMode mode) {
         if (!selection.turnIds().isEmpty() || selection.maxTurns() > MAX_TURNS) {
             // 当前只支持按固定会话版本选择最近轮次，不支持指定 Turn ID 或超过十轮的选择。
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED));
         }
         ExecutionOwner owner = ExecutionOwners.from(executionContext);
+        if (mode == ContextRequest.HistoryMode.NONE) {
+            return conversationService.find(selection.conversationId(), executionContext).map(conversation -> {
+                if (conversation.version() != selection.conversationVersion())
+                    throw new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
+                return empty(mode);
+            });
+        }
         return conversationService.find(selection.conversationId(), executionContext).flatMap(conversation ->
                 // 先按主体归属、能力 ID 和幂等键查找原受理记录，再决定是否检查当前会话版本。
                 // 原调用受理后会话版本可能已推进，重放必须优先恢复原输入历史。
@@ -153,9 +179,10 @@ public final class ChatHistoryLoader {
                                         selection.conversationId(), contextSnapshot.snapshotId());
                                 TextInputs.requireActualSnapshot(originalInvocation, contextSnapshot);
                                 Loaded loaded = new Loaded(contextSnapshot.messages().subList(0, contextSnapshot.messages().size() - 1),
-                                        contextSnapshot.history(), contextSnapshot.assistant(), contextSnapshot.historySources());
+                                        contextSnapshot.history(), contextSnapshot.assistant(), contextSnapshot.historySources(), contextSnapshot.lineage());
                                 // 无历史时不需要额外的历史读取权限；有历史时，即使是幂等重放也重新校验 ai:read。
                                 return admissionAuthorization.resourceContexts().authorize(contextSnapshot.sources(), Purpose.HISTORY, executionContext)
+                                        .then(ChatLineageAccess.requireTools(loaded.lineage(), executionContext, executionStore, admissionAuthorization))
                                         .then(loaded.messages().isEmpty() ? Mono.just(loaded)
                                                 : admissionAuthorization.require(executionContext, AdmissionAuthorization.READ).thenReturn(loaded));
                             });
@@ -168,7 +195,7 @@ public final class ChatHistoryLoader {
                     }
                     // 新会话版本为零，尚未受理任何轮次，直接返回空历史且不创建历史选择记录。
                     if (conversation.version() == 0) {
-                        return Mono.just(new Loaded(List.of(), null));
+                        return Mono.just(empty(mode));
                     }
                     return admissionAuthorization.require(executionContext, AdmissionAuthorization.READ).flatMap(currentContext -> {
                         PageParam firstPage = new PageParam();
@@ -192,19 +219,24 @@ public final class ChatHistoryLoader {
                                             .skip(Math.max(0, turns.size() - selection.maxTurns())).toList();
                                     // 按历史顺序逐轮读取权威执行状态和已提交结果；concatMap 保留顺序。
                                     // 已知失败及合格普通文本 UNKNOWN 整轮跳过，活跃／不合格未知状态及完整性错误终止加载。
-                                    return Flux.fromIterable(recent).concatMap(turn -> completed(turn, conversation, currentContext)).collectList();
-                                }).map(completed -> {
+                                    return Flux.fromIterable(recent).concatMap(turn -> completed(turn, conversation, currentContext, mode))
+                                            .collectList();
+                                }).flatMap(completed -> {
+                                    var retained = mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED
+                                            ? completed.stream().filter(value -> !value.managedOrUnknown()).toList() : completed;
+                                    var sources = retained.stream().flatMap(turn -> turn.sources().stream()).distinct().toList();
+                                    var proof = mode == null && retained.stream().allMatch(value -> value.candidate() == null)
+                                            ? null : lineage(retained, completed.size() - retained.size());
                                     ArrayList<ChatMessage> messages = new ArrayList<>();
-                                    completed.forEach(turn -> {
+                                    retained.forEach(turn -> {
                                         messages.add(turn.turn().userMessage());
                                         messages.add(turn.answer());
                                     });
-                                    // 将“最近轮次”的选择条件收敛为实际选入的 Turn ID，供快照记录确切历史来源。
-                                    // 若没有可用的完整成功回复，history 必须为 null，不能保存空 Turn ID 的历史选择。
-                                    ContextRequest.HistorySelection actual = completed.isEmpty() ? null : new ContextRequest.HistorySelection(selection.conversationId(),
-                                            selection.conversationVersion(), completed.stream().map(turn -> turn.turn().turnId()).toList(), selection.maxTurns());
-                                    return new Loaded(List.copyOf(messages), actual, null,
-                                            completed.stream().flatMap(turn -> turn.sources().stream()).distinct().toList());
+                                    var actual = retained.isEmpty() ? null : new ContextRequest.HistorySelection(selection.conversationId(),
+                                            selection.conversationVersion(), retained.stream().map(turn -> turn.turn().turnId()).toList(), selection.maxTurns());
+                                    return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, currentContext)
+                                            .then(ChatLineageAccess.requireTools(proof, currentContext, executionStore, admissionAuthorization))
+                                            .thenReturn(new Loaded(List.copyOf(messages), actual, null, sources, proof));
                                 });
                     });
                 })));
@@ -219,7 +251,7 @@ public final class ChatHistoryLoader {
      * @return 完整成功问答；已知失败或合格普通文本 UNKNOWN 整轮返回 empty。
      * 活跃、不合格 UNKNOWN、归属／关联错误及成功结果损坏明确拒绝，不作为可跳过的失败吞掉。
      */
-    private Mono<Completed> completed(Turn turn, Conversation conversation, ExecutionContext current) {
+    private Mono<Completed> completed(Turn turn, Conversation conversation, ExecutionContext current, ContextRequest.HistoryMode mode) {
         ExecutionOwner owner = conversation.owner();
         if (!turn.conversationId().equals(conversation.conversationId())) {
             return Mono.error(new IllegalStateException("History turn does not match conversation"));
@@ -229,7 +261,7 @@ public final class ChatHistoryLoader {
             return Mono.empty();
         }
         if (candidate.kind() == AnswerCandidate.Kind.TOOL_CHAT_RUN) {
-            return completedRun(turn, owner, candidate.executionId());
+            return completedRun(turn, owner, candidate.executionId(), mode, current);
         }
         String id = candidate.executionId();
         return executionStore.find(owner, id).switchIfEmpty(Mono.error(new IllegalStateException("History invocation is missing")))
@@ -258,11 +290,25 @@ public final class ChatHistoryLoader {
                         return Mono.error(new IllegalStateException("Successful history result is incomplete"));
                     }
                     List<SourceRef> sources = invocation.request().input() instanceof GenerationRequest input ? input.sources() : List.of();
-                    return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, current)
-                            .then(executionResultStore.find(owner, id, invocation.result()))
+                    if (mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED && !sources.isEmpty()) {
+                        return Mono.just(new Completed(turn, null, sources));
+                    }
+                    var answer = executionResultStore.find(owner, id, invocation.result())
                             .switchIfEmpty(Mono.error(new IllegalStateException("Committed history result bytes are missing")))
-                            .flatMap(result -> answer(turn, result))
-                            .map(answer -> new Completed(answer.turn(), answer.answer(), sources));
+                            .flatMap(result -> answer(turn, result));
+                    return answer.flatMap(found -> contextSnapshotStore.find(owner, invocation.contextSnapshotId())
+                            .map(snapshot -> {
+                                TextInputs.requireActualSnapshot(invocation, snapshot);
+                                var proof = snapshot.lineage();
+                                return withEvidence(found, candidate, invocation.result(), sources, proof == null || proof.unknown(),
+                                        proof == null ? List.of() : proof.tools(),
+                                        !snapshot.truncations().isEmpty() || proof != null && proof.truncated(),
+                                        proof != null && proof.toolRestricted());
+                            }).defaultIfEmpty(withEvidence(found, candidate, invocation.result(), sources, true, List.of(), false, false))
+                            .flatMap(item -> checkExclusion(item, mode, current))
+                            .onErrorResume(AdmissionException.class, invalid -> mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED
+                                    ? Mono.just(new Completed(turn, null, List.of())) : Mono.error(invalid)));
+
                 });
     }
 
@@ -283,7 +329,7 @@ public final class ChatHistoryLoader {
                 ChatMessage.Role.ASSISTANT, parts, List.of(), null), List.of()));
     }
 
-    private Mono<Completed> completedRun(Turn turn, ExecutionOwner owner, String id) {
+    private Mono<Completed> completedRun(Turn turn, ExecutionOwner owner, String id, ContextRequest.HistoryMode mode, ExecutionContext current) {
         if (runs == null) {
             return Mono.error(new IllegalStateException("Run history reader is unavailable"));
         }
@@ -314,10 +360,49 @@ public final class ChatHistoryLoader {
                                                     || value1.finishReason() != ModelResult.FinishReason.STOP) {
                                                 return Mono.error(new IllegalStateException("Run final answer is incomplete"));
                                             }
-                                            return answer(turn, value);
+                                            return answer(turn, value).flatMap(found -> runEvidence(owner, id, found, run.result(), current))
+                                                    .flatMap(item -> checkExclusion(item, mode, current))
+                                                    .onErrorResume(org.springframework.security.access.AccessDeniedException.class, failure ->
+                                                            mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED
+                                                                    ? Mono.just(new Completed(turn, null, List.of())) : Mono.error(failure));
                                         });
                             });
                 }));
+    }
+
+    private Mono<Completed> runEvidence(ExecutionOwner owner, String runId, Completed found, ResultRef result, ExecutionContext current) {
+        var candidate = AnswerCandidate.run(runId);
+        return runs.snapshot(owner, runId).flatMap(snapshot -> {
+            var source = snapshot.initialContext();
+            return ChatLineageAccess.run(runId, source.lineage(), source.sources(), current, runs, executionStore,
+                            executionResultStore, admissionAuthorization)
+                    .map(evidence -> withEvidence(found, candidate, result, evidence.sources(), evidence.lineage().unknown(),
+                            evidence.lineage().tools(), evidence.lineage().truncated(), true));
+        }).defaultIfEmpty(withEvidence(found, candidate, result, List.of(), true, List.of(), false, true));
+    }
+
+    private Mono<Completed> checkExclusion(Completed item, ContextRequest.HistoryMode mode, ExecutionContext current) {
+        if (mode != ContextRequest.HistoryMode.EXCLUDE_MANAGED || item.managedOrUnknown() || item.tools().isEmpty())
+            return Mono.just(item);
+        return ChatLineageAccess.requireTools(new ChatLineage(List.of(), 0, false, item.tools()), current, executionStore, admissionAuthorization)
+                .thenReturn(item).onErrorResume(org.springframework.security.access.AccessDeniedException.class,
+                        denied -> Mono.just(new Completed(item.turn(), null, List.of())));
+    }
+
+    private static Loaded empty(ContextRequest.HistoryMode mode) {
+        return new Loaded(List.of(), null, null, List.of(),
+                mode == null ? null : new ChatLineage(List.of(), 0, false, List.of()));
+    }
+
+    private static Completed withEvidence(Completed found, AnswerCandidate candidate, ResultRef result,
+                                          List<SourceRef> sources, boolean unknown, List<ChatLineage.ToolOutcome> tools, boolean truncated, boolean toolRestricted) {
+        return new Completed(found.turn(), found.answer(), sources, new ChatLineage.Candidate(found.turn().turnId(), candidate, result), unknown, tools, truncated, toolRestricted);
+    }
+
+    private static ChatLineage lineage(List<Completed> retained, int excluded) {
+        var tools = retained.stream().flatMap(value -> value.tools().stream()).distinct().limit(257).toList();
+        return new ChatLineage(retained.stream().map(Completed::candidate).filter(java.util.Objects::nonNull).toList(), excluded,
+                retained.stream().anyMatch(Completed::unknown) || tools.size() > 256, tools.stream().limit(256).toList(), retained.stream().anyMatch(Completed::truncated), null, retained.stream().anyMatch(Completed::toolRestricted));
     }
 
 }

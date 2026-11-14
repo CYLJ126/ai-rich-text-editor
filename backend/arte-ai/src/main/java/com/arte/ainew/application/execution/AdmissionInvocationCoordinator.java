@@ -74,7 +74,9 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                                 throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
                             }
                             var original = submission.request();
-                            var request = new InvocationRequest<>(original.capability(), original.binding(), original.kind(), generation, original.options(), current);
+                            var lineage = submission.snapshot().lineage();
+                            var options = original.options().withInheritedToolEvidence(lineage != null && !lineage.tools().isEmpty());
+                            var request = new InvocationRequest<>(original.capability(), original.binding(), original.kind(), generation, options, current);
                             var refreshed = new InvocationSubmission<>(request, submission.snapshot(), submission.conversation(),
                                     submission.newTurn(), submission.replacesInvocationId());
                             var validation = capabilityCatalog.validate(request);
@@ -159,7 +161,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             || snapshot.expiresAt().isAfter(snapshot.createdAt().plus(policy.snapshotRetention()))) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
                     }
-                    return admissionAuthorization.resourceContexts().verifyForAdmission(snapshot, request.context())
+                    return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), request.context(), executionStore, admissionAuthorization)
+                            .then(admissionAuthorization.resourceContexts().verifyForAdmission(snapshot, request.context()))
                             .then(budgetService.account(owner, request.context().budgetRef()))
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_INITIALIZED)))
                             .flatMap(account -> definitions.resolve(request.context().budgetRef(), request.context(), BudgetDefinitionProvider.Operation.EXECUTE).flatMap(definition -> {

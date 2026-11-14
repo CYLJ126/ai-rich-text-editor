@@ -7,6 +7,7 @@ import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -106,6 +107,32 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     @Override
+    public Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context) {
+        return Mono.fromCallable(() -> tx.readOnly(() -> {
+            TrustedActor actor = actor(context);
+            Scope scope = scope(context);
+            Target target = new Target(scope, selection.resourceId());
+            // Authorize before resolving version or range, including collection qualifiers.
+            var probe = new ResourceVersionRef(resourceType(), selection.resourceId(), selection.version(), selection.draftId(),
+                    selection.rangeRef(), selection.draftId() == null ? null : "0".repeat(64), selection.draftRevision());
+            check(actor, scope, List.of(probe), Purpose.PREPARE);
+            long version = fixedVersion(selection.version());
+            String digest;
+            if (selection.draftId() == null) {
+                digest = store.revision(target, version).orElseThrow(ArticleAiContextAdapter::unavailable).digest();
+            } else {
+                digest = store.draft(target, selection.draftId(), actor.principal().subjectId(), false)
+                        .filter(saved -> "EDITING".equals(saved.draft().state()) && saved.draft().baseRevision() == version
+                                && saved.draft().draftRevision() == selection.draftRevision())
+                        .map(saved -> ContentDigests.sha256(saved.document().canonicalJson()))
+                        .orElseThrow(ArticleAiContextAdapter::unavailable);
+            }
+            return new ResourceVersionRef(resourceType(), selection.resourceId(), selection.version(), selection.draftId(),
+                    selection.rangeRef(), digest, selection.draftRevision());
+        })).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
         return Mono.fromCallable(() -> tx.readOnly(() -> {
             TrustedActor actor = actor(context);
@@ -170,7 +197,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             Long version = ref.version() == null ? null : fixedVersion(ref.version());
             boolean available = ref.contentDigest() != null && (ref.draftId() == null
                     ? store.matchesRevision(target, version, ref.contentDigest(), current)
-                    : store.matchesDraft(target, ref.draftId(), actor.principal().subjectId(), version, ref.contentDigest(), current));
+                    : store.matchesDraft(target, ref.draftId(), actor.principal().subjectId(), version, ref.contentDigest(), ref.draftRevision(), current));
             if (!available) {
                 throw unavailable();
             }
@@ -189,6 +216,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             } else {
                 ArticleWriting.Draft draft = store.draft(target, ref.draftId(), actor.principal().subjectId(), false)
                         .filter(saved -> "EDITING".equals(saved.draft().state()))
+                        .filter(saved -> ref.draftRevision() == null || ref.draftRevision() == saved.draft().draftRevision())
                         .filter(saved -> ref.version() == null || ref.version().equals(Long.toString(saved.draft().baseRevision())))
                         .orElseThrow(ArticleAiContextAdapter::unavailable);
                 document = draft.document();

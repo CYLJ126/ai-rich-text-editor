@@ -61,6 +61,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      * 结果内容存储，沿可信 ResultRef 检查归属、类型、版本及摘要后读取。
      */
     private final ExecutionResultStore executionResultStore;
+    private final com.arte.ainew.spi.persistence.ContextSnapshotStore contextSnapshots;
 
     /**
      * 本节点的唤醒通道，可接收本地发布或 Redis 广播后的提示；为 null 时仅支持结果读取和分页重放。
@@ -132,6 +133,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         this.executionStore = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionResultStore = executionResultStore;
+        this.contextSnapshots = executionResultStore instanceof com.arte.ainew.spi.persistence.ContextSnapshotStore contexts ? contexts : null;
     }
 
     @Override
@@ -178,8 +180,21 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         });
     }
 
+    private Mono<Invocation> readInvocation(Invocation invocation, ExecutionContext current) {
+        return authorization.readInvocation(invocation, current).flatMap(checked -> {
+            if (!checked.request().options().hasInheritedToolEvidence()) return Mono.just(checked);
+            if (contextSnapshots == null || checked.contextSnapshotId() == null)
+                return Mono.error(new org.springframework.security.access.AccessDeniedException("Chat input evidence unavailable"));
+            return contextSnapshots.find(ExecutionOwners.from(current), checked.contextSnapshotId())
+                    .filter(snapshot -> snapshot.lineage() != null && !snapshot.lineage().tools().isEmpty())
+                    .switchIfEmpty(Mono.error(new org.springframework.security.access.AccessDeniedException("Chat input evidence unavailable")))
+                    .flatMap(snapshot -> com.arte.ainew.application.context.ChatLineageAccess
+                            .requireTools(snapshot.lineage(), current, executionStore, authorization).thenReturn(checked));
+        });
+    }
+
     private Mono<Set<String>> readable(ExecutionOwner owner, Map<String, Invocation> invocations, ExecutionContext context) {
-        return Flux.fromIterable(invocations.entrySet()).concatMap(entry -> authorization.readInvocation(entry.getValue(), context)
+        return Flux.fromIterable(invocations.entrySet()).concatMap(entry -> readInvocation(entry.getValue(), context)
                         .thenReturn(entry.getKey()).onErrorResume(org.springframework.security.access.AccessDeniedException.class, denied -> Mono.empty()))
                 .collect(java.util.stream.Collectors.toSet()).flatMap(tools -> {
                     if (contentVisibility == null) return Mono.just(Set.copyOf(tools));
@@ -201,7 +216,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
                 executionStore.find(ExecutionOwners.from(current), id)
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                        .flatMap(invocation -> authorization.readInvocation(invocation, current))
+                        .flatMap(invocation -> readInvocation(invocation, current))
                         .map(invocation -> new ReadTarget(current, invocation)));
     }
 
@@ -289,7 +304,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                 Mono<Invocation> found = target == null ? executionStore.find(ExecutionOwners.from(current), invocationId)
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND))).doOnNext(value -> target = value)
                         : Mono.just(target);
-                return found.flatMap(value -> authorization.readInvocation(value, current)).thenReturn(current);
+                return found.flatMap(value -> readInvocation(value, current)).thenReturn(current);
             }).doFinally(ignored -> clear()).cache();
             return pending;
         }

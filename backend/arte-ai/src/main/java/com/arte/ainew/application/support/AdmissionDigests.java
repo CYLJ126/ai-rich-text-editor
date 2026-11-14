@@ -80,6 +80,7 @@ public final class AdmissionDigests {
                 "parentTurnId", turn == null ? null : turn.parentTurnId(),
                 "supersedesTurnId", turn == null ? null : turn.supersedesTurnId(),
                 "replacesInvocationId", submission.replacesInvocationId());
+        if (submission.snapshot().lineage() != null) fields.put("chatLineage", submission.snapshot().lineage());
         if (options.spendLimit() != null) fields.put("spendLimit", options.spendLimit());
         if (generation.action() != null) {
             fields.put("action", generation.action());

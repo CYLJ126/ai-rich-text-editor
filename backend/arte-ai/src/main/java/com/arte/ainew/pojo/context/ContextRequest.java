@@ -26,7 +26,23 @@ import java.util.Objects;
  */
 public record ContextRequest(List<ChatMessage> messages, HistorySelection history,
                              List<String> memoryIds, List<ResourceVersionRef> resources,
-                             ResourceVersionRef target, ContextBudget budget) implements Serializable {
+                             ResourceVersionRef target, ContextBudget budget,
+                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                             HistoryMode historyMode,
+                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                             ResultSelection rewriteSource) implements Serializable {
+
+    public enum HistoryMode {DEFAULT, NONE, EXCLUDE_MANAGED}
+
+    public ContextRequest(List<ChatMessage> messages, HistorySelection history, List<String> memoryIds,
+                          List<ResourceVersionRef> resources, ResourceVersionRef target, ContextBudget budget) {
+        this(messages, history, memoryIds, resources, target, budget, null, null);
+    }
+
+    public ContextRequest(List<ChatMessage> messages, HistorySelection history, List<String> memoryIds,
+                          List<ResourceVersionRef> resources, ResourceVersionRef target, ContextBudget budget, HistoryMode historyMode) {
+        this(messages, history, memoryIds, resources, target, budget, historyMode, null);
+    }
 
     /**
      * 固定会话版本，明确选择的轮次；maxTurns 是上限，空 turnIds 只选择该版本路径的最近轮次。

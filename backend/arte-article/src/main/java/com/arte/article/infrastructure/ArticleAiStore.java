@@ -3,6 +3,7 @@ package com.arte.article.infrastructure;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
@@ -68,6 +69,33 @@ public final class ArticleAiStore {
         jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
         jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
         jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
+    }
+
+    public void verifyChatProposalSchema() {
+        jdbc.queryForList("SELECT id,expires_ms,payload FROM arte_article_chat_proposal WHERE 1=0");
+    }
+
+    public void saveChatProposal(String subject, Target target, String proposal, ArticleChatProposal.Fixed fixed) {
+        long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class))
+                .getTime();
+        var expired = jdbc.queryForList("SELECT id FROM arte_article_chat_proposal WHERE expires_ms<=? ORDER BY expires_ms,id LIMIT 16",
+                String.class, now);
+        for (String expiredId : expired)
+            jdbc.update("DELETE FROM arte_article_chat_proposal WHERE id=? AND expires_ms<=?", expiredId, now);
+        jdbc.update("INSERT INTO arte_article_chat_proposal (id,expires_ms,payload) VALUES (?,?,?)",
+                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), json.writeValueAsString(fixed));
+    }
+
+    public Optional<ArticleChatProposal.Fixed> chatProposal(String subject, Target target, String proposal, boolean current) {
+        long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class)).getTime();
+        return jdbc.query("SELECT payload FROM arte_article_chat_proposal WHERE id=? AND expires_ms>?"
+                                + (current ? " FOR UPDATE" : ""),
+                        (r, n) -> json.readValue(r.getString(1), ArticleChatProposal.Fixed.class), proposalKey(subject, target, proposal), now)
+                .stream().findFirst();
+    }
+
+    private static String proposalKey(String subject, Target target, String proposal) {
+        return ContentDigests.key("article-chat-proposal-v1", subject, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), proposal);
     }
 
     public void link(String subject, Target target, String conversation, Instant now) {

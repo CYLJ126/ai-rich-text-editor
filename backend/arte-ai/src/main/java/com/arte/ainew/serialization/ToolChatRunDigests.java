@@ -26,6 +26,7 @@ public final class ToolChatRunDigests {
                 "contextBudget", c.budget(), "inputTokens", c.inputTokens(), "estimated", c.estimatedTokens(), "tokenizer", c.tokenizerVersion(),
                 "truncations", c.truncations(), "tools", tools(s.tools()), "generation", s.generation(), "limits", s.limits(),
                 "scopeCeiling", new TreeSet<>(s.context().authorization().scopes()), "release", s.context().releaseRef());
+        if (c.lineage() != null) fields.put("chatLineage", c.lineage());
         if (c.assistant() != null) fields.put("assistant", c.assistant());
         if (s.spendLimit() != null) fields.put("spendLimit", s.spendLimit());
         if (s.budgetPlan() == null) return CanonicalJson.digest(fields);

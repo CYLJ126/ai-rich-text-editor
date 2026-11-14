@@ -1,0 +1,178 @@
+package com.arte.ainew.application.entry;
+
+import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.ChatResultEvidenceService;
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.context.ChatLineageAccess;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.application.support.TextInputs;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ainew.pojo.context.ChatLineage;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationResult;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.ainew.spi.conversation.ConversationContentVisibility;
+import com.arte.ainew.spi.persistence.ToolChatRunStore;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import reactor.core.publisher.Mono;
+
+import java.util.stream.Collectors;
+
+/**
+ * 默认的对话结果证据服务
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/14 20:12 ✾
+ */
+public final class DefaultChatResultEvidenceService implements ChatResultEvidenceService {
+
+    private final ConversationService conversations;
+    private final AdmissionAuthorization authorization;
+    private final MybatisExecutionPersistence executions;
+    private final MybatisPayloadPersistence payloads;
+    private final ToolChatRunStore runs;
+    private final ConversationContentVisibility visibility;
+
+    public DefaultChatResultEvidenceService(ConversationService conversations, AdmissionAuthorization authorization,
+                                            MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                            ToolChatRunStore runs) {
+        this(conversations, authorization, executions, payloads, runs, null);
+    }
+
+    public DefaultChatResultEvidenceService(ConversationService conversations, AdmissionAuthorization authorization,
+                                            MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                            ToolChatRunStore runs, ConversationContentVisibility visibility) {
+        this.conversations = conversations;
+        this.authorization = authorization;
+        this.executions = executions;
+        this.payloads = payloads;
+        this.runs = runs;
+        this.visibility = visibility;
+    }
+
+    @Override
+    public Mono<Evidence> find(Query query, ExecutionContext context) {
+        return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
+                conversations.find(query.conversationId(), current)
+                        .then(conversations.turn(query.conversationId(), query.turnId(), current))
+                        .filter(turn -> turn.candidates().contains(query.candidate()))
+                        .switchIfEmpty(Mono.error(unavailable())).flatMap(turn -> {
+                            var owner = ExecutionOwners.from(current);
+                            return switch (query.candidate().kind()) {
+                                case INVOCATION -> invocation(query, owner, current);
+                                case TOOL_CHAT_RUN -> run(query, owner, current);
+                            };
+                        }));
+    }
+
+    private Mono<Evidence> invocation(Query query, ExecutionOwner owner, ExecutionContext context) {
+        return executions.find(owner, query.candidate().executionId()).filter(value -> matches(value, query))
+                .switchIfEmpty(Mono.error(unavailable())).flatMap(value -> visible(value, owner)
+                        .then(authorization.readInvocation(value, context))
+                        .then(payloads.find(owner, value.contextSnapshotId()))
+                        .switchIfEmpty(Mono.error(unavailable())).flatMap(snapshot -> {
+                            TextInputs.requireActualSnapshot(value, snapshot);
+                            return ChatLineageAccess.requireTools(snapshot.lineage(), context, executions, authorization)
+                                    .then(payloads.find(owner, query.candidate().executionId(), value.result()))
+                                    .switchIfEmpty(Mono.error(unavailable()))
+                                    .flatMap(result -> visible(value, owner).then(authorization.readInvocation(value, context))
+                                            .thenReturn(evidence(query, value, snapshot, result)));
+                        }));
+    }
+
+    private Mono<Void> visible(Invocation value, ExecutionOwner owner) {
+        if (visibility == null) return Mono.empty();
+        String id = value.request().context().executionId();
+        return visibility.readableInvocations(owner, java.util.Map.of(id, value)).filter(ids -> ids.contains(id))
+                .switchIfEmpty(Mono.error(unavailable())).then();
+    }
+
+    private Mono<Evidence> run(Query query, ExecutionOwner owner, ExecutionContext context) {
+        if (runs == null) return Mono.error(unavailable());
+        String id = query.candidate().executionId();
+        return runs.link(owner, id).filter(link -> query.conversationId().equals(link.conversationId())
+                        && query.turnId().equals(link.turnId()) && link.finalInvocationId() != null)
+                .zipWith(runs.find(owner, id).filter(run -> run.state() == ToolChatRun.State.SUCCEEDED && run.result() != null && !run.result().partial()))
+                .zipWith(runs.snapshot(owner, id)).switchIfEmpty(Mono.error(unavailable())).flatMap(records -> {
+                    var link = records.getT1().getT1();
+                    var run = records.getT1().getT2();
+                    var snapshot = records.getT2().initialContext();
+                    return executions.find(owner, link.finalInvocationId()).filter(finalCall -> id.equals(finalCall.request().context().parentExecutionId())
+                                    && finalCall.state() == Invocation.State.SUCCEEDED && run.result().equals(finalCall.result()))
+                            .switchIfEmpty(Mono.error(unavailable()))
+                            .flatMap(finalCall -> authorization.readInvocation(finalCall, context))
+                            .flatMap(finalCall -> ChatLineageAccess.requireTools(snapshot.lineage(), context, executions, authorization)
+                                    .then(ChatLineageAccess.run(id, snapshot.lineage(), snapshot.sources(), context, runs, executions, payloads, authorization)))
+                            .flatMap(lineage -> authorization.resourceContexts().authorize(lineage.sources(), Purpose.REPLAY, context)
+                                    .then(payloads.find(owner, link.finalInvocationId(), run.result()))
+                                    .switchIfEmpty(Mono.error(unavailable()))
+                                    .map(result -> new Evidence(query, run.result(), run.version(), text(result), lineage.sources(),
+                                            snapshot.truncations(), lineage.lineage(), Adoption.TOOL_RESTRICTED)));
+                });
+    }
+
+    @Override
+    public void requireForAdoption(Evidence expected, ExecutionContext current) {
+        authorization.requireInCurrentTransaction(current, AdmissionAuthorization.READ);
+        authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION);
+        var query = expected.query();
+        if (query.candidate().kind() != AnswerCandidate.Kind.INVOCATION || expected.adoption() != Adoption.ELIGIBLE)
+            throw unavailable();
+        var owner = ExecutionOwners.from(current);
+        var value = executions.findInCurrentTransaction(owner, query.candidate().executionId());
+        if (value == null || !matches(value, query) || !expected.result().equals(value.result())
+                || !executions.containsCandidateInCurrentTransaction(owner, query.conversationId(), query.turnId(), query.candidate())) {
+            throw unavailable();
+        }
+        var snapshot = payloads.findInCurrentTransaction(owner, value.contextSnapshotId());
+        var result = payloads.resultInCurrentTransaction(owner, query.candidate().executionId(), value.result());
+        if (snapshot == null || result == null) throw unavailable();
+        TextInputs.requireActualSnapshot(value, snapshot);
+        if (!expected.equals(evidence(query, value, snapshot, result))) throw unavailable();
+        authorization.resourceContexts().requireInCurrentTransaction(expected.sources().stream().map(source -> source.resource()).toList(),
+                Purpose.REPLAY, current);
+    }
+
+    private static Evidence evidence(Query query, Invocation value, ContextSnapshot snapshot, InvocationResult result) {
+        ChatLineage lineage = snapshot.lineage();
+        Adoption adoption = lineage == null || lineage.unknown() ? Adoption.INCOMPLETE_LINEAGE
+                : lineage.toolRestricted() ? Adoption.TOOL_RESTRICTED
+                : (!snapshot.truncations().isEmpty() || lineage.truncated()) ? Adoption.TRUNCATED : Adoption.ELIGIBLE;
+        return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage, adoption);
+    }
+
+    private static boolean matches(Invocation value, Query query) {
+        return value.conversation() != null && query.candidate().executionId().equals(value.request().context().executionId())
+                && query.conversationId().equals(value.conversation().conversationId()) && query.turnId().equals(value.conversation().turnId())
+                && value.state() == Invocation.State.SUCCEEDED && value.result() != null && !value.result().partial()
+                && value.request().input() instanceof GenerationRequest generation && generation.action() == null;
+    }
+
+    private static String text(InvocationResult result) {
+        if (!(result instanceof InvocationResult.Generation generation) || !generation.value().complete()
+                || generation.value().finishReason() != ModelResult.FinishReason.STOP || generation.value().structuredOutput() != null
+                || generation.value().outputs().stream().anyMatch(message -> message.role() != ChatMessage.Role.ASSISTANT
+                || !message.toolCalls().isEmpty() || message.toolCallId() != null
+                || message.content().stream().anyMatch(part -> !(part instanceof ChatMessage.Text)))) {
+            throw unavailable();
+        }
+        String text = generation.value().outputs().stream().flatMap(message -> message.content().stream())
+                .map(part -> ((ChatMessage.Text) part).text()).collect(Collectors.joining("\n"));
+        if (text.isBlank()) throw unavailable();
+        return text;
+    }
+
+    private static AdmissionException unavailable() {
+        return new AdmissionException(ResultCodeEnum.AI_RESULT_NOT_AVAILABLE);
+    }
+}

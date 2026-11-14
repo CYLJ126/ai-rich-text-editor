@@ -123,7 +123,8 @@ class ArticleAiContextIntegrationTest {
     void setup() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         String schema = (Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql")) + "\n"
-                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql")))
+                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql")) + "\n"
+                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac12-chat-proposal-migration.sql")))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
                 .replace("json_valid(canonical_json)", "canonical_json is json");
@@ -212,6 +213,80 @@ class ArticleAiContextIntegrationTest {
         }));
         read = false;
         assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(formal), ResourceContextAdapter.Purpose.REPLAY, alice).block(WAIT));
+    }
+
+    @Test
+    void publicResourcePinUsesAuthoritativeDraftGenerationAndRejectsCrossSpaceAndEgressRevocation() {
+        var alice = context("alice", SCOPE);
+        String range = ArticleAiContextAdapter.range("paragraph-a", 2, 4);
+        var selection = new com.arte.ainew.pojo.context.ResourceSelection("article", "article-a", "1", "draft-a", 0L, range, null);
+        var pinned = adapter.pin(selection, alice).block(WAIT);
+        assertEquals(0L, pinned.draftRevision());
+        assertEquals(document.digest(), pinned.contentDigest());
+        assertEquals("🙂", adapter.resolve(pinned, BUDGET, alice).block(WAIT).text());
+        assertThrows(AccessDeniedException.class, () -> adapter.pin(selection, context("bob", SCOPE)).block(WAIT));
+        assertThrows(AccessDeniedException.class, () -> adapter.pin(selection, context("alice", new Scope("tenant", "space-b"))).block(WAIT));
+        jdbc.update("UPDATE arte_article_draft SET draft_revision=2 WHERE id='draft-a'");
+        assertThrows(AccessDeniedException.class, () -> adapter.pin(selection, alice).block(WAIT));
+        assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(pinned), ResourceContextAdapter.Purpose.ADMISSION, alice).block(WAIT));
+        egress = false;
+        var formal = new com.arte.ainew.pojo.context.ResourceSelection("article", "article-a", "1", null, null, range, null);
+        assertThrows(AccessDeniedException.class, () -> adapter.pin(formal, alice).block(WAIT));
+    }
+
+    @Test
+    void publicChatProposalUsesSelectedTargetAndCommitsSummaryWithOriginalReceipt() {
+        var clock = Clock.systemUTC();
+        var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+        var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
+        var receipts = commandReceipts(new AtomicBoolean(false));
+        var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+                transactions, identities, receipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
+                new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
+        var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
+                new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), mock(AiActionService.class),
+                mock(BindingManager.class), mock(ExecutionReceiptService.class), mock(ExecutionControl.class), mock(ExecutionEventService.class),
+                mock(ContextService.class), new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
+        var resultService = mock(com.arte.ainew.api.entry.ChatResultEvidenceService.class);
+        var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
+                transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), receipts, ids, clock), receipts)
+                .publicChat(resultService, clock);
+        var query = new com.arte.ainew.api.entry.ChatResultEvidenceService.Query("public-chat", "turn",
+                com.arte.ainew.pojo.conversation.AnswerCandidate.invocation("answer"));
+        var evidence = new com.arte.ainew.api.entry.ChatResultEvidenceService.Evidence(query,
+                new ResultRef("answer-result", "model-result", 1, "7".repeat(64), false), 3, "文章摘要", List.of(), List.of(),
+                new com.arte.ainew.pojo.context.ChatLineage(List.of(), 0, false, List.of()),
+                com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.ELIGIBLE);
+        when(resultService.find(eq(query), any())).thenReturn(Mono.just(evidence));
+        var locate = new com.arte.article.contract.ArticleChatProposal.Locate(ARTICLE, query);
+        var action = com.arte.article.contract.ArticleChatProposal.Action.SUMMARY;
+        var prepare = new com.arte.article.contract.ArticleChatProposal.Prepare(locate, action, new ArticleAi.Base(1, 1, null, null), null);
+        assertThrows(ArticleFailure.class, () -> adoption.prepareChat(actor, authentication, prepare).block(WAIT));
+        aiStore.link("alice", ARTICLE, "public-chat", clock.instant());
+        assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().contains(action));
+        var preview = adoption.prepareChat(actor, authentication, prepare).block(WAIT);
+        assertEquals("文章摘要", preview.suggestedText());
+        assertEquals(document.digest(), preview.fixed().targetDigest());
+        assertEquals(evidence.result(), preview.fixed().result());
+        var input = new com.arte.article.contract.ArticleChatProposal.Confirm(ARTICLE, preview.proposalId(), "人工定稿摘要", null, null);
+        var meta = new CommandMeta("public-adopt", "trace");
+        var committed = adoption.adoptChat(actor, authentication, input, meta).block(WAIT);
+        assertEquals("人工定稿摘要", articles.revision(ARTICLE, 2).orElseThrow().view().metadata().summary());
+        assertEquals(document.digest(), committed.value().appliedDocumentDigest());
+        assertEquals(committed.operationId(), adoption.adoptChat(actor, authentication, input, meta).block(WAIT).operationId());
+        assertEquals(committed.operationId(), adoption.chatReceipt(actor, ARTICLE, meta.operationKey()).block(WAIT).operationId());
+        org.mockito.Mockito.verify(resultService).requireForAdoption(eq(evidence), any());
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                adoption.adoptChat(actor, authentication, input, new CommandMeta("stale-public-adopt", "trace")).block(WAIT)).code());
+        var restricted = new com.arte.ainew.api.entry.ChatResultEvidenceService.Evidence(query, evidence.result(), 3,
+                "工具回答", List.of(), List.of(), new com.arte.ainew.pojo.context.ChatLineage(List.of(), 0, true, List.of()),
+                com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED);
+        when(resultService.find(eq(query), any())).thenReturn(Mono.just(restricted));
+        assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().isEmpty());
+        assertEquals("TOOL_RESTRICTED", adoption.chatAvailability(actor, authentication, locate).block(WAIT).reason());
+
     }
 
     @Test

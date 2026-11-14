@@ -1,0 +1,46 @@
+package com.arte.ainew.api.entry;
+
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.context.ChatLineage;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.pojo.execution.ResultRef;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Service for reading and verifying evidence for adopting results as answers.
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/14 20:12 ✾
+ */
+public interface ChatResultEvidenceService {
+
+    record Query(String conversationId, String turnId, AnswerCandidate candidate) implements java.io.Serializable {
+        public Query {
+            ContractChecks.id(conversationId, "conversationId");
+            ContractChecks.id(turnId, "turnId");
+            Objects.requireNonNull(candidate, "candidate");
+        }
+    }
+
+    enum Adoption {ELIGIBLE, TOOL_RESTRICTED, INCOMPLETE_LINEAGE, TRUNCATED}
+
+    record Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
+                    List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption) {
+    }
+
+    /**
+     * Read the exact committed candidate with current conversation and source permissions.
+     */
+    Mono<Evidence> find(Query query, ExecutionContext context);
+
+    /**
+     * Verify the same immutable evidence and current source access inside the article write transaction.
+     */
+    void requireForAdoption(Evidence evidence, ExecutionContext context);
+}

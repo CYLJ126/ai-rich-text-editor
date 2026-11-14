@@ -169,13 +169,15 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
                 || expectedType == ToolChatRunSnapshot.class || expectedType == Turn.class || expectedType == ResolvedBinding.class
                 || expectedType == ContextSnapshot.class || expectedType == Invocation.class
                 || expectedType == ToolBindingReceipt.class || expectedType == ToolExecutionSnapshot.class)
+                || (expectedType == ContextSnapshot.class || expectedType == Invocation.class) && version == 3
                 || expectedType == ToolExecutionSnapshot.class && version >= 3 && version <= 7
                 || expectedType == ToolChatRunSnapshot.class && version >= 3 && version <= 5
                 || (expectedType == ToolDefinitionRevision.class || expectedType == ToolBindingResolution.class) && version == 3;
         if (!supported || !alias.equals(node.path("type").asString()))
             throw new IllegalArgumentException("Unsupported snapshot schema");
         var body = node.required("body");
-        if (expectedType == ContextSnapshot.class && (!body.isObject() || (version == 2) != body.hasNonNull("assistant"))) {
+        if (expectedType == ContextSnapshot.class && (!body.isObject() || version < 3 && (version == 2) != body.hasNonNull("assistant")
+                || (version == 3) != body.hasNonNull("lineage"))) {
             throw new IllegalArgumentException("Assistant context shape does not match snapshot version");
         }
         if (expectedType == ToolChatRunSnapshot.class && (!body.isObject() || version == 1 && body.has("budgetPlan")
@@ -200,6 +202,7 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
     }
 
     private static int schemaVersion(Object value) {
+        if (value instanceof ContextSnapshot snapshot && snapshot.lineage() != null) return 3;
         if (value instanceof ContextSnapshot snapshot && snapshot.assistant() != null) return 2;
         if (value instanceof ToolExecutionSnapshot s) {
             if (s.binding().tool().mcp()) return 7;
@@ -210,7 +213,10 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
                 return 3;
             return s.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? 1 : 2;
         }
-        if (value instanceof Invocation invocation && invocation.request().options().spendLimit() != null) return 2;
+        if (value instanceof Invocation invocation) {
+            if (invocation.request().options().hasInheritedToolEvidence()) return 3;
+            if (invocation.request().options().spendLimit() != null) return 2;
+        }
         if (value instanceof ToolChatRunSnapshot run && run.spendLimit() != null) return 5;
         if (value instanceof ToolChatRunSnapshot s)
             return s.tools().entries().stream().anyMatch(e -> e.binding().tool().mcp()) ? 4 : s.budgetPlan() == null ? 1 : s.tools().entries().stream().anyMatch(e -> e.binding().tool().tool().price() != null) ? 3 : 2;

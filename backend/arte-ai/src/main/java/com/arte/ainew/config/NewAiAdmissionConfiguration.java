@@ -364,10 +364,11 @@ public class NewAiAdmissionConfiguration {
                                   NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                   ConversationService conversations, MybatisExecutionPersistence executions,
                                       ObjectProvider<ToolChatRunStore> runs, AiExecutionPolicyProvider policies,
-                                      ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants) {
+                                      ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
+                                      com.arte.ainew.api.entry.ChatResultEvidenceService chatResults) {
         return new TextContextService(authorization, bindings, store, properties.limits(), clock,
                 new ChatHistoryLoader(conversations, authorization, executions, store, store, runs.getIfAvailable()), policies)
-                .assistants(assistants.getIfAvailable());
+                .assistants(assistants.getIfAvailable()).chatResults(chatResults);
     }
 
     /**
@@ -409,6 +410,15 @@ public class NewAiAdmissionConfiguration {
     ExecutionReceiptService executionReceiptService(AdmissionAuthorization authorization, ConversationService conversations,
                                                     MybatisExecutionPersistence executions) {
         return new DefaultExecutionReceiptService(authorization, conversations, executions);
+    }
+
+    @Bean
+    com.arte.ainew.api.entry.ChatResultEvidenceService chatResultEvidenceService(ConversationService conversations,
+                                                                                 AdmissionAuthorization authorization, MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                                                                 ObjectProvider<ToolChatRunStore> runs,
+                                                                                 ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility) {
+        return new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(conversations, authorization, executions,
+                payloads, runs.getIfAvailable(), visibility.getIfAvailable());
     }
 
     @Bean("newAiChatService")

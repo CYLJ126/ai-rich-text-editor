@@ -5,6 +5,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
@@ -34,6 +35,14 @@ public final class ResourceContexts {
 
     public ResourceContexts(List<ResourceContextAdapter> adapters) {
         this.adapters = adapters.stream().collect(Collectors.toUnmodifiableMap(ResourceContextAdapter::resourceType, adapter -> adapter));
+    }
+
+    public Mono<List<ResourceVersionRef>> pin(List<ResourceSelection> selections, ExecutionContext context) {
+        return Flux.fromIterable(selections)
+                .concatMap(selection -> Mono.defer(() -> adapter(selection.resourceType()).pin(selection, context))
+                        .filter(ref -> ref.contentDigest() != null && selection.matches(ref))
+                        .switchIfEmpty(Mono.error(unavailable())))
+                .distinct().collectList().map(List::copyOf);
     }
 
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {

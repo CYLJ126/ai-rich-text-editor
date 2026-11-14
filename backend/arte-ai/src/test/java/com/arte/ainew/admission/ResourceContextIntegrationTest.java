@@ -68,10 +68,11 @@ public class ResourceContextIntegrationTest {
     private AdmissionFixture fixture;
     private Scheduler scheduler;
     private JdbcTemplate jdbc;
+    private JdbcDataSource db;
 
     @Before
     public void setup() {
-        var db = new JdbcDataSource();
+        db = new JdbcDataSource();
         db.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(db);
         scheduler = Schedulers.newBoundedElastic(4, 64, "source-test");
@@ -215,6 +216,97 @@ public class ResourceContextIntegrationTest {
         assertNull(invocation(blocked).activeAttemptId());
     }
 
+    @Test
+    public void sharedPreviewPinsManagedMaterialAndExcludesDependentHistoryAsWholeTurns() {
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-chat-command-migration.sql")).execute(db);
+        var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(db, fixture.codec, scheduler);
+        fixture.executions.withChatCommandGate(store);
+        var results = new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(fixture.conversations, fixture.authorization,
+                fixture.executions, fixture.payloads, null);
+        fixture.contexts.chatResults(results);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("gateway", new ModelGateway() {
+            public boolean supportsTextChat(com.arte.ainew.pojo.control.ResolvedBinding binding,
+                                            com.arte.ainew.pojo.control.ConnectionDefinition connection) {
+                return true;
+            }
+
+            public Flux<GenerationSignal> generate(com.arte.ainew.pojo.execution.GatewayCall<GenerationRequest> call) {
+                throw new AssertionError("Preflight cannot dispatch");
+            }
+        });
+        var service = new com.arte.ainew.application.entry.ChatCommandService(store, fixture.conversations, fixture.chat,
+                fixture.coordinator, beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolChatService.class),
+                beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolSetService.class),
+                beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), fixture.authorization,
+                fixture.catalog.admissionGuard(), fixture.catalog.entitlementAdapter(), fixture.catalog.readAdapter(), fixture.catalog.policyProvider(),
+                beans.getBeanProvider(ModelGateway.class), null, scheduler, fixture.executions, Clock.systemUTC(), fixture.properties.limits(), true);
+        var current = fixture.context("alice", "shared-create");
+        String conversation = fixture.conversations.create("shared resources", null, List.of(), current).block(WAIT).conversationId();
+        var selection = new com.arte.ainew.pojo.context.ResourceSelection("article", TARGET.resourceId(), TARGET.version(),
+                null, null, TARGET.rangeRef(), null);
+        var initial = intent(conversation, 0, "source question", List.of(selection), ContextRequest.HistoryMode.DEFAULT, null);
+        var preview = service.preflight(initial, null, current).block(WAIT);
+        assertEquals(List.of(TARGET), preview.materials().resolved());
+        assertEquals(1, preview.materials().included().size());
+        assertTrue(preview.canRemember());
+        assertEquals(0, count("arte_ai_invocation"));
+        var first = service.send(initial, preview.confirmation(), com.arte.ainew.pojo.entry.ChatCommands.Confirmation.REMEMBER,
+                "shared-source", null, current).block(WAIT);
+        var firstReceipt = new AcceptedExecution(first.executionId(), first.kind(), first.acceptedAt());
+        dispatch(firstReceipt, call -> Flux.just(result(call.request().input().sources().getFirst())));
+        var query = new com.arte.ainew.api.entry.ChatResultEvidenceService.Query(conversation, first.turnId(),
+                com.arte.ainew.pojo.conversation.AnswerCandidate.invocation(first.executionId()));
+        var evidence = results.find(query, current).block(WAIT);
+        assertEquals(com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.ELIGIBLE, evidence.adoption());
+        assertEquals("建议", evidence.text());
+
+        long version = fixture.conversations.find(conversation, current).block(WAIT).version();
+        var sameRange = service.preflight(intent(conversation, version, "same reference", List.of(selection),
+                ContextRequest.HistoryMode.DEFAULT, null), null, current).block(WAIT);
+        assertTrue(sameRange.canReuse());
+        var differentRange = new com.arte.ainew.pojo.context.ResourceSelection("article", TARGET.resourceId(), TARGET.version(),
+                null, null, "node:0:1", null);
+        assertFalse(service.preflight(intent(conversation, version, "different reference", List.of(differentRange),
+                ContextRequest.HistoryMode.DEFAULT, null), null, current).block(WAIT).canReuse());
+        var rewrite = new com.arte.ainew.pojo.context.ResultSelection(query, evidence.result());
+        var rewriteIntent = intent(conversation, version, "rewrite only", List.of(), ContextRequest.HistoryMode.NONE, rewrite);
+        var rewritten = service.preflight(rewriteIntent, null, current).block(WAIT);
+        assertEquals(rewrite, rewritten.materials().rewriteSource());
+        assertEquals(evidence.sources(), rewritten.materials().included());
+        var second = service.send(rewriteIntent, rewritten.confirmation(), com.arte.ainew.pojo.entry.ChatCommands.Confirmation.ONCE,
+                "shared-rewrite", null, current).block(WAIT);
+        var secondReceipt = new AcceptedExecution(second.executionId(), second.kind(), second.acceptedAt());
+        dispatch(secondReceipt, call -> {
+            assertEquals(1, call.request().input().messages().size());
+            assertTrue(call.request().input().messages().getFirst().content().contains(
+                    com.arte.ainew.application.support.TextInputs.rewritePart(evidence.text())));
+            return Flux.just(result(call.request().input().sources().getFirst()));
+        });
+        var completedRewrite = invocation(secondReceipt);
+        assertEquals(completedRewrite.toString(), Invocation.State.SUCCEEDED, completedRewrite.state());
+        version = fixture.conversations.find(conversation, current).block(WAIT).version();
+        source.denied = ResourceContextAdapter.Purpose.HISTORY;
+        var excluded = service.preflight(intent(conversation, version, "exclude", List.of(), ContextRequest.HistoryMode.EXCLUDE_MANAGED, null),
+                null, current).block(WAIT);
+        assertTrue(excluded.historyTurnIds().isEmpty());
+        assertTrue(excluded.materials().included().isEmpty());
+        assertEquals(2, excluded.materials().excludedHistory());
+        assertFalse(excluded.canRemember());
+        var without = service.preflight(intent(conversation, version, "none", List.of(), ContextRequest.HistoryMode.NONE, null),
+                null, current).block(WAIT);
+        assertTrue(without.historyTurnIds().isEmpty());
+        assertEquals(0, without.materials().excludedHistory());
+    }
+
+    private static com.arte.ainew.pojo.entry.ChatCommands.Intent intent(String conversation, long version, String text,
+                                                                        List<com.arte.ainew.pojo.context.ResourceSelection> resources, ContextRequest.HistoryMode mode,
+                                                                        com.arte.ainew.pojo.context.ResultSelection rewrite) {
+        return new com.arte.ainew.pojo.entry.ChatCommands.Intent(conversation, version, 0, text, AdmissionFixture.BINDING,
+                AdmissionFixture.CAP, "alice-budget", 768, new com.arte.ainew.pojo.generation.GenerationOptions(128, null, null, List.of()),
+                60, null, null, null, List.of(), Map.of(), resources, mode, rewrite);
+    }
+
     private EntryRequests.Action action(ExecutionContext current) {
         return new EntryRequests.Action(new DefinitionRef("action", "rewrite", "1"),
                 new StructuredValue.ObjectValue(Map.of("instruction", new StructuredValue.StringValue("简化"))),
@@ -265,6 +357,12 @@ public class ResourceContextIntegrationTest {
 
         String text(ResourceVersionRef resource) {
             return resource.equals(TARGET) ? "目标🙂" : "参考🙂".repeat(175);
+        }
+
+        @Override
+        public Mono<ResourceVersionRef> pin(com.arte.ainew.pojo.context.ResourceSelection selection, ExecutionContext current) {
+            return authorize(List.of(), Purpose.PREPARE, current)
+                    .thenReturn(reference(selection.resourceId(), selection.rangeRef()));
         }
 
         @Override

@@ -54,6 +54,12 @@ public final class TextContextService implements ContextService {
     private final AiExecutionPolicyProvider policies;
     private final ChatHistoryLoader chatHistoryLoader;
     private AssistantContextAccess assistants;
+    private com.arte.ainew.api.entry.ChatResultEvidenceService chatResults;
+
+    public TextContextService chatResults(com.arte.ainew.api.entry.ChatResultEvidenceService chatResults) {
+        this.chatResults = chatResults;
+        return this;
+    }
 
     /**
      * 生产装配使用显式政策端口，来源选择由装配层负责。
@@ -123,7 +129,7 @@ public final class TextContextService implements ContextService {
                     // 未指定 history 时不读取历史；指定时按主体归属和会话版本加载有界的完整成功回复。
                     // 同一幂等请求重放时复用原快照中的历史，避免后续轮次改变原请求的输入语义。
                     return contextRequest.history() == null ? Mono.just(new ChatHistoryLoader.Loaded(List.of(), null))
-                            : chatHistoryLoader.load(contextRequest.history(), resolvedBinding.capability().definition().id(), executionContext);
+                            : chatHistoryLoader.load(contextRequest.history(), resolvedBinding.capability().definition().id(), executionContext, contextRequest.historyMode());
                 }).flatMap(loaded -> {
                     if (loaded.assistant() != null) {
                         if (profile == null || !profile.equals(loaded.assistant().profile())) {
@@ -140,12 +146,43 @@ public final class TextContextService implements ContextService {
                         messages.add(new ChatMessage(UUID.randomUUID().toString(), ChatMessage.Role.SYSTEM,
                                 List.of(new ChatMessage.Text(value.instruction())), List.of(), null));
                         messages.addAll(loaded.messages());
-                        return new ChatHistoryLoader.Loaded(messages, loaded.selection(), value.source(), loaded.sources());
+                        return new ChatHistoryLoader.Loaded(messages, loaded.selection(), value.source(), loaded.sources(), loaded.lineage());
                     });
-                }).flatMap(loaded -> resolveResources(contextRequest, executionContext)
-                        .map(fragments -> snapshot(contextRequest, resolvedBinding, policy, loaded, fragments))).doOnNext(snapshot -> log.debug("AI context assembled, invocationId={}, traceId={}, snapshotId={}, messageCount={}, inputTokens={}, historyTurns={}",
+                }).flatMap(loaded -> resolveRewrite(contextRequest, executionContext, loaded)
+                        .flatMap(rewrite -> resolveResources(contextRequest, executionContext)
+                                .map(fragments -> snapshot(contextRequest, resolvedBinding, policy, rewrite, fragments)))).doOnNext(snapshot -> log.debug("AI context assembled, invocationId={}, traceId={}, snapshotId={}, messageCount={}, inputTokens={}, historyTurns={}",
                         executionContext.executionId(), executionContext.traceId(), snapshot.snapshotId(), snapshot.messages().size(), snapshot.inputTokens(),
                         snapshot.history() == null ? 0 : snapshot.history().turnIds().size()));
+    }
+
+    private record PreparedInput(ChatHistoryLoader.Loaded history, String rewriteText) {
+    }
+
+    private Mono<PreparedInput> resolveRewrite(ContextRequest request, ExecutionContext context, ChatHistoryLoader.Loaded history) {
+        var original = request.rewriteSource();
+        if (original == null) return Mono.just(new PreparedInput(history, null));
+        if (chatResults == null || request.history() == null || !request.history().conversationId().equals(original.query().conversationId())
+                || history.lineage() == null) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED));
+        }
+        return chatResults.find(original.query(), context).flatMap(evidence -> {
+            if (!original.expectedResult().equals(evidence.result()))
+                return Mono.error(new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT));
+            var prior = history.lineage();
+            var source = evidence.lineage();
+            var tools = Stream.concat(prior.tools().stream(), source == null ? Stream.empty() : source.tools().stream())
+                    .distinct().limit(257).toList();
+            var lineage = new com.arte.ainew.pojo.context.ChatLineage(prior.candidates(), prior.excluded(),
+                    prior.unknown() || source == null || source.unknown() || tools.size() > 256,
+                    tools.stream().limit(256).toList(), prior.truncated() || !evidence.truncations().isEmpty()
+                    || source != null && source.truncated(), original,
+                    prior.toolRestricted() || evidence.adoption() == com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED
+                            || source != null && source.toolRestricted());
+            var sources = Stream.concat(history.sources().stream(), evidence.sources().stream()).distinct().toList();
+            return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, context)
+                    .thenReturn(new PreparedInput(new ChatHistoryLoader.Loaded(history.messages(), history.selection(), history.assistant(),
+                            sources, lineage), evidence.text()));
+        });
     }
 
     private Mono<List<ContextSnapshot.Fragment>> resolveResources(ContextRequest request, ExecutionContext context) {
@@ -167,9 +204,15 @@ public final class TextContextService implements ContextService {
     }
 
     private ContextSnapshot snapshot(ContextRequest request, ResolvedBinding binding, AiExecutionPolicy policy,
-                                     ChatHistoryLoader.Loaded loaded, List<ContextSnapshot.Fragment> selected) {
+                                     PreparedInput prepared, List<ContextSnapshot.Fragment> selected) {
+        var loaded = prepared.history();
         List<ChatMessage> messages = new ArrayList<>(loaded.messages());
         ChatMessage original = request.messages().getFirst();
+        if (prepared.rewriteText() != null) {
+            var content = new ArrayList<>(original.content());
+            content.add(TextInputs.rewritePart(prepared.rewriteText()));
+            original = new ChatMessage(original.messageId(), original.role(), content, List.of(), null);
+        }
         messages.add(original);
         NewAiProperties.Limits limits = ExecutionPolicies.legacy(policy);
         TextInputs.validateContext(messages, limits, loaded.assistant() != null);
@@ -214,8 +257,8 @@ public final class TextContextService implements ContextService {
         Instant now = clock.instant();
         return new ContextSnapshot(UUID.randomUUID().toString(), loaded.selection(), binding.definition(), messages, included,
                 request.budget(), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, truncations,
-                TextInputs.snapshotDigest(messages, included, truncations, loaded.sources()),
-                now, now.plus(limits.snapshotRetention()), loaded.assistant(), loaded.sources());
+                TextInputs.snapshotDigest(messages, included, truncations, loaded.sources(), loaded.lineage()),
+                now, now.plus(limits.snapshotRetention()), loaded.assistant(), loaded.sources(), loaded.lineage());
     }
 
     private static ContextSnapshot.Fragment fit(ContextSnapshot.Fragment fragment, boolean required, long bytes, long characters) {

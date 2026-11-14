@@ -28,7 +28,25 @@ public record ExecutionOptions(Instant deadline, int maxAttempts, long maxOutput
                                int maxToolSteps, int maxConcurrentTools,
                                Duration requestedTimeout,
                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                               SpendLimit spendLimit) implements Serializable {
+                               SpendLimit spendLimit,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                               Boolean inheritedToolEvidence) implements Serializable {
+
+    public ExecutionOptions(Instant deadline, int maxAttempts, long maxOutputBytes, int maxToolSteps,
+                            int maxConcurrentTools, Duration timeout, SpendLimit spendLimit) {
+        this(deadline, maxAttempts, maxOutputBytes, maxToolSteps, maxConcurrentTools, timeout, spendLimit, null);
+    }
+
+    public ExecutionOptions withInheritedToolEvidence(boolean present) {
+        if (hasInheritedToolEvidence() == present) return this;
+        return new ExecutionOptions(deadline, maxAttempts, maxOutputBytes, maxToolSteps, maxConcurrentTools,
+                requestedTimeout, spendLimit, present ? Boolean.TRUE : null);
+    }
+
+    public boolean hasInheritedToolEvidence() {
+        return Boolean.TRUE.equals(inheritedToolEvidence);
+    }
+
     public record SpendLimit(String destinationDigest, String policyDigest, long egressRevision,
                              com.arte.core.pojo.reference.DefinitionRef rate,
                              com.arte.ainew.pojo.budget.Money maximum) implements Serializable {

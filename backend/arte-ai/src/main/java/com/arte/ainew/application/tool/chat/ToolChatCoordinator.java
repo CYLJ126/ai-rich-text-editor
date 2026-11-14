@@ -10,11 +10,13 @@ import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
+import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.generation.ToolCall;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolCatalogDigests;
@@ -242,6 +244,9 @@ public final class ToolChatCoordinator {
                 phase, run.checkpoint().roundIndex(), List.of(), null, null, permit);
     }
 
+    private record ToolMessage(ChatMessage message, ChatLineage.ToolOutcome evidence) {
+    }
+
     private Mono<ContextSnapshot> modelContext(ToolChatRun run, ToolChatRunSnapshot fixed, ExecutionContext current) {
         if (run.checkpoint().roundIndex() == 0) return Mono.just(fixed.initialContext());
         int previousRound = run.checkpoint().roundIndex() - 1;
@@ -249,7 +254,8 @@ public final class ToolChatCoordinator {
             var previous = steps.stream().filter(s -> s.roundIndex() == previousRound && s.input() instanceof ToolChatStep.Model).findFirst().orElseThrow();
             return executions.find(run.owner(), previous.childExecutionId()).switchIfEmpty(Mono.error(new IllegalStateException("Model child missing")))
                     .flatMap(child -> modelResult(run, fixed, previous, child)).flatMap(result -> {
-                        var messages = new ArrayList<>(((ToolChatStep.Model) previous.input()).context().messages());
+                        var previousContext = ((ToolChatStep.Model) previous.input()).context();
+                        var messages = new ArrayList<>(previousContext.messages());
                         messages.addAll(result.outputs());
                         var byCall = new HashMap<String, ToolChatStep>();
                         steps.stream().filter(s -> s.roundIndex() == previousRound && s.input() instanceof ToolChatStep.Tool)
@@ -277,25 +283,42 @@ public final class ToolChatCoordinator {
                                                                     throw new ProtocolFailure("INVALID_TOOL_RESULT");
                                                             }
                                                             return pair.getT1();
-                                                        });
-                                            }).map(value -> {
-                                                if (!(value instanceof InvocationResult.Tool tool) || tool.value().outcome() != ToolResult.Outcome.SUCCEEDED
-                                                        || !call.callId().equals(tool.value().callId()))
-                                                    throw new ProtocolFailure("INVALID_TOOL_RESULT");
-                                                if (tool.value().output() == null)
-                                                    throw new ProtocolFailure("TOOL_RESULT_NOT_MODEL_READABLE");
-                                                // 只回传已通过执行器 Schema 的业务输出，不外发内部错误、配置、凭据、来源或产物地址。
-                                                String data = CanonicalJson.encode(CanonicalJson.fields("outcome", "SUCCEEDED", "output", ToolCatalogDigests.jsonValue(tool.value().output())));
-                                                return new ChatMessage(CanonicalJson.key(step.childExecutionId(), "tool-message"), ChatMessage.Role.TOOL,
-                                                        List.of(new ChatMessage.Text(data)), List.of(), call.callId());
+                                                        })
+                                                        .map(value -> toolMessage(fixed, run, child, step, call, value));
                                             });
                                 }).collectList().flatMap(outputs -> policies.current(current).map(policy -> {
-                                    messages.addAll(outputs);
+                                    messages.addAll(outputs.stream().map(ToolMessage::message).toList());
+                                    var prior = previousContext.lineage();
+                                    ChatLineage lineage = null;
+                                    if (prior != null) {
+                                        var all = java.util.stream.Stream.concat(prior.tools().stream(), outputs.stream().map(ToolMessage::evidence))
+                                                .distinct().limit(257).toList();
+                                        lineage = new ChatLineage(prior.candidates(), prior.excluded(), prior.unknown() || all.size() > 256,
+                                                all.stream().limit(256).toList(), prior.truncated(), null,
+                                                prior.toolRestricted() || !outputs.isEmpty());
+                                    }
                                     return ToolChatInputs.snapshot(CanonicalJson.key(run.runId(), "model-context", Integer.toString(run.checkpoint().roundIndex())),
-                                            fixed.initialContext(), messages, fixed.tools(), run.updatedAt(), ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
+                                            fixed.initialContext(), messages, fixed.tools(), run.updatedAt(), ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))), lineage);
                                 }));
                     });
         });
+    }
+
+    private ToolMessage toolMessage(ToolChatRunSnapshot fixed, ToolChatRun run, Invocation child, ToolChatStep step,
+                                    ToolCall call, InvocationResult value) {
+        if (!(value instanceof InvocationResult.Tool tool) || tool.value().outcome() != ToolResult.Outcome.SUCCEEDED
+                || !call.callId().equals(tool.value().callId())) {
+            throw new ProtocolFailure("INVALID_TOOL_RESULT");
+        }
+        if (tool.value().output() == null) throw new ProtocolFailure("TOOL_RESULT_NOT_MODEL_READABLE");
+        if (fixed.initialContext().lineage() != null && (!tool.value().sources().isEmpty() || !tool.value().artifacts().isEmpty()))
+            throw new ProtocolFailure("TOOL_RESULT_MANAGED_SOURCE_NOT_SUPPORTED");
+        // Only validated business output enters the model context.
+        String data = CanonicalJson.encode(CanonicalJson.fields("outcome", "SUCCEEDED", "output",
+                ToolCatalogDigests.jsonValue(tool.value().output())));
+        var message = new ChatMessage(CanonicalJson.key(step.childExecutionId(), "tool-message"), ChatMessage.Role.TOOL,
+                List.of(new ChatMessage.Text(data)), List.of(), call.callId());
+        return new ToolMessage(message, new ChatLineage.ToolOutcome(run.runId(), step.childExecutionId(), child.result()));
     }
 
     private Mono<ModelResult> modelResult(ToolChatRun run, ToolChatRunSnapshot fixed, ToolChatStep step, Invocation child) {

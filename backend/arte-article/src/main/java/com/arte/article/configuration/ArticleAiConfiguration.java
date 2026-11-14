@@ -71,10 +71,13 @@ class ArticleAiConfiguration {
                                                       ArticleDocumentCodec codec, ArticleAiContextAdapter sources,
                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
-                                                      IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids) {
+                                                      IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
+                                                      ObjectProvider<com.arte.ainew.api.entry.ChatResultEvidenceService> chatResults,
+                                                      @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
         PublicTransactionRunner tx = persistence.transactions();
         DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
-        return new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts);
+        var adoption = new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts);
+        return publicChat ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
     }
 
     @Bean

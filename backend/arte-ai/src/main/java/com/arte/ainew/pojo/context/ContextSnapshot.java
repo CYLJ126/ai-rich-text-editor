@@ -41,7 +41,17 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
                               ContextBudget budget, long inputTokens, boolean estimatedTokens, String tokenizerVersion,
                               List<Truncation> truncations, String contentDigest, Instant createdAt,
                               Instant expiresAt, AssistantSource assistant,
-                              @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources) implements Serializable {
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) ChatLineage lineage) implements Serializable {
+
+    public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
+                           List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
+                           boolean estimatedTokens, String tokenizerVersion, List<Truncation> truncations,
+                           String contentDigest, Instant createdAt, Instant expiresAt, AssistantSource assistant,
+                           List<SourceRef> historySources) {
+        this(snapshotId, history, modelBinding, messages, fragments, budget, inputTokens, estimatedTokens,
+                tokenizerVersion, truncations, contentDigest, createdAt, expiresAt, assistant, historySources, null);
+    }
 
     public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
                            List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
@@ -155,9 +165,16 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
         ContractChecks.id(snapshotId, "snapshotId");
         historySources = historySources == null ? List.of() : ContractChecks.list(historySources, "historySources", 0, ContractChecks.MAX_ITEMS);
         ContractChecks.unique(historySources, "historySources");
-        ContractChecks.require(history != null || historySources.isEmpty(), "History sources require selected turns");
+        ContractChecks.require(history != null || historySources.isEmpty() || lineage != null && lineage.rewriteSource() != null, "History sources require selected turns");
         if (history != null) {
             ContractChecks.require(!history.turnIds().isEmpty(), "Snapshot history must list actual turns; use null for none");
+        }
+        if (lineage != null) {
+            var actual = history == null ? List.<String>of() : history.turnIds();
+            var proven = lineage.candidates().stream().map(ChatLineage.Candidate::turnId).toList();
+            ContractChecks.unique(proven, "history candidates");
+            ContractChecks.require(actual.containsAll(proven) && (lineage.unknown() || actual.equals(proven)),
+                    "Chat lineage must match actual history");
         }
         Objects.requireNonNull(modelBinding, "modelBinding").requireType("binding");
         messages = ContractChecks.list(messages, "messages", 1, ContractChecks.MAX_ITEMS);

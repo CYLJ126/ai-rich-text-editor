@@ -112,7 +112,7 @@ public final class DefaultChatService implements ChatService {
                             ContextRequest selection = new ContextRequest(input.messages(), new ContextRequest.HistorySelection(
                                     conversation.conversationId(), request.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS),
                                     input.memoryIds(), Stream.concat(conversation.resources().stream(), input.resources().stream()).distinct().toList(),
-                                    input.target(), input.budget());
+                                    input.target(), input.budget(), input.historyMode(), input.rewriteSource());
                             var profile = fixedTurnId == null ? conversation.chatProfile() : assistant;
                             // 解析绑定
                             return bindingManager.resolve(request.binding(), request.capability(), currentContext)
@@ -240,7 +240,7 @@ public final class DefaultChatService implements ChatService {
         ContextSnapshot snapshot = new ContextSnapshot(UUID.randomUUID().toString(), saved.history(), saved.modelBinding(),
                 saved.messages(), saved.fragments(), saved.budget(), saved.inputTokens(), saved.estimatedTokens(),
                 saved.tokenizerVersion(), saved.truncations(), saved.contentDigest(), at,
-                at.plus(properties.limits().snapshotRetention()), saved.assistant(), saved.historySources());
+                at.plus(properties.limits().snapshotRetention()), saved.assistant(), saved.historySources(), saved.lineage());
         ArrayList<AnswerCandidate> candidates = new ArrayList<>(turn.candidates());
         candidates.add(AnswerCandidate.invocation(context.executionId()));
         // 重放已在上层返回原回执；只有新操作沿用原实际输入并追加候选。

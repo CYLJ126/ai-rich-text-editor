@@ -194,16 +194,19 @@ public final class MybatisPayloadPersistence implements ContextSnapshotStore, Ex
 
     @Override
     public Mono<InvocationResult> find(ExecutionOwner owner, String invocationId, ResultRef reference) {
+        return tx(() -> resultInCurrentTransaction(owner, invocationId, reference));
+    }
+
+    public InvocationResult resultInCurrentTransaction(ExecutionOwner owner, String invocationId, ResultRef reference) {
+        requireTransaction();
         var ownerId = ownerKey(owner);
         ContractChecks.id(invocationId, "invocationId");
         Objects.requireNonNull(reference, "reference");
-        return tx(() -> {
-            var row = payloadMapper.result(reference.resultId());
-            if (row == null || !row.ownerKey().equals(ownerId) || !row.invocationKey().equals(key(invocationId))) {
-                return null;
-            }
-            return verified(row, reference);
-        });
+        var row = payloadMapper.result(reference.resultId());
+        if (row == null || !row.ownerKey().equals(ownerId) || !row.invocationKey().equals(key(invocationId))) {
+            return null;
+        }
+        return verified(row, reference);
     }
 
     @Override

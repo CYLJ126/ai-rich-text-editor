@@ -127,7 +127,16 @@ public final class ToolChatQueryService {
                 if (child.state() != Invocation.State.SUCCEEDED || !id.equals(child.request().context().parentExecutionId())
                         || !c.run().result().equals(child.result()))
                     return Mono.error(new IllegalStateException("Run final answer identity mismatch"));
-                return results.find(owner, c.link().finalInvocationId(), c.run().result())
+                return runs.snapshot(owner, id).switchIfEmpty(missing()).flatMap(snapshot -> {
+                            var initial = snapshot.initialContext();
+                            if (initial.lineage() == null) return Mono.empty();
+                            return com.arte.ainew.application.context.ChatLineageAccess.run(id, initial.lineage(), initial.sources(),
+                                            context, runs, executions, results, authorization)
+                                    .flatMap(evidence -> authorization.resourceContexts().authorize(evidence.sources(),
+                                                    com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose.REPLAY, context)
+                                            .then(com.arte.ainew.application.context.ChatLineageAccess.requireTools(evidence.lineage(),
+                                                    context, executions, authorization)));
+                        }).then(results.find(owner, c.link().finalInvocationId(), c.run().result()))
                         .switchIfEmpty(Mono.error(new IllegalStateException("Committed Run answer is missing")))
                         .flatMap(value -> value instanceof InvocationResult.Generation g ? Mono.just(new Answer(id, c.link().finalInvocationId(), g))
                                 : Mono.error(new IllegalStateException("Run final answer type mismatch")));

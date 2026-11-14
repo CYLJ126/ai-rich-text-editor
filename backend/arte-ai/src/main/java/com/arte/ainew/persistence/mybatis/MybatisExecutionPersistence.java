@@ -549,6 +549,16 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
         });
     }
 
+    public boolean containsCandidateInCurrentTransaction(ExecutionOwner owner, String conversationId, String turnId,
+                                                         AnswerCandidate candidate) {
+        requirePhysicalTransaction();
+        var conversation = workspaceSnapshot(admission.conversationSnapshot(hash(conversationId), false), Conversation.class);
+        if (conversation == null || !conversation.owner().equals(owner) || conversation.state() != Conversation.State.ACTIVE)
+            return false;
+        var turn = workspaceSnapshot(admission.turnSnapshot(hash(turnId), false), Turn.class);
+        return turn != null && turn.conversationId().equals(conversationId) && turn.candidates().contains(candidate);
+    }
+
     @Override
     public Mono<StoreOutcome<Invocation>> accept(Accept command) {
         Objects.requireNonNull(command, "command");

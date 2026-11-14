@@ -1,8 +1,10 @@
 package com.arte.article.application;
 
+import com.arte.ainew.api.entry.ChatResultEvidenceService;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
@@ -14,6 +16,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
@@ -23,9 +26,11 @@ import com.arte.core.utils.ContentDigests;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static com.arte.article.application.ArticleAiService.*;
 import static com.arte.article.contract.ArticleErrorCode.*;
@@ -43,6 +48,16 @@ public final class ArticleAiAdoptionService {
     public static final String COMMAND = "article:ai:adopt";
     public static final String SECTION_SCHEMA = "article:section-summary:v1";
     public static final String SCHEMA = "article:ai-adopt:v1";
+    public static final String CHAT_COMMAND = "article:chat:adopt";
+    private ChatResultEvidenceService chatResults;
+    private Clock proposalClock;
+
+    public ArticleAiAdoptionService publicChat(ChatResultEvidenceService chatResults, Clock clock) {
+        store.verifyChatProposalSchema();
+        this.chatResults = java.util.Objects.requireNonNull(chatResults);
+        this.proposalClock = java.util.Objects.requireNonNull(clock);
+        return this;
+    }
 
     private final ArticleAiService ai;
     private final ArticleAiStore store;
@@ -88,6 +103,188 @@ public final class ArticleAiAdoptionService {
     public Mono<CommandReceipt<Adopted>> receipt(TrustedActor actor, Target target, String key) {
         return database(() -> visibleReceipt(actor, target, previous(actor, target, key)
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    public Mono<ArticleChatProposal.Availability> chatAvailability(TrustedActor actor, Authentication auth, ArticleChatProposal.Locate locate) {
+        return chatEvidence(actor, auth, locate).flatMap(checked -> database(() -> tx.readOnly(() ->
+                availability(actor, locate.target(), checked.evidence()))));
+    }
+
+    public Mono<ArticleChatProposal.Preview> prepareChat(TrustedActor actor, Authentication auth, ArticleChatProposal.Prepare input) {
+        var target = input.locate().target();
+        return chatEvidence(actor, auth, input.locate()).flatMap(checked -> database(() -> {
+            var evidence = checked.evidence();
+            var preview = tx.readOnly(() -> {
+                requireChatAction(actor, target, input.action(), evidence);
+                String canonical = input.base() == null ? null : ai.base(actor, target, input.base(), false);
+                String original = null;
+                if (input.range() != null) {
+                    var range = input.range();
+                    original = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
+                    if (original == null || !ArticleAiDocument.supportsRange(canonical, range.nodeId()))
+                        throw new ArticleFailure(STALE_ANCHOR);
+                }
+                if (input.action() == ArticleChatProposal.Action.SUMMARY)
+                    original = articles.revision(target, input.base().revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata().summary();
+                var fixed = new ArticleChatProposal.Fixed(input, evidence.result(),
+                        canonical == null ? null : ContentDigests.sha256(canonical), proposalClock.instant().plusSeconds(900));
+                return new ArticleChatProposal.Preview(UUID.randomUUID().toString(), fixed, evidence.text(), original);
+            });
+            store.saveChatProposal(subject(actor), target, preview.proposalId(), preview.fixed());
+            return preview;
+        }));
+    }
+
+    public Mono<CommandReceipt<Adopted>> adoptChat(TrustedActor actor, Authentication auth, ArticleChatProposal.Confirm input, CommandMeta meta) {
+        requireChatEnabled();
+        var target = input.target();
+        var fields = List.of(CanonicalJson.digest(input));
+        return database(() -> receipts.find(new CommandIdentity(subject(actor), scope(target), CHAT_COMMAND, meta.operationKey())))
+                .flatMap(previous -> {
+                    if (previous.isPresent()) {
+                        if (!previous.get().requestDigest().equals(DefaultCommandExecutor.digest(fields)))
+                            return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
+                        return Mono.just(visibleReceipt(actor, target, previous.get()));
+                    }
+                    return database(() -> chatProposal(actor, input, false))
+                            .flatMap(fixed -> chatEvidence(actor, auth, fixed.selection().locate())
+                                    .flatMap(checked -> database(() -> applyChat(actor, input, meta, fields, fixed, checked))));
+                });
+    }
+
+    public Mono<CommandReceipt<Adopted>> chatReceipt(TrustedActor actor, Target target, String key) {
+        requireChatEnabled();
+        return database(() -> visibleReceipt(actor, target, receipts.find(new CommandIdentity(subject(actor), scope(target), CHAT_COMMAND, key))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    private CommandReceipt<Adopted> applyChat(TrustedActor actor, ArticleChatProposal.Confirm input, CommandMeta meta, List<String> fields,
+                                              ArticleChatProposal.Fixed fixed, ChatEvidence checked) {
+        var target = input.target();
+        var evidence = checked.evidence();
+        var choice = fixed.selection();
+        var action = choice.action();
+        var gates = new ArrayList<AccessRequest>();
+        gates.add(read(target));
+        if (action == ArticleChatProposal.Action.NEW_ARTICLE) gates.add(create(target));
+        else gates.add(edit(target));
+        if (!evidence.sources().isEmpty()) gates.add(export(target));
+        return tx.required(() -> guard.inCurrentTransaction(actor, gates, () -> commands.execute(actor, meta, scope(target),
+                CHAT_COMMAND, SCHEMA, Adopted.class, fields, () -> {
+                }, existing -> requireReceiptTarget(actor, target, existing, true), operation -> {
+                    if (!fixed.equals(chatProposal(actor, input, true)) || !fixed.result().equals(evidence.result())) {
+                        throw new ArticleFailure(SOURCE_CHANGED);
+                    }
+                    requireLinked(actor, choice.locate(), true);
+                    chatResults.requireForAdoption(evidence, checked.context());
+                    requirePropagation(target, evidence, true);
+                    if (choice.base() != null) {
+                        var canonical = ai.base(actor, target, choice.base(), true);
+                        if (!fixed.targetDigest().equals(ContentDigests.sha256(canonical)))
+                            throw new ArticleFailure(STALE_ANCHOR);
+                    }
+                    String text = ArticleAiDocument.normalize(input.edited() == null ? evidence.text() : input.edited());
+                    var destination = action == ArticleChatProposal.Action.NEW_ARTICLE ? Destination.NEW_ARTICLE : Destination.EDITOR;
+                    var task = switch (action) {
+                        case REPLACE -> Task.REWRITE;
+                        case SUMMARY -> Task.SUMMARIZE;
+                        default -> null;
+                    };
+                    var selection = new Selection(choice.range() == null ? Material.NONE : Material.RANGE, choice.base(),
+                            choice.range(), false, false, null);
+                    String invocation = evidence.query().candidate().executionId();
+                    var proposal = new Proposal(invocation, evidence.executionVersion(), evidence.result().contentDigest(), evidence.text(), null,
+                            selection, task, evidence.sources(), evidence.truncations(), null);
+                    var apply = new Apply(target, invocation, proposal.resultDigest(), destination, input.edited(), input.title(),
+                            input.editorInstance(), null, null);
+                    var written = write(actor, apply, proposal, null, text,
+                            new CommandMeta(ContentDigests.key("article-chat-adoption-write", operation), meta.traceId()));
+                    var result = new Adopted(invocation, proposal.resultVersion(), proposal.resultDigest(), ContentDigests.sha256(text),
+                            documentDigest(actor, written), input.edited() != null, destination, target, written.target(), written.articleVersion(),
+                            written.revision(), written.draftId(), written.draftRevision(), evidence.sources(), "COPY_APPROVED");
+                    return new DefaultCommandExecutor.Result<>(result,
+                            written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
+                })));
+    }
+
+    private record ChatEvidence(ChatResultEvidenceService.Evidence evidence,
+                                com.arte.ainew.common.execution.ExecutionContext context) {
+    }
+
+    private Mono<ChatEvidence> chatEvidence(TrustedActor actor, Authentication auth, ArticleChatProposal.Locate locate) {
+        requireChatEnabled();
+        return database(() -> tx.readOnly(() -> {
+            authorization.require(actor, read(locate.target()));
+            requireLinked(actor, locate, false);
+            return Boolean.TRUE;
+        })).then(ai.readContext(auth, locate.target(), true, current -> {
+            sameActor(actor, current);
+            return chatResults.find(locate.candidate(), current).map(evidence -> new ChatEvidence(evidence, current));
+        }));
+    }
+
+    private void requireChatEnabled() {
+        if (chatResults == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
+    }
+
+    private void requireLinked(TrustedActor actor, ArticleChatProposal.Locate locate, boolean current) {
+        var target = locate.target();
+        if (store.linkedArticle(subject(actor), target.scope(), locate.candidate().conversationId(), current)
+                .filter(target.articleId()::equals).isEmpty()) throw new ArticleFailure(NOT_FOUND);
+    }
+
+    private ArticleChatProposal.Fixed chatProposal(TrustedActor actor, ArticleChatProposal.Confirm input, boolean current) {
+        return store.chatProposal(subject(actor), input.target(), input.proposalId(), current)
+                .orElseThrow(() -> new ArticleFailure(AI_OPERATION_EXPIRED));
+    }
+
+    private ArticleChatProposal.Availability availability(TrustedActor actor, Target target, ChatResultEvidenceService.Evidence evidence) {
+        if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE)
+            return new ArticleChatProposal.Availability(List.of(), evidence.adoption().name());
+        if (!canPropagate(target, evidence, false) || !evidence.sources().isEmpty() && !allowed(actor, export(target)))
+            return new ArticleChatProposal.Availability(List.of(), PROPAGATION_DENIED.name());
+        var actions = new ArrayList<ArticleChatProposal.Action>();
+        if (allowed(actor, edit(target))) {
+            actions.add(ArticleChatProposal.Action.APPEND);
+            actions.add(ArticleChatProposal.Action.REPLACE);
+            actions.add(ArticleChatProposal.Action.SUMMARY);
+        }
+        if (allowed(actor, create(target))) actions.add(ArticleChatProposal.Action.NEW_ARTICLE);
+        return new ArticleChatProposal.Availability(List.copyOf(actions), actions.isEmpty() ? ACCESS_DENIED.name() : null);
+    }
+
+    private void requireChatAction(TrustedActor actor, Target target, ArticleChatProposal.Action action, ChatResultEvidenceService.Evidence evidence) {
+        var available = availability(actor, target, evidence);
+        if (!available.actions().contains(action)) throw new ArticleFailure(PROPAGATION_DENIED);
+    }
+
+    private boolean allowed(TrustedActor actor, AccessRequest request) {
+        return authorization.check(actor, request).allowed();
+    }
+
+    private void requirePropagation(Target target, ChatResultEvidenceService.Evidence evidence, boolean current) {
+        if (!canPropagate(target, evidence, current)) throw new ArticleFailure(PROPAGATION_DENIED);
+    }
+
+    private boolean canPropagate(Target target, ChatResultEvidenceService.Evidence evidence, boolean current) {
+        if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE) return false;
+        if (evidence.sources().isEmpty()) return true;
+        // This path only creates copies of explicitly exportable formal content from the linked article.
+        return evidence.sources().stream().allMatch(source -> {
+            var ref = source.resource();
+            return sources.resourceType().equals(ref.resourceType()) && target.articleId().equals(ref.resourceId())
+                    && ref.draftId() == null && ArticleCollectionQa.qualifier(ref.rangeRef()) == null;
+        }) && articles.head(target.scope().tenantId(), target.articleId(), current)
+                .filter(head -> "UNRESTRICTED".equals(head.restriction())).isPresent();
+    }
+
+    private static AccessRequest create(Target target) {
+        return new AccessRequest(target.scope(), new ResourceRef(target.scope().tenantId(), WORKSPACE, target.scope().workspaceId()),
+                ARTICLE_CREATE, "article-chat-adoption");
+    }
+
+    private static AccessRequest export(Target target) {
+        return new AccessRequest(target.scope(), read(target).resource(), ARTICLE_EXPORT, "article-chat-adoption");
     }
 
     public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {

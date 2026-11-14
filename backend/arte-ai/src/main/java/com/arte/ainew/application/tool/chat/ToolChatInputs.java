@@ -31,6 +31,11 @@ public final class ToolChatInputs {
                 "schemas", tools.entries().stream().map(e -> e.inputSchema().document()).toList()));
     }
 
+    private static String digest(List<ChatMessage> messages, ToolSetSnapshot tools, com.arte.ainew.pojo.context.ChatLineage lineage) {
+        String legacy = digest(messages, tools);
+        return lineage == null ? legacy : CanonicalJson.digest(CanonicalJson.fields("input", legacy, "lineage", lineage));
+    }
+
     public static long estimate(List<ChatMessage> messages, ToolSetSnapshot tools, NewAiProperties.Limits limits) {
         if (messages.isEmpty() || messages.size() > com.arte.ainew.common.validation.ContractChecks.MAX_ITEMS
                 || messages.stream().mapToLong(ChatMessage::characterCount).sum() > com.arte.ainew.common.validation.ContractChecks.MAX_TEXT_CHARS)
@@ -48,6 +53,11 @@ public final class ToolChatInputs {
 
     public static ContextSnapshot snapshot(String id, ContextSnapshot original, List<ChatMessage> messages,
                                            ToolSetSnapshot tools, Instant at, NewAiProperties.Limits limits) {
+        return snapshot(id, original, messages, tools, at, limits, original.lineage());
+    }
+
+    public static ContextSnapshot snapshot(String id, ContextSnapshot original, List<ChatMessage> messages, ToolSetSnapshot tools,
+                                           Instant at, NewAiProperties.Limits limits, com.arte.ainew.pojo.context.ChatLineage lineage) {
         if (!original.sources().isEmpty()) {
             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
         }
@@ -55,13 +65,13 @@ public final class ToolChatInputs {
         if (tokens > original.budget().maxInputTokens())
             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
         return new ContextSnapshot(id, original.history(), original.modelBinding(), messages, List.of(), original.budget(),
-                tokens, true, TOKENIZER, List.of(), digest(messages, tools), at, original.expiresAt(), original.assistant());
+                tokens, true, TOKENIZER, List.of(), digest(messages, tools, lineage), at, original.expiresAt(), original.assistant(), List.of(), lineage);
     }
 
     public static void verify(ContextSnapshot input, ToolSetSnapshot tools, NewAiProperties.Limits limits) {
         if (!TOKENIZER.equals(input.tokenizerVersion()) || !input.estimatedTokens()
                 || input.inputTokens() != estimate(input.messages(), tools, limits)
-                || !input.contentDigest().equals(digest(input.messages(), tools))
+                || !input.contentDigest().equals(digest(input.messages(), tools, input.lineage()))
                 || !input.sources().isEmpty() || !input.truncations().isEmpty())
             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
     }

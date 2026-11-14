@@ -1,11 +1,18 @@
 package com.arte.ainew.pojo.entry;
 
 import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.context.ContextRequest.HistoryMode;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.context.ResourceSelection;
+import com.arte.ainew.pojo.context.ResultSelection;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
 import java.util.List;
@@ -75,7 +82,18 @@ public final class ChatCommands {
                          DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
                          GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
                          ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets,
-                         Map<String, String> toolBudgetRefs) {
+                         Map<String, String> toolBudgetRefs,
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ResourceSelection> resources,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) HistoryMode historyMode,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) ResultSelection rewriteSource) {
+        public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
+                      DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
+                      GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                      ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs) {
+            this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef,
+                    maxInputTokens, generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs, List.of(), null, null);
+        }
+
         public Intent {
             ContractChecks.id(conversationId, "conversationId");
             ContractChecks.range(conversationVersion, "conversation version", 0, Long.MAX_VALUE - 1);
@@ -88,6 +106,10 @@ public final class ChatCommands {
             ContractChecks.range(timeoutSeconds, "timeoutSeconds", 1, 3600);
             Objects.requireNonNull(generation, "generation");
             runBudgets = ContractChecks.list(runBudgets == null ? List.of() : runBudgets, "runBudgets", 0, 8);
+            ContractChecks.require(rewriteSource == null || rewriteSource.query().conversationId().equals(conversationId),
+                    "Rewrite source must belong to the same conversation");
+            resources = ContractChecks.list(resources == null ? List.of() : resources, "resources", 0, 16);
+            ContractChecks.unique(resources, "resources");
             toolBudgetRefs = toolBudgetRefs == null ? Map.of() : Map.copyOf(toolBudgetRefs);
             ContractChecks.require(toolBudgetRefs.size() <= ContractChecks.MAX_TOOLS, "Too many tool budgets");
             toolBudgetRefs.forEach((id, ref) -> {
@@ -99,7 +121,18 @@ public final class ChatCommands {
 
     public record Plan(Intent intent, Settings settings, AcceptedExecution.Kind kind, String inputDigest,
                        String configurationDigest, List<Money> fees, List<String> accountRefs, long inputTokens,
-                       String reusableScopeDigest, List<String> historyTurnIds) {
+                       String reusableScopeDigest, List<String> historyTurnIds, Materials materials) {
+    }
+
+    public record Materials(List<ResourceVersionRef> resolved, List<SourceRef> included,
+                            List<ContextSnapshot.Truncation> truncations,
+                            List<MaterialCoverage> coverage,
+                            HistoryMode historyMode, int excludedHistory, boolean historyEvidenceIncomplete,
+                            ResultSelection rewriteSource) {
+    }
+
+    public record MaterialCoverage(ResourceVersionRef reference, String citationId, long includedCharacters,
+                                   long omittedCharacters, String previewText) {
     }
 
     public enum Confirmation {ONCE, REMEMBER, REUSE}
@@ -113,7 +146,8 @@ public final class ChatCommands {
 
     public record Preview(String confirmation, Settings effective, AcceptedExecution.Kind kind, List<Money> fees,
                           List<String> accountRefs, long inputTokens, long maxInputTokens, int maxOutputTokens,
-                          Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds) {
+                          Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds,
+                          Materials materials) {
     }
 
     public record Registered(String conversationId, AcceptedExecution.Kind kind, Plan plan, String requestDigest,

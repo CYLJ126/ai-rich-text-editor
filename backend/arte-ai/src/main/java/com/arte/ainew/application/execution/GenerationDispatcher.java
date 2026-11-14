@@ -234,7 +234,8 @@ public final class GenerationDispatcher {
                                                         return java.util.Optional.of(root.tools());
                                                     });
                                         }
-                                            return admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current)
+                                            return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, executionStore, admissionAuthorization)
+                                                    .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
                                                     .then(tools.flatMap(set -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
                                                 admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, set.orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
                                                         .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate, set.orElse(null), permit, permit.connection().providerId())))));
@@ -534,11 +535,14 @@ public final class GenerationDispatcher {
             var gatewayTerminal = new AtomicBoolean();
             var signals = Flux.defer(() -> {
                         timing.mark("GATEWAY_SUBSCRIBED");
-                        Flux<GenerationSignal> output = admissionAuthorization.resourceContexts()
-                                .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context())
+                        Flux<GenerationSignal> output = com.arte.ainew.application.context.ChatLineageAccess
+                                .requireTools(prepared.snapshot().lineage(), prepared.request().context(), executionStore, admissionAuthorization)
+                                .then(admissionAuthorization.resourceContexts()
+                                        .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context()))
                                 .thenMany(Flux.defer(() -> prepared.tools() == null
                                         ? modelGateway.generate(call) : modelGateway.generate(call, prepared.tools())));
-                        if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()) {
+                        if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()
+                                || prepared.request().options().spendLimit() != null) {
                             return output.contextWrite(context -> context.put(ContextSnapshot.class, prepared.snapshot()));
                         }
                         return output;
@@ -566,7 +570,9 @@ public final class GenerationDispatcher {
                             log.error("AI gateway flow interrupted, invocationId={}, traceId={}, attemptId={}, type={}",
                                     message.invocationId(), timing.traceId(), claimed.attemptId(), error.getClass().getName(), SafeExceptionDiagnostics.forLogging(error));
                         }
-                        if (error instanceof AccessDeniedException && !prepared.snapshot().sources().isEmpty()) {
+                        if (error instanceof AccessDeniedException && (!prepared.snapshot().sources().isEmpty()
+                                || prepared.snapshot().lineage() != null && prepared.snapshot().lineage().toolRestricted())
+                                || error instanceof AdmissionException admission && confirmedPlanUnavailable(prepared, admission)) {
                             return Flux.just(new GenerationSignal.Failure(new ExecutionError("SOURCE_UNAVAILABLE",
                                     ExecutionError.Phase.AUTHORIZATION, false, ExecutionError.SideEffect.NONE,
                                     ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()), Usage.unknown(), null));
@@ -688,8 +694,7 @@ public final class GenerationDispatcher {
                     String output = result.outputs().stream().flatMap(value -> value.content().stream())
                             .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
                             .map(ChatMessage.Text::text).reduce("", String::concat);
-                    boolean valid = result.structuredOutput() == null && prepared.snapshot().fragments().stream()
-                            .map(ContextSnapshot.Fragment::source).toList().containsAll(result.sources())
+                    boolean valid = result.structuredOutput() == null && prepared.snapshot().sources().containsAll(result.sources())
                             && result.model().providerId().equals(prepared.providerId())
                             && result.outputs().stream().allMatch(value -> (value.toolCalls().isEmpty() || prepared.tools() != null
                             && value.toolCalls().stream().allMatch(c -> prepared.tools().entries().stream().anyMatch(e -> e.binding().tool().tool().definition().equals(c.tool()))))

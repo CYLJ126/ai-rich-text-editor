@@ -3,6 +3,7 @@ package com.arte.article.transport;
 import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleAiService;
 import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
@@ -107,6 +108,28 @@ public class ArticleAiController {
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adopt(Authentication auth, @RequestBody Apply body,
                                                                                           @RequestHeader("Idempotency-Key") String key) {
         return adoption.adopt(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
+    }
+
+    @PostMapping("/chat-proposal/availability")
+    public Mono<ResultContext<ArticleChatProposal.Availability>> chatAvailability(Authentication auth, @RequestBody ArticleChatProposal.Locate body) {
+        return adoption.chatAvailability(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
+    @PostMapping("/chat-proposal/prepare")
+    public Mono<ResultContext<ArticleChatProposal.Preview>> prepareChat(Authentication auth, @RequestBody ArticleChatProposal.Prepare body) {
+        return adoption.prepareChat(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
+    @PostMapping("/chat-proposal/adopt")
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptChat(Authentication auth,
+                                                                                              @RequestBody ArticleChatProposal.Confirm body, @RequestHeader("Idempotency-Key") String key) {
+        return adoption.adoptChat(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString()))
+                .map(ResultContext::success);
+    }
+
+    @PostMapping("/chat-proposal/receipt")
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> chatReceipt(@RequestBody ReceiptQuery body) {
+        return adoption.chatReceipt(actors.currentActor(), body.target(), body.key()).map(ResultContext::success);
     }
 
     /** 核对原采纳操作的回执。 */

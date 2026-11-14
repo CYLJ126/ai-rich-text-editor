@@ -37,6 +37,7 @@ public class NewAiChatCommandController {
     private static final Set<String> READ = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
     private static final Set<String> SEND = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
     private final ChatCommandService commands;
+    private final com.arte.ainew.api.entry.ChatResultEvidenceService results;
     private final NewAiHttpContext contexts;
     private final ObjectProvider<ToolManagementAccess> toolAccess;
     private final Duration controlTimeout;
@@ -44,7 +45,15 @@ public class NewAiChatCommandController {
 
     public NewAiChatCommandController(ChatCommandService commands, NewAiHttpContext contexts,
                                       ObjectProvider<ToolManagementAccess> toolAccess, NewAiProperties properties) {
+        this(commands, contexts, toolAccess, properties, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public NewAiChatCommandController(ChatCommandService commands, NewAiHttpContext contexts,
+                                      ObjectProvider<ToolManagementAccess> toolAccess, NewAiProperties properties,
+                                      com.arte.ainew.api.entry.ChatResultEvidenceService results) {
         this.commands = commands;
+        this.results = results;
         this.contexts = contexts;
         this.toolAccess = toolAccess;
         this.maximumTimeout = properties.limits().maximumTimeout();
@@ -130,6 +139,18 @@ public class NewAiChatCommandController {
         return contexts.read(request.scope(), READ, controlTimeout, false,
                         current -> commands.status(request.conversationId(), request.operationKey(), current))
                 .map(value -> success(value, locale)).defaultIfEmpty(success(null, locale));
+    }
+
+    public record CandidateQuery(@Valid @NotNull ConversationRequests.Scope scope,
+                                 @NotNull com.arte.ainew.api.entry.ChatResultEvidenceService.Query candidate) {
+    }
+
+    @PostMapping("/result-evidence")
+    public Mono<ResultContext<com.arte.ainew.api.entry.ChatResultEvidenceService.Evidence>> resultEvidence(
+            @Valid @RequestBody CandidateQuery request, Locale locale) {
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> results.find(request.candidate(), current))
+                .map(value -> success(value, locale));
     }
 
     @PostMapping("/recent")

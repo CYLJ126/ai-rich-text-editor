@@ -167,7 +167,7 @@ public class ToolChatLoopTest {
                             : List.of(new ControlConfiguration.Budget("wallet", f.owner, money("100"), model.rate()), new ControlConfiguration.Budget("tool-wallet", f.owner,
                             new Money(new BigDecimal("10"), paidPrice.perCall().currency()), paidPrice.rate())));
             var resolver = new TestAuthorizationResolver(properties);
-            authorization = com.arte.ainew.testing.TestAuthorizations.create(new com.arte.ainew.spi.auth.ExecutionAuthorizationResolver() {
+            var currentResolver = new com.arte.ainew.spi.auth.ExecutionAuthorizationResolver() {
                 public Mono<ExecutionAuthorization> resolve(String name, String tenant, String workspace, Set<String> required) {
                     return allowed.get() ? resolver.resolve(name, tenant, workspace, required) : Mono.error(new AccessDeniedException("revoked"));
                 }
@@ -176,7 +176,20 @@ public class ToolChatLoopTest {
                     if (!allowed.get()) throw new AccessDeniedException("revoked");
                     resolver.requireInCurrentTransaction(context);
                 }
-            }, properties, f.clock);
+            };
+            authorization = com.arte.ainew.testing.TestAuthorizations.create(currentResolver, properties, f.clock,
+                    properties.source(currentResolver), f.io, (invocation, current, operation) -> {
+                        if (!allowed.get()) return Mono.error(new AccessDeniedException("revoked"));
+                        return Mono.just(new com.arte.ainew.spi.auth.ToolInvocationAccess.Permit() {
+                            public ExecutionAuthorization authorization() {
+                                return current.authorization();
+                            }
+
+                            public void requireInCurrentTransaction() {
+                                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                            }
+                        });
+                    });
             catalog = new TestControlCatalog(properties, authorization, f.clock);
             if (paidPrice != null) {
                 f.billing = new com.arte.ainew.application.tool.billing.ToolBillingService(authorization, catalog.readAdapter(), catalog.readAdapter(), f.executions, f.executions, f.executions);
@@ -393,6 +406,23 @@ public class ToolChatLoopTest {
             assertEquals(1, r.f.invocations.get());
             assertTrue(r.sent.stream().allMatch(request -> request.messages().getFirst().content()
                     .equals(List.of(new ChatMessage.Text("Write concise answers."))) && request.tools().size() == 1));
+            var reader = new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(r.conversations, r.authorization,
+                    r.f.executions, r.f.payloads, r.runs);
+            var query = new com.arte.ainew.api.entry.ChatResultEvidenceService.Query(r.conversation, accepted.turnId(),
+                    com.arte.ainew.pojo.conversation.AnswerCandidate.run(accepted.executionId()));
+            var answer = reader.find(query, r.context).block(WAIT);
+            assertEquals(com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED, answer.adoption());
+            assertEquals(1, answer.lineage().tools().size());
+            var modelContext = r.runs.steps(r.f.owner, accepted.executionId()).block(WAIT).stream()
+                    .filter(step -> step.roundIndex() == 1 && step.input() instanceof ToolChatStep.Model)
+                    .map(step -> ((ToolChatStep.Model) step.input()).context()).findFirst().orElseThrow();
+            assertEquals(answer.lineage().tools(), modelContext.lineage().tools());
+            var version = r.conversations.find(r.conversation, r.context).block(WAIT).version();
+            var history = r.history.load(new com.arte.ainew.pojo.context.ContextRequest.HistorySelection(r.conversation, version,
+                    List.of(), 10), "model", r.context, com.arte.ainew.pojo.context.ContextRequest.HistoryMode.DEFAULT).block(WAIT);
+            assertEquals(answer.lineage().tools(), history.lineage().tools());
+            assertTrue(history.lineage().toolRestricted());
+
         }
     }
 

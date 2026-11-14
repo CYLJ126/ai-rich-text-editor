@@ -3,6 +3,7 @@ package com.arte.ainew.spi.adapter;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
 
@@ -29,6 +30,13 @@ public interface ResourceContextAdapter {
      * 先授权读取与外发再解析固定资源和范围，返回完整所选文本及摘要。容量裁剪由 AI 组装服务执行。
      */
     Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context);
+
+    /**
+     * Pin a selection to the authoritative resource version and content digest after authorization.
+     */
+    default Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context) {
+        return Mono.error(new org.springframework.security.access.AccessDeniedException("AI source unavailable"));
+    }
 
     enum Purpose {
         PREPARE, ADMISSION, DISPATCH, EXTERNAL_SEND, REPLAY, HISTORY, CONVERSATION

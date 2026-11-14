@@ -18,7 +18,13 @@ import java.io.Serializable;
  * @since 2026/10/4 22:01 ✾
  */
 public record ResourceVersionRef(String resourceType, String resourceId, String version,
-                                 String draftId, String rangeRef, String contentDigest) implements Serializable {
+                                 String draftId, String rangeRef, String contentDigest,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                 Long draftRevision) implements Serializable {
+
+    public ResourceVersionRef(String resourceType, String resourceId, String version, String draftId, String rangeRef, String contentDigest) {
+        this(resourceType, resourceId, version, draftId, rangeRef, contentDigest, null);
+    }
 
     public ResourceVersionRef {
         ContractChecks.id(resourceType, "resourceType");
@@ -30,6 +36,7 @@ public record ResourceVersionRef(String resourceType, String resourceId, String 
         if (version != null) {
             ContractChecks.require(!version.equalsIgnoreCase("latest"), "Resource version must be fixed");
         }
+        ContractChecks.require(draftRevision == null || draftId != null && draftRevision >= 0, "Invalid draft revision");
         if (contentDigest != null || draftId != null) {
             ContractChecks.digest(contentDigest, "contentDigest");
         }
