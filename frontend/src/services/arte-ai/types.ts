@@ -154,6 +154,7 @@ export interface ConversationListItem extends ConversationTitleMetadata {
   sortActivityAt: string;
   createdAt: string;
   statisticsReady: boolean;
+  executionState?: 'PENDING' | 'INVOCATION' | 'TOOL_CHAT_RUN' | null;
 }
 
 export interface ConversationCursorPage {

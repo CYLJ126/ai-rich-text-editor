@@ -27,6 +27,7 @@ export default function ArticleWritingPage({
                                              keywordSearch,
                                              esProjection,
                                              aiWriting,
+                                             aiSharedChat,
                                              automation,
                                              automationAgent,
                                              router,
@@ -39,6 +40,7 @@ export default function ArticleWritingPage({
   publicTags?: boolean;
   governance?: boolean;
   aiWriting?: boolean;
+  aiSharedChat?: boolean;
   automation?: boolean;
   automationAgent?: boolean;
   collaboration: boolean;
@@ -137,6 +139,7 @@ export default function ArticleWritingPage({
           chatUserId,
           headingId,
           aiWriting,
+          aiSharedChat,
           automation,
           automationAgent,
           aiConversationId: params.get('aiConversation') ?? undefined,

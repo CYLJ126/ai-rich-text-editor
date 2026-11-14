@@ -478,16 +478,36 @@ export function useArticleWritingSession(
     return resume.current();
   };
 
-  const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase) => {
-    const unchanged = () => isCurrent() && !state.dirty && !state.pending && !state.markdown && !inFlight.current
-      && (!base || state.articleVersion === base.articleVersion && state.revisionNo === base.revisionNo
-        && state.draft?.draftId === base.draftId && state.draft?.draftRevision === base.draftRevision);
-    if (!unchanged()) return false;
+  const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase, metadataOnly = false) => {
+    if (value.target.articleId !== target.articleId || value.target.scope.tenantId !== target.scope.tenantId ||
+      value.target.scope.workspaceId !== target.scope.workspaceId) return false;
+    const sameBase = () => (!base || state.articleVersion === base.articleVersion && state.revisionNo === base.revisionNo
+      && state.draft?.draftId === base.draftId && state.draft?.draftRevision === base.draftRevision);
+    const unchanged = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current && sameBase()
+      && (metadataOnly || (!state.dirty && !state.markdown && !composition.current));
+    if (!isCurrent() || (!metadataOnly && !unchanged())) return false;
     const [fresh, draft] = await Promise.all([
       getWritingArticle(target), value.draftId ? getWritingDraft(target, value.draftId) : Promise.resolve(undefined),
     ]);
-    if (!unchanged() || (draft ? draft.draft.draftRevision !== value.draftRevision
-      : fresh.article.articleVersion !== value.articleVersion || fresh.article.revisionNo !== value.revisionNo)) return false;
+    if (!isCurrent() || !supportsArticleSchema(fresh.document.schemaVersion) ||
+      fresh.article.articleId !== target.articleId || fresh.article.scope.tenantId !== target.scope.tenantId ||
+      fresh.article.scope.workspaceId !== target.scope.workspaceId) return false;
+    const exactReceipt = fresh.article.articleVersion === value.articleVersion && fresh.article.revisionNo === value.revisionNo;
+    if (metadataOnly) {
+      if (fresh.article.articleVersion < value.articleVersion ||
+        remoteDetail.current.article.articleVersion > fresh.article.articleVersion) return false;
+      const canAdvance = exactReceipt && unchanged() && !state.draft && !state.dirty && !state.markdown && !composition.current;
+      // Summary metadata never replaces the Tiptap/Markdown buffer or its history.
+      remoteDetail.current = fresh;
+      if (canAdvance) {
+        state.articleVersion = fresh.article.articleVersion;
+        state.revisionNo = fresh.article.revisionNo;
+        setSavedChanges(true);
+      }
+      publish();
+      return canAdvance || state.articleVersion === fresh.article.articleVersion;
+    }
+    if (!unchanged() || (draft ? draft.draft.draftRevision !== value.draftRevision : !exactReceipt)) return false;
     const next = JSON.parse((draft ?? fresh).document.canonicalJson) as JSONContent;
     loadDocument(next, value.destination === 'EDITOR');
     remoteDetail.current = fresh;
@@ -500,6 +520,7 @@ export function useArticleWritingSession(
     state.revisionNo = value.revisionNo;
     state.generation++;
     setStatus('saved');
+    setSavedChanges(true);
     setError('');
     publish();
     return true;

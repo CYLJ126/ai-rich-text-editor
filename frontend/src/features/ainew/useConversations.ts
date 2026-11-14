@@ -21,7 +21,7 @@ import {
 export const CONVERSATION_PAGE_SIZE = 20;
 
 /** The workspace component is remounted when scope changes. */
-export function useConversations(scope: AiScope | null, context?: BrowserContext, listEnabled = true, directoryId = '') {
+export function useConversations(scope: AiScope | null, context?: BrowserContext, listEnabled = true, directoryId = '', restoreSelection = true) {
   const selectionKey = context ? storageKey(context, 'selectedConversation', directoryId) : null;
   const [restored] = useState(() => readOperation<{ scope: AiScope; title: string }>(context, 'create', directoryId));
   const [storageWarning, setStorageWarning] = useState<string | null>(restored.warning);
@@ -207,14 +207,14 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
 
   useEffect(() => {
     void loadPage(1);
-    const selected = selectionKey ? readValue<string>(selectionKey) : null;
+    const selected = selectionKey && restoreSelection ? readValue<string>(selectionKey) : null;
     if (typeof selected?.value === 'string') void select(selected.value);
     return () => {
       listRequest.current?.abort();
       detailRequest.current?.abort();
       createRequest.current?.abort();
     };
-  }, [loadPage, selectionKey]);
+  }, [loadPage, selectionKey, restoreSelection]);
 
   return {
     selectionNotice,

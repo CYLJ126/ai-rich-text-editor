@@ -328,6 +328,42 @@ public class ToolChatLoopTest {
     }
 
     @Test
+    public void linkedConversationRollsBackAndReplaysItsInitialization() throws Exception {
+        try (var r = new Rig()) {
+            var resources = new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                    new org.springframework.core.io.ClassPathResource("arte-ai-chat-command-migration.sql"));
+            resources.execute(r.f.source);
+            var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(r.f.source, r.f.codec, r.f.io);
+            r.f.jdbc.execute("CREATE TABLE test_chat_link(conversation_id VARCHAR(64) PRIMARY KEY)");
+            var settings = new com.arte.ainew.pojo.entry.ChatCommands.Settings(null, List.of());
+            var current = new ExecutionContext("create", "trace", r.context.authorization(),
+                    r.context.deadline(), null, null, "release", "linked-create");
+            String digest = "e".repeat(64);
+            var before = r.count("arte_ai_conversation_new");
+            assertThrows(IllegalStateException.class, () -> r.conversations.createLinked("Draft chat", digest, current, conversation -> {
+                store.initializeDefaults(conversation, settings);
+                r.f.jdbc.update("INSERT INTO test_chat_link VALUES (?)", conversation.conversationId());
+                throw new IllegalStateException("association failed");
+            }).block(WAIT));
+            assertEquals(before, r.count("arte_ai_conversation_new"));
+            assertEquals(0, r.count("arte_ai_chat_defaults"));
+            assertEquals(0, r.count("test_chat_link"));
+            var created = r.conversations.createLinked("Draft chat", digest, current, conversation -> {
+                store.initializeDefaults(conversation, settings);
+                r.f.jdbc.update("INSERT INTO test_chat_link VALUES (?)", conversation.conversationId());
+            }).block(WAIT);
+            assertNotNull(created);
+            assertEquals(1L, store.defaults(created).block(WAIT).version());
+            assertEquals(created.conversationId(), r.conversations.linkedCreation(digest, current).block(WAIT).conversationId());
+            assertEquals(created.conversationId(), r.conversations.createLinked("Draft chat", digest, current,
+                    ignored -> fail("Replayed creation cannot reinitialize defaults or association")).block(WAIT).conversationId());
+            assertEquals(1, r.count("test_chat_link"));
+            assertThrows(com.arte.ainew.application.support.AdmissionException.class,
+                    () -> r.conversations.linkedCreation("f".repeat(64), current).block(WAIT));
+        }
+    }
+
+    @Test
     public void publicSendRunsAssistantAndToolInSameTurnAndKeepsOriginalReceipt() throws Exception {
         publicSendWithTool(CapabilityDescriptor.SideEffect.READ_ONLY);
     }

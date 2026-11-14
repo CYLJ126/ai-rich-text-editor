@@ -37,6 +37,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleCollaborationService> collaboration;
     private final ObjectProvider<ArticleProjectionService> projection;
     private final ObjectProvider<ArticleAiService> ai;
+    private final ObjectProvider<ArticleAiController> aiController;
     private final ObjectProvider<ArticleGovernanceService> governance;
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
@@ -48,12 +49,13 @@ public class ArticleCapabilitiesController {
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceService> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
-                                         ObjectProvider<ArticleTagAdapter> tags) {
+                                         ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
         this.projection = projection;
         this.ai = ai;
+        this.aiController = aiController;
         this.governance = governance;
         this.automation = automation;
         this.agents = agents;
@@ -70,12 +72,14 @@ public class ArticleCapabilitiesController {
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
+        var aiSurface = aiController.getIfAvailable();
         boolean governed = governance.getIfAvailable() != null;
         boolean automated = automation.getIfAvailable() != null;
         return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && search.semanticAvailable()), Map.entry("aiWriting", aiWriting),
+                Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", tags.getIfAvailable() != null),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null))));

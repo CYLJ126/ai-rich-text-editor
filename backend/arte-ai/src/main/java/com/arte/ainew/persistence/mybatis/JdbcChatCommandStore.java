@@ -95,6 +95,13 @@ public final class JdbcChatCommandStore {
         });
     }
 
+    public void initializeDefaults(Conversation conversation, Settings settings) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(source))
+            throw new IllegalStateException("Initial chat defaults require the conversation transaction");
+        jdbc.update("INSERT INTO arte_ai_chat_defaults (conversation_key,payload) VALUES (?,?)",
+                key(conversation.conversationId()), codec.encode(new Defaults(1, settings)));
+    }
+
     private Defaults appliedDefaultsLocked(String id, String digest) {
         return one(jdbc.query("SELECT request_digest,payload FROM arte_ai_chat_defaults_receipt WHERE command_key=?",
                 (rs, index) -> {

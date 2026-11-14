@@ -8,6 +8,7 @@ import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
+import com.arte.ainew.application.entry.ChatCommandService;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
@@ -17,6 +18,7 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.entry.EntryRequests;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
@@ -25,7 +27,9 @@ import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -139,6 +143,43 @@ public final class ArticleAiService {
                                     operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
                                     return new ConversationLink(conversation.conversationId(), target, conversation.title(), conversation.chatProfile());
                                 }))))));
+    }
+
+    public Mono<ConversationLink> createPublicConversation(TrustedActor actor, Authentication auth,
+                                                           ArticleChatDirectory.Create request, String key, ChatCommandService commands, ToolManagementAccess.Session session) {
+        ContractChecks.id(key, "operationKey");
+        Target target = request.target();
+        String aiKey = ContentDigests.key("article-public-conversation", target.articleId(), key);
+        return database(() -> writing.get(actor, target)).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
+                READ_TIMEOUT, null, properties.releaseRef(), aiKey, current -> {
+                    sameActor(actor, current);
+                    return commands.createLinked(request.title(), CanonicalJson.digest(request), request.settings(), session, current,
+                            conversation -> {
+                                operations.requireConversationTransaction();
+                                guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
+                                    operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
+                                    return Boolean.TRUE;
+                                });
+                            }).map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
+                }));
+    }
+
+    public Mono<ConversationList.Window> publicWindow(TrustedActor actor, Authentication auth, ArticleChatDirectory.Window query) {
+        return directory(actor, auth, query.target(), () -> operations.publicWindow(subject(actor), query));
+    }
+
+    public Mono<ConversationList.Page> publicPage(TrustedActor actor, Authentication auth, ArticleChatDirectory.Page query) {
+        return directory(actor, auth, query.target(), () -> operations.publicPage(subject(actor), query));
+    }
+
+    private <T> Mono<T> directory(TrustedActor actor, Authentication auth, Target target, Supplier<T> query) {
+        return readContext(auth, target, true, current -> {
+            sameActor(actor, current);
+            return database(() -> tx.readOnly(() -> {
+                authorization.require(actor, read(target));
+                return query.get();
+            }));
+        });
     }
 
     public Mono<List<ConversationLink>> conversations(TrustedActor actor, Authentication auth, Target target) {

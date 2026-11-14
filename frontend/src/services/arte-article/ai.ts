@@ -181,3 +181,60 @@ export const saveArticleSection = (data: {
                                    },
                                    key: string, options?: AiRequestOptions) =>
   call<CommandReceipt<ArticleSectionSummary>>('sections/save', data, options, key);
+
+export interface NewArticleConversation {
+  target: ArticleTarget;
+  title: string;
+  settings: import('@/services/arte-ai/chatCommands').ChatDefaultSettings;
+}
+
+export const createArticleChat = (data: NewArticleConversation, key: string, options?: AiRequestOptions) =>
+  call<ArticleAiLink>('conversations/public-create', data, options, key);
+
+export const articleChatWindow = (target: ArticleTarget, title: string, window: {
+  normalSize: number; anchorConversationId?: string;
+}, options?: AiRequestOptions) =>
+  call<import('@/services/arte-ai').ConversationWindow>('conversations/window', {target, title, window}, options);
+
+export const articleChatPage = (target: ArticleTarget, title: string, page: {
+  pinned: boolean; size: number; cursor: string | null; includeTotal?: boolean;
+}, options?: AiRequestOptions) =>
+  call<import('@/services/arte-ai').ConversationCursorPage>('conversations/page', {target, title, page}, options);
+
+export type ArticleChatAction = 'APPEND' | 'REPLACE' | 'SUMMARY' | 'NEW_ARTICLE';
+
+export interface ArticleChatLocate {
+  target: ArticleTarget;
+  candidate: import('@/services/arte-ai/chatCommands').ChatResultCandidate;
+}
+
+export interface ArticleChatPrepare {
+  locate: ArticleChatLocate;
+  action: ArticleChatAction;
+  base?: ArticleAiBase;
+  range?: ArticleAiRange;
+}
+
+export interface ArticleChatPreview {
+  proposalId: string;
+  fixed: { selection: ArticleChatPrepare; expiresAt: string };
+  suggestedText: string;
+  originalText: string | null;
+}
+
+export interface ArticleChatConfirm {
+  target: ArticleTarget;
+  proposalId: string;
+  edited?: string;
+  title?: string;
+  editorInstance: string;
+}
+
+export const articleChatActions = (data: ArticleChatLocate, options?: AiRequestOptions) =>
+  call<{ actions: ArticleChatAction[]; reason: string | null }>('chat-proposal/availability', data, options);
+export const prepareArticleChatProposal = (data: ArticleChatPrepare, options?: AiRequestOptions) =>
+  call<ArticleChatPreview>('chat-proposal/prepare', data, options);
+export const adoptArticleChatProposal = (data: ArticleChatConfirm, key: string, options?: AiRequestOptions) =>
+  call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/adopt', data, options, key);
+export const articleChatAdoptionReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
+  call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/receipt', {target, key}, options);

@@ -1,0 +1,81 @@
+.article-ai-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  container-type: inline-size;
+}
+
+.article-ai-model {
+  padding: 8px;
+  flex: none;
+}
+
+.article-ai-tabs.ant-tabs {
+  flex: 1;
+  min-height: 0;
+}
+
+.article-ai-tabs > .ant-tabs-nav {
+  margin: 0;
+  padding-inline: 8px;
+}
+
+.article-ai-tabs > .ant-tabs-content-holder,
+.article-ai-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.article-ai-tabs .ant-tabs-tabpane {
+  height: 100%;
+  min-height: 0;
+}
+
+.article-ai-fill {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.article-ai-scroll {
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+}
+
+.article-ai-fill .ainew-directory {
+  height: 100%;
+}
+
+@container (max-width: 440px) {
+  .article-ai-fill .ainew-messages,
+  .article-ai-fill .ainew-composer {
+    padding: 8px;
+  }
+
+  .article-ai-fill .ainew-compose-actions > .ant-select {
+    min-width: min(125px, 100%);
+    max-width: 100%;
+  }
+}
+
+.article-ai-desktop-drawer.ant-drawer,
+.article-ai-desktop-drawer .ant-drawer-content-wrapper {
+  position: relative;
+  width: 100% !important;
+  height: 100%;
+  box-shadow: none;
+}
+
+.article-ai-desktop-drawer .ant-drawer-header {
+  display: none;
+}
+
+.article-ai-desktop-drawer .ant-drawer-body,
+.article-ai-mobile-drawer .ant-drawer-body {
+  padding: 0;
+}
+
+.article-ai-mobile-drawer.ant-drawer {
+  position: fixed;
+}

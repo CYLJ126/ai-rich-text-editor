@@ -134,6 +134,23 @@ public final class ChatCommandService {
                                         () -> authorization.requireInCurrentTransaction(trusted, AdmissionAuthorization.CONVERSATION)))))));
     }
 
+    public boolean sendsEnabled() {
+        return newSends;
+    }
+
+    public Mono<Conversation> createLinked(String title, String requestDigest, Settings settings,
+                                           ToolManagementAccess.Session session, ExecutionContext context,
+                                           java.util.function.Consumer<Conversation> associate) {
+        return conversations.linkedCreation(requestDigest, context).switchIfEmpty(Mono.defer(() -> {
+            require(newSends, AI_DISPATCH_NOT_ENABLED);
+            return validateSettings(settings, session, context).then(Mono.defer(() ->
+                    conversations.createLinked(title, requestDigest, context, conversation -> {
+                        store.initializeDefaults(conversation, settings);
+                        associate.accept(conversation);
+                    })));
+        }));
+    }
+
     private Mono<Void> validateSettings(Settings settings, ToolManagementAccess.Session session, ExecutionContext current) {
         Mono<Void> assistant = settings.assistant() == null ? Mono.empty()
                 : configured(assistants).resolve(current, settings.assistant()).then();

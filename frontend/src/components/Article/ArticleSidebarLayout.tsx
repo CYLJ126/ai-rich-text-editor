@@ -1,3 +1,4 @@
+import '@/features/article/ai/articleAiSidebar.css';
 import {
   CommentOutlined,
   FileWordOutlined,
@@ -7,8 +8,17 @@ import {
   MessageOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
-import {Splitter} from 'antd';
-import {createContext, type ReactNode, useCallback, useContext, useRef, useState} from 'react';
+import {Button, Drawer, Splitter} from 'antd';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react';
 import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
@@ -19,7 +29,7 @@ const sidebarTabs = [
   {id: 'toc', name: i18nText('app.article.basicwriting.3b9e7e6b'), icon: <MenuOutlined/>},
   {id: 'catalog', name: i18nText('app.article.basicwriting.373c02f4'), icon: <FolderOutlined/>},
   {id: 'writeManage', name: i18nText('app.article.basicwriting.574a5bae'), icon: <FileWordOutlined/>},
-  {id: 'aiChat', name: 'AI', icon: <MessageOutlined/>, disabled: true},
+  {id: 'aiChat', name: 'AI', icon: <MessageOutlined/>},
   {id: 'comments', name: i18nText('app.article.basicwriting.3ce391de'), icon: <CommentOutlined/>},
   {id: 'tagManage', name: i18nText('app.article.basicwriting.01999ddb'), icon: <TagsOutlined/>},
   {id: 'versionManage', name: i18nText('app.article.basicwriting.2467722a'), icon: <HistoryOutlined/>},
@@ -31,6 +41,12 @@ const ArticleVersionsSlot = createContext<{
   target: HTMLDivElement | null;
   active: boolean;
   open: () => void
+} | null>(null);
+const ArticleAiSlot = createContext<{
+  target: HTMLDivElement | null;
+  active: boolean;
+  register: (enabled: boolean) => void;
+  open: () => void;
 } | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
 const ArticleDiscussionSlot = createContext<{
@@ -47,6 +63,10 @@ const ArticleTagsSlot = createContext<{
 
 export interface ArticleNavigationRef {
   current: ((navigate: () => void) => void) | null;
+}
+
+export function useArticleAiSlot() {
+  return useContext(ArticleAiSlot);
 }
 
 export function useArticleOutlineTarget() {
@@ -91,6 +111,32 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const [versionsTarget, setVersionsTarget] = useState<HTMLDivElement | null>(null);
   const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
+  const [aiTarget, setAiTarget] = useState<HTMLDivElement | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiDrawer, setAiDrawer] = useState(false);
+  const [narrow, setNarrow] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
+  const aiOpen = viewingArticle && aiEnabled && activeTab === 'aiChat' && (narrow ? aiDrawer : !sidebarCollapsed);
+  const sidebarHidden = sidebarCollapsed && !(narrow && aiOpen);
+  useLayoutEffect(() => {
+    const panel = aiTarget?.closest('.article-ai-drawer-panel');
+    if (!panel) return;
+    panel.setAttribute('role', narrow ? 'dialog' : 'region');
+    if (narrow) panel.setAttribute('aria-modal', 'true');
+    else panel.removeAttribute('aria-modal');
+  }, [aiTarget, narrow, aiOpen]);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(max-width: 767px)');
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  // A single portal host changes presentation with CSS. The drawer and desktop share its DOM.
+  const openAi = useCallback(() => {
+    setSidebarWidth(width => width || expandedWidth.current);
+    setActiveTab('aiChat');
+    setAiDrawer(true);
+  }, []);
   const openDiscussions = useCallback(() => {
     setSidebarWidth(width => width || expandedWidth.current);
     setActiveTab('comments');
@@ -108,6 +154,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const sidebarPanels: SidePanel[] = sidebarTabs.map(tab => ({
     ...tab,
     noPadding: true,
+    disabled: tab.id === 'aiChat' ? process.env.ARTE_PUBLIC_CHAT_SEND !== 'true' : undefined,
     component: tab.id === 'toc' ? (
       <div ref={setOutlineTarget} className="h-full">
         {!viewingArticle && <EmptySidebar/>}
@@ -127,6 +174,21 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     ) : tab.id === 'versionManage' ? (
       <div ref={setVersionsTarget} className="h-full min-h-0">
         {!viewingArticle && activeTab === 'versionManage' && <EmptySidebar/>}
+      </div>
+    ) : tab.id === 'aiChat' ? (
+      <div className="h-full min-h-0 w-full">
+        {!viewingArticle && activeTab === 'aiChat' && <EmptySidebar/>}
+        {viewingArticle && !aiEnabled && <div className="p-3" role="status">当前文章工作台未开放共享 AI 会话。</div>}
+        {narrow && viewingArticle && aiEnabled && <Button onClick={() => setAiDrawer(true)}>打开文章 AI</Button>}
+        {viewingArticle && aiEnabled && <Drawer open={aiOpen} title="文章 AI" onClose={() => setAiDrawer(false)}
+                                                classNames={{section: 'article-ai-drawer-panel'}}
+                                                forceRender destroyOnHidden={false} getContainer={false} mask={narrow}
+                                                closable={narrow}
+                                                autoFocus={narrow} keyboard={narrow}
+                                                focusable={{trap: narrow, focusTriggerAfterClose: narrow}}
+                                                rootClassName={narrow ? 'article-ai-mobile-drawer' : 'article-ai-desktop-drawer'}>
+          <div ref={setAiTarget} className="h-full min-h-0 w-full"/>
+        </Drawer>}
       </div>
     ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
@@ -150,7 +212,12 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
                   target: versionsTarget, active: viewingArticle && activeTab === 'versionManage' && !sidebarCollapsed,
                   open: openVersions,
                 }}>
-                  {children}
+                  <ArticleAiSlot.Provider value={{
+                    target: aiTarget, register: setAiEnabled, open: openAi,
+                    active: aiOpen,
+                  }}>
+                    {children}
+                  </ArticleAiSlot.Provider>
                 </ArticleVersionsSlot.Provider>
               </ArticlePropertiesSlot.Provider>
             </ArticleTagsSlot.Provider>
@@ -160,8 +227,11 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     </Splitter.Panel>
     <Splitter.Panel size={`${sidebarWidth}%`} min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
-      <aside className="h-full" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
-        <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={setActiveTab}/>
+      <aside className="h-full" inert={sidebarHidden} aria-hidden={sidebarHidden}>
+        <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={id => {
+          if (id === 'aiChat') openAi();
+          else setActiveTab(id);
+        }}/>
       </aside>
     </Splitter.Panel>
   </Splitter>;

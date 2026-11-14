@@ -179,6 +179,9 @@ const DirectoryRow = memo(function DirectoryRow({
                                  event.stopPropagation();
                                  actions.current.configure?.(item.conversationId);
                                }}>配置</Button>}
+      {item.executionState && <Typography.Text type="secondary">
+        {item.executionState === 'PENDING' ? '发送待确认' : item.executionState === 'TOOL_CHAT_RUN' ? '工具执行中' : '生成中'}
+      </Typography.Text>}
       {/* 会话轮数 */}
       <span>{item.userMessageCount == null ? '—' : `${item.userMessageCount}轮`}</span>
     </div>
@@ -303,6 +306,9 @@ export default function ConversationDirectoryList({directory, writable, readBloc
                                                                   hideUnavailableActions={presentation?.hideUnavailableActions ?? false}
                                                                   menuOpen={menu === item.conversationId}
                                                                   onMenu={onMenu}/>;
+  if (readBlocked) return <Typography.Text type="secondary" className="ainew-muted" role="status">
+    当前账号暂时无法读取此空间的会话列表。
+  </Typography.Text>;
   return <Flex vertical gap={12} className="ainew-directory-content">
     {directory.createError != null
       && <Alert type="error" title="创建结果未确认或被拒绝，请确认原创建操作。"/>}
@@ -342,12 +348,10 @@ export default function ConversationDirectoryList({directory, writable, readBloc
           </Flex>}
       </Flex>}
 
-    {!readBlocked && directory.listError != null
+    {directory.listError != null
       && <Alert type="error" title="会话列表暂时加载失败" description="已有会话仍然保留，请重试读取。"
                 action={<Button onClick={() => void directory.refreshFirst()}>重试加载</Button>}/>}
 
-    {readBlocked && <Typography.Text type="secondary" className="ainew-muted"
-                                     role="status">当前账号暂时无法读取此空间的会话列表。</Typography.Text>}
     {/* 保留 section 语义和真实滚动节点，支持键盘方向键及 Home/End。 */}
     <Flex component="section" vertical gap={0} ref={scroller} className="ainew-directory-scroll"
           aria-label="会话滚动列表" tabIndex={0} onMouseLeave={cancelClick} onPointerDownCapture={cancelClick}

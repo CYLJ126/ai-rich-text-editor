@@ -110,6 +110,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
       capabilities: {
         writing: boolean;
         aiWriting?: boolean;
+        aiSharedChat?: boolean;
         automation?: boolean;
         automationAgent?: boolean;
         organization?: boolean;

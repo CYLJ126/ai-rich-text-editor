@@ -19,7 +19,15 @@ public final class ConversationList {
     public record Item(String conversationId, String title, long metadataVersion, boolean pinned,
                        boolean titleManuallyEdited, boolean autoTitleResolved, String previewText,
                        Long userMessageCount, Instant lastMessageGeneratedAt, Instant sortActivityAt,
-                       Instant createdAt, boolean statisticsReady) {
+                       Instant createdAt, boolean statisticsReady,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       String executionState) {
+        public Item(String conversationId, String title, long metadataVersion, boolean pinned, boolean titleManuallyEdited,
+                    boolean autoTitleResolved, String previewText, Long userMessageCount, Instant lastMessageGeneratedAt,
+                    Instant sortActivityAt, Instant createdAt, boolean statisticsReady) {
+            this(conversationId, title, metadataVersion, pinned, titleManuallyEdited, autoTitleResolved, previewText,
+                    userMessageCount, lastMessageGeneratedAt, sortActivityAt, createdAt, statisticsReady, null);
+        }
     }
 
     public record Page(List<Item> records, String nextCursor, boolean hasMore, Long total) {

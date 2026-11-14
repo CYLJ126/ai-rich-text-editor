@@ -290,6 +290,52 @@ class ArticleAiContextIntegrationTest {
     }
 
     @Test
+    void articleDirectoryFiltersBeforePaginationAndKeepsWorkspacePinState() {
+        jdbc.execute("""
+                CREATE TABLE arte_ai_conversation_new(id_key VARCHAR(64) PRIMARY KEY, owner_key VARCHAR(64),
+                  active_invocation VARCHAR(64), active_kind VARCHAR(32))
+                """);
+        jdbc.execute("""
+                CREATE TABLE arte_ai_conversation_metadata(id_key VARCHAR(64) PRIMARY KEY, owner_key VARCHAR(64),
+                  conversation_id VARCHAR(64), title VARCHAR(256), active BOOLEAN, metadata_version BIGINT,
+                  pinned BOOLEAN, title_manually_edited BOOLEAN, auto_title_resolved BOOLEAN, preview_text VARCHAR(256),
+                  user_message_count BIGINT, last_message_micros BIGINT, sort_micros BIGINT, created_micros BIGINT,
+                  statistics_ready BOOLEAN)
+                """);
+        jdbc.execute("CREATE TABLE arte_ai_chat_command(active_key VARCHAR(64) UNIQUE)");
+        var owner = ContentDigests.key("tenant", "space-a", "alice");
+        for (int i = 0; i < 53; i++) {
+            String id = "conversation-" + i;
+            aiStore.link("alice", ARTICLE, id, Instant.now());
+            insertDirectoryRow(owner, id, i < 3 ? "旧会话 % 目标" : "普通标题", i, i == 2);
+        }
+        aiStore.link("alice", ARTICLE, "foreign", Instant.now());
+        insertDirectoryRow(ContentDigests.key("tenant", "space-a", "bob"), "foreign", "隐藏 %", 100, true);
+        insertDirectoryRow(owner, "unlinked", "其他文章 %", 101, true);
+        jdbc.update("INSERT INTO arte_ai_chat_command(active_key) VALUES (?)", ContentDigests.key("conversation-1"));
+        var filter = new com.arte.article.contract.ArticleChatDirectory.Window(ARTICLE,
+                new com.arte.ainew.pojo.conversation.ConversationList.WindowQuery(1, null), "%");
+        var first = aiStore.publicWindow("alice", filter);
+        assertEquals(List.of("conversation-2"), first.pinned().records().stream().map(r -> r.conversationId()).toList());
+        assertEquals(2L, first.normal().total());
+        assertEquals("PENDING", first.normal().records().getFirst().executionState());
+        String cursor = first.normal().nextCursor();
+        var next = new com.arte.ainew.pojo.conversation.ConversationList.Query(false, 1, cursor, false);
+        assertEquals("conversation-0", aiStore.publicPage("alice",
+                new com.arte.article.contract.ArticleChatDirectory.Page(ARTICLE, next, "%")).records().getFirst().conversationId());
+        assertThrows(IllegalArgumentException.class, () -> aiStore.publicPage("alice",
+                new com.arte.article.contract.ArticleChatDirectory.Page(ARTICLE, next, "普通")));
+    }
+
+    private void insertDirectoryRow(String owner, String id, String title, long time, boolean pinned) {
+        String key = ContentDigests.key(id);
+        jdbc.update("INSERT INTO arte_ai_conversation_new VALUES (?,?,NULL,NULL)", key, owner);
+        jdbc.update("""
+                INSERT INTO arte_ai_conversation_metadata VALUES (?,?,?,?,true,0,?,true,true,NULL,0,NULL,?,?,true)
+                """, key, owner, id, title, pinned, time, time);
+    }
+
+    @Test
     void sqlRetrievalReturnsAuthorizedFixedCandidatesAndActualRevisionWatermark() {
         var context = context("alice", SCOPE);
         var query = new ResourceRetrievalProvider.Query("开始", 10);

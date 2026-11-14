@@ -38,6 +38,18 @@ public interface ConversationService {
     Mono<Conversation> create(String title, DefinitionRef chatProfile, List<ResourceVersionRef> resources, ExecutionContext context);
 
     /**
+     * Atomically initializes a business conversation and its same-database association.
+     */
+    default Mono<Conversation> createLinked(String title, String requestDigest, ExecutionContext context,
+                                            java.util.function.Consumer<Conversation> initialize) {
+        return Mono.error(new UnsupportedOperationException("Transactional conversation initialization is required"));
+    }
+
+    default Mono<Conversation> linkedCreation(String digest, ExecutionContext context) {
+        return Mono.error(new UnsupportedOperationException("Conversation creation receipts are required"));
+    }
+
+    /**
      * 兼容旧调用：按服务端 Asia/Shanghai 日期生成标题，请求摘要不含日期。
      *
      * @param context 可信执行上下文，不能为 null；须包含 ai:conversation 权限、有效截止时间及创建操作幂等键，

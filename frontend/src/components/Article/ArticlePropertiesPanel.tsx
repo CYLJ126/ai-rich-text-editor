@@ -20,7 +20,11 @@ interface Props {
   onSaveSummary: (summary: string) => Promise<boolean | undefined> | undefined;
   onRetrySave: () => void;
   pendingSummary: boolean;
-  onGenerateSummary: (modelKey: string) => void;
+  onGenerateSummary: (modelKey?: string) => void;
+  sharedAi?: boolean;
+  summaryRefreshPending?: boolean;
+  summaryRefreshing?: boolean;
+  onRefreshSummary?: () => void;
 }
 
 const articleTypes: Record<ArticleDetail['metadata']['articleType'], string> = {
@@ -32,6 +36,10 @@ export function ArticlePropertiesPanel({
                                          active,
                                          organization,
                                          aiWriting,
+                                         sharedAi,
+                                         summaryRefreshPending,
+                                         summaryRefreshing,
+                                         onRefreshSummary,
                                          characterCount,
                                          ready,
                                          modelKey,
@@ -77,7 +85,7 @@ export function ArticlePropertiesPanel({
   }, [active, organization, target, article.articleVersion]);
 
   useEffect(() => {
-    if (!active || !aiWriting) return;
+    if (!active || !aiWriting || sharedAi) return;
     const controller = new AbortController();
     const {signal} = controller;
     setModels(undefined);
@@ -90,7 +98,7 @@ export function ArticlePropertiesPanel({
         if (!signal.aborted) setModelError(true);
       });
     return () => controller.abort();
-  }, [active, aiWriting, target, refresh]);
+  }, [active, aiWriting, sharedAi, target, refresh]);
 
   async function saveSummary() {
     setSaving(true);
@@ -111,15 +119,15 @@ export function ArticlePropertiesPanel({
 
   return <section aria-label="文章属性" className="p-2">
     <Flex vertical gap="small">
-      <Select aria-label="文章 AI 模型" placeholder={aiWriting ? '选择文章 AI 模型' : '当前未启用文章 AI'}
+      {!sharedAi && <Select aria-label="文章 AI 模型" placeholder={aiWriting ? '选择文章 AI 模型' : '当前未启用文章 AI'}
               value={selectedModel ? modelKey : undefined} onChange={onModelChange}
               allowClear showSearch={{optionFilterProp: 'label'}}
               disabled={!aiWriting || !models?.length} loading={!!aiWriting && active && !models && !modelError}
               options={models?.map(model => ({
                 value: modelOptionKey(model),
                 label: `${model.displayName} · ${model.binding.version}${model.budgetRefs.length ? '' : ' · 预算待准备'}`,
-              }))}/>
-      {aiWriting && active && (modelError || models?.length === 0) &&
+              }))}/>}
+      {!sharedAi && aiWriting && active && (modelError || models?.length === 0) &&
         <Alert type={modelError ? 'warning' : 'info'}
                title={modelError ? '暂时无法读取文章 AI 模型' : '该工作空间暂无可用的文章 AI 模型'}
                action={<Button size="small" onClick={() => setRefresh(value => value + 1)}>重新读取</Button>}/>}
@@ -147,6 +155,9 @@ export function ArticlePropertiesPanel({
                         setDraft({base: stale && draft ? draft.base : metadata.summary, value: event.target.value});
                         setSaveMessage('');
                       }}/>
+      {summaryRefreshPending && <Alert type="warning" title="摘要已保存，属性待刷新"
+                                       action={<Button size="small" loading={summaryRefreshing}
+                                                       onClick={onRefreshSummary}>重读正式摘要</Button>}/>}
       {stale && <Alert type="warning" title="文章摘要已更新，请核对后再保存。"
                        description={<div className="whitespace-pre-wrap">{metadata.summary || '当前摘要为空'}</div>}
                        action={<Flex vertical gap={4}>
@@ -163,11 +174,12 @@ export function ArticlePropertiesPanel({
                                            action={<Button size="small" onClick={onRetrySave}>核对保存结果</Button>}/>}
       {editable && <Flex wrap justify="end" gap={8}>
         {aiWriting &&
-          <Button disabled={!selectedModel || !ready || saving} onMouseDown={event => event.preventDefault()}
-                  onClick={() => selectedModel && onGenerateSummary(modelOptionKey(selectedModel))}>AI
+          <Button disabled={(!sharedAi && !selectedModel) || !ready || saving || summaryRefreshPending}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => onGenerateSummary(selectedModel ? modelOptionKey(selectedModel) : undefined)}>AI
             生成摘要</Button>}
         <Button type="primary" aria-label="保存摘要" loading={saving}
-                disabled={!ready || stale || summary === metadata.summary}
+                disabled={!ready || stale || summaryRefreshPending || summary === metadata.summary}
                 onClick={() => void saveSummary()}>保存摘要</Button>
       </Flex>}
     </Flex>

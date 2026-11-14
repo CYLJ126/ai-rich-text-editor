@@ -1,5 +1,5 @@
 import {history} from '@umijs/max';
-import {Alert, Button, Drawer, Input, Select, Space, Tabs, Tag, Typography,} from 'antd';
+import {Alert, Button, Drawer, Flex, Input, Modal, Select, Space, Tabs, Tag, Typography,} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   type ChatTestConfig,
@@ -102,8 +102,12 @@ export interface CapturedRange {
   base: ArticleAiBase;
 }
 
-interface Props {
+export interface ArticleAiPanelProps {
   open: boolean;
+  inlineTasks?: boolean;
+  sharedConfig?: ChatTestConfig | null;
+  taskPreset?: { task: ArticleAiTask; range?: CapturedRange; revision: number };
+  currentSummary?: string;
 
   close(): void;
 
@@ -130,10 +134,14 @@ interface Props {
   onAdopt(
     value: ArticleAiAdopted,
     original: ArticleAiBase | undefined,
+    metadataOnly?: boolean,
   ): Promise<void>;
 }
 
-type Pending<T> = { key: string; input: T; base?: ArticleAiBase };
+type Pending<T> = { key: string; input: T; base?: ArticleAiBase; metadataOnly?: boolean };
+const sameTaskBase = (value: ArticleAiBase | undefined, current: ArticleAiBase) =>
+  value?.articleVersion === current.articleVersion && value.revisionNo === current.revisionNo &&
+  value.draftId === current.draftId && value.draftRevision === current.draftRevision;
 const description = (failure: unknown) =>
   failure instanceof Error ? failure.message : '操作暂不可用';
 const explicitRejection = (failure: unknown) =>
@@ -143,7 +151,7 @@ const explicitRejection = (failure: unknown) =>
   failure.httpStatus !== 408 &&
   !['205027', 'IDEMPOTENCY_CONFLICT'].includes(failure.code ?? '');
 
-export default function ArticleAiPanel(props: Props) {
+export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const {target, subjectId, base, open} = props;
   const context = useMemo<BrowserContext>(
     () => ({userId: subjectId, scope: target.scope}),
@@ -190,6 +198,21 @@ export default function ArticleAiPanel(props: Props) {
   const [before, setBefore] = useState(false);
   const [after, setAfter] = useState(false);
   const [task, setTask] = useState<ArticleAiTask>(actionTask ?? 'POLISH');
+  const [summaryMode, setSummaryMode] = useState<'formal' | 'section' | 'general'>('formal');
+  const [language, setLanguage] = useState('');
+  const [taskConfirmed, setTaskConfirmed] = useState<ArticleAiSubmit>();
+  useEffect(() => {
+    if (!props.taskPreset) return;
+    setTask(props.taskPreset.task);
+    setSummaryMode('formal');
+    setLanguage('');
+    setRange(props.taskPreset.range);
+    setMaterial(props.taskPreset.range ? 'RANGE' : 'FULL');
+    setBefore(false);
+    setAfter(false);
+    setSelectedOperation(undefined);
+    setPreview(undefined);
+  }, [props.taskPreset]);
   const [instruction, setInstruction] = useState(
     () => readValue<string>(key('instruction')).value ?? '',
   );
@@ -250,7 +273,7 @@ export default function ArticleAiPanel(props: Props) {
       modelOptionKey(option) ===
       JSON.stringify([applied.bindingId, applied.bindingVersion]),
   );
-  const config =
+  const config = props.inlineTasks ? props.sharedConfig ?? null :
     applied &&
     appliedModel &&
     (!props.preferredModelKey || (modelOptionKey(appliedModel) === model && applied.budgetRef === budget)) &&
@@ -258,7 +281,7 @@ export default function ArticleAiPanel(props: Props) {
       ? applied
       : null;
   const currentRange =
-    range && JSON.stringify(range.base) === JSON.stringify(base)
+    range && sameTaskBase(range.base, base)
       ? range
       : undefined;
   const chosenHeading = props.chapters.find((item) => item.id === heading);
@@ -270,8 +293,15 @@ export default function ArticleAiPanel(props: Props) {
   const references = workspaceArticles
     .filter((item) => referenceIds.includes(item.articleId))
     .map(({articleId, revisionNo}) => ({articleId, revisionNo}));
+  const summaryChoice = props.inlineTasks && task === 'SUMMARIZE';
+  const taskKind = summaryChoice && summaryMode === 'section' ? 'SECTION_SUMMARY'
+    : summaryChoice && summaryMode === 'general' ? 'EXPLAIN' : task;
+  const taskInstruction = props.inlineTasks && taskKind === 'TRANSLATE'
+    ? [language.trim() && `目标语言：${language.trim()}`, instruction.trim()].filter(Boolean).join('\n')
+    : summaryChoice && summaryMode === 'general'
+      ? ['总结所选资料的要点。', instruction.trim()].filter(Boolean).join('\n') : instruction.trim();
   const taskSelection: ArticleAiSelection =
-    task === 'SECTION_SUMMARY'
+    taskKind === 'SECTION_SUMMARY'
       ? {material: 'CHAPTER', base, headingId: heading}
       : (rangeTasks.has(task) || material === 'RANGE') && currentRange
         ? {material: 'RANGE', base, range: currentRange.range, before, after}
@@ -282,12 +312,12 @@ export default function ArticleAiPanel(props: Props) {
             : {material: 'FULL', base};
   const taskReady =
     props.clean &&
-    (!summaryAction || (props.editable && !base.draftId)) &&
+    (!(summaryAction || props.inlineTasks && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
     !!config &&
     (taskSelection.material !== 'RANGE' || !!currentRange) &&
     (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
-    (task !== 'SECTION_SUMMARY' || !base.draftId) &&
-    (task !== 'COMPARE' || references.length > 0);
+    (taskKind !== 'SECTION_SUMMARY' || !base.draftId) &&
+    (taskKind !== 'COMPARE' || references.length > 0) && taskInstruction.length <= 4096;
   const selection: ArticleAiSelection = {
     material,
     base,
@@ -296,9 +326,10 @@ export default function ArticleAiPanel(props: Props) {
       : {}),
     ...(material === 'CHAPTER' ? {headingId: heading} : {}),
   };
-  const finalSummary = summaryAction && preview ? (edited ?? preview.text).replace(/\r\n?/g, '\n') : undefined;
+  const formalSummary = !!summaryAction || !!props.inlineTasks && (preview ? preview.task === 'SUMMARIZE' : taskKind === 'SUMMARIZE');
+  const finalSummary = formalSummary && preview ? (edited ?? preview.text).replace(/\r\n?/g, '\n') : undefined;
   const invalidSummary = finalSummary !== undefined && (!finalSummary.trim() || finalSummary.length > 1000);
-  const staleSummary = !!summaryAction && !!preview &&
+  const staleSummary = formalSummary && !!preview &&
     (preview.selection.base?.articleVersion !== base.articleVersion || preview.selection.base?.revisionNo !== base.revisionNo);
   const modelNeedsBudget = !!props.preferredModelKey && !!selectedModel && !selectedModel.budgetRefs.length;
 
@@ -314,7 +345,7 @@ export default function ArticleAiPanel(props: Props) {
     if (!open) return;
     const controller = new AbortController();
     const options = {signal: controller.signal};
-    if (!actionTask) void listArticleConversations(target, options)
+    if (!actionTask && !props.inlineTasks) void listArticleConversations(target, options)
       .then(({body}) => {
         setLinks(body.data);
         const id =
@@ -347,7 +378,7 @@ export default function ArticleAiPanel(props: Props) {
           );
       })
       .catch(() => undefined);
-    if (!actionTask) void listUsableAssistants(
+    if (!actionTask && !props.inlineTasks) void listUsableAssistants(
       {scope: target.scope, cursor: null, limit: 50},
       options,
     )
@@ -364,7 +395,7 @@ export default function ArticleAiPanel(props: Props) {
   ]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || props.inlineTasks) return;
     const controller = new AbortController();
     const {signal} = controller;
     const preferred = props.preferredModelKey;
@@ -543,40 +574,38 @@ export default function ArticleAiPanel(props: Props) {
   }
 
   function runTask() {
-    void run(async (signal) => {
-      let next = pendingTask;
-      if (!next) {
-        if (!config || !taskReady) return;
-        next = {
-          key: crypto.randomUUID(),
-          input: {
-            target,
-            selection: taskSelection,
-            references,
-            usePreferences: personalPreferences,
-            task,
-            text: instruction.trim(),
-            capability: {
-              type: 'capability',
-              id: config.capabilityId,
-              version: config.capabilityVersion,
-            },
-            binding: {
-              type: 'binding',
-              id: config.bindingId,
-              version: config.bindingVersion,
-            },
-            budgetRef: config.budgetRef,
-            maxInputTokens: config.maxInputTokens,
-            generation: {
-              maxOutputTokens: Math.min(2048, config.maxOutputTokens),
-              stopSequences: [],
-            },
-            timeoutSeconds: config.timeoutSeconds,
-          },
-        };
-        if (!writeValue(key('task'), next))
-          throw new Error('浏览器无法记录原操作键');
+    if (!pendingTask) {
+      if (!config || !taskReady) return;
+      const input: ArticleAiSubmit = {
+        target,
+        selection: taskSelection,
+        references,
+        usePreferences: personalPreferences,
+        task: taskKind,
+        text: taskInstruction,
+        capability: {type: 'capability', id: config.capabilityId, version: config.capabilityVersion},
+        binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion},
+        budgetRef: config.budgetRef,
+        maxInputTokens: config.maxInputTokens,
+        generation: {maxOutputTokens: Math.min(2048, config.maxOutputTokens), stopSequences: []},
+        timeoutSeconds: config.timeoutSeconds,
+      };
+      if (props.inlineTasks) {
+        setTaskConfirmed(input);
+        return;
+      }
+      submitTask(input);
+      return;
+    }
+    submitTask();
+  }
+
+  function submitTask(input?: ArticleAiSubmit) {
+    void run(async signal => {
+      const next = pendingTask ?? (input && {key: crypto.randomUUID(), input});
+      if (!next) return;
+      if (!pendingTask) {
+        if (!writeValue(key('task'), next)) throw new Error('浏览器无法记录原操作键');
         setPendingTask(next);
       }
       try {
@@ -633,7 +662,7 @@ export default function ArticleAiPanel(props: Props) {
       }
       setPreview(result.body.data);
       setEdited(undefined);
-      setDestination(summaryAction ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
+      setDestination((summaryAction || props.inlineTasks && result.body.data.task === 'SUMMARIZE') ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
     });
   }
 
@@ -643,7 +672,7 @@ export default function ArticleAiPanel(props: Props) {
       if (!next) {
         if (
           !preview ||
-          (summaryAction && (invalidSummary || staleSummary || !!base.draftId)) ||
+          (formalSummary && (invalidSummary || staleSummary || !!base.draftId)) ||
           (destination === 'EXISTING_ARTICLE' && !existingId) ||
           (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(destination) &&
             (!props.editable || !props.clean))
@@ -659,12 +688,14 @@ export default function ArticleAiPanel(props: Props) {
         next = {
           key: crypto.randomUUID(),
           base: preview.selection.base,
+          metadataOnly: (formalSummary || preview.task === 'TITLE') && !preview.selection.base?.draftId &&
+            ['EDITOR', 'FORMAL'].includes(destination),
           input: {
             target,
             invocationId: preview.invocationId,
             resultDigest: preview.resultDigest,
             destination,
-            edited: summaryAction && edited !== undefined ? finalSummary : edited,
+            edited: formalSummary && edited !== undefined ? finalSummary : edited,
             title: newTitle.trim() || undefined,
             editorInstance: props.instance,
             existing,
@@ -706,13 +737,14 @@ export default function ArticleAiPanel(props: Props) {
       setPreview(undefined);
       setSectionRevision((revision) => revision + 1);
       setNotice(
-        summaryAction ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
+        formalSummary ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
           ? '已保存为私有草稿'
           : value.destination === 'NEW_ARTICLE'
             ? '已另存文章'
             : '已采纳并同步',
       );
-      await props.onAdopt(value, next.base);
+      if (props.inlineTasks) await props.onAdopt(value, next.base, next.metadataOnly);
+      else await props.onAdopt(value, next.base);
     });
   }
 
@@ -721,12 +753,14 @@ export default function ArticleAiPanel(props: Props) {
     : `正式修订 ${base.revisionNo}`;
   const captureControls = (
     <Space wrap>
-      <Button size="small" disabled={!props.clean} onClick={() => capture()}>
+      <Button size="small" disabled={!props.clean} onMouseDown={event => event.preventDefault()}
+              onClick={() => capture()}>
         使用当前选区
       </Button>
       <Button
         size="small"
         disabled={!props.clean}
+        onMouseDown={event => event.preventDefault()}
         onClick={() => capture(true)}
       >
         使用当前段落
@@ -772,22 +806,39 @@ export default function ArticleAiPanel(props: Props) {
     />
   );
 
-  return (
-    <Drawer
-      title={summaryAction ? 'AI 生成摘要' : actionTask ? tasks[actionTask] : '文章 AI'}
-      open={open}
-      onClose={props.close}
-      size="large"
-      mask={false}
-      focusable={{trap: false}}
-    >
+  const content = <>
+    <Modal title="确认本次写作任务" open={!!taskConfirmed} onCancel={() => setTaskConfirmed(undefined)}
+           footer={<Flex gap={8} justify="end">
+             <Button autoFocus onClick={() => setTaskConfirmed(undefined)}>返回编辑</Button>
+             <Button type="primary" disabled={!props.clean || !config} onClick={() => {
+               const input = taskConfirmed;
+               setTaskConfirmed(undefined);
+               if (input && sameTaskBase(input.selection.base, base)) submitTask(input);
+               else setError('文章版本已变化，请重新确认资料。');
+             }}>确认并执行</Button>
+           </Flex>}>
+      {taskConfirmed && <Flex vertical gap={6}>
+        <Typography.Text strong>{tasks[taskConfirmed.task!]}</Typography.Text>
+        <Typography.Text>资料 {taskConfirmed.selection.material === 'RANGE' ? '固定选区' : taskConfirmed.selection.material === 'CHAPTER' ? chosenHeading?.title : '整篇正文'}
+          {' · '}{scopeLabel}</Typography.Text>
+        {taskConfirmed.selection.range &&
+          <Typography.Text>范围 {taskConfirmed.selection.range.from}–{taskConfirmed.selection.range.to}
+            {taskConfirmed.selection.before ? ' · 附前文' : ''}{taskConfirmed.selection.after ? ' · 附后文' : ''}</Typography.Text>}
+        {!!taskConfirmed.references?.length &&
+          <Typography.Text>同时提交 {taskConfirmed.references.length} 篇固定版本参考文章。</Typography.Text>}
+        <Typography.Text>模型 {taskConfirmed.binding.id}@{taskConfirmed.binding.version} ·
+          预算 {taskConfirmed.budgetRef}</Typography.Text>
+        <Typography.Text>输入上限 {taskConfirmed.maxInputTokens} ·
+          输出上限 {taskConfirmed.generation.maxOutputTokens} Token</Typography.Text>
+      </Flex>}
+    </Modal>
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+        {!props.inlineTasks && <div className="flex flex-wrap items-center gap-2">
           <Typography.Text strong>{props.title}</Typography.Text>
           <Tag>{target.scope.workspaceId}</Tag>
           <Tag>{scopeLabel}</Tag>
           {props.automation && <Button onClick={() => setAutomationOpen(true)}>写作自动化</Button>}
-        </div>
+        </div>}
         {!props.clean && (
           <Alert
             type="warning"
@@ -817,7 +868,7 @@ export default function ArticleAiPanel(props: Props) {
             {' · '}术语 {settings.personal.terminology} · 保留 {settings.personal.preserve}
           </div>}
         </details>}
-        <details open={!config || undefined}>
+        {!props.inlineTasks && <details open={!config || undefined}>
           <summary>
             执行配置
             {appliedModel && config
@@ -874,9 +925,8 @@ export default function ArticleAiPanel(props: Props) {
                                         target={{resourceId: selectedModel.resourceId, binding: selectedModel.binding}}
                                         onPrepared={() => setModelRefresh(value => value + 1)}
                                         onUnsafeChange={setBudgetPreparationPending}/>}
-        </details>
-        <Tabs
-          items={[
+        </details>}
+        {renderTasksAndChat([
             {
               key: 'chat',
               label: '对话',
@@ -1027,13 +1077,24 @@ export default function ArticleAiPanel(props: Props) {
                   {!actionTask && <Select
                     aria-label="写作动作"
                     value={task}
-                    onChange={setTask}
+                    onChange={value => {
+                      setTask(value);
+                      setSummaryMode('formal');
+                      setPreview(undefined);
+                      if (props.inlineTasks) setSelectedOperation(undefined);
+                    }}
                     options={Object.entries(tasks).map(([value, label]) => ({
                       value,
                       label,
                     }))}
                   />}
-                  {!rangeTasks.has(task) && task !== 'SECTION_SUMMARY' && (
+                  {summaryChoice && <Select aria-label="摘要用途" value={summaryMode} onChange={setSummaryMode}
+                                            options={[
+                                              {value: 'formal', label: '正式文章摘要'},
+                                              {value: 'section', label: '章节摘要'},
+                                              {value: 'general', label: '普通总结'},
+                                            ]}/>}
+                  {!rangeTasks.has(taskKind) && taskKind !== 'SECTION_SUMMARY' && (
                     <Select
                       aria-label="任务资料范围"
                       value={taskSelection.material}
@@ -1099,7 +1160,7 @@ export default function ArticleAiPanel(props: Props) {
                           : `将发送完整${scopeLabel}`}
                     </div>
                   )}
-                  {task === 'SECTION_SUMMARY' && heading && !base.draftId && (
+                  {taskKind === 'SECTION_SUMMARY' && heading && !base.draftId && (
                     <div className="space-y-2 rounded border p-2">
                       {section?.stale && (
                         <Tag color="gold">原章节有更新 · 摘要待更新</Tag>
@@ -1160,10 +1221,13 @@ export default function ArticleAiPanel(props: Props) {
                       </Button>
                     </div>
                   )}
+                  {props.inlineTasks && taskKind === 'TRANSLATE' && <Input aria-label="翻译目标语言" maxLength={80}
+                                                                           placeholder="例如英语、日语" value={language}
+                                                                           onChange={event => setLanguage(event.target.value)}/>}
                   <Input.TextArea
                     aria-label="任务要求"
                     placeholder={
-                      task === 'TRANSLATE' ? '填写目标语言' : '写作要求'
+                      task === 'TRANSLATE' && !props.inlineTasks ? '填写目标语言' : '补充写作要求'
                     }
                     maxLength={4096}
                     value={instruction}
@@ -1178,8 +1242,8 @@ export default function ArticleAiPanel(props: Props) {
                     disabled={
                       !pendingTask &&
                       (!taskReady ||
-                        (['TRANSLATE', 'REWRITE'].includes(task) &&
-                          !instruction.trim()))
+                        (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
+                          ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
                     }
                     onClick={runTask}
                   >
@@ -1268,8 +1332,7 @@ export default function ArticleAiPanel(props: Props) {
                 </div>
               ),
             },
-          ].filter(item => !actionTask || item.key === 'tasks')}
-        />
+        ])}
         {pendingAdoption && !preview && (
           <Button loading={working} onClick={accept}>
             核对原采纳操作
@@ -1282,17 +1345,17 @@ export default function ArticleAiPanel(props: Props) {
           >
             <Typography.Text strong>提案预览</Typography.Text>
             <div className="grid gap-2 sm:grid-cols-2">
-              {(summaryAction || preview.originalText) && (
+              {(formalSummary || preview.originalText) && (
                 <div>
-                  <Typography.Text type="secondary">{summaryAction ? '当前文章摘要' : '固定原文'}</Typography.Text>
+                  <Typography.Text type="secondary">{formalSummary ? '当前文章摘要' : '固定原文'}</Typography.Text>
                   <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
-                    {summaryAction ? summaryAction.currentSummary || '暂无摘要' : preview.originalText}
+                    {formalSummary ? (summaryAction?.currentSummary || props.currentSummary || '暂无摘要') : preview.originalText}
                   </div>
                 </div>
               )}
               <div>
                 <Typography.Text type="secondary">
-                  {summaryAction ? '摘要候选' : preview.task === 'CONTINUE'
+                  {formalSummary ? '摘要候选' : preview.task === 'CONTINUE'
                     ? '在选区末尾插入'
                     : '最终确认片段'}
                 </Typography.Text>
@@ -1328,7 +1391,7 @@ export default function ArticleAiPanel(props: Props) {
             ) : (
               <Input.TextArea
                 aria-label="最终确认片段"
-                maxLength={summaryAction ? 1000 : 128000}
+                maxLength={formalSummary ? 1000 : 128000}
                 rows={5}
                 value={edited}
                 onChange={(event) => setEdited(event.target.value)}
@@ -1336,7 +1399,7 @@ export default function ArticleAiPanel(props: Props) {
             )}
             {invalidSummary && <Alert type="warning" title="请将摘要调整为 1 至 1000 字后采纳。"/>}
             {staleSummary && <Alert type="warning" title="文章版本已更新，请基于当前版本重新生成摘要。"/>}
-            {!summaryAction && <Select
+            {!formalSummary && <Select
               aria-label="采纳去向"
               value={destination}
               onChange={setDestination}
@@ -1391,7 +1454,7 @@ export default function ArticleAiPanel(props: Props) {
                 loading={working}
                 disabled={
                   !pendingAdoption &&
-                  (invalidSummary || staleSummary || (!!summaryAction && !!base.draftId) ||
+                  (invalidSummary || staleSummary || (formalSummary && !!base.draftId) ||
                     (edited !== undefined && !edited.trim()) ||
                     (destination === 'EXISTING_ARTICLE' && !existingId) ||
                     (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(
@@ -1403,7 +1466,7 @@ export default function ArticleAiPanel(props: Props) {
               >
                 {pendingAdoption
                   ? '核对原采纳操作'
-                  : summaryAction ? '采纳为文章摘要' : edited === undefined
+                  : formalSummary ? '采纳为文章摘要' : edited === undefined
                     ? '直接采纳'
                     : '确认采纳编辑后的内容'}
               </Button>
@@ -1420,8 +1483,16 @@ export default function ArticleAiPanel(props: Props) {
                                 clean={props.clean && !base.draftId}
                                 config={config} sources={references} agent={props.automationAgent}
                                 close={() => setAutomationOpen(false)}/>}
-    </Drawer>
-  );
+  </>;
+  return props.inlineTasks ? content : <Drawer
+    title={summaryAction ? 'AI 生成摘要' : actionTask ? tasks[actionTask] : '文章 AI'}
+    open={open} onClose={props.close} size="large" mask={false} focusable={{trap: false}}
+  >{content}</Drawer>;
+
+  function renderTasksAndChat(items: { key: string; label: string; children: React.ReactNode }[]) {
+    if (props.inlineTasks) return items.find(item => item.key === 'tasks')?.children;
+    return <Tabs items={items.filter(item => !actionTask || item.key === 'tasks')}/>;
+  }
 }
 
 function ArticleChat({

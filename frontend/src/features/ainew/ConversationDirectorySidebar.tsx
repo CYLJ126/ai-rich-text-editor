@@ -69,7 +69,8 @@ export default function ConversationDirectorySidebar({
         {searchInput}
       </>}
     </Flex>
-    {controller?.active ? <ConversationSearchResults search={controller} onOpen={onSearchOpen ?? (() => {
+    {!readBlocked && controller?.active ?
+      <ConversationSearchResults search={controller} onOpen={onSearchOpen ?? (() => {
       })}/>
       :
       <ConversationDirectoryList key={titleSearch?.active ? 'title-search' : 'directory'}

@@ -11,7 +11,9 @@ import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.api.orchestrator.AgentRuntime;
 import com.arte.ainew.api.orchestrator.WorkflowRuntime;
+import com.arte.ainew.application.entry.ChatCommandService;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -28,6 +30,7 @@ import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -35,6 +38,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
 
+import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -81,8 +85,14 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors) {
-        return new ArticleAiController(service, adoption, actors);
+    ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
+                                            ObjectProvider<ChatCommandService> commands, ObjectProvider<ToolManagementAccess> tools,
+                                            ArticlePersistenceContext persistence, NewAiProperties properties, ListableBeanFactory beans,
+                                            @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean enabled) {
+        if (!enabled) return new ArticleAiController(service, adoption, actors);
+        if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class))
+            throw new IllegalStateException("Article AI directory and conversation initialization require a shared DataSource");
+        return new ArticleAiController(service, adoption, actors, commands.getObject(), tools.getIfAvailable());
     }
 
     @Bean

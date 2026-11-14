@@ -23,11 +23,12 @@ import {
 import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
+import ArticleAiSidebar from '@/features/article/ai/ArticleAiSidebar';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import {type ChatTestConfig} from '@/features/ainew/config';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
-import type {ArticleAiBase} from '@/services/arte-article/ai';
+import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {
   ArticleDiscussionDrawer,
   ArticleDiscussionPanel,
@@ -73,6 +74,7 @@ import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
 import {
+  useArticleAiSlot,
   useArticleDiscussionSlot,
   useArticleNavigation,
   useArticlePropertiesSlot,
@@ -107,6 +109,7 @@ export interface ArticleWritingEditorProps {
   collaboration?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
+  aiSharedChat?: boolean;
   automation?: boolean;
   automationAgent?: boolean;
   governance?: boolean;
@@ -202,6 +205,7 @@ function EditorSession({
                          collaboration,
                          keywordSearch,
                          aiWriting,
+                         aiSharedChat,
                          automation,
                          automationAgent,
                          governance,
@@ -544,6 +548,13 @@ function EditorSession({
   const discussionSlot = useArticleDiscussionSlot();
   const tagsSlot = useArticleTagsSlot();
   const propertiesSlot = useArticlePropertiesSlot();
+  const aiSlot = useArticleAiSlot();
+  const sharedArticleAi = !!aiWriting && !!aiSharedChat && !!aiSlot && process.env.ARTE_PUBLIC_CHAT_SEND === 'true';
+  const registerAi = aiSlot?.register;
+  useEffect(() => {
+    registerAi?.(sharedArticleAi);
+    return () => registerAi?.(false);
+  }, [registerAi, sharedArticleAi]);
   const versionsSlot = useArticleVersionsSlot();
   const [versionSelection, setVersionSelection] = useState<ArticleVersionSelection>();
   const [versionAction, setVersionAction] = useState<ArticleVersionAction>();
@@ -623,12 +634,46 @@ function EditorSession({
       text: text.slice(from, to), before: text.slice(0, from), after: text.slice(to)
     };
   };
+  const [summaryRefresh, setSummaryRefresh] = useState<{ value: ArticleAiAdopted; base?: ArticleAiBase }>();
+  const [summaryRefreshing, setSummaryRefreshing] = useState(false);
+  const refreshAdoptedSummary = async (value: ArticleAiAdopted, base?: ArticleAiBase) => {
+    setSummaryRefreshing(true);
+    try {
+      const synchronized = await writing.acceptAiAdoption(value, base, true);
+      setSummaryRefresh(undefined);
+      if (!synchronized) setUiError('摘要已保存。编辑内容已保留，请核对当前正文版本。');
+    } catch {
+      setSummaryRefresh({value, base});
+    } finally {
+      setSummaryRefreshing(false);
+    }
+  };
+  const [sharedAiVisited, setSharedAiVisited] = useState(false);
+  const openArticleAi = aiSlot?.open;
+  useEffect(() => {
+    if (sharedArticleAi && aiConversationId) {
+      setSharedAiVisited(true);
+      openArticleAi?.();
+    }
+  }, [sharedArticleAi, aiConversationId, openArticleAi]);
+  useEffect(() => {
+    if (aiSlot?.active) setSharedAiVisited(true);
+  }, [aiSlot?.active]);
+  const [taskPreset, setTaskPreset] = useState<{
+    task: EditorAiTask | 'SUMMARIZE';
+    range?: CapturedRange;
+    revision: number
+  }>();
   const [editorAction, setEditorAction] = useState<
     { task: EditorAiTask; range: CapturedRange } | { task: 'SUMMARIZE'; modelKey: string }
   >();
   const openEditorAction = (task: EditorAiTask, wholeBlock = false) => {
     try {
-      setEditorAction({task, range: captureAiRange(wholeBlock, task === 'CONTINUE')});
+      const range = captureAiRange(wholeBlock, task === 'CONTINUE');
+      if (sharedArticleAi) {
+        setTaskPreset(previous => ({task, range, revision: (previous?.revision ?? 0) + 1}));
+        openArticleAi?.();
+      } else setEditorAction({task, range});
       setUiError('');
     } catch (failure) {
       setUiError(errorText(failure));
@@ -1364,7 +1409,18 @@ function EditorSession({
                                 onModelChange={chooseArticleModel}
                                 onSaveSummary={summary => writing.updateMetadata({...currentDetail.metadata, summary})}
                                 onRetrySave={writing.retry}
-                                onGenerateSummary={modelKey => setEditorAction({task: 'SUMMARIZE', modelKey})}/>,
+                                summaryRefreshPending={!!summaryRefresh}
+                                summaryRefreshing={summaryRefreshing}
+                                onRefreshSummary={() => summaryRefresh && void refreshAdoptedSummary(summaryRefresh.value, summaryRefresh.base)}
+                                onGenerateSummary={modelKey => {
+                                  if (sharedArticleAi) {
+                                    setTaskPreset(previous => ({
+                                      task: 'SUMMARIZE',
+                                      revision: (previous?.revision ?? 0) + 1
+                                    }));
+                                    openArticleAi?.();
+                                  } else if (modelKey) setEditorAction({task: 'SUMMARIZE', modelKey});
+                                }} sharedAi={sharedArticleAi}/>,
         propertiesSlot.target)}
       {versionsSlot?.active && versionsSlot.target && createPortal(
         <ArticleVersionsPanel versionHistory={versionHistory}
@@ -1423,7 +1479,7 @@ function EditorSession({
                                                     onCompare={draft => comparePrivateDraft(draft.draftId)}
                                                     onDiscard={confirmDiscardDraft}/>}/>,
         versionsSlot.target)}
-      {editorAction && aiWriting &&
+      {editorAction && aiWriting && !sharedArticleAi &&
         <ArticleAiPanel key={editorAction.task} open close={() => setEditorAction(undefined)} target={target}
                         subjectId={subjectId}
                         chatUserId={chatUserId} title={model.title} base={aiBase}
@@ -1535,7 +1591,26 @@ function EditorSession({
       <ArticleGovernancePanel target={target} subjectId={subjectId} revisionNo={model.revisionNo}
                               editable={detail.editable} clean={clean && !model.draft}
                               onClose={() => setGovernanceOpen(false)} onOpenArticle={onOpenArticle}/>}
-    {aiWriting && aiVisited &&
+      {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
+        <ArticleAiSidebar active={aiSlot.active} target={target} subjectId={subjectId} chatUserId={chatUserId}
+                          title={model.title} initialConversationId={aiConversationId} base={aiBase}
+                          instance={model.instance}
+                          taskPreset={taskPreset} currentSummary={currentDetail.metadata.summary}
+                          clean={clean && status !== 'conflict'} editable={editable} capture={captureAiRange}
+                          chapters={aiChapters}
+                          governance={governance} automation={automation} automationAgent={automationAgent}
+                          documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
+                          onNavigate={proceed => leave(proceed, '打开 ChatNew')}
+                          onAdopt={async (value, base, metadataOnly) => {
+                            if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
+                              leave(() => onOpenArticle?.(value.target.articleId), '打开采纳后的文章');
+                            } else if (metadataOnly) {
+                              await refreshAdoptedSummary(value, base);
+                            } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
+                              setUiError('采纳已保存，当前编辑内容已保留。请比较远端版本后同步。');
+                            }
+                          }}/>, aiSlot.target)}
+      {aiWriting && aiVisited && !sharedArticleAi &&
       <ArticleAiPanel governance={governance} automation={automation} automationAgent={automationAgent}
                       open={aiOpen} close={() => setAiOpen(false)} target={target}
                                                subjectId={subjectId} chatUserId={chatUserId} title={model.title}

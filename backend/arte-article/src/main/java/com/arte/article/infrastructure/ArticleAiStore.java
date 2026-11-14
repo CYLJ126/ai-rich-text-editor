@@ -1,8 +1,11 @@
 package com.arte.article.infrastructure;
 
+import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
@@ -16,8 +19,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
 
 /**
  * 保存文章与 AI 会话、调用和采纳操作的关联。
@@ -117,6 +119,125 @@ public final class ArticleAiStore {
                 WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=?
                 ORDER BY created_at DESC,conversation_id DESC LIMIT 50
                 """, String.class, target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId());
+    }
+
+    public void requireConversationTransaction() {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(jdbc.getDataSource()))
+            throw new IllegalStateException("Article association requires the conversation transaction");
+    }
+
+    private static final String DIRECTORY_FROM = """
+            FROM arte_article_ai_conversation r
+            JOIN arte_ai_conversation_metadata m ON m.owner_key=? AND m.conversation_id=r.conversation_id
+            JOIN arte_ai_conversation_new c ON c.id_key=m.id_key AND c.owner_key=m.owner_key
+            LEFT JOIN arte_ai_chat_command pending ON pending.active_key=m.id_key
+            WHERE r.tenant_id=? AND r.workspace_id=? AND r.subject_id=? AND r.article_id=?
+              AND m.active=true
+            """;
+
+    private record DirectoryCursor(String scope, long activity, String id) {
+    }
+
+    private record DirectoryRow(ConversationList.Item item, long activity) {
+    }
+
+    private static Instant instant(Long micros) {
+        return micros == null ? null : Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000),
+                Math.floorMod(micros, 1_000_000) * 1000);
+    }
+
+    private static DirectoryRow directoryRow(ResultSet result, int ignored) throws SQLException {
+        var item = new ConversationList.Item(result.getString("conversation_id"), result.getString("title"),
+                result.getLong("metadata_version"), result.getBoolean("pinned"), result.getBoolean("title_manually_edited"),
+                result.getBoolean("auto_title_resolved"), result.getString("preview_text"), result.getObject("user_message_count", Long.class),
+                instant(result.getObject("last_message_micros", Long.class)), instant(result.getLong("sort_micros")),
+                instant(result.getLong("created_micros")), result.getBoolean("statistics_ready"),
+                result.getString("directory_execution"));
+        return new DirectoryRow(item, result.getLong("sort_micros"));
+    }
+
+    private static final String DIRECTORY_SELECT = """
+            SELECT m.*, CASE WHEN pending.active_key IS NOT NULL THEN 'PENDING'
+              WHEN c.active_invocation IS NOT NULL THEN c.active_kind ELSE NULL END AS directory_execution
+            """;
+
+    private record DirectoryFilter(String sql, List<Object> arguments, String key) {
+    }
+
+    private DirectoryFilter filter(String subject, Target target, String title) {
+        var scope = target.scope();
+        String owner = ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject);
+        String normalized = title.toLowerCase(Locale.ROOT);
+        var parameters = new ArrayList<Object>(List.of(owner, scope.tenantId(), scope.workspaceId(), subject, target.articleId()));
+        if (!normalized.isEmpty())
+            parameters.add("%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+        return new DirectoryFilter(DIRECTORY_FROM + (normalized.isEmpty() ? "" : " AND LOWER(m.title) LIKE ? ESCAPE '!'"),
+                parameters, ContentDigests.key("article-directory", owner, target.articleId(), normalized));
+    }
+
+    private DirectoryCursor unpack(String raw, DirectoryFilter filter, boolean pinned) {
+        if (raw == null) return null;
+        try {
+            var cursor = json.readValue(Base64.getUrlDecoder().decode(raw), DirectoryCursor.class);
+            ContractChecks.id(cursor.id(), "conversationId");
+            ContractChecks.require(cursor.scope().equals(cursorScope(filter, pinned)), "Directory cursor scope changed");
+            return cursor;
+        } catch (RuntimeException exception) {
+            throw new IllegalArgumentException("Invalid article conversation cursor", exception);
+        }
+    }
+
+    private static String cursorScope(DirectoryFilter filter, boolean pinned) {
+        return ContentDigests.key(filter.key(), Boolean.toString(pinned));
+    }
+
+    private ConversationList.Page directoryPage(DirectoryFilter filter, boolean pinned, int size, DirectoryCursor cursor,
+                                                boolean inclusive, boolean total) {
+        var parameters = new ArrayList<>(filter.arguments());
+        parameters.add(pinned);
+        String sql = filter.sql() + " AND m.pinned=?";
+        Long count = total ? jdbc.queryForObject("SELECT COUNT(*) " + sql, Long.class, parameters.toArray()) : null;
+        if (cursor != null) {
+            sql += " AND (m.sort_micros<? OR (m.sort_micros=? AND m.conversation_id" + (inclusive ? "<=" : "<") + "?))";
+            parameters.add(cursor.activity());
+            parameters.add(cursor.activity());
+            parameters.add(cursor.id());
+        }
+        parameters.add(size + 1);
+        var rows = jdbc.query(DIRECTORY_SELECT + sql + " ORDER BY m.sort_micros DESC,m.conversation_id DESC LIMIT ?",
+                ArticleAiStore::directoryRow, parameters.toArray());
+        boolean more = rows.size() > size;
+        var page = more ? rows.subList(0, size) : rows;
+        String next = null;
+        if (more) {
+            var last = page.getLast();
+            next = Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(
+                    new DirectoryCursor(cursorScope(filter, pinned), last.activity(), last.item().conversationId())));
+        }
+        return new ConversationList.Page(page.stream().map(DirectoryRow::item).toList(), next, more, count);
+    }
+
+    public ConversationList.Page publicPage(String subject, ArticleChatDirectory.Page request) {
+        var filter = filter(subject, request.target(), request.title());
+        var query = request.page();
+        return directoryPage(filter, query.pinned(), query.size(), unpack(query.cursor(), filter, query.pinned()), false, query.includeTotal());
+    }
+
+    public ConversationList.Window publicWindow(String subject, ArticleChatDirectory.Window request) {
+        var filter = filter(subject, request.target(), request.title());
+        var query = request.window();
+        var pinned = directoryPage(filter, true, 7, null, false, true);
+        DirectoryRow anchor = null;
+        if (query.anchorConversationId() != null) {
+            var parameters = new ArrayList<>(filter.arguments());
+            parameters.add(query.anchorConversationId());
+            anchor = jdbc.query(DIRECTORY_SELECT + filter.sql() + " AND m.pinned=false AND m.conversation_id=?",
+                    ArticleAiStore::directoryRow, parameters.toArray()).stream().findFirst().orElse(null);
+        }
+        var cursor = anchor == null ? null : new DirectoryCursor(cursorScope(filter, false), anchor.activity(), anchor.item().conversationId());
+        var normal = directoryPage(filter, false, Math.min(query.normalSize(), 100 - pinned.records().size()), cursor, true, true);
+        return new ConversationList.Window(pinned, normal, cursor == null ? null : cursor.id(),
+                query.anchorConversationId() != null && cursor == null);
     }
 
     public Optional<String> linkedArticle(String subject, Scope scope, String id, boolean current) {

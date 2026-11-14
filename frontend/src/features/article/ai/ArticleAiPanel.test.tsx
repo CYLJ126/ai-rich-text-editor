@@ -264,3 +264,35 @@ it('摘要任务使用属性选择的模型，确认候选后才采纳为正式�
     target, destination: 'FORMAL', edited: '人工修订的摘要',
   }), expect.any(String), expect.any(Object));
 });
+
+it('预填侧栏的正式摘要，在独立确认后执行并把摘要回执交还编辑器', async () => {
+  const full = {material: 'FULL', base};
+  mocks.proposal.mockResolvedValue({
+    body: {
+      data: {
+        invocationId: 'invoke', resultVersion: 1, resultDigest: 'a'.repeat(64), text: '侧栏候选摘要',
+        originalText: null, task: 'SUMMARIZE', selection: full, sources: [], truncations: [],
+      }
+    }
+  });
+  render(<ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                         taskPreset={{task: 'SUMMARIZE', revision: 1}} currentSummary="当前正式摘要" sharedConfig={{
+    ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
+    budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+  }} base={base} instance="editor" editable clean documentBytes={64} chapters={[]}
+                         capture={() => {
+                           throw new Error('没有选区');
+                         }} onAdopt={onAdopt}/>);
+  expect(screen.queryByRole('tab', {name: '对话'})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: '确认资料并执行'}));
+  const button = await screen.findByRole('button', {name: '确认并执行'});
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith(
+    expect.objectContaining({task: 'SUMMARIZE', selection: full}), expect.any(String), expect.any(Object),
+  ));
+  fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));
+  expect(await screen.findByText('当前正式摘要')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '采纳为文章摘要'}));
+  await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 3}), base, true));
+});

@@ -67,6 +67,27 @@ describe('AC1 save and recovery', () => {
     vi.unstubAllGlobals();
   });
 
+  it('updates the official summary after adoption and keeps local editor input and its base', async () => {
+    const base = {articleVersion: 1, revisionNo: 1};
+    const target = {articleId: detail.article.articleId, scope: detail.article.scope};
+    vi.mocked(getWritingArticle).mockResolvedValueOnce({
+      ...detail, article: {...detail.article, articleVersion: 2, revisionNo: 2},
+      metadata: {...detail.metadata, summary: 'AI 正式摘要'},
+    });
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    act(() => result.current.edit(doc('后来输入的正文')));
+    await act(async () => {
+      expect(await result.current.acceptAiAdoption({
+        target, originalTarget: target, invocationId: 'answer', destination: 'EDITOR',
+        articleVersion: 2, revisionNo: 2, draftId: null, draftRevision: null,
+      }, base, true)).toBe(false);
+    });
+    expect(result.current.remoteDetail.current.metadata.summary).toBe('AI 正式摘要');
+    expect(result.current.model.json).toEqual(doc('后来输入的正文'));
+    expect(result.current.model.articleVersion).toBe(1);
+    expect(loadDocument).not.toHaveBeenCalled();
+  });
+
   it('keeps typing after the in-flight snapshot and sends it using the returned version', async () => {
     let resolve!: (result: CommandReceipt<SaveReceipt>) => void;
     send.mockReturnValueOnce(new Promise<CommandReceipt<SaveReceipt>>(done => {

@@ -332,6 +332,13 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
     @Override
     public Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotencyKey,
                                                                    String requestDigest, Runnable beforeInsert) {
+        return createConversationOnce(conversation, idempotencyKey, requestDigest, beforeInsert, ignored -> {
+        });
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotencyKey,
+                                                                   String requestDigest, Runnable beforeInsert, java.util.function.Consumer<Conversation> initialize) {
         Objects.requireNonNull(conversation, "conversation");
         ContractChecks.id(idempotencyKey, "idempotencyKey");
         ContractChecks.digest(requestDigest, "requestDigest");
@@ -343,21 +350,33 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
                 beforeInsert.run();
             }
             lock(hash("conversation-creation", owner, key));
-            var existing = admission.conversationCreation(owner, key);
-            if (existing != null) {
-                require(existing.requestDigest().equals(requestDigest), IDEMPOTENCY_CONFLICT);
-                var original = workspaceSnapshot(admission.conversationSnapshot(existing.conversationKey(), false), Conversation.class);
-                require(original != null && original.owner().equals(conversation.owner()), NOT_FOUND);
-                return StoreOutcome.replayed(original);
-            }
+            var existing = findCreated(conversation.owner(), key, requestDigest);
+            if (existing != null) return existing;
             if (conversation.resources().isEmpty()) {
                 beforeInsert.run();
             }
             admission.insertConversation(hash(conversation.conversationId()), owner, 0, codec.encode(conversation));
             conversationMetadata.initialize(conversation);
+            initialize.accept(conversation);
             admission.insertConversationCreation(owner, key, requestDigest, hash(conversation.conversationId()));
             return StoreOutcome.applied(conversation);
         });
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> linkedCreation(ExecutionOwner owner, String idempotencyKey, String digest) {
+        ContractChecks.id(idempotencyKey, "idempotencyKey");
+        ContractChecks.digest(digest, "requestDigest");
+        return outcome(() -> findCreated(owner, hash(idempotencyKey), digest));
+    }
+
+    private StoreOutcome<Conversation> findCreated(ExecutionOwner owner, String key, String digest) {
+        var existing = admission.conversationCreation(ownerKey(owner), key);
+        if (existing == null) return null;
+        require(existing.requestDigest().equals(digest), IDEMPOTENCY_CONFLICT);
+        var original = workspaceSnapshot(admission.conversationSnapshot(existing.conversationKey(), false), Conversation.class);
+        require(original != null && original.owner().equals(owner), NOT_FOUND);
+        return StoreOutcome.replayed(original);
     }
 
     @Override

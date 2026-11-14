@@ -123,9 +123,10 @@ export function useConversationDirectory(
   scope: AiScope, context: BrowserContext,
   source: ConversationDirectorySource = workspaceDirectory,
   directoryId = '',
+  restoreSelection = true,
 ) {
   const stableScope = useMemo(() => scope, [scope.tenantId, scope.workspaceId]);
-  const selection = useConversations(stableScope, context, false, directoryId);
+  const selection = useConversations(stableScope, context, false, directoryId, restoreSelection);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const [state, setState] = useState<WindowState>(emptyWindow);
@@ -758,6 +759,11 @@ export function useConversationDirectory(
     paused,
     loadMore,
     refreshFirst,
+    refreshSource: () => {
+      suspended.current = false;
+      replace({...emptyWindow(), revision: current.current.revision + 1});
+      return readWindow(true, undefined, true);
+    },
     captureAnchor,
     releaseRows,
     openPrepared,

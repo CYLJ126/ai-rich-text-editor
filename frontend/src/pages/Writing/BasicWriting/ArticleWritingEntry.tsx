@@ -48,6 +48,7 @@ function ArticleWritingContent({
     identity?: string;
     writing: boolean;
     aiWriting?: boolean;
+    aiSharedChat?: boolean;
     automation?: boolean;
     automationAgent?: boolean;
     organization?: boolean;
@@ -86,6 +87,7 @@ function ArticleWritingContent({
             identity,
             writing: true,
             aiWriting: capabilities.data.capabilities.aiWriting,
+            aiSharedChat: capabilities.data.capabilities.aiSharedChat,
             automation: capabilities.data.capabilities.automation,
             automationAgent: capabilities.data.capabilities.automationAgent,
             organization: capabilities.data.capabilities.organization,
@@ -147,7 +149,7 @@ function ArticleWritingContent({
       subjectId={entry.subjectId}
       loginName={entry.loginName}
       chatUserId={chatUserId ?? entry.subjectId}
-      aiWriting={!!entry.aiWriting}
+      aiWriting={!!entry.aiWriting} aiSharedChat={!!entry.aiSharedChat}
       automation={entry.automation}
       automationAgent={entry.automationAgent}
       organization={!!entry.organization}

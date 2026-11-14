@@ -1,9 +1,14 @@
 package com.arte.article.transport;
 
+import com.arte.ainew.application.entry.ChatCommandService;
+import com.arte.ainew.pojo.conversation.ConversationList;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleAiService;
 import com.arte.article.contract.ArticleAi.*;
+import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
@@ -31,11 +36,49 @@ public class ArticleAiController {
     private final ArticleAiService service;
     private final ArticleAiAdoptionService adoption;
     private final ArticleActorResolver actors;
+    private final ChatCommandService publicChat;
+    private final ToolManagementAccess tools;
 
     public ArticleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors) {
+        this(service, adoption, actors, null, null);
+    }
+
+    public ArticleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
+                               ChatCommandService publicChat, ToolManagementAccess tools) {
         this.service = service;
         this.adoption = adoption;
         this.actors = actors;
+        this.publicChat = publicChat;
+        this.tools = tools;
+    }
+
+    public boolean sharedChatAvailable() {
+        return publicChat != null && publicChat.sendsEnabled();
+    }
+
+    private void requirePublicChat() {
+        if (publicChat == null)
+            throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY);
+    }
+
+    @PostMapping("/conversations/public-create")
+    public Mono<ResultContext<ConversationLink>> createPublic(Authentication auth, @RequestBody ArticleChatDirectory.Create body,
+                                                              @RequestHeader("Idempotency-Key") String key) {
+        requirePublicChat();
+        return service.createPublicConversation(actors.currentActor(), auth, body, key, publicChat,
+                tools == null ? null : tools.capture(auth)).map(ResultContext::success);
+    }
+
+    @PostMapping("/conversations/window")
+    public Mono<ResultContext<ConversationList.Window>> window(Authentication auth, @RequestBody ArticleChatDirectory.Window body) {
+        requirePublicChat();
+        return service.publicWindow(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
+    @PostMapping("/conversations/page")
+    public Mono<ResultContext<ConversationList.Page>> page(Authentication auth, @RequestBody ArticleChatDirectory.Page body) {
+        requirePublicChat();
+        return service.publicPage(actors.currentActor(), auth, body).map(ResultContext::success);
     }
 
     /**
