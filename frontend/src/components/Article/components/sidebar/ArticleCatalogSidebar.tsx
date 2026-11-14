@@ -18,8 +18,6 @@ import type {ArticleScope} from '@/services/arte-article/contract';
 import {
   articleFolderPageSize,
   type Folder,
-  getFolder,
-  getPosition,
   listDetachedCatalog,
   listFolders
 } from '@/services/arte-article/organization';
@@ -28,6 +26,7 @@ import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writin
 import {getWorkspace} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
+import {getVisibleFolderPath} from '../../getVisibleFolderPath';
 import styles from './ArticleCatalogSidebar.module.css';
 
 type SearchFolder = (selection: ArticleSearchFolder, workspace: WorkspaceSelection) => void;
@@ -48,22 +47,6 @@ const scopeKey = ({tenantId, workspaceId}: ArticleScope) => JSON.stringify([tena
 const branchKey = (scope: ArticleScope, id: string | null) => JSON.stringify([scope.tenantId, scope.workspaceId, id]);
 const isHidden = (error: unknown) => error instanceof AiApiError &&
   ([403, 404].includes(error.httpStatus) || error.code === 'NOT_FOUND');
-
-async function visibleFolderPath(target: ArticleTarget, signal: AbortSignal) {
-  const {scope} = target;
-  const position = await getPosition(target, signal);
-  const ancestors: Folder[] = [];
-  const visited = new Set<string>();
-  let id = position.folderId;
-  while (id) {
-    if (visited.has(id)) throw new Error('Invalid folder path');
-    visited.add(id);
-    const folder = await getFolder(scope, id, signal);
-    ancestors.unshift(folder);
-    id = folder.parentId;
-  }
-  return ancestors;
-}
 
 export default function ArticleCatalogSidebar(props: Props) {
   const {userId, active, currentArticle} = props;
@@ -98,7 +81,7 @@ export default function ArticleCatalogSidebar(props: Props) {
   const location = useQuery({
     queryKey: ['article-catalog-position', userId, scope && scopeKey(scope), currentArticle?.articleId],
     enabled: active && !!currentArticle,
-    queryFn: ({signal}) => visibleFolderPath(currentArticle!, signal),
+    queryFn: ({signal}) => getVisibleFolderPath(currentArticle!, signal),
     retry: false,
   });
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());

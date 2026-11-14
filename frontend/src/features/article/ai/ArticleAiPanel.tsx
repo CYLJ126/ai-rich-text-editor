@@ -8,6 +8,7 @@ import {
   selectedChatConfigSchema,
 } from '@/features/ainew/config';
 import MarkdownText from '@/features/ainew/MarkdownText';
+import ModelUsagePreparationPanel from '@/features/ainew/ModelUsagePreparationPanel';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
 import ToolChatRunPanel from '@/features/ainew/ToolChatRunPanel';
 import ToolChatSettings from '@/features/ainew/ToolChatSettings';
@@ -111,7 +112,9 @@ interface Props {
   chatUserId?: string;
   title: string;
   initialConversationId?: string;
-  editorAction?: { task: 'TRANSLATE' | 'CONTINUE'; range: CapturedRange };
+  editorAction?: { task: 'POLISH' | 'TRANSLATE' | 'CONTINUE'; range: CapturedRange };
+  summaryAction?: { currentSummary: string };
+  preferredModelKey?: string;
   base: ArticleAiBase;
   instance: string;
   clean: boolean;
@@ -150,16 +153,19 @@ export default function ArticleAiPanel(props: Props) {
     () => ({userId: props.chatUserId ?? subjectId, scope: context.scope}),
     [props.chatUserId, context, subjectId],
   );
-  const actionTask = props.editorAction?.task;
+  const summaryAction = props.summaryAction;
+  const actionTask = summaryAction ? 'SUMMARIZE' : props.editorAction?.task;
   const key = (kind: string) => storageKey(context,
     actionTask && kind !== 'config' ? `article-ai-${actionTask}-${kind}` : `article-ai-${kind}`, target.articleId);
   const [links, setLinks] = useState<ArticleAiLink[]>([]);
   const [recent, setRecent] = useState<ArticleAiOperation[]>([]);
   const [models, setModels] = useState<ChatModelOption[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelRefresh, setModelRefresh] = useState(0);
   const [assistants, setAssistants] = useState<AssistantSummary[]>([]);
   const [assistant, setAssistant] = useState<string>();
   const [conversation, setConversation] = useState<ConversationResponse>();
-  const [model, setModel] = useState('');
+  const [model, setModel] = useState(props.preferredModelKey ?? '');
   const [budget, setBudget] = useState('');
   const [applied, setApplied] = useState<ChatTestConfig | null>(
     () => readValue<ChatTestConfig>(key('config')).value,
@@ -179,7 +185,7 @@ export default function ArticleAiPanel(props: Props) {
   const [sectionRevision, setSectionRevision] = useState(0);
   const [existingId, setExistingId] = useState<string>();
   const [material, setMaterial] =
-    useState<ArticleAiSelection['material']>('NONE');
+    useState<ArticleAiSelection['material']>(summaryAction ? 'FULL' : 'NONE');
   const [range, setRange] = useState<CapturedRange | undefined>(props.editorAction?.range);
   const [before, setBefore] = useState(false);
   const [after, setAfter] = useState(false);
@@ -210,6 +216,7 @@ export default function ArticleAiPanel(props: Props) {
     () => readValue<Pending<ArticleAiApply>>(key('adopt')).value,
   );
   const [working, setWorking] = useState(false);
+  const [budgetPreparationPending, setBudgetPreparationPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [automationOpen, setAutomationOpen] = useState(false);
@@ -246,6 +253,7 @@ export default function ArticleAiPanel(props: Props) {
   const config =
     applied &&
     appliedModel &&
+    (!props.preferredModelKey || (modelOptionKey(appliedModel) === model && applied.budgetRef === budget)) &&
     selectedChatConfigSchema(appliedModel).safeParse(applied).success
       ? applied
       : null;
@@ -274,6 +282,7 @@ export default function ArticleAiPanel(props: Props) {
             : {material: 'FULL', base};
   const taskReady =
     props.clean &&
+    (!summaryAction || (props.editable && !base.draftId)) &&
     !!config &&
     (taskSelection.material !== 'RANGE' || !!currentRange) &&
     (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
@@ -287,6 +296,11 @@ export default function ArticleAiPanel(props: Props) {
       : {}),
     ...(material === 'CHAPTER' ? {headingId: heading} : {}),
   };
+  const finalSummary = summaryAction && preview ? (edited ?? preview.text).replace(/\r\n?/g, '\n') : undefined;
+  const invalidSummary = finalSummary !== undefined && (!finalSummary.trim() || finalSummary.length > 1000);
+  const staleSummary = !!summaryAction && !!preview &&
+    (preview.selection.base?.articleVersion !== base.articleVersion || preview.selection.base?.revisionNo !== base.revisionNo);
+  const modelNeedsBudget = !!props.preferredModelKey && !!selectedModel && !selectedModel.budgetRefs.length;
 
   useEffect(
     () => () => {
@@ -322,18 +336,6 @@ export default function ArticleAiPanel(props: Props) {
       .catch((failure) => {
         if (!controller.signal.aborted) setError(description(failure));
       });
-    void discoverChatOptions({scope: target.scope}, options)
-      .then(({body}) => {
-        setModels(body.data.modelOptions);
-        const saved = readValue<ChatTestConfig>(key('config')).value;
-        if (saved) {
-          setModel(JSON.stringify([saved.bindingId, saved.bindingVersion]));
-          setBudget(saved.budgetRef);
-        }
-      })
-      .catch((failure) => {
-        if (!controller.signal.aborted) setError(description(failure));
-      });
     if (!actionTask) void listWritingArticles(
       {workspaceFilters: [target.scope], limit: 50},
       controller.signal,
@@ -360,6 +362,34 @@ export default function ArticleAiPanel(props: Props) {
     props.initialConversationId,
     actionTask,
   ]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const preferred = props.preferredModelKey;
+    setModelsLoading(true);
+    if (preferred) setModels([]);
+    void discoverChatOptions({scope: target.scope, ...(preferred && {includeUnpreparedModels: true})}, {signal})
+      .then(({body}) => {
+        if (signal.aborted) return;
+        const options = body.data.modelOptions;
+        setModels(options);
+        const saved = readValue<ChatTestConfig>(key('config')).value;
+        const savedModel = saved && JSON.stringify([saved.bindingId, saved.bindingVersion]);
+        const selected = preferred ?? savedModel ?? '';
+        const budgets = options.find(option => modelOptionKey(option) === selected)?.budgetRefs ?? [];
+        setModel(selected);
+        setBudget(saved && savedModel === selected && budgets.includes(saved.budgetRef)
+          ? saved.budgetRef : preferred && budgets.length === 1 ? budgets[0] : '');
+      })
+      .catch((failure) => {
+        if (!signal.aborted) setError(description(failure));
+      }).finally(() => {
+        if (!signal.aborted) setModelsLoading(false);
+      });
+    return () => controller.abort();
+  }, [open, context, target.articleId, props.preferredModelKey, modelRefresh]);
 
   useEffect(() => {
     if (!open || !conversation) return;
@@ -598,9 +628,12 @@ export default function ArticleAiPanel(props: Props) {
   function propose(id: string) {
     void run(async (signal) => {
       const result = await articleAiProposal(target, id, {signal});
+      if (summaryAction && result.body.data.task !== 'SUMMARIZE') {
+        throw new Error('当前结果无法作为文章摘要采纳。');
+      }
       setPreview(result.body.data);
       setEdited(undefined);
-      setDestination(props.editable ? 'EDITOR' : 'NEW_ARTICLE');
+      setDestination(summaryAction ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
     });
   }
 
@@ -610,6 +643,7 @@ export default function ArticleAiPanel(props: Props) {
       if (!next) {
         if (
           !preview ||
+          (summaryAction && (invalidSummary || staleSummary || !!base.draftId)) ||
           (destination === 'EXISTING_ARTICLE' && !existingId) ||
           (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(destination) &&
             (!props.editable || !props.clean))
@@ -630,7 +664,7 @@ export default function ArticleAiPanel(props: Props) {
             invocationId: preview.invocationId,
             resultDigest: preview.resultDigest,
             destination,
-            edited,
+            edited: summaryAction && edited !== undefined ? finalSummary : edited,
             title: newTitle.trim() || undefined,
             editorInstance: props.instance,
             existing,
@@ -672,7 +706,7 @@ export default function ArticleAiPanel(props: Props) {
       setPreview(undefined);
       setSectionRevision((revision) => revision + 1);
       setNotice(
-        value.destination === 'PRIVATE_DRAFT'
+        summaryAction ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
           ? '已保存为私有草稿'
           : value.destination === 'NEW_ARTICLE'
             ? '已另存文章'
@@ -740,7 +774,7 @@ export default function ArticleAiPanel(props: Props) {
 
   return (
     <Drawer
-      title={actionTask ? tasks[actionTask] : '文章 AI'}
+      title={summaryAction ? 'AI 生成摘要' : actionTask ? tasks[actionTask] : '文章 AI'}
       open={open}
       onClose={props.close}
       size="large"
@@ -791,9 +825,13 @@ export default function ArticleAiPanel(props: Props) {
               : ''}
           </summary>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Select
+            {summaryAction ? <Typography.Text>
+              {modelsLoading ? '正在读取模型…' : selectedModel?.displayName ?? '所选模型当前不可用'}
+            </Typography.Text> : <Select
               aria-label="固定模型"
               placeholder="选择固定模型"
+              loading={modelsLoading}
+              disabled={budgetPreparationPending}
               value={model || undefined}
               onChange={(value) => {
                 setModel(value);
@@ -803,7 +841,7 @@ export default function ArticleAiPanel(props: Props) {
                 value: modelOptionKey(option),
                 label: `${option.displayName} · ${option.binding.version}`,
               }))}
-            />
+            />}
             <Select
               aria-label="兼容预算"
               placeholder="选择兼容预算"
@@ -826,6 +864,16 @@ export default function ArticleAiPanel(props: Props) {
               </span>
             )}
           </div>
+          {props.preferredModelKey && !modelsLoading && (!selectedModel || modelNeedsBudget) &&
+            <Alert className="mt-2" type="info" title={selectedModel
+              ? '生成前需要准备此工作空间的兼容预算。' : '请确认模型仍可在文章所属空间使用。'}
+                   action={<Button size="small" disabled={budgetPreparationPending}
+                                   onClick={() => setModelRefresh(value => value + 1)}>重新读取</Button>}/>}
+          {modelNeedsBudget && selectedModel?.resourceId &&
+            <ModelUsagePreparationPanel context={context}
+                                        target={{resourceId: selectedModel.resourceId, binding: selectedModel.binding}}
+                                        onPrepared={() => setModelRefresh(value => value + 1)}
+                                        onUnsafeChange={setBudgetPreparationPending}/>}
         </details>
         <Tabs
           items={[
@@ -1042,8 +1090,10 @@ export default function ArticleAiPanel(props: Props) {
                     </div>
                   ) : (
                     <div className="text-xs opacity-75">
-                      {rangeTasks.has(task)
-                        ? '选择要处理的文字，续写在所选文字末尾插入。'
+                      {task === 'CONTINUE'
+                        ? '将续写插入选区末尾或当前光标位置。'
+                        : rangeTasks.has(task)
+                          ? '请在正文中选择要处理的文字。'
                         : taskSelection.material === 'CHAPTER'
                           ? (chosenHeading?.title ?? '请选择固定章节')
                           : `将发送完整${scopeLabel}`}
@@ -1133,7 +1183,7 @@ export default function ArticleAiPanel(props: Props) {
                     }
                     onClick={runTask}
                   >
-                    {pendingTask ? '核对并恢复原任务' : '确认资料并执行'}
+                    {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要' : '确认资料并执行'}
                   </Button>
                   <Select
                     aria-label="最近写作任务"
@@ -1232,17 +1282,17 @@ export default function ArticleAiPanel(props: Props) {
           >
             <Typography.Text strong>提案预览</Typography.Text>
             <div className="grid gap-2 sm:grid-cols-2">
-              {preview.originalText && (
+              {(summaryAction || preview.originalText) && (
                 <div>
-                  <Typography.Text type="secondary">固定原文</Typography.Text>
+                  <Typography.Text type="secondary">{summaryAction ? '当前文章摘要' : '固定原文'}</Typography.Text>
                   <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
-                    {preview.originalText}
+                    {summaryAction ? summaryAction.currentSummary || '暂无摘要' : preview.originalText}
                   </div>
                 </div>
               )}
               <div>
                 <Typography.Text type="secondary">
-                  {preview.task === 'CONTINUE'
+                  {summaryAction ? '摘要候选' : preview.task === 'CONTINUE'
                     ? '在选区末尾插入'
                     : '最终确认片段'}
                 </Typography.Text>
@@ -1278,13 +1328,15 @@ export default function ArticleAiPanel(props: Props) {
             ) : (
               <Input.TextArea
                 aria-label="最终确认片段"
-                maxLength={128000}
+                maxLength={summaryAction ? 1000 : 128000}
                 rows={5}
                 value={edited}
                 onChange={(event) => setEdited(event.target.value)}
               />
             )}
-            <Select
+            {invalidSummary && <Alert type="warning" title="请将摘要调整为 1 至 1000 字后采纳。"/>}
+            {staleSummary && <Alert type="warning" title="文章版本已更新，请基于当前版本重新生成摘要。"/>}
+            {!summaryAction && <Select
               aria-label="采纳去向"
               value={destination}
               onChange={setDestination}
@@ -1311,7 +1363,7 @@ export default function ArticleAiPanel(props: Props) {
                   disabled: preview.sources.length > 0,
                 },
               ].filter(option => !actionTask || option.value === 'EDITOR')}
-            />
+            />}
             {destination === 'EXISTING_ARTICLE' && (
               <Select
                 aria-label="选择已有文章"
@@ -1339,7 +1391,8 @@ export default function ArticleAiPanel(props: Props) {
                 loading={working}
                 disabled={
                   !pendingAdoption &&
-                  ((edited !== undefined && !edited.trim()) ||
+                  (invalidSummary || staleSummary || (!!summaryAction && !!base.draftId) ||
+                    (edited !== undefined && !edited.trim()) ||
                     (destination === 'EXISTING_ARTICLE' && !existingId) ||
                     (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(
                         destination,
@@ -1350,7 +1403,7 @@ export default function ArticleAiPanel(props: Props) {
               >
                 {pendingAdoption
                   ? '核对原采纳操作'
-                  : edited === undefined
+                  : summaryAction ? '采纳为文章摘要' : edited === undefined
                     ? '直接采纳'
                     : '确认采纳编辑后的内容'}
               </Button>

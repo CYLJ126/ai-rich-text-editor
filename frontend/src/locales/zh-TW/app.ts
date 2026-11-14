@@ -2381,7 +2381,7 @@ export default {
   'app.article.basicwriting.38e985f0': '忽略一次',
   'app.article.basicwriting.3b9e7e6b': '章節',
   'app.article.basicwriting.3ce391de': '批註',
-  'app.article.basicwriting.574a5bae': '管理',
+  'app.article.basicwriting.574a5bae': '屬性',
   'app.article.basicwriting.84bc4bdd': '{value0} 已更新了這篇文章。',
   'app.article.basicwriting.8cea23b4': '重新加載',
   'app.article.basicwriting.8d83623f': '本次打開期間不再提示',

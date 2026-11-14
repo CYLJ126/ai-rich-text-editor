@@ -8,6 +8,7 @@ export interface AiScope {
 
 export interface DiscoverChatOptionsRequest {
   scope: AiScope;
+  includeUnpreparedModels?: boolean;
 }
 
 /** 后端公开的配置选择白名单，金额由 getBudget 单独查询。 */

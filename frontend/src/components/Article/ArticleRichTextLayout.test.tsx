@@ -3,6 +3,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing
 import type {Editor} from '@tiptap/core';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
+import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {type Anchor, collaborationWrite, digest, type Discussion} from '@/services/arte-article/collaboration';
@@ -24,6 +25,10 @@ import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
+vi.mock('@/services/arte-ai', async original => ({
+  ...await original<typeof import('@/services/arte-ai')>(),
+  discoverChatOptions: vi.fn(async () => ({body: {data: {modelOptions: []}}})),
+}));
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
   articlePost: vi.fn(async () => []),
@@ -42,6 +47,10 @@ vi.mock('@/services/platform/resourceTags', async original => ({
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   collaborationWrite: vi.fn(),
+}));
+vi.mock('@/services/arte-article/governance', async original => ({
+  ...await original<typeof import('@/services/arte-article/governance')>(),
+  writingSettings: vi.fn().mockRejectedValue(new Error('fixture without writing settings')),
 }));
 
 const detail: ArticleDetail = {
@@ -163,6 +172,92 @@ describe('原版文章内容页', () => {
     expect(screen.getByText(/current-login/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: '返回主页'}));
     expect(setParams.mock.calls[0]?.[0].has('articleId')).toBe(false);
+  });
+
+  it('属性按真实文章空间读取模型，手工摘要按当前版本保存且失败后保留输入', async () => {
+    const fresh: ArticleDetail = {
+      ...detail,
+      article: {...detail.article, articleVersion: 6, revisionNo: 4},
+      metadata: {...detail.metadata, summary: '新的文章摘要'},
+    };
+    vi.mocked(getWritingArticle).mockResolvedValue(fresh);
+    vi.mocked(submitArticleWrite)
+      .mockRejectedValueOnce(new AiApiError(400, {}, '第一次保存未完成'))
+      .mockResolvedValueOnce({
+        operationId: 'metadata', status: 1, delivery: 0, resultVersion: 6,
+        acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+        value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false}
+      });
+    openArticle();
+    await screen.findByRole('textbox', {name: '文章标题'});
+    const sidebar = within(screen.getByRole('complementary'));
+    fireEvent.click(sidebar.getByRole('button', {name: '属性'}));
+    const properties = within(screen.getByRole('region', {name: '文章属性'}));
+    const summary = properties.getByRole('textbox', {name: '文章摘要'});
+    expect(properties.getByText(/字数：5\/200000/)).toBeVisible();
+    expect(discoverChatOptions).toHaveBeenCalledWith(
+      {scope: detail.article.scope, includeUnpreparedModels: true}, expect.any(Object));
+    expect(properties.getByRole('button', {name: 'AI 生成摘要'})).toBeDisabled();
+    fireEvent.change(summary, {target: {value: fresh.metadata.summary}});
+    fireEvent.click(properties.getByRole('button', {name: '保存摘要'}));
+    await properties.findByText(/摘要保存尚未完成/);
+    expect(summary).toHaveValue(fresh.metadata.summary);
+    fireEvent.click(properties.getByRole('button', {name: '保存摘要'}));
+    await properties.findByText('摘要已保存');
+    expect(submitArticleWrite).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: 'articles/updateMetadata',
+      body: {
+        target: {scope: detail.article.scope, articleId: 'doc'}, title: detail.article.title,
+        expectedVersion: 5, metadata: fresh.metadata,
+      },
+    }));
+    expect(summary).toHaveValue(fresh.metadata.summary);
+    expect(properties.getByRole('button', {name: '保存摘要'})).toBeDisabled();
+  });
+
+  it('属性将未准备预算的所选模型带入摘要任务，AI 页签仍禁用', async () => {
+    const model: ChatModelOption = {
+      displayName: '空间写作模型',
+      binding: {type: 'binding' as const, id: 'writer', version: 'v1'},
+      capability: {type: 'capability' as const, id: 'text', version: 'v1'},
+      contextWindowTokens: 4096,
+      defaults: {maxInputTokens: 2048, maxOutputTokens: 128, timeoutSeconds: 30},
+      limits: {
+        maxInputTokens: 2048,
+        maxOutputTokens: 512,
+        maxInputBytes: 4096,
+        maxOutputBytes: 4096,
+        maxTimeoutSeconds: 60
+      },
+      budgetRefs: [],
+    };
+    vi.mocked(discoverChatOptions).mockImplementation(async () => ({
+      httpStatus: 200, body: {success: true, code: 'OK', desc: '', data: {modelOptions: [model]}},
+    }));
+    try {
+      openArticle();
+      await screen.findByRole('textbox', {name: '文章标题'});
+      const sidebar = within(screen.getByRole('complementary'));
+      expect(sidebar.getByRole('button', {name: 'AI'})).toBeDisabled();
+      fireEvent.click(sidebar.getByRole('button', {name: '属性'}));
+      const select = await screen.findByRole('combobox', {name: '文章 AI 模型'});
+      await waitFor(() => expect(select).toBeEnabled());
+      fireEvent.mouseDown(select);
+      const option = await screen.findByText('空间写作模型 · v1 · 预算待准备', {selector: '.ant-select-item-option-content'});
+      fireEvent.click(option);
+      const generate = screen.getByRole('button', {name: 'AI 生成摘要'});
+      await waitFor(() => expect(generate).toBeEnabled());
+      fireEvent.click(generate);
+      const task = within((await screen.findByText('确认资料并生成摘要')).closest('[role="dialog"]')!);
+      expect(await task.findByText('空间写作模型')).toBeVisible();
+      expect(await task.findByText('生成前需要准备此工作空间的兼容预算。')).toBeVisible();
+      expect(task.getByRole('button', {name: '确认资料并生成摘要'})).toBeDisabled();
+      expect(submitArticleWrite).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(discoverChatOptions).mockImplementation(async () => ({
+        httpStatus: 200, body: {success: true, code: 'OK', desc: '', data: {modelOptions: []}},
+      }));
+    }
   });
 
   it('只读文章没有可执行的编辑和保存入口', async () => {
@@ -629,7 +724,11 @@ describe('原版文章内容页', () => {
       expect(source).toHaveValue(unsavedMarkdown);
       expect(headings[0]).toBeVisible();
 
-      for (const name of ['目录', 'AI Chat', '批注', '管理', '标签', '版本']) {
+      const aiTab = sidebar.getByRole('button', {name: 'AI'});
+      const propertiesTab = sidebar.getByRole('button', {name: '属性'});
+      expect(aiTab).toBeDisabled();
+      expect(propertiesTab.nextElementSibling).toBe(aiTab);
+      for (const name of ['目录', '属性', '批注', '标签', '版本']) {
         const tab = sidebar.getByRole('button', {name});
         fireEvent.click(tab);
         expect(tab).toHaveAttribute('aria-pressed', 'true');

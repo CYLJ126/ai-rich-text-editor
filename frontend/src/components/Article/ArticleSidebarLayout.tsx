@@ -18,14 +18,15 @@ import EmptySidebar from './components/sidebar/EmptySidebar';
 const sidebarTabs = [
   {id: 'toc', name: i18nText('app.article.basicwriting.3b9e7e6b'), icon: <MenuOutlined/>},
   {id: 'catalog', name: i18nText('app.article.basicwriting.373c02f4'), icon: <FolderOutlined/>},
-  {id: 'aiChat', name: 'AI Chat', icon: <MessageOutlined/>},
-  {id: 'comments', name: i18nText('app.article.basicwriting.3ce391de'), icon: <CommentOutlined/>},
   {id: 'writeManage', name: i18nText('app.article.basicwriting.574a5bae'), icon: <FileWordOutlined/>},
+  {id: 'aiChat', name: 'AI', icon: <MessageOutlined/>, disabled: true},
+  {id: 'comments', name: i18nText('app.article.basicwriting.3ce391de'), icon: <CommentOutlined/>},
   {id: 'tagManage', name: i18nText('app.article.basicwriting.01999ddb'), icon: <TagsOutlined/>},
   {id: 'versionManage', name: i18nText('app.article.basicwriting.2467722a'), icon: <HistoryOutlined/>},
 ];
 
 const ArticleOutlineTarget = createContext<HTMLDivElement | null>(null);
+const ArticlePropertiesSlot = createContext<{ target: HTMLDivElement | null; active: boolean } | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
 const ArticleDiscussionSlot = createContext<{
   target: HTMLDivElement | null;
@@ -45,6 +46,10 @@ export interface ArticleNavigationRef {
 
 export function useArticleOutlineTarget() {
   return useContext(ArticleOutlineTarget);
+}
+
+export function useArticlePropertiesSlot() {
+  return useContext(ArticlePropertiesSlot);
 }
 
 export function useArticleNavigation() {
@@ -74,6 +79,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const [activeTab, setActiveTab] = useState('toc');
   const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
   const [discussionTarget, setDiscussionTarget] = useState<HTMLDivElement | null>(null);
+  const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
   const openDiscussions = useCallback(() => {
     setSidebarWidth(width => width || expandedWidth.current);
@@ -91,6 +97,10 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     component: tab.id === 'toc' ? (
       <div ref={setOutlineTarget} className="h-full">
         {!viewingArticle && <EmptySidebar/>}
+      </div>
+    ) : tab.id === 'writeManage' ? (
+      <div ref={setPropertiesTarget} className="h-full min-h-0">
+        {!viewingArticle && activeTab === 'writeManage' && <EmptySidebar/>}
       </div>
     ) : tab.id === 'comments' ? (
       <div ref={setDiscussionTarget} className="h-full min-h-0">
@@ -115,7 +125,11 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
               target: tagsTarget, active: viewingArticle && activeTab === 'tagManage' && !sidebarCollapsed,
               onChanged: onTagsChanged, onFilter: onTagFilter,
             }}>
-              {children}
+              <ArticlePropertiesSlot.Provider value={{
+                target: propertiesTarget, active: viewingArticle && activeTab === 'writeManage' && !sidebarCollapsed,
+              }}>
+                {children}
+              </ArticlePropertiesSlot.Provider>
             </ArticleTagsSlot.Provider>
           </ArticleDiscussionSlot.Provider>
         </ArticleOutlineTarget.Provider>

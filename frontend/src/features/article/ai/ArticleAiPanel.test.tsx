@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, expect, it, vi} from 'vitest';
 import {storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleAiPanel from './ArticleAiPanel';
@@ -220,4 +220,47 @@ it('明确选择后才为文章任务提交个人写作偏好', async () => {
   fireEvent.click(submit);
   expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({usePreferences: true}),
     expect.any(String), expect.any(Object));
+});
+
+it('摘要任务使用属性选择的模型，确认候选后才采纳为正式摘要', async () => {
+  const chosenModel = {...model, displayName: '摘要模型', binding: {...model.binding, id: 'summary-model'}};
+  const full = {material: 'FULL', base};
+  mocks.discover.mockResolvedValue({body: {data: {modelOptions: [model, chosenModel]}}});
+  mocks.proposal.mockResolvedValue({
+    body: {
+      data: {
+        invocationId: 'invoke', resultVersion: 1, resultDigest: 'a'.repeat(64), text: '建议摘要',
+        originalText: null, task: 'SUMMARIZE', selection: full, sources: [], truncations: [],
+      },
+    },
+  });
+  render(<ArticleAiPanel open close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                         summaryAction={{currentSummary: '原文章摘要'}} preferredModelKey='["summary-model","1"]'
+                         base={base} instance="editor" editable clean documentBytes={64} chapters={[]}
+                         capture={() => {
+                           throw new Error('没有选区');
+                         }} onAdopt={onAdopt}/>);
+  const generate = screen.getByRole('button', {name: '确认资料并生成摘要'});
+  expect(generate).toBeDisabled();
+  await screen.findByText('摘要模型');
+  fireEvent.click(screen.getByRole('button', {name: '应用模型和预算'}));
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.change(screen.getByRole('textbox', {name: '任务要求'}), {target: {value: '约 120 字'}});
+  fireEvent.click(generate);
+  expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({
+    target, task: 'SUMMARIZE', selection: full, text: '约 120 字',
+    binding: {type: 'binding', id: 'summary-model', version: '1'}, budgetRef: 'budget',
+  }), expect.any(String), expect.any(Object));
+  fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));
+  const preview = within(await screen.findByRole('region', {name: '提案预览'}));
+  expect(preview.getByText('原文章摘要')).toBeVisible();
+  expect(preview.getByText('建议摘要')).toBeVisible();
+  fireEvent.click(preview.getByRole('button', {name: '编辑建议'}));
+  fireEvent.change(preview.getByRole('textbox', {name: '最终确认片段'}), {target: {value: '人工修订的摘要'}});
+  expect(mocks.adopt).not.toHaveBeenCalled();
+  fireEvent.click(preview.getByRole('button', {name: '采纳为文章摘要'}));
+  await waitFor(() => expect(onAdopt).toHaveBeenCalled());
+  expect(mocks.adopt).toHaveBeenCalledWith(expect.objectContaining({
+    target, destination: 'FORMAL', edited: '人工修订的摘要',
+  }), expect.any(String), expect.any(Object));
 });

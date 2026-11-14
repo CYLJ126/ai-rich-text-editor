@@ -43,6 +43,10 @@ public final class ChatConfigurationQueryService {
     }
 
     public Mono<ChatConfigurationOptions> discover(ExecutionContext context) {
+        return discover(context, false);
+    }
+
+    public Mono<ChatConfigurationOptions> discover(ExecutionContext context, boolean includeUnpreparedModels) {
         return authorization.require(context, AdmissionAuthorization.INVOKE).flatMap(current -> {
             var modelGateway = gateway.get();
             if (modelGateway == null) {
@@ -79,7 +83,7 @@ public final class ChatConfigurationQueryService {
                                         value.modelAccess() == null ? null : value.modelAccess().resource().resourceId(),
                                         value.modelAccess() == null ? null : value.modelAccess().definitionSource().name());
                     })
-                    .filter(option -> !option.budgetRefs().isEmpty())
+                            .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
                             .collectList().map(ChatConfigurationOptions::new));
             }));
         });

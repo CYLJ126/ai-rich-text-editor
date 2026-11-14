@@ -11,6 +11,7 @@ export interface SidePanel {
   component: React.ReactNode;
   /** 面板图标（可选） */
   icon?: React.ReactNode;
+  disabled?: boolean;
   /** 是否禁用内容区域的内边距，默认 false。
    *  传入已自带内边距的组件（如 CatalogTreeSidebar）时设为 true */
   noPadding?: boolean;
@@ -84,9 +85,14 @@ const useStyles = createStyles(({ token, css }) => ({
     position: relative;
     bottom: -1px;
 
-    &:hover {
+    &:hover:not(:disabled) {
       color: ${token.colorText};
       background: ${token.colorFillTertiary};
+    }
+
+    &:disabled {
+      color: ${token.colorTextDisabled};
+      cursor: default;
     }
   `,
 
@@ -154,7 +160,8 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   }
 
   // ── panels 模式：渲染 Tab 栏 + 内容 ──
-  const activePanel = panels.find((p) => p.id === innerActiveId) ?? panels[0];
+  const activePanel = panels.find((p) => p.id === innerActiveId && !p.disabled)
+    ?? panels.find((panel) => !panel.disabled);
 
   return (
     <div className={styles.container}>
@@ -165,10 +172,11 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
             <button
               key={panel.id}
               type="button"
-              aria-pressed={panel.id === activePanel.id}
+              disabled={panel.disabled}
+              aria-pressed={panel.id === activePanel?.id}
               className={cx(
                 styles.tabItem,
-                panel.id === activePanel.id && styles.tabItemActive,
+                panel.id === activePanel?.id && styles.tabItemActive,
               )}
               onClick={() => handleTabClick(panel.id)}
             >
@@ -189,7 +197,7 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
             !panel.noPadding && styles.tabContentPadded,
           )}
           style={{
-            display: panel.id === activePanel.id ? 'flex' : 'none',
+            display: panel.id === activePanel?.id ? 'flex' : 'none',
             flexDirection: 'column',
           }}
         >

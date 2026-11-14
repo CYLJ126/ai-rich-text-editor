@@ -5,6 +5,7 @@ import {
   CommentOutlined,
   DownloadOutlined,
   EditOutlined,
+  EditTwoTone,
   FileUnknownOutlined,
   HomeOutlined,
   LayoutOutlined,
@@ -85,6 +86,7 @@ interface Props {
   onComment?: () => void;
   onTranslate?: (wholeBlock: boolean) => void;
   onContinue?: () => void;
+  onPolish?: () => void;
   onExport?: (value: 'markdown' | 'pdf') => void;
   markdownExportable: boolean;
   editable: boolean;
@@ -119,6 +121,7 @@ export function ArticleRichTextLayout({
                                         onComment,
                                         onTranslate,
                                         onContinue,
+                                        onPolish,
                                         onExport,
                                         markdownExportable,
                                         editable,
@@ -146,7 +149,10 @@ export function ArticleRichTextLayout({
   const formatting = editorButtons.filter(({key}) => (key !== 'text-translate' || !!onTranslate)
     && (key !== 'add-comment' || !!onComment));
   const commentButtons = formatting.filter(({key}) => key === 'add-comment');
-  const bubbleButtons = richEditable ? formatting : commentButtons;
+  const bubbleButtons = richEditable ? [
+    ...formatting,
+    ...(onPolish ? [{key: 'polish', label: 'AI 润色选区', icon: <EditTwoTone/>, onClick: onPolish}] : []),
+  ] : commentButtons;
   const modeOptions = [
     {value: 'edit', label: title('1a3b2c4c'), icon: <EditOutlined/>, disabled: !editable},
     {value: 'revise', label: title('4c5df57d'), icon: <CommentOutlined/>, disabled: !onComment},

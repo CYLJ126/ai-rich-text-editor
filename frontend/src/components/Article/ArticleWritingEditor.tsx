@@ -15,6 +15,8 @@ import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
+import {type ChatTestConfig} from '@/features/ainew/config';
+import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {
   ArticleDiscussionDrawer,
@@ -59,7 +61,13 @@ import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
-import {useArticleDiscussionSlot, useArticleNavigation, useArticleTagsSlot} from './ArticleSidebarLayout';
+import {
+  useArticleDiscussionSlot,
+  useArticleNavigation,
+  useArticlePropertiesSlot,
+  useArticleTagsSlot
+} from './ArticleSidebarLayout';
+import {ArticlePropertiesPanel} from './ArticlePropertiesPanel';
 import {ArticleTagsPanel} from './ArticleTagsPanel';
 import {ArticlePublicTagsPanel, type ArticleTagWrites} from './ArticlePublicTagsPanel';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
@@ -88,6 +96,8 @@ export interface ArticleWritingEditorProps {
   onOpenArticle?: (articleId: string) => void;
   classicLayout?: boolean;
 }
+
+type EditorAiTask = 'POLISH' | 'TRANSLATE' | 'CONTINUE';
 
 export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
   const {detail, subjectId} = props;
@@ -474,6 +484,23 @@ function EditorSession({
   const commentBase = clean && !model.draft;
   const discussionSlot = useArticleDiscussionSlot();
   const tagsSlot = useArticleTagsSlot();
+  const propertiesSlot = useArticlePropertiesSlot();
+  const [propertiesVisited, setPropertiesVisited] = useState(false);
+  useEffect(() => {
+    if (propertiesSlot?.active) setPropertiesVisited(true);
+  }, [propertiesSlot?.active]);
+  const aiStorageContext = {userId: subjectId, scope: target.scope};
+  const modelPreferenceKey = storageKey(aiStorageContext, 'article-ai-model', target.articleId);
+  const [articleModel, setArticleModel] = useState(() => {
+    const preference = readValue<string>(modelPreferenceKey).value;
+    if (preference !== null) return preference;
+    const applied = readValue<ChatTestConfig>(storageKey(aiStorageContext, 'article-ai-config', target.articleId)).value;
+    return applied ? JSON.stringify([applied.bindingId, applied.bindingVersion]) : '';
+  });
+  const chooseArticleModel = (key: string | undefined) => {
+    setArticleModel(key ?? '');
+    writeValue(modelPreferenceKey, key ?? '');
+  };
   const shareTarget = useMemo(() => resource(detail.article.scope, 'article', detail.article.articleId), [detail.article]);
   const [aiOpen, setAiOpen] = useState(!!aiConversationId);
   const [aiVisited, setAiVisited] = useState(!!aiConversationId);
@@ -487,7 +514,7 @@ function EditorSession({
     articleVersion: model.articleVersion, revisionNo: model.revisionNo,
     ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
   };
-  const captureAiRange = (wholeBlock = false): CapturedRange => {
+  const captureAiRange = (wholeBlock = false, atInsertPoint = false): CapturedRange => {
     if (!clean || !editor || format === 'markdown') throw new Error('请在已同步的富文本正文中选取资料');
     const {$from, $to} = editor.state.selection;
     const node = $from.parent;
@@ -498,18 +525,23 @@ function EditorSession({
     if (children.some(child => !child.isText && child.type.name !== 'hardBreak')) throw new Error('此段落包含暂不支持的内联节点');
     const leaf = (child: typeof node) => child.type.name === 'hardBreak' ? '\n' : '';
     const text = node.textBetween(0, node.content.size, '', leaf);
-    const from = wholeBlock ? 0 : node.textBetween(0, $from.parentOffset, '', leaf).length;
+    const from = wholeBlock || (atInsertPoint && editor.state.selection.empty) ? 0
+      : node.textBetween(0, $from.parentOffset, '', leaf).length;
     const to = wholeBlock ? text.length : node.textBetween(0, $to.parentOffset, '', leaf).length;
-    if (from >= to || !text.slice(from, to).trim()) throw new Error('请先在正文中选中文字');
+    if (from >= to || !text.slice(from, to).trim()) {
+      throw new Error(atInsertPoint ? '请将光标放在有前文的段落中，或选中需要续写的文字' : '请先在正文中选中文字');
+    }
     return {
       range: {nodeId: node.attrs.nodeId, from, to}, base: aiBase,
       text: text.slice(from, to), before: text.slice(0, from), after: text.slice(to)
     };
   };
-  const [editorAction, setEditorAction] = useState<{ task: 'TRANSLATE' | 'CONTINUE'; range: CapturedRange }>();
-  const openEditorAction = (task: 'TRANSLATE' | 'CONTINUE', wholeBlock: boolean) => {
+  const [editorAction, setEditorAction] = useState<
+    { task: EditorAiTask; range: CapturedRange } | { task: 'SUMMARIZE'; modelKey: string }
+  >();
+  const openEditorAction = (task: EditorAiTask, wholeBlock = false) => {
     try {
-      setEditorAction({task, range: captureAiRange(wholeBlock)});
+      setEditorAction({task, range: captureAiRange(wholeBlock, task === 'CONTINUE')});
       setUiError('');
     } catch (failure) {
       setUiError(errorText(failure));
@@ -719,6 +751,8 @@ function EditorSession({
   };
   const showRecovery = ['conflict', 'failed', 'offline', 'uncertain'].includes(status);
   const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
+  const aiChapters = headings.flatMap(node => typeof node.attrs?.nodeId === 'string'
+    ? [{id: node.attrs.nodeId, title: text(node) || '未命名章节'}] : []);
   const insertMenu = editor ? [
     {key: 'ordered', label: '有序列表', onClick: () => editor.chain().focus().toggleOrderedList().run()},
     {key: 'task', label: '任务列表', onClick: () => editor.chain().focus().toggleTaskList().run()},
@@ -806,7 +840,8 @@ function EditorSession({
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                              onComment={canRevise ? () => void openDiscussions() : undefined}
                              onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
-                             onContinue={aiWriting ? () => openEditorAction('CONTINUE', true) : undefined}
+                             onContinue={aiWriting ? () => openEditorAction('CONTINUE') : undefined}
+                             onPolish={aiWriting ? () => openEditorAction('POLISH') : undefined}
                              onExport={currentDetail.exportable ? value => void exportArticle(value) : undefined}
                              markdownExportable={!!collaboration}
                              editable={editable} canWrite={canWrite} saving={status === 'saving'}
@@ -864,11 +899,28 @@ function EditorSession({
         tagsSlot.target)}
       {panel === 'export' && <ArticleExportPanel target={target} revisionNo={model.revisionNo} open
                                                  close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>}
-      {editorAction &&
-        <ArticleAiPanel open close={() => setEditorAction(undefined)} target={target} subjectId={subjectId}
-                        chatUserId={chatUserId} title={model.title} editorAction={editorAction} base={aiBase}
+      {propertiesSlot?.target && (propertiesSlot.active || propertiesVisited) && createPortal(
+        <ArticlePropertiesPanel detail={currentDetail} active={propertiesSlot.active} organization={organization}
+                                aiWriting={aiWriting} characterCount={editor?.storage.characterCount.characters() ?? 0}
+                                ready={clean && !model.draft && status !== 'conflict'}
+                                modelKey={articleModel || undefined}
+                                pendingSummary={model.pending?.kind === 'metadata' && status !== 'saving'}
+                                onModelChange={chooseArticleModel}
+                                onSaveSummary={summary => writing.updateMetadata({...currentDetail.metadata, summary})}
+                                onRetrySave={writing.retry}
+                                onGenerateSummary={modelKey => setEditorAction({task: 'SUMMARIZE', modelKey})}/>,
+        propertiesSlot.target)}
+      {editorAction && aiWriting &&
+        <ArticleAiPanel key={editorAction.task} open close={() => setEditorAction(undefined)} target={target}
+                        subjectId={subjectId}
+                        chatUserId={chatUserId} title={model.title} base={aiBase}
+                        editorAction={editorAction.task === 'SUMMARIZE' ? undefined : editorAction}
+                        summaryAction={editorAction.task === 'SUMMARIZE' ? {currentSummary: currentDetail.metadata.summary} : undefined}
+                        preferredModelKey={editorAction.task === 'SUMMARIZE' ? editorAction.modelKey : articleModel || undefined}
                         instance={model.instance}
-                        documentBytes={0} chapters={[]} clean={clean} editable={canWrite} capture={captureAiRange}
+                        documentBytes={0} chapters={aiChapters} clean={clean && status !== 'conflict'}
+                        editable={editorAction.task === 'SUMMARIZE' ? editable : canWrite}
+                        governance={editorAction.task === 'SUMMARIZE' ? governance : undefined} capture={captureAiRange}
                         onAdopt={async (value, base) => {
                           if (!await writing.acceptAiAdoption(value, base)) setUiError('采纳已保存，请核对远端版本后重新打开。');
                         }}/>}
@@ -977,11 +1029,7 @@ function EditorSession({
                                                initialConversationId={aiConversationId} base={aiBase}
                                                instance={model.instance}
                                                clean={clean} editable={editable} capture={captureAiRange}
-                                               chapters={(model.json.content ?? []).filter(node => node.type === 'heading' && typeof node.attrs?.nodeId === 'string')
-                                                 .map(node => ({
-                                                   id: node.attrs!.nodeId as string,
-                                                   title: (node.content ?? []).map(child => child.text ?? '').join('') || '未命名章节'
-                                                 }))}
+                      chapters={aiChapters}
                                                documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
                                                onAdopt={async (value, base) => {
                                                  if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {

@@ -259,10 +259,16 @@ public class ConfigurationHttpIntegrationTest {
 
     @Test
     public void noPermittedBindingOrBudgetIsSuccessfulEmptyList() throws Exception {
+        var withUnprepared = Map.of("scope", QUERY.get("scope"), "includeUnpreparedModels", true);
         configure(grants(g -> grant(g, g.scopes(), Set.of(), g.budgetRefs())), true);
         assertEquals(0, options().size());
+        assertEquals(0, send(withUnprepared, 200).path("data").path("modelOptions").size());
         configure(grants(g -> grant(g, g.scopes(), g.bindingIds(), Set.of())), true);
         assertEquals(0, options().size());
+        var available = send(withUnprepared, 200).path("data").path("modelOptions");
+        assertEquals(1, available.size());
+        assertEquals("test-model", available.get(0).path("displayName").asString());
+        assertEquals(json.createArrayNode(), available.get(0).path("budgetRefs"));
     }
 
     @Test

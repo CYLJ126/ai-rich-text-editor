@@ -49,7 +49,8 @@ public class NewAiConfigurationController {
     public Mono<ResultContext<ChatConfigurationResponse>> discoverChatOptions(
             @Valid @RequestBody ConfigurationRequests.DiscoverChatOptions request, Locale locale) {
         // 必须在 MVC 请求线程捕获身份；不需要预算引用或幂等键。
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, true, configurations::discover)
+        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, true,
+                        context -> configurations.discover(context, Boolean.TRUE.equals(request.includeUnpreparedModels())))
                 .map(options -> ResultContext.success(ChatConfigurationResponse.from(options), ResultCodeEnum.SUCCESS, locale));
     }
 }

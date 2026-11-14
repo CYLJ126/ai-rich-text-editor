@@ -14,6 +14,7 @@ public final class ConfigurationRequests {
     private ConfigurationRequests() {
     }
 
-    public record DiscoverChatOptions(@NotNull @Valid ConversationRequests.Scope scope) {
+    public record DiscoverChatOptions(@NotNull @Valid ConversationRequests.Scope scope,
+                                      Boolean includeUnpreparedModels) {
     }
 }

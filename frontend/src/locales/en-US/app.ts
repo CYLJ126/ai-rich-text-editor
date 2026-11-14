@@ -2542,7 +2542,7 @@ export default {
   'app.article.basicwriting.38e985f0': 'Ignore Once',
   'app.article.basicwriting.3b9e7e6b': 'Chapter',
   'app.article.basicwriting.3ce391de': 'Comment',
-  'app.article.basicwriting.574a5bae': 'Manage',
+  'app.article.basicwriting.574a5bae': 'Properties',
   'app.article.basicwriting.84bc4bdd': '{value0} updated this article.',
   'app.article.basicwriting.8cea23b4': 'Reload',
   'app.article.basicwriting.8d83623f':
