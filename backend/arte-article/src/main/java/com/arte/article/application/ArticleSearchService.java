@@ -188,19 +188,21 @@ public final class ArticleSearchService {
     }
 
     private Results query(TrustedActor actor, Query query, Mode mode, boolean requireEgress) {
+        ArticleTagAdapter.requireFilter(articles, authorization, actor, query.tagSelection());
         String subject = actor.principal().subjectId();
         List<Scope> scopes = query.workspaceFilters();
         List<String> bindingFields = new ArrayList<>(List.of(subject, query.keyword(), query.view().name(),
                 Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
         if (query.filters() != null) bindingFields.add(query.filters().cursorDigest());
         if (query.titleOnly()) bindingFields.add("title-only");
+        ArticleTagAdapter.appendFilterIdentity(bindingFields, query.tagSelection());
         String binding = DefaultCommandExecutor.digest(bindingFields);
         String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
         Cursor cursor = cursors.decode(query.cursor(), binding, scopes);
         List<Match> matches = new ArrayList<>();
         for (int batch = 0; batch < MAX_WINDOWS; batch++) {
-            List<FeedRow> rows = query.filters() == null ? articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag)
-                    : articles.filteredCandidates(scopes, cursor, WINDOW, query.view(), subject, tag, query.filters());
+            List<FeedRow> rows = query.filters() == null ? articles.candidates(scopes, cursor, WINDOW, query.view(), subject, tag, query.tagSelection())
+                    : articles.filteredCandidates(scopes, cursor, WINDOW, query.view(), subject, tag, query.filters(), query.tagSelection());
             List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
             List<Summary> allowed = new ArrayList<>();
             List<AccessDecision> decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());

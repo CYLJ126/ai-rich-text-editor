@@ -105,6 +105,7 @@ public final class ArticleSemanticSearchService {
                 query.keyword(), query.view().name(), tag == null ? "" : tag, Integer.toString(query.limit())));
         if (query.filters() != null) fields.add(query.filters().cursorDigest());
         if (query.titleOnly()) fields.add("title-only");
+        ArticleTagAdapter.appendFilterIdentity(fields, query.tagSelection());
         String binding = ContentDigests.key(fields.toArray(String[]::new));
         String encodedCursor = query.cursor();
         if (encodedCursor != null && !encodedCursor.startsWith("s.")) {
@@ -112,13 +113,19 @@ public final class ArticleSemanticSearchService {
         }
         ScoreCursor cursor = encodedCursor == null ? null : cursors.decodeScore(encodedCursor.substring(2), binding, scopes);
 
+        if (query.tagSelection() != null) tx.readOnly(() -> {
+            ArticleTagAdapter.requireFilter(articles, authorization, actor, query.tagSelection());
+            return null;
+        });
         Map<Version, Hit> text = new HashMap<>();
         Map<Version, Hit> vectors = new HashMap<>();
         List<TitleHit> titleHits = new ArrayList<>();
         boolean limited = false;
         try {
             if (!query.titleOnly()) {
-                limited = query.filters() != null && (query.filters().catalogId() != null || query.filters().author() != null)
+                limited = query.tagSelection() != null || tag != null || query.filters() != null
+                        && (query.filters().catalogId() != null || query.filters().author() != null
+                        || articles.publicTags() && (!query.filters().tagIds().isEmpty() || !query.filters().tagNames().isEmpty()))
                         ? recallWithinScope(actor, query, tag, text, vectors)
                         : recallPassages(query, null, query.mode() == Mode.INDEXED ? null : projection.queryVector(query.keyword()), text, vectors);
             }
@@ -139,7 +146,7 @@ public final class ArticleSemanticSearchService {
         while (true) {
             Cursor after = cursor;
             List<FeedRow> rows = tx.readOnly(() -> articles.filteredCandidates(query.workspaceFilters(), after, SCOPE_BATCH,
-                    query.view(), actor.principal().subjectId(), tag, query.filters()));
+                    query.view(), actor.principal().subjectId(), tag, query.filters(), query.tagSelection()));
             if (rows.isEmpty()) return limited;
             List<String> ids = tx.readOnly(() -> readable(actor, rows.stream().map(row -> row.head().view()).toList())
                     .keySet().stream().map(Target::articleId).toList());
@@ -194,10 +201,17 @@ public final class ArticleSemanticSearchService {
     private boolean recallTitles(Query query, List<TitleHit> hits) {
         if (titles == null) return false;
         Set<String> seen = new HashSet<>();
+        var filters = query.filters();
+        if (filters != null && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()) && articles.publicTags()) {
+            filters = new com.arte.article.contract.ArticleSearch.Filters(filters.author(), filters.catalogId(),
+                    filters.minCharacterCount(), filters.maxCharacterCount(), null, null,
+                    filters.updatedFrom(), filters.updatedTo(), filters.createdFrom(), filters.createdTo());
+        }
+        var scopes = query.tagSelection() == null ? query.workspaceFilters() : List.of(query.tagSelection().scope());
         for (int i = 0; i < MAX_WINDOWS; i++) {
             List<TitleHit> page = query.titleOnly()
-                    ? titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters(), true)
-                    : titles.searchTitles(query.workspaceFilters(), query.keyword(), seen, CHUNK_WINDOW, query.filters());
+                    ? titles.searchTitles(scopes, query.keyword(), seen, CHUNK_WINDOW, filters, true)
+                    : titles.searchTitles(scopes, query.keyword(), seen, CHUNK_WINDOW, filters);
             hits.addAll(page);
             page.forEach(hit -> seen.add(ArticleSearchIndex.projectionKey(hit.target().articleId(), hit.generation())));
             if (page.size() < CHUNK_WINDOW) return false;
@@ -293,10 +307,11 @@ public final class ArticleSemanticSearchService {
     }
 
     private Map<Target, Summary> summaries(TrustedActor actor, Query query, String tag, Set<Target> targets) {
+        ArticleTagAdapter.requireFilter(articles, authorization, actor, query.tagSelection());
         if (targets.isEmpty()) return Map.of();
         List<String> ids = targets.stream().map(Target::articleId).distinct().toList();
         List<Summary> articlesInView = articles.semanticCandidates(query.workspaceFilters(), ids, query.view(),
-                        actor.principal().subjectId(), tag).stream().map(Head::view)
+                        actor.principal().subjectId(), tag, query.filters(), query.tagSelection()).stream().map(Head::view)
                 .filter(article -> targets.contains(new Target(article.scope(), article.articleId()))).toList();
         return readable(actor, articlesInView);
     }

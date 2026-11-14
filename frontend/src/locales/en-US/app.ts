@@ -1543,11 +1543,11 @@ export default {
   'app.common.myrightsiderpanel.pinnedsection.a84c5184': 'Pin',
 
   // components/MyTagTree/index.tsx
-  'app.common.mytagtree.13a5ec9f': 'Collapse All',
+  'app.common.mytagtree.13a5ec9f': 'Collapse',
   'app.common.mytagtree.35dc27d4': 'Expand Top Level',
   'app.common.mytagtree.657065b0': 'Add',
   'app.common.mytagtree.8d5ae0f6': 'New Tag',
-  'app.common.mytagtree.a18eaa8a': 'Expand All',
+  'app.common.mytagtree.a18eaa8a': 'Expand',
 
   // components/RightContent/AvatarDropdown.tsx
   'app.common.rightcontent.avatardropdown.706f2fce': 'Sign Out',

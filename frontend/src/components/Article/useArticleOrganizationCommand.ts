@@ -7,6 +7,7 @@ interface Command {
   body: object;
   key: string;
   complete: (value: unknown) => void;
+  onFailure?: (failure: AiApiError) => Promise<void>;
 }
 
 export function useArticleOrganizationCommand() {
@@ -41,15 +42,19 @@ export function useArticleOrganizationCommand() {
       frozen.current = definitive ? undefined : command;
       setPending(!definitive);
       setError(definitive ? failure.message : '操作结果待确认，请用原请求重试。');
+      if (definitive && mounted.current && credential.current === currentAiCredential()) {
+        await command.onFailure?.(failure);
+      }
     } finally {
       active.current = false;
       setBusy(false);
     }
   };
 
-  const run = <T, >(path: string, body: object, complete: (value: T) => void) => {
+  const run = <T, >(path: string, body: object, complete: (value: T) => void,
+                    onFailure?: Command['onFailure']) => {
     if (frozen.current) return;
-    void submit({path, body, key: crypto.randomUUID(), complete: value => complete(value as T)});
+    void submit({path, body, key: crypto.randomUUID(), complete: value => complete(value as T), onFailure});
   };
   const retry = () => {
     if (frozen.current) void submit(frozen.current);

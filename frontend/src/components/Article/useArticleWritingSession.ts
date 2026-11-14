@@ -122,6 +122,7 @@ export function useArticleWritingSession(
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
   const inFlight = useRef(false);
+  const tagWriteInFlight = useRef(false);
   const mounted = useRef(true);
   const lastAttempt = useRef(0);
   const firstDirty = useRef(state.dirty ? Date.now() : 0);
@@ -208,7 +209,7 @@ export function useArticleWritingSession(
   };
 
   const send = async (pending: Pending, lookup: boolean): Promise<boolean> => {
-    if (!isCurrent() || inFlight.current || composition.current) return false;
+    if (!isCurrent() || inFlight.current || tagWriteInFlight.current || composition.current) return false;
     if (!navigator.onLine) {
       setStatus('offline');
       return false;
@@ -424,9 +425,45 @@ export function useArticleWritingSession(
     publish();
   };
 
+  const acceptTagVersion = async (previous: number, next: number) => {
+    if (state.articleVersion === previous || state.pending || state.draft) {
+      acceptOrganizationVersion(previous, next);
+      return;
+    }
+    const base = state.articleVersion;
+    try {
+      const fresh = await getWritingArticle(target);
+      if (!isCurrent() || state.articleVersion !== base || state.pending || state.draft) return;
+      if (fresh.article.revisionNo === state.revisionNo && fresh.article.articleVersion >= next) {
+        remoteDetail.current = fresh;
+        state.articleVersion = fresh.article.articleVersion;
+        publish();
+        return;
+      }
+    } catch {
+      if (!isCurrent() || state.articleVersion !== base || state.pending || state.draft) return;
+    }
+    setStatus('conflict');
+    setError('标签已保存。正文版本需核对，请比较远端版本或重新打开文章。');
+  };
+
+  function acquireTagWrite() {
+    if (!isCurrent() || inFlight.current || tagWriteInFlight.current || state.pending || state.draft) return;
+    tagWriteInFlight.current = true;
+    return () => {
+      tagWriteInFlight.current = false;
+    };
+  }
+
   return {
     model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
     retry, createDraft, openDraft, finishDraft, restore, updateMetadata, checkpoint, setMarkdownRecovery,
-    remoteDetail, startComposition, endComposition, acceptOrganizationVersion, acceptAiAdoption,
+    remoteDetail,
+    startComposition,
+    endComposition,
+    acceptOrganizationVersion,
+    acceptTagVersion,
+    acquireTagWrite,
+    acceptAiAdoption,
   };
 }

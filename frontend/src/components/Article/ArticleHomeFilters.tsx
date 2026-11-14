@@ -8,7 +8,14 @@ import {i18nText} from '@/utils/i18n';
 const label = (name: string) => i18nText(`app.article.article.articlehome.${name}`);
 
 export default function ArticleHomeFilters({
-                                             userId, workspaceFilters, catalogId, tag, tagSearch, onTag, keywordSearch,
+                                             userId,
+                                             workspaceFilters,
+                                             catalogId,
+                                             tag,
+                                             tagSearch,
+                                             onTag,
+                                             onApplyTag,
+                                             keywordSearch,
                                              titleOnly, onTitleOnly, semanticSearch, onSemanticSearch,
                                              folderName, onChooseFolder, onClearFolder, author, onAuthor,
                                              characterCount, onCharacterCount, disabled = false
@@ -20,6 +27,7 @@ export default function ArticleHomeFilters({
   tag: string;
   tagSearch: boolean;
   onTag: (value: string) => void;
+  onApplyTag?: (value: string) => void;
   keywordSearch: boolean;
   titleOnly: boolean;
   onTitleOnly: (value: boolean) => void;
@@ -66,8 +74,12 @@ export default function ArticleHomeFilters({
 
   return <div className="flex flex-col gap-3 rounded-lg border border-[#f0f0f0] px-4 py-3">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {tagSearch && <Input aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
-                           disabled={disabled} value={tag} onChange={event => onTag(event.target.value)}/>}
+      {tagSearch && (onApplyTag
+        ? <Input.Search aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
+                        disabled={disabled} value={tag} onChange={event => onTag(event.target.value)}
+                        onSearch={onApplyTag}/>
+        : <Input aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
+                 disabled={disabled} value={tag} onChange={event => onTag(event.target.value)}/>)}
       {onChooseFolder && <div className="flex min-w-0 gap-2">
         <Button className="min-w-0 flex-1" disabled={disabled} onClick={onChooseFolder} title={folderName}>
           <span className="truncate">{folderName ?? label('searchInFolder')}</span>

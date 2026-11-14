@@ -21,6 +21,7 @@ export default function ArticleWritingPage({
                                              loginName,
                                              chatUserId,
                                              organization,
+                                             publicTags,
                                              governance,
                                              collaboration,
                                              keywordSearch,
@@ -35,6 +36,7 @@ export default function ArticleWritingPage({
   loginName?: string | null;
   chatUserId: string;
   organization: boolean;
+  publicTags?: boolean;
   governance?: boolean;
   aiWriting?: boolean;
   automation?: boolean;
@@ -140,6 +142,7 @@ export default function ArticleWritingPage({
           aiConversationId: params.get('aiConversation') ?? undefined,
           onBackHome: close,
           organization,
+          publicTags,
           governance,
           collaboration,
           keywordSearch,

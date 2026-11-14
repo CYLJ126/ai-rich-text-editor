@@ -36,7 +36,11 @@ public interface ArticleSearchIndex {
      * 可用于筛选的站内文章元信息。
      */
     record Facets(String author, String catalogId, int characterCount, List<String> tagIds, List<String> tagNames,
-                  Instant updateTime, Instant createTime) {
+                  Instant updateTime, Instant createTime, Long tagRevision) {
+        public Facets(String author, String catalogId, int characterCount, List<String> tagIds, List<String> tagNames,
+                      Instant updateTime, Instant createTime) {
+            this(author, catalogId, characterCount, tagIds, tagNames, updateTime, createTime, null);
+        }
     }
 
     /**
@@ -51,7 +55,12 @@ public interface ArticleSearchIndex {
      * @param facets        站内文章的筛选字段
      */
     record Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items,
-                      Facets facets) {
+                      Facets facets, boolean publicTags) {
+        public Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items,
+                          Facets facets) {
+            this(scope, kind, id, sourceVersion, contentVersion, items, facets, false);
+        }
+
         public Projection(Scope scope, Kind kind, String id, long sourceVersion, long contentVersion, List<Text> items) {
             this(scope, kind, id, sourceVersion, contentVersion, items, null);
         }

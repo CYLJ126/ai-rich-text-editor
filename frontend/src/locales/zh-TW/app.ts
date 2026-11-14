@@ -1427,11 +1427,11 @@ export default {
   'app.common.myrightsiderpanel.pinnedsection.a84c5184': '置頂',
 
   // components/MyTagTree/index.tsx
-  'app.common.mytagtree.13a5ec9f': '全部收起',
+  'app.common.mytagtree.13a5ec9f': '收起',
   'app.common.mytagtree.35dc27d4': '展開頂層',
   'app.common.mytagtree.657065b0': '添加',
   'app.common.mytagtree.8d5ae0f6': '新標籤',
-  'app.common.mytagtree.a18eaa8a': '全部展開',
+  'app.common.mytagtree.a18eaa8a': '展開',
 
   // components/RightContent/AvatarDropdown.tsx
   'app.common.rightcontent.avatardropdown.706f2fce': '退出登錄',

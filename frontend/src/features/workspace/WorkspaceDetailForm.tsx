@@ -14,6 +14,7 @@ import {configurationReadError} from '@/features/configuration/useConfigurationD
 import WorkspaceAiGovernanceEditor from './WorkspaceAiGovernanceEditor';
 import type {PolicyField} from '@/services/platform/policy';
 import WorkspacePolicyPane from './WorkspacePolicyPane';
+import WorkspaceTagsPanel from './WorkspaceTagsPanel';
 import {confirmedWorkspaceVersion, type WorkspaceVersionChange} from './workspaceVersionChange';
 import {notifyAiConfiguration, subscribeAiConfiguration} from './aiConfigurationEvents';
 import {sameScope} from '@/features/ainew/storage';
@@ -378,6 +379,14 @@ function Detail({
                                                                             version={view.version} caps={caps}
                                                                             disabled={locked}/>
                                                }] : []),
+                                               {
+                                                 key: 'tags', label: '标签管理',
+                                                 children: <WorkspaceTagsPanel scope={context.scope}
+                                                                               active={(tab ?? localTab) === 'tags'}
+                                                                               authorityRevision={`${view.version}:${view.state}:${view.currentRole}:${membershipRevision}:${policyRevision}`}
+                                                                               onMembers={caps && (caps.manage || caps.leave)
+                                                                                 ? () => (onTabChange ?? setLocalTab)('members') : undefined}/>
+                                               },
                                                {
                                                  key: 'policy',
                                                  label: '政策',

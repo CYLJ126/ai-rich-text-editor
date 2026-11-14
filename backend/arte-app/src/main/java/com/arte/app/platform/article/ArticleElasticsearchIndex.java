@@ -51,11 +51,6 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         resourceId(projection.id());
         String name = index(projection.kind(), generation);
         ensure(name, projection.kind());
-        Request request = new Request("PUT", "/" + name + "/_doc/" + projection.id());
-        // 删除同代文档时墓碑优先，后续正式版本仍可覆盖旧墓碑。
-        long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
-        request.addParameter("version_type", "external_gte");
-        request.addParameter("version", Long.toString(version));
         Map<String, Object> document = new HashMap<>(Map.of(
                 "tenant_id", projection.scope().tenantId(), "workspace_id", projection.scope().workspaceId(),
                 "resource_id", projection.id(), "source_version", projection.sourceVersion(),
@@ -77,13 +72,38 @@ final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         } else {
             document.put("body", projection.items().stream().map(Text::body).toList());
         }
-        request.setJsonEntity(JSON.writeValueAsString(document));
+        Request request;
+        if (projection.publicTags()) {
+            long tagRevision = projection.facets() == null ? 0 : projection.facets().tagRevision();
+            document.put("tag_revision", tagRevision);
+            request = new Request("POST", "/" + name + "/_update/" + projection.id());
+            request.addParameter("retry_on_conflict", "6");
+            request.setJsonEntity(JSON.writeValueAsString(Map.of("scripted_upsert", true, "upsert", Map.of(),
+                    "script", Map.of("source", """
+                            def incoming = params.document;
+                            def old = ctx._source;
+                            if (ctx.op == 'create' || old.source_version < incoming.source_version ||
+                                (old.source_version == incoming.source_version &&
+                                 (incoming.tombstone || (!old.tombstone &&
+                                  (old.tag_revision == null || old.tag_revision <= incoming.tag_revision))))) {
+                                ctx._source = incoming;
+                            } else {
+                                ctx.op = 'noop';
+                            }
+                            """, "params", Map.of("document", document)))));
+        } else {
+            request = new Request("PUT", "/" + name + "/_doc/" + projection.id());
+            long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
+            request.addParameter("version_type", "external_gte");
+            request.addParameter("version", Long.toString(version));
+            request.setJsonEntity(JSON.writeValueAsString(document));
+        }
         try {
             int status = client.performRequest(request).getStatusCode();
-            if (status >= 300 && status != 409)
+            if (status >= 300 && (status != 409 || projection.publicTags()))
                 throw new IllegalStateException("Article index write failed, HTTP " + status);
         } catch (ResponseException failure) {
-            if (failure.getResponse().getStatusCode() != 409) {
+            if (failure.getResponse().getStatusCode() != 409 || projection.publicTags()) {
                 throw new IllegalStateException("Article index write failed");
             }
         } catch (IOException failure) {

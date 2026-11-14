@@ -10,6 +10,7 @@ import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.pojo.workspace.WorkspaceViews;
@@ -38,6 +39,8 @@ public final class PlatformJson {
 
     private static final Map<String, Class<?>> RESULTS =
             Map.ofEntries(
+                    Map.entry(ResourceTags.TAG_RECEIPT, ResourceTags.Node.class),
+                    Map.entry(ResourceTags.BINDINGS_RECEIPT, ResourceTags.Bindings.class),
                     Map.entry(ArticleAiAdoptionService.SCHEMA, ArticleAi.Adopted.class),
                     Map.entry(ArticleAiAdoptionService.SECTION_SCHEMA, ArticleAi.SectionSummary.class),
                     Map.entry(ArticleEditPlan.RECEIPT, ArticleEditPlan.Applied.class),

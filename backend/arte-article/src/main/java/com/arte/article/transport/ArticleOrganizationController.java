@@ -84,7 +84,7 @@ public class ArticleOrganizationController {
     private ResultContext<?> feed(FeedInput body, FeedView view) {
         HomeQuery query = new HomeQuery(list(body.workspaceFilters()), body.cursor(), body.limit() == null ? 20 : body.limit());
         String tag = body.tag() == null ? null : ArticleOrganizationService.normalizeTag(body.tag());
-        return ResultContext.success(writing.list(actors.currentActor(), query, view, tag));
+        return ResultContext.success(writing.list(actors.currentActor(), query, view, tag, body.tagSelection()));
     }
 
     /** 读取文章的个人阅读和收藏状态。 */
@@ -443,7 +443,8 @@ public class ArticleOrganizationController {
      * @param view 当前记录对调用方可见的业务信息
      * @param tag 用于筛选的文章标签
      */
-    public record FeedInput(List<Scope> workspaceFilters, String cursor, Integer limit, FeedView view, String tag) {
+    public record FeedInput(List<Scope> workspaceFilters, String cursor, Integer limit, FeedView view, String tag,
+                            com.arte.article.contract.ArticleSearch.TagSelection tagSelection) {
     }
 
     /**

@@ -17,6 +17,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 import java.time.Clock;
 
@@ -25,12 +26,12 @@ import java.time.Clock;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
-@Import({ArticleWritingErrors.class, ArticleOrganizationConfiguration.class, ArticleAiConfiguration.class})
+@Import({ArticleWritingErrors.class, ArticleOrganizationConfiguration.class, ArticleAiConfiguration.class, ArticleTagConfiguration.class})
 class ArticleWritingConfiguration {
 
     @Bean
-    ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
-        ArticleJdbcStore store = new ArticleJdbcStore(context, search.getIfAvailable());
+    ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search, Environment environment) {
+        ArticleJdbcStore store = new ArticleJdbcStore(context, search.getIfAvailable(), ArticleTagConfiguration.enabled(environment));
         store.verifySchema();
         return store;
     }

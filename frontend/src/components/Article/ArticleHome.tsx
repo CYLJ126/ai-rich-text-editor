@@ -10,6 +10,8 @@ import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
+import {getTagNode, type TagSelection} from '@/services/platform/resourceTags';
+import {ArticleHomeTagPicker} from './ArticleHomeTagPicker';
 import {
   type ArticleAuthorOption,
   type ArticleMatch,
@@ -48,6 +50,9 @@ interface ArticleHomeProps {
   onArticleCreated?: (article: ArticleTarget) => void;
   onPublicArticleSelect?: (publicationId: string, articleId: string) => void;
   readingPublicArticle?: boolean;
+  tagSelection?: TagSelection;
+  onTagSelection?: (tag?: TagSelection) => void;
+  readingArticle?: boolean;
 }
 
 const {Title} = Typography;
@@ -76,7 +81,7 @@ export function useArticleHomeCapabilities(userId: string) {
 
 export default function ArticleHome({
                                       userId, ref, onArticleSelect, onArticleCreated, onPublicArticleSelect,
-                                      readingPublicArticle = false
+                                      readingPublicArticle = false, tagSelection, onTagSelection, readingArticle = false
                                     }: ArticleHomeProps) {
   const workspace = useCurrentWorkspace(userId);
   const [selectedWorkspaces, setSelectedWorkspaces] = useState<WorkspaceSelection[]>();
@@ -88,6 +93,7 @@ export default function ArticleHome({
   const [submittedKeyword, setKeyword] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [submittedTag, setTag] = useState('');
+  const [tagPicker, setTagPicker] = useState(false);
   const [titleOnly, setTitleOnly] = useState(false);
   const [semanticSearch, setSemanticSearch] = useState(false);
   const [folder, setFolder] = useState<ArticleSearchFolder>();
@@ -119,6 +125,14 @@ export default function ArticleHome({
   const searchMode = canSearchSemantically && semanticSearch && !titleOnly ? 'HYBRID'
     : capabilities.data?.esProjection ? 'INDEXED' : 'SQL';
   const organization = writing && capabilities.data?.organization === true;
+  const publicTags = organization && capabilities.data?.publicTags === true;
+  const activeTag = publicTags ? tagSelection : undefined;
+  const savedTag = useQuery({
+    queryKey: ['article-saved-tag', userId, activeTag],
+    enabled: !publicView && !readingArticle && !!activeTag,
+    queryFn: ({signal}) => getTagNode(activeTag!.scope, activeTag!.tagId, {signal}),
+    retry: false, gcTime: 0, refetchOnWindowFocus: 'always',
+  });
   const applyFolder = (selection: ArticleSearchFolder) => {
     setFolder(selection);
     setFolderPickerOpen(false);
@@ -137,12 +151,28 @@ export default function ArticleHome({
   }));
   const view = organization ? selectedView : 'ALL';
   const keyword = keywordSearch ? submittedKeyword : '';
-  const tag = organization ? submittedTag : '';
+  const tag = organization && !activeTag ? submittedTag : '';
+  const applyTagName = (value: string) => {
+    const submitted = value.trim();
+    if (submitted && activeTag) onTagSelection?.(undefined);
+    setTagInput(submitted);
+    setTag(submitted);
+  };
   const folderOutsideWorkspace = !!folder && workspaces.length > 0
     && !workspaces.some(item => sameScope(item.scope, folder.folder.scope));
   const selectedFolder = organization && keywordSearch && !folderOutsideWorkspace ? folder : undefined;
   const catalogId = selectedFolder?.folder.id;
-  const searchWorkspaceFilters = selectedFolder ? [selectedFolder.folder.scope] : workspaceFilters;
+  const searchWorkspaceFilters = activeTag ? [activeTag.scope] : selectedFolder ? [selectedFolder.folder.scope] : workspaceFilters;
+  const folderConflictsWithTag = !!activeTag && !!selectedFolder && !sameScope(activeTag.scope, selectedFolder.folder.scope);
+  useEffect(() => {
+    if (folderConflictsWithTag) {
+      setFolder(undefined);
+      setScopeNotices(['folderOutOfScope']);
+    }
+  }, [folderConflictsWithTag]);
+  useEffect(() => {
+    if (activeTag && !readingArticle) void savedTag.refetch();
+  }, [activeTag?.tagId, activeTag?.scope.tenantId, activeTag?.scope.workspaceId, readingArticle]);
   const authorScopeKey = JSON.stringify([searchWorkspaceFilters.map(({tenantId, workspaceId}) =>
     JSON.stringify([tenantId, workspaceId])).sort(), catalogId ?? null]);
   const authorNeedsValidation = keywordSearch && !!author && author.scopeKey !== authorScopeKey;
@@ -170,7 +200,7 @@ export default function ArticleHome({
     const values: ArticleSearchFilters = {author: author?.option.value, catalogId, ...characterCount};
     return keywordSearch && Object.values(values).some(value => value !== undefined) ? values : undefined;
   }, [keywordSearch, author?.option.value, catalogId, characterCount]);
-  const showCards = !keyword && !tag && !filters;
+  const showCards = !keyword && !tag && !activeTag && !filters;
   const effectiveMode = keyword ? searchMode : 'SQL';
   const restrictToTitle = !!keyword && titleOnly;
   const canCreate = writing && creationWorkspace?.state === 0;
@@ -251,8 +281,8 @@ export default function ArticleHome({
   }
 
   const feed = useInfiniteQuery({
-    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters],
-    enabled: !publicView && writing && !authorNeedsValidation,
+    queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters, activeTag],
+    enabled: !publicView && writing && !authorNeedsValidation && !folderConflictsWithTag && (!activeTag || savedTag.isSuccess && !savedTag.isError),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
       Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {
@@ -262,10 +292,11 @@ export default function ArticleHome({
       };
       if (keyword || filters) return searchArticles({
         ...query, keyword, tag: tag || undefined, mode: effectiveMode, view,
-        titleOnly: restrictToTitle || undefined, filters
+        titleOnly: restrictToTitle || undefined, filters, ...(activeTag ? {tagSelection: activeTag} : {}),
       }, signal);
-      const page = tag || view !== 'ALL'
-        ? await listOrganizedArticles(query, view, tag || undefined, signal)
+      const page = tag || activeTag || view !== 'ALL'
+        ? await (activeTag ? listOrganizedArticles(query, view, undefined, signal, activeTag)
+          : listOrganizedArticles(query, view, tag || undefined, signal))
         : await listWritingArticles(query, signal);
       return {...page, items: page.items.map((article): ArticleMatch => ({article}))};
     },
@@ -291,7 +322,8 @@ export default function ArticleHome({
     setFolder(undefined);
     setScopeNotices(notices => [...notices, 'folderUnavailable']);
   }, [publicView, folderUnavailable]);
-  const data = !publicView && writing && !authorNeedsValidation ? feed.data : undefined;
+  const tagReady = !activeTag || savedTag.isSuccess && !savedTag.isError;
+  const data = !publicView && writing && !authorNeedsValidation && tagReady ? feed.data : undefined;
   const pageCount = data?.pages.length ?? 0;
   useLayoutEffect(() => {
     if (readingPublicArticle || publicScroll.current === undefined || !scroll.current) return;
@@ -300,7 +332,7 @@ export default function ArticleHome({
   }, [readingPublicArticle]);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [publicView, publicKeyword, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters]);
+  }, [publicView, publicKeyword, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters, activeTag?.tagId]);
   useEffect(() => {
     const root = scroll.current;
     const target = sentinel.current;
@@ -428,10 +460,22 @@ export default function ArticleHome({
             return;
           }
           setKeyword(value.trim());
-          const submitted = tagInput.trim();
-          setTagInput(submitted);
-          setTag(submitted);
+          applyTagName(tagInput);
         }}/>
+        {!publicView && activeTag && <div className="flex flex-wrap items-center gap-2">
+          {savedTag.isError ? <Alert type="warning" title="当前标签筛选不可用，请重试或清除筛选"
+                                     action={<Button size="small"
+                                                     onClick={() => void savedTag.refetch()}>重试</Button>}/>
+            : savedTag.data ? <Typography.Text>
+              {savedTag.data.path.map(item => item.name).concat(savedTag.data.name).join(' / ')}
+              {savedTag.data.state === 'ARCHIVED' && ' · 已归档'}
+            </Typography.Text> : <span role="status">正在读取筛选标签…</span>}
+          <Button size="small" onClick={() => {
+            setTag('');
+            setTagInput('');
+            onTagSelection?.(undefined);
+          }}>清除标签筛选</Button>
+        </div>}
         {!publicView && selectedFolder && <Typography.Text type="secondary">
           {i18nText('app.article.article.articlehome.folderSearchScope', {path: selectedFolder.path})}
         </Typography.Text>}
@@ -446,10 +490,13 @@ export default function ArticleHome({
                                                                        <Button size="small"
                                                                                onClick={() => setAuthor(undefined)}>{i18nText('app.article.article.articlehome.clearAuthor')}</Button>
                                                                      </div>}/>}
+        {conditionsExpanded && publicTags && !publicView && onTagSelection &&
+          <Button onClick={() => setTagPicker(true)}>从标签树选择</Button>}
         {conditionsExpanded &&
           <ArticleHomeFilters userId={userId} disabled={publicView} workspaceFilters={searchWorkspaceFilters}
                               catalogId={catalogId}
                               tag={tagInput} tagSearch={organization} onTag={setTagInput}
+                              onApplyTag={publicTags ? applyTagName : undefined}
                                                    keywordSearch={keywordSearch}
                                                    titleOnly={titleOnly} onTitleOnly={value => {
           setTitleOnly(value);
@@ -473,6 +520,13 @@ export default function ArticleHome({
             type="secondary">{i18nText('app.article.article.articlehome.filtersActive')}</Typography.Text>}
       </div>
 
+      {tagPicker && <ArticleHomeTagPicker workspaces={workspaces} onClose={() => setTagPicker(false)}
+                                          onSelect={selection => {
+                                            setTagInput('');
+                                            setTag('');
+                                            setTagPicker(false);
+                                            onTagSelection?.(selection);
+                                          }}/>}
       {folderPickerOpen && <ArticleSearchFolderPicker key={workspaceFilterKey} userId={userId} workspaces={workspaces}
                                                       onClose={() => setFolderPickerOpen(false)}
                                                       onSelect={applyFolder}/>}
@@ -534,7 +588,7 @@ export default function ArticleHome({
         <Row gutter={[16, 16]} className="mx-24"><ArticleSkeleton showType="cards"/></Row>
         : <div className="ml-[10%] w-[80%]"><ArticleSkeleton showType="list"/></div>)}
 
-      {!publicView && writing && !authorNeedsValidation && feed.isSuccess && !hasNextPage && articles.size === 0 &&
+      {!publicView && writing && !authorNeedsValidation && tagReady && feed.isSuccess && !hasNextPage && articles.size === 0 &&
         <Empty description={i18nText('app.article.article.articlehome.da627558')}/>}
 
       {!showCards && articles.size > 0 && <div className="ml-[10%] mb-3 text-[#8c8c8c]">

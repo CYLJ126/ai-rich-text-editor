@@ -122,6 +122,7 @@ arte.platform.persistence.outbox-enabled=false
 # 高级持久化参数的默认值见 common.properties，可在部署文件中逐项覆盖。
 
 arte.platform.workspace.enabled=true
+# 工作空间模块包含公共标签，启动前执行 arte-platform-tag-ddl-mysql.sql。
 # 安装文章表并启用平台身份、持久化与工作空间后，可启用新写作工作台。
 arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。

@@ -35,7 +35,7 @@ import '@/features/ainew/personalModels.css';
 import './index.css';
 
 const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);
-const tabs = new Set(['overview', 'ai', 'policy', 'members']);
+const tabs = new Set(['overview', 'ai', 'policy', 'members', 'tags']);
 const tenantKey = (tenant: TenantSummary) => tenant.id;
 type Location = { scope: WorkspaceScope; tab: WorkspaceTab; intent: AiIntent };
 type PreferenceChange = Parameters<ReturnType<typeof useWorkspaceManagement>['updatePreference']>[0];

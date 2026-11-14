@@ -25,6 +25,7 @@ public final class PlatformActions {
     public static final Action WORKSPACE_RECONCILE = new Action("workspace:reconcile");
     public static final Action WORKSPACE_READ = new Action("workspace:read");
     public static final Action WORKSPACE_UPDATE = new Action("workspace:update");
+    public static final Action WORKSPACE_TAG_MANAGE = new Action("workspace:tag:manage");
     public static final Action WORKSPACE_INVITE = new Action("workspace:invite");
     public static final Action WORKSPACE_MEMBER_MANAGE = new Action("workspace:member:manage");
     public static final Action WORKSPACE_ADMIN_ASSIGN = new Action("workspace:admin:assign");

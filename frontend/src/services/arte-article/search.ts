@@ -1,3 +1,4 @@
+import type {TagSelection} from '@/services/platform/resourceTags';
 import {request} from '@umijs/max';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_EVENTS, ARTICLE_PUBLIC_API, type ArticleHomeQuery, type ArticleScope} from './contract';
@@ -70,7 +71,13 @@ export interface ArticleNoticePage {
 }
 
 export const searchArticles = (query: ArticleHomeQuery & {
-  keyword: string; mode: SearchMode; view: FeedView; tag?: string; titleOnly?: boolean; filters?: ArticleSearchFilters
+  keyword: string;
+  mode: SearchMode;
+  view: FeedView;
+  tag?: string;
+  tagSelection?: TagSelection;
+  titleOnly?: boolean;
+  filters?: ArticleSearchFilters
 }, signal: AbortSignal) => articlePost<ArticleSearchPage>('search/query', query, signal);
 
 export const listArticleAuthors = (query: ArticleHomeQuery & {

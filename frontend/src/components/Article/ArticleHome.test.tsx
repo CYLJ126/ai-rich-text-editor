@@ -26,6 +26,8 @@ import {
 import type {WorkspaceScope} from '@/services/platform/workspace';
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
+import {getTagNode} from '@/services/platform/resourceTags';
+import {useArticleTagsSlot} from './ArticleSidebarLayout';
 
 vi.mock('@umijs/max', () => ({
   request: vi.fn(),
@@ -41,6 +43,7 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
     onArticleLoaded: (article: ArticleTarget) => void;
   }) => {
     const articleId = params.get('articleId');
+    const tags = useArticleTagsSlot();
     useEffect(() => {
       const loaded = [article, otherArticle].find(item => item.articleId === articleId);
       if (loaded) onArticleLoaded(loaded);
@@ -48,8 +51,12 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
     return <section aria-label="文章详情">
       <p>{params.get('articleId')} / {params.get('tenantId')} / {params.get('workspaceId')}</p>
       <button type="button" onClick={() => setParams(new URLSearchParams())}>返回主页</button>
+      <button type="button" onClick={() => tags?.onChanged?.()}>通知标签已保存</button>
     </section>;
   },
+}));
+vi.mock('@/services/platform/resourceTags', async original => ({
+  ...await original<typeof import('@/services/platform/resourceTags')>(), getTagNode: vi.fn(),
 }));
 vi.mock('@/services/arte-article/organization', () => ({
   articleFolderPageSize: 30, getFolder: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
@@ -177,6 +184,30 @@ describe('Article home', () => {
     cleanup();
     vi.unstubAllGlobals();
   });
+
+  it('restores an archived filter by stable scoped ID and uses the latest visible path', async () => {
+    capability.mockResolvedValue({
+      success: true,
+      data: {capabilities: {writing: true, organization: true, publicTags: true}}
+    });
+    const selection = {scope: article.scope, tagId: 'tag-archive'};
+    vi.mocked(getTagNode).mockResolvedValue({
+      id: selection.tagId, parentId: 'parent', name: '当前名称', rank: 0, version: 3, state: 'ARCHIVED',
+      path: [{id: 'parent', name: '技术', state: 'ACTIVE'}], hasChildren: false, archivedAt: '2026-11-14T00:00:00Z',
+    });
+    organized.mockResolvedValue({items: [article], nextCursor: null});
+    const clear = vi.fn();
+    render(<QueryClientProvider client={new QueryClient()}>
+      <ArticleHome userId="owner" tagSelection={selection} onTagSelection={clear}/>
+    </QueryClientProvider>);
+    expect(await screen.findByText('技术 / 当前名称 · 已归档')).toBeVisible();
+    await waitFor(() => expect(organized).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceFilters: [article.scope],
+    }), 'ALL', undefined, expect.any(AbortSignal), selection));
+    fireEvent.click(screen.getByRole('button', {name: '清除标签筛选'}));
+    expect(clear).toHaveBeenCalledWith(undefined);
+  });
+
 
   it('opens enabled management panels for the single workspace and hides denied actions', async () => {
     currentWorkspace = workspaces[0];
@@ -582,6 +613,26 @@ describe('Article home', () => {
     expect(screen.getByText('Beta')).toBeInTheDocument();
     fireEvent.click(searchButton);
     await screen.findByText('Alpha');
+  });
+
+  it('refreshes the current tag filter after the article sidebar reports a save', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    organized.mockResolvedValue({items: [article], nextCursor: null});
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', {name: '展开更多条件'}));
+    fireEvent.change(screen.getByRole('textbox', {name: '输入标签名称'}), {target: {value: 'research'}});
+    fireEvent.click(screen.getByRole('button', {name: 'search'}));
+    await waitFor(() => expect(organized).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByText('Alpha'));
+    const editor = within(await screen.findByRole('region', {name: '文章详情'}));
+    organized.mockResolvedValue({items: [], nextCursor: null});
+    fireEvent.click(editor.getByRole('button', {name: '通知标签已保存'}));
+    await waitFor(() => expect(organized).toHaveBeenCalledTimes(2));
+    expect(organized).toHaveBeenLastCalledWith(expect.anything(), 'ALL', 'research', expect.any(AbortSignal));
+    fireEvent.click(editor.getByRole('button', {name: '返回主页'}));
+    await waitFor(() => expect(screen.queryByText('Alpha')).not.toBeInTheDocument());
   });
 
   it('combines folder, author and an inclusive character range with both search modes', async () => {

@@ -289,12 +289,20 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     public Feed list(TrustedActor actor, HomeQuery query, FeedView view, String tag) {
+        return list(actor, query, view, tag, null);
+    }
+
+    public Feed list(TrustedActor actor, HomeQuery query, FeedView view, String tag,
+                     com.arte.article.contract.ArticleSearch.TagSelection selection) {
         return tx.readOnly(() -> {
-            String cursorSubject = DefaultCommandExecutor.digest(List.of(subject(actor), view.name(), Objects.toString(tag, "")));
+            ArticleTagAdapter.requireFilter(store, authorization, actor, selection);
+            List<String> fields = new ArrayList<>(List.of(subject(actor), view.name(), Objects.toString(tag, "")));
+            ArticleTagAdapter.appendFilterIdentity(fields, selection);
+            String cursorSubject = DefaultCommandExecutor.digest(fields);
             ArticleJdbcStore.Cursor cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
             ArrayList<Summary> items = new ArrayList<Summary>();
             for (int batch = 0; batch < 10; batch++) {
-                List<ArticleJdbcStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag);
+                List<ArticleJdbcStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag, selection);
                 List<AccessDecision> decisions = authorization.batchCheck(actor, rows.stream()
                         .map(row -> request(new Target(row.head().view().scope(), row.head().view().articleId()), ARTICLE_READ)).toList());
                 for (int i = 0; i < rows.size(); i++) {

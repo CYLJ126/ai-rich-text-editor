@@ -51,6 +51,7 @@ function ArticleWritingContent({
     automation?: boolean;
     automationAgent?: boolean;
     organization?: boolean;
+    publicTags?: boolean;
     governance?: boolean;
     collaboration?: boolean;
     keywordSearch?: boolean;
@@ -88,6 +89,7 @@ function ArticleWritingContent({
             automation: capabilities.data.capabilities.automation,
             automationAgent: capabilities.data.capabilities.automationAgent,
             organization: capabilities.data.capabilities.organization,
+            publicTags: capabilities.data.capabilities.publicTags,
             governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
             keywordSearch: capabilities.data.capabilities.keywordSearch,
@@ -149,6 +151,7 @@ function ArticleWritingContent({
       automation={entry.automation}
       automationAgent={entry.automationAgent}
       organization={!!entry.organization}
+      publicTags={!!entry.publicTags}
       governance={!!entry.governance}
       collaboration={!!entry.collaboration}
       keywordSearch={!!entry.keywordSearch}

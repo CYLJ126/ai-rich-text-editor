@@ -12,6 +12,7 @@ import {createContext, type ReactNode, useCallback, useContext, useRef, useState
 import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
+import type {TagSelection} from '@/services/platform/resourceTags';
 import EmptySidebar from './components/sidebar/EmptySidebar';
 
 const sidebarTabs = [
@@ -31,6 +32,12 @@ const ArticleDiscussionSlot = createContext<{
   active: boolean;
   open: () => void;
 } | null>(null);
+const ArticleTagsSlot = createContext<{
+  target: HTMLDivElement | null;
+  active: boolean;
+  onChanged?: () => void;
+  onFilter?: (tag: TagSelection) => void;
+} | null>(null);
 
 export interface ArticleNavigationRef {
   current: ((navigate: () => void) => void) | null;
@@ -48,11 +55,17 @@ export function useArticleDiscussionSlot() {
   return useContext(ArticleDiscussionSlot);
 }
 
-export function ArticleSidebarLayout({viewingArticle, children, catalog, navigation}: {
+export function useArticleTagsSlot() {
+  return useContext(ArticleTagsSlot);
+}
+
+export function ArticleSidebarLayout({viewingArticle, children, catalog, navigation, onTagsChanged, onTagFilter}: {
   viewingArticle: boolean;
   children: ReactNode;
   catalog?: (active: boolean) => ReactNode;
   navigation?: ArticleNavigationRef;
+  onTagsChanged?: () => void;
+  onTagFilter?: (tag: TagSelection) => void;
 }) {
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
   const [sidebarWidth, setSidebarWidth] = useState(20);
@@ -61,6 +74,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const [activeTab, setActiveTab] = useState('toc');
   const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
   const [discussionTarget, setDiscussionTarget] = useState<HTMLDivElement | null>(null);
+  const [tagsTarget, setTagsTarget] = useState<HTMLDivElement | null>(null);
   const openDiscussions = useCallback(() => {
     setSidebarWidth(width => width || expandedWidth.current);
     setActiveTab('comments');
@@ -82,6 +96,10 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
       <div ref={setDiscussionTarget} className="h-full min-h-0">
         {!viewingArticle && activeTab === 'comments' && <EmptySidebar/>}
       </div>
+    ) : tab.id === 'tagManage' ? (
+      <div ref={setTagsTarget} className="h-full min-h-0">
+        {!viewingArticle && activeTab === 'tagManage' && <EmptySidebar/>}
+      </div>
     ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
 
@@ -93,7 +111,12 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
             target: discussionTarget,
             active: viewingArticle && activeTab === 'comments' && !sidebarCollapsed, open: openDiscussions
           }}>
-            {children}
+            <ArticleTagsSlot.Provider value={{
+              target: tagsTarget, active: viewingArticle && activeTab === 'tagManage' && !sidebarCollapsed,
+              onChanged: onTagsChanged, onFilter: onTagFilter,
+            }}>
+              {children}
+            </ArticleTagsSlot.Provider>
           </ArticleDiscussionSlot.Provider>
         </ArticleOutlineTarget.Provider>
       </ArticleNavigation.Provider>

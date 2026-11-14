@@ -57,7 +57,7 @@ public final class DefaultRolePermissions {
                 return decision(role == WorkspaceRoleEnum.OWNER || role == WorkspaceRoleEnum.ADMIN);
             return AccessReasonEnum.LIFECYCLE_DENIED;
         }
-        if (Set.of(WORKSPACE_UPDATE, WORKSPACE_INVITE, WORKSPACE_MEMBER_MANAGE).contains(action)) {
+        if (Set.of(WORKSPACE_UPDATE, WORKSPACE_INVITE, WORKSPACE_MEMBER_MANAGE, WORKSPACE_TAG_MANAGE).contains(action)) {
             return decision(role == WorkspaceRoleEnum.OWNER || role == WorkspaceRoleEnum.ADMIN);
         }
         if (Set.of(WORKSPACE_ADMIN_ASSIGN, WORKSPACE_OWNER_TRANSFER, WORKSPACE_POLICY_WRITE, WORKSPACE_ARCHIVE,

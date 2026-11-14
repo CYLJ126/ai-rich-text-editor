@@ -35,6 +35,9 @@
       "character_count": {
         "type": "integer"
       },
+      "tag_revision": {
+        "type": "long"
+      },
       "tag_ids": {
         "type": "keyword"
       },

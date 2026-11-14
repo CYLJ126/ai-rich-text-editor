@@ -2,18 +2,17 @@ import {createStyles} from 'antd-style';
 import {calculateStringValue} from '@/utils/stringUtil';
 
 const useTreeStyles = createStyles(
-  ({css}, {pageHeight}: { pageHeight: number }) => ({
+  ({css}, {pageHeight}: { pageHeight?: number }) => ({
     container: css`
       padding-left: 5px;
-      height: ${pageHeight}px;
-      overflow: hidden;
       display: flex;
       flex-direction: column;
+      ${pageHeight === undefined ? 'gap: 8px;' : `height: ${pageHeight}px; overflow: hidden;`}
     `,
     buttonBar: css`
       flex-shrink: 0;
       padding-left: 5px;
-      height: 35px;
+      min-height: 35px;
       align-items: center;
     `,
     toggleBtn: css`
@@ -45,7 +44,7 @@ const useTreeStyles = createStyles(
 );
 
 const useTagStyles = createStyles(
-  ({css}, {title, color, level}: { title: any; color: string; level: number }) => {
+  ({css}, {title, color, level}: { title: string; color: string; level: number }) => {
     let titleWidth = calculateStringValue(title);
     titleWidth = titleWidth < 40 ? 45 : titleWidth;
     let opacity = 1 - level / 10;
@@ -75,13 +74,34 @@ const useTagStyles = createStyles(
           background-color: ${color};
         }
       `,
-      addIcon: css`
-        position: absolute;
-        top: 4px;
+      chip: css`
+        box-sizing: border-box;
+        height: auto;
+        min-height: 25px;
+        width: auto;
+        min-width: 0;
+        padding: 2px 12px;
+        border-radius: 6px;
+        font-weight: 600;
+        line-height: 20px;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      `,
+      row: css`
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+        color: ${color};
+      `,
+      actions: css`
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
       `,
       deleteIcon: css`
-        padding-left: 15px;
-
         svg {
           width: 25px;
           height: 25px;

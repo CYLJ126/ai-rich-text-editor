@@ -59,7 +59,9 @@ import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
-import {useArticleDiscussionSlot, useArticleNavigation} from './ArticleSidebarLayout';
+import {useArticleDiscussionSlot, useArticleNavigation, useArticleTagsSlot} from './ArticleSidebarLayout';
+import {ArticleTagsPanel} from './ArticleTagsPanel';
+import {ArticlePublicTagsPanel, type ArticleTagWrites} from './ArticlePublicTagsPanel';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
 import {exportPdf} from '@/utils/fileUtil';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
@@ -75,6 +77,7 @@ export interface ArticleWritingEditorProps {
   onOpenCopy: (title: string, json: JSONContent) => Promise<void>;
   headingId?: string;
   organization?: boolean;
+  publicTags?: boolean;
   collaboration?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
@@ -126,6 +129,7 @@ function EditorSession({
                          headingId,
                          recovered,
                          organization,
+                         publicTags,
                          collaboration,
                          keywordSearch,
                          aiWriting,
@@ -424,7 +428,12 @@ function EditorSession({
   };
 
   const navigation = useArticleNavigation();
+  const publicTagWrites = useRef<ArticleTagWrites>(null);
   const leave = (proceed: () => void, dialogTitle: string) => {
+    if (publicTagWrites.current?.locked()) {
+      confirm.warning({title: dialogTitle, content: '标签正在更新或结果待确认，请先在标签页核对原操作。'});
+      return;
+    }
     if (!model.dirty && !model.pending && !markdownDirty) {
       proceed();
       return;
@@ -464,6 +473,7 @@ function EditorSession({
   const canvasAccess = useMemo(() => classicLayout ? {editable: canWrite} : null, [classicLayout, canWrite]);
   const commentBase = clean && !model.draft;
   const discussionSlot = useArticleDiscussionSlot();
+  const tagsSlot = useArticleTagsSlot();
   const shareTarget = useMemo(() => resource(detail.article.scope, 'article', detail.article.articleId), [detail.article]);
   const [aiOpen, setAiOpen] = useState(!!aiConversationId);
   const [aiVisited, setAiVisited] = useState(!!aiConversationId);
@@ -829,6 +839,29 @@ function EditorSession({
       {!discussionSlot && collaboration && <ArticleDiscussionDrawer {...discussionProps}
                                                                     active={panel === 'discussion'}
                                                                     close={() => setPanel(undefined)}/>}
+      {tagsSlot?.target && createPortal(publicTags
+          ? <ArticlePublicTagsPanel target={target} active={tagsSlot.active} editable={currentDetail.editable}
+                                    version={model.articleVersion} accountId={chatUserId ?? subjectId}
+                                    writeRef={publicTagWrites}
+                                    bindingDisabled={model.draft ? '退出私有草稿后可更改文章标签。' : model.pending ? '正文操作完成后可更改文章标签。' : undefined}
+                                    acquireBindingWrite={writing.acquireTagWrite}
+                                    onFilter={tagsSlot.onFilter ? selection => leave(() => tagsSlot.onFilter?.(selection), '按标签筛选文章') : undefined}
+                                    onChanged={async (previous, next) => {
+                                      if (previous !== next) {
+                                        await writing.acceptTagVersion(previous, next);
+                                        tagsSlot.onChanged?.();
+                                      }
+                                    }}/>
+          : organization ? <ArticleTagsPanel target={target} active={tagsSlot.active} editable={currentDetail.editable}
+                                             clean={clean && !model.draft} version={model.articleVersion}
+                                             onChanged={(previous, next) => {
+                                               if (previous !== next) {
+                                                 void writing.acceptTagVersion(previous, next);
+                                                 tagsSlot.onChanged?.();
+                                               }
+                                             }}/>
+            : <div className="p-3"><Typography.Text type="secondary">当前未启用文章标签。</Typography.Text></div>,
+        tagsSlot.target)}
       {panel === 'export' && <ArticleExportPanel target={target} revisionNo={model.revisionNo} open
                                                  close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>}
       {editorAction &&

@@ -1,7 +1,9 @@
 package com.arte.app.platform.article;
 
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
+import com.arte.article.spi.ArticleSearchIndex.Facets;
 import com.arte.article.spi.ArticleSearchIndex.Projection;
 import com.arte.article.spi.ArticleSearchIndex.Ref;
 import com.arte.article.spi.ArticleSearchIndex.Text;
@@ -9,6 +11,7 @@ import com.arte.core.pojo.platform.Scope;
 import org.apache.hc.core5.http.HttpHost;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -18,6 +21,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ArticleElasticsearchIndexTest {
+    @Test
+    void publicTagProjectionRejectsAnOlderRenameOnTheSameArticleVersion() throws Exception {
+        String port = System.getProperty("article.search.test.es.port");
+        assumeTrue(port != null, "requires an isolated local Elasticsearch node");
+        try (Rest5Client client = Rest5Client.builder(new HttpHost("http", "127.0.0.1", Integer.parseInt(port))).build()) {
+            ArticleElasticsearchIndex index = new ArticleElasticsearchIndex(client, "tagtest-" + UUID.randomUUID().toString().substring(0, 8));
+            Scope scope = new Scope("tenant", "space");
+            String generation = "initial";
+            var time = Instant.parse("2026-11-14T00:00:00Z");
+            var content = List.of(new Text("中文标题", "正文"));
+            var old = new Facets("author", null, 2, List.of("tag-1"), List.of("旧名"), time, time, 0L);
+            var renamed = new Facets("author", null, 2, List.of("tag-1"), List.of("新名"), time, time, 1L);
+            index.put(generation, new Projection(scope, Kind.PRIVATE, "doc", 2, 1, content, old));
+            index.put(generation, new Projection(scope, Kind.PRIVATE, "doc", 2, 1, content, renamed, true));
+            index.put(generation, new Projection(scope, Kind.PRIVATE, "doc", 2, 1, content, old, true));
+            index.refresh(generation);
+            var latest = new Filters(null, null, null, null, List.of("tag-1"), List.of("新名"), null, null, null, null);
+            var stale = new Filters(null, null, null, null, List.of("tag-1"), List.of("旧名"), null, null, null, null);
+            assertEquals(1, index.searchTitles(List.of(scope), "标题", Set.of(), 10, latest).size());
+            assertTrue(index.searchTitles(List.of(scope), "标题", Set.of(), 10, stale).isEmpty());
+            index.put(generation, new Projection(scope, Kind.PRIVATE, "doc", 2, 1, List.of(), null, true));
+            index.put(generation, new Projection(scope, Kind.PRIVATE, "doc", 2, 1, content, renamed, true));
+            index.refresh(generation);
+            assertTrue(index.searchTitles(List.of(scope), "标题", Set.of(), 10, latest).isEmpty());
+        }
+    }
+
     @Test
     void realIndexSeparatesNamespacesAndRejectsStaleWritesAfterTombstone() throws Exception {
         String port = System.getProperty("article.search.test.es.port");

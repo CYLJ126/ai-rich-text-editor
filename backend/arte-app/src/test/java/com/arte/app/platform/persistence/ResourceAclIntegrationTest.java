@@ -50,6 +50,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -859,6 +860,15 @@ class ResourceAclIntegrationTest {
     }
 
     private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches) {
+        return articleContext(switches, null);
+    }
+
+    private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches, ArticleSearchIndex index) {
+        return articleContext(switches, index, () -> alice);
+    }
+
+    private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches, ArticleSearchIndex index,
+                                                              java.util.function.Supplier<TrustedActor> actor) {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
@@ -872,18 +882,26 @@ class ResourceAclIntegrationTest {
         context.registerBean(IdentityProvider.class, () -> identity);
         context.registerBean(ArticleActorResolver.class, () -> new ArticleActorResolver() {
             public TrustedActor currentActor() {
-                return alice;
+                return actor.get();
             }
 
             public TrustedActor currentActorInTransaction() {
                 tx.requireWritable();
-                return alice;
+                return actor.get();
             }
         });
         context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
         context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
         context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
         context.getBeanFactory().registerSingleton("auditSink", stores.audit());
+        if (java.util.stream.Stream.of("arte.platform.identity.enabled", "arte.platform.persistence.enabled",
+                "arte.platform.workspace.enabled").allMatch(key -> context.getEnvironment().getProperty(key, Boolean.class, false))) {
+            context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
+            context.registerBean("platformTransactionRunner", PublicTransactionRunner.class, () -> tx);
+            context.registerBean("platformWorkspaceClock", Clock.class, () -> clock);
+            context.register(com.arte.app.platform.tag.PlatformTagConfiguration.class);
+        }
+        if (index != null) context.registerBean(ArticleSearchIndex.class, () -> index);
         context.register(ArticleModuleConfiguration.class);
         context.refresh();
         return context;
@@ -1510,6 +1528,138 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
+    void articleTagHttpWritesCheckVersionAndUpdateTheAuthorizedHomeFilter() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        resource = createArticle(fixture, "有标签的文章");
+        createArticle(fixture, "未加标签的文章");
+        String id = resource.resourceId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        give("tag-reader", "bob", Set.of(ARTICLE_READ));
+        var mapper = new WebConfig().objectMapper();
+        String targetJson = mapper.writeValueAsString(target);
+        String first = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 1, "names", List.of("ＡＲＴＥ")));
+        String clear = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 2, "names", List.of()));
+        String filter = mapper.writeValueAsString(Map.of("workspaceFilters", List.of(scope), "view", "ALL", "tag", "arte"));
+        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true"))) {
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class))
+                    .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
+                    .setControllerAdvice(new ArticleWritingErrors()).build();
+            var tagsPath = "/arte/article/tags/set";
+            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-add")
+                            .contentType(MediaType.APPLICATION_JSON).content(first))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.articleVersion").value(2));
+            mvc.perform(post("/arte/article/tags/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(targetJson))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.names[0]").value("ＡＲＴＥ"));
+            assertEquals(List.of("ＡＲＴＥ"), fixture.organization().tags(bob, target).names());
+            assertThrows(PlatformException.class, () -> fixture.organization().setTags(bob, target, meta("tag-reader-edit"), 2, List.of()));
+            assertThrows(ArticleFailure.class, () -> fixture.organization().tags(carol, target));
+            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
+                    .andExpect(jsonPath("$.data.items[0].articleId").value(id));
+            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-stale")
+                            .contentType(MediaType.APPLICATION_JSON).content(first))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-clear")
+                            .contentType(MediaType.APPLICATION_JSON).content(clear))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.names").isEmpty())
+                    .andExpect(jsonPath("$.data.value.articleVersion").value(3));
+            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        }
+        assertEquals(1, fixture.writing().get(alice, target).article().revisionNo());
+    }
+
+    AnnotationConfigApplicationContext publicTagContext(ArticleSearchIndex index,
+                                                        java.util.function.Supplier<TrustedActor> actor) throws Exception {
+        collaborationFixture(null, index);
+        String ddl = Files.readString(Path.of("scripts/arte-platform-tag-ddl-mysql.sql"));
+        if (mysql == null) ddl = ddl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
+                .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
+        ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
+                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true",
+                "arte.platform.identity.enabled", "true",
+                "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true");
+        return articleContext(switches, index, actor);
+    }
+
+    @Test
+    void publicArticleTagsShareAuthorityWithListsSearchAndProjection() throws Exception {
+        var index = new TestArticleIndex();
+        try (var context = publicTagContext(index, () -> alice)) {
+            var tags = context.getBean(com.arte.core.api.tag.ResourceTagService.class);
+            var writing = context.getBean(ArticleWritingService.class);
+            var organization = context.getBean(ArticleOrganizationService.class);
+            var search = context.getBean(ArticleSearchService.class);
+            var projection = context.getBean(ArticleProjectionService.class);
+            assertTrue(context.getBean(ArticleCapabilitiesController.class).capabilities().getData().capabilities().get("publicTags"));
+            String articleId = writing.create(alice, new ArticleContracts.Create(meta("public-tag-create-article"),
+                    scope, null, "测试公共标签", articleDocument("公共标签检索正文"))).value().articleId();
+            resource = new ResourceRef(scope.tenantId(), ARTICLE, articleId);
+            give("public-tag-reader", "bob", Set.of(ARTICLE_READ));
+            var article = new ArticleWriting.Target(scope, articleId);
+            var target = new com.arte.core.pojo.tag.ResourceTags.Target(scope, resource);
+            var parent = tags.create(carol, scope, null, "技术", meta("public-tag-root")).value();
+            var child = tags.create(carol, scope, parent.id(), "Ｊａｖａ", meta("public-tag-child")).value();
+            assertThrows(PlatformException.class, () -> tags.getBindings(carol, target));
+            assertThrows(PlatformException.class, () -> tags.setBindings(bob, target, List.of(child.id()), 1, meta("public-tag-reader-write")));
+            var applied = tags.setBindings(alice, target, List.of(child.id()), 1, meta("public-tag-bind"));
+            assertEquals(2, applied.resultVersion());
+            assertEquals(1, writing.get(alice, article).article().revisionNo());
+            assertEquals(2, writing.get(alice, article).article().articleVersion());
+            assertEquals(List.of(child.id()), tags.getBindings(bob, target).tags().stream().map(node -> node.id()).toList());
+            assertEquals(CommandDeliveryEnum.REPLAYED, tags.setBindings(alice, target, List.of(child.id()), 1, meta("public-tag-bind")).delivery());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class,
+                    () -> tags.setBindings(alice, target, List.of(), 1, meta("public-tag-stale"))).getCode());
+            assertThrows(ArticleFailure.class, () -> organization.setTags(alice, article, meta("old-article-tag"), 2, List.of("旧入口")));
+
+            var home = new ArticleContracts.HomeQuery(List.of(scope), null, 20);
+            var selection = new ArticleSearch.TagSelection(scope, child.id());
+            assertEquals(articleId, writing.list(bob, home, FeedView.ALL, null, selection).items().getFirst().articleId());
+            assertTrue(writing.list(carol, home, FeedView.ALL, null, selection).items().isEmpty());
+            assertTrue(writing.list(bob, home, FeedView.ALL, null, new ArticleSearch.TagSelection(scope, parent.id())).items().isEmpty());
+            assertEquals(1, writing.list(bob, home, FeedView.ALL, "java", null).items().size());
+            var mapper = new WebConfig().objectMapper();
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class),
+                            context.getBean(ArticleSearchController.class)).setControllerAdvice(new ArticleWritingErrors())
+                    .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper)).build();
+            var selected = Map.of("workspaceFilters", List.of(scope), "limit", 20, "tagSelection", selection);
+            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(selected))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].articleId").value(articleId));
+            var missing = Map.of("workspaceFilters", List.of(scope), "limit", 20,
+                    "tagSelection", new ArticleSearch.TagSelection(scope, "missing-tag-id"));
+            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(missing))).andExpect(status().isNotFound());
+
+            projection.poll();
+            var key = List.of(ArticleSearchStore.INITIAL_GENERATION, ArticleSearch.Kind.PRIVATE, articleId);
+            assertEquals(List.of("Ｊａｖａ"), index.documents.get(key).facets().tagNames());
+            var renamed = tags.rename(carol, scope, child.id(), "JVM", child.version(), meta("public-tag-rename")).value();
+            assertTrue(writing.list(bob, home, FeedView.ALL, "java", null).items().isEmpty());
+            assertEquals(1, writing.list(bob, home, FeedView.ALL, "jvm", null).items().size());
+            projection.poll();
+            assertEquals(List.of("JVM"), index.documents.get(key).facets().tagNames());
+            assertEquals(2, index.documents.get(key).sourceVersion());
+
+            var indexed = new ArticleSearch.Query(List.of(scope), "测试", null, 20, ArticleSearch.Mode.INDEXED,
+                    FeedView.ALL, null, null, false, selection);
+            assertEquals(1, search.query(bob, indexed).items().size());
+            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(indexed))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].article.articleId").value(articleId));
+            tags.archive(carol, scope, child.id(), renamed.version(), meta("public-tag-archive"));
+            assertEquals(1, search.query(bob, indexed).items().size());
+            assertEquals(2, tags.getBindings(bob, target).resourceVersion());
+            tags.setBindings(alice, target, List.of(), 2, meta("public-tag-unbind"));
+            assertTrue(search.query(bob, indexed).items().isEmpty());
+            assertEquals(PlatformErrorCodeEnum.TAG_ARCHIVED, assertThrows(PlatformException.class,
+                    () -> tags.setBindings(alice, target, List.of(child.id()), 3, meta("public-tag-archived-rebind"))).getCode());
+            assertEquals(1, writing.get(alice, article).article().revisionNo());
+        }
+    }
+
+    @Test
     void personalListsTagsAndArticleRestrictionKeepContentAuthorization() throws Exception {
         OrganizationFixture fixture = organizationFixture();
         resource = createArticle(fixture, "收藏");
@@ -1678,7 +1828,7 @@ class ResourceAclIntegrationTest {
         assertEquals(events, count("arte_platform_outbox"));
     }
 
-    private static ArticleContracts.DocumentInput articleDocument(String text) {
+    static ArticleContracts.DocumentInput articleDocument(String text) {
         String paragraph = text.isEmpty() ? "" : ",\"content\":[{\"type\":\"text\",\"text\":\"" + text + "\"}]";
         return new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION,
                 "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p1\"}" + paragraph + "}]}");

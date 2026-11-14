@@ -3,11 +3,20 @@ import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing
 import type {Editor} from '@tiptap/core';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
+import {AiApiError} from '@/services/arte-ai/request';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {type Anchor, collaborationWrite, digest, type Discussion} from '@/services/arte-article/collaboration';
 import {
+  getArticleTagBindings,
+  getTagNode,
+  listTagChildren,
+  setArticleTagBindings
+} from '@/services/platform/resourceTags';
+import {getTags, organizationWrite} from '@/services/arte-article/organization';
+import {
   type ArticleDetail,
   articlePost,
+  getWritingArticle,
   locateWritingArticle,
   submitArticleWrite
 } from '@/services/arte-article/writing';
@@ -18,8 +27,17 @@ vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useM
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
   articlePost: vi.fn(async () => []),
+  getWritingArticle: vi.fn(),
   locateWritingArticle: vi.fn(),
   submitArticleWrite: vi.fn(),
+}));
+vi.mock('@/services/arte-article/organization', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/arte-article/organization')>(),
+  getTags: vi.fn(), organizationWrite: vi.fn(async () => ({})),
+}));
+vi.mock('@/services/platform/resourceTags', async original => ({
+  ...await original<typeof import('@/services/platform/resourceTags')>(),
+  getArticleTagBindings: vi.fn(), setArticleTagBindings: vi.fn(), listTagChildren: vi.fn(), getTagNode: vi.fn(),
 }));
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
@@ -49,10 +67,12 @@ const detail: ArticleDetail = {
   characterCount: 5, editable: true, commentable: false, shareable: false, exportable: false,
 };
 
-function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef) {
+function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
+                     organization = false, publicTags = false) {
   return <LayoutMenuContextProvider>
     <ArticleSidebarLayout viewingArticle navigation={navigation}>
-      <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={false}
+      <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
+                          publicTags={publicTags}
                           collaboration={collaboration}
                           governance aiWriting automation keywordSearch={false} esProjection={false}
                           router={{
@@ -64,11 +84,26 @@ function articlePage(articleId: string, collaboration: boolean, setParams = vi.f
   </LayoutMenuContextProvider>;
 }
 
-function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = false) {
+function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = false, organization = false) {
   vi.mocked(locateWritingArticle).mockResolvedValue({...detail, ...overrides});
   const setParams = vi.fn();
-  render(articlePage('doc', collaboration, setParams));
+  render(articlePage('doc', collaboration, setParams, undefined, organization));
   return setParams;
+}
+
+async function openTags() {
+  await screen.findByRole('textbox', {name: '文章标题'});
+  fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '标签'}));
+  return within(await screen.findByRole('region', {name: '文章标签'}));
+}
+
+function addTag(input: HTMLElement, name: string) {
+  act(() => {
+    input.focus();
+  });
+  fireEvent.change(input, {target: {value: name}});
+  fireEvent.keyDown(input, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13});
+  fireEvent.keyUp(input, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13});
 }
 
 describe('原版文章内容页', () => {
@@ -76,6 +111,9 @@ describe('原版文章内容页', () => {
     cleanup();
     vi.clearAllMocks();
     vi.mocked(articlePost).mockResolvedValue([]);
+    vi.mocked(organizationWrite).mockReset().mockResolvedValue({} as never);
+    vi.mocked(getTags).mockReset();
+    vi.mocked(getWritingArticle).mockReset();
   });
 
   it('从文章路由打开，使用原版工具栏和后端文章范围保存标题及 Markdown 修改', async () => {
@@ -139,6 +177,157 @@ describe('原版文章内容页', () => {
     expect(content.closest('.tiptap')).toHaveAttribute('contenteditable', 'false');
     expect(within(screen.getByRole('button', {name: '阅读模式'})).getByText('阅读模式')).toBeInTheDocument();
     expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('在标签 Tab 按实际文章范围添加和清空标签，后续正文保存使用标签回执版本', async () => {
+    const target = {articleId: 'doc', scope: detail.article.scope};
+    let value = {articleId: 'doc', names: [] as string[], articleVersion: 5};
+    vi.mocked(getTags).mockImplementation(async () => value);
+    vi.mocked(organizationWrite).mockImplementation(async (path, body) => {
+      if (path === 'tags/set') {
+        value = {...value, names: (body as { names: string[] }).names, articleVersion: value.articleVersion + 1};
+      }
+      return {value} as never;
+    });
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'saved', status: 1, delivery: 0, resultVersion: 8, acceptedAt: detail.article.updatedAt,
+      completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 8, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openArticle({}, false, true);
+    const panel = await openTags();
+    const input = await panel.findByRole('combobox', {name: '编辑文章标签'});
+    expect(getTags).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+    addTag(input, '架构设计');
+    fireEvent.click(panel.getByRole('button', {name: '保存标签'}));
+    await waitFor(() => expect(organizationWrite).toHaveBeenCalledWith('tags/set', {
+      target, expectedVersion: 5, names: ['架构设计'],
+    }, expect.any(String)));
+    await waitFor(() => expect(getTags).toHaveBeenCalledTimes(2));
+    expect(panel.getByText('架构设计')).toBeVisible();
+
+    fireEvent.click(await panel.findByRole('button', {name: '移除标签 架构设计'}));
+    fireEvent.click(panel.getByRole('button', {name: '保存标签'}));
+    await waitFor(() => expect(organizationWrite).toHaveBeenCalledWith('tags/set', {
+      target, expectedVersion: 6, names: [],
+    }, expect.any(String)));
+    await waitFor(() => expect(panel.queryByText('架构设计')).not.toBeInTheDocument());
+    await waitFor(() => expect(panel.getByRole('combobox')).not.toHaveAttribute('disabled'));
+    fireEvent.change(screen.getByRole('textbox', {name: '文章标题'}), {target: {value: '改过标题'}});
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({expectedVersion: 7}),
+    })));
+  });
+
+  it('只读用户可查看标签，切换文章时不沿用前一篇的标签', async () => {
+    const next = {...detail, editable: false, article: {...detail.article, articleId: 'next', title: '下一篇'}};
+    vi.mocked(locateWritingArticle).mockResolvedValueOnce({...detail, editable: false}).mockResolvedValueOnce(next);
+    vi.mocked(getTags).mockImplementation(async target => ({
+      articleId: target.articleId, names: [target.articleId === 'doc' ? '原文标签' : '下一篇标签'], articleVersion: 5,
+    }));
+    const page = render(articlePage('doc', false, undefined, undefined, true));
+    const panel = await openTags();
+    expect(await panel.findByText('原文标签')).toBeVisible();
+    expect(panel.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', {name: '保存标签'})).not.toBeInTheDocument();
+    page.rerender(articlePage('next', false, undefined, undefined, true));
+    expect(await screen.findByText('下一篇标签')).toBeVisible();
+    expect(screen.queryByText('原文标签')).not.toBeInTheDocument();
+    expect(vi.mocked(organizationWrite).mock.calls.some(([path]) => path === 'tags/set')).toBe(false);
+  });
+
+  it('标签版本冲突时回读现有标签，只在用户重新编辑后提交', async () => {
+    const target = {articleId: 'doc', scope: detail.article.scope};
+    let value = {articleId: 'doc', names: ['已有标签'], articleVersion: 5};
+    vi.mocked(getTags).mockImplementation(async () => value);
+    const writes: object[] = [];
+    vi.mocked(organizationWrite).mockImplementation(async (path, body) => {
+      if (path !== 'tags/set') return {} as never;
+      writes.push(body);
+      if (writes.length === 1) {
+        value = {...value, names: ['他人标签'], articleVersion: 6};
+        throw new AiApiError(409, {code: 'VERSION_CONFLICT'});
+      }
+      value = {...value, names: (body as { names: string[] }).names, articleVersion: 7};
+      return {value} as never;
+    });
+    vi.mocked(getWritingArticle).mockResolvedValue({...detail, article: {...detail.article, articleVersion: 7}});
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'saved-after-tag-conflict', status: 1, delivery: 0, resultVersion: 8,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 8, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openArticle({}, false, true);
+    const panel = await openTags();
+    addTag(await panel.findByRole('combobox'), '我的标签');
+    fireEvent.click(panel.getByRole('button', {name: '保存标签'}));
+    expect(await panel.findByText('他人标签')).toBeVisible();
+    expect(panel.getByText('标签或文章版本已变化。请核对最新标签后重新编辑。')).toBeVisible();
+    expect(panel.getByRole('button', {name: '保存标签'})).toBeDisabled();
+    expect(writes).toHaveLength(1);
+    await panel.findByRole('button', {name: '移除标签 他人标签'});
+    addTag(panel.getByRole('combobox'), '我的标签');
+    await panel.findByRole('button', {name: '移除标签 我的标签'});
+    fireEvent.click(panel.getByRole('button', {name: '保存标签'}));
+    await waitFor(() => expect(writes[1]).toEqual({target, expectedVersion: 6, names: ['他人标签', '我的标签']}));
+    await waitFor(() => expect(getWritingArticle).toHaveBeenCalledWith(target));
+    expect(screen.queryByText(/正文版本需核对/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', {name: '文章标题'}), {target: {value: '并发标签保存后的标题'}});
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({expectedVersion: 7}),
+    })));
+  });
+
+  it('即时更新公共标签，并保留正文修改供之后保存', async () => {
+    sessionStorage.clear();
+    let version = 5;
+    const scope = detail.article.scope;
+    const tag = {
+      id: 'technical', name: '技术', version: 0, rank: 0, hasChildren: false,
+      path: [], parentId: null, archivedAt: null, state: 'ACTIVE' as const
+    };
+    const target = {scope, resource: {type: 'article' as const, tenantId: scope.tenantId, resourceId: 'doc'}};
+    let tags: typeof tag[] = [];
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(listTagChildren).mockResolvedValue({records: [tag], current: 1, size: 20, total: 1});
+    vi.mocked(getTagNode).mockResolvedValue(tag);
+    vi.mocked(getArticleTagBindings).mockImplementation(async () => ({target, tags, resourceVersion: version}));
+    vi.mocked(submitArticleWrite).mockImplementation(async () => {
+      version = 7;
+      return {
+        operationId: 'body', status: 1, delivery: 0, resultVersion: 7, acceptedAt: 'now', completedAt: 'now',
+        value: {articleId: 'doc', articleVersion: 7, revisionNo: 4, contentDigest: 'digest', noChange: false}
+      };
+    });
+    vi.mocked(setArticleTagBindings).mockImplementation(async () => {
+      expect(version).toBe(5);
+      version = 6;
+      tags = [tag];
+      return {
+        operationId: 'tags', status: 1, delivery: 0, resultVersion: 6, acceptedAt: 'now', completedAt: 'now',
+        value: {target, resourceVersion: 6, tags}
+      };
+    });
+    const navigate = vi.fn();
+    const navigation: ArticleNavigationRef = {current: null};
+    render(articlePage('doc', false, vi.fn(), navigation, true, true));
+    const panel = await openTags();
+    const checkbox = await panel.findByRole('checkbox', {name: '技术'});
+    fireEvent.change(screen.getByRole('textbox', {name: '文章标题'}), {target: {value: '保留正文改动'}});
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).toBeChecked());
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    act(() => navigation.current?.(navigate));
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', {name: '保存并离开'}));
+    await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+    expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({expectedVersion: 6, title: '保留正文改动'}),
+    }));
+    expect(setArticleTagBindings).toHaveBeenCalledWith(scope, 'doc', ['technical'], 5, expect.any(String));
   });
 
   it('切换文章时按目标文章权限从编辑降到修订，再降到阅读', async () => {

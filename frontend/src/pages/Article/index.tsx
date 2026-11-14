@@ -1,3 +1,4 @@
+import {useQueryClient} from '@tanstack/react-query';
 import {useLocation, useModel, useSearchParams} from '@umijs/max';
 import {Button, Spin} from 'antd';
 import {lazy, Suspense, useLayoutEffect, useRef, useState} from 'react';
@@ -10,6 +11,7 @@ import {type ArticleNavigationRef, ArticleSidebarLayout} from '@/components/Arti
 import ArticleCatalogSidebar from '@/components/Article/components/sidebar/ArticleCatalogSidebar';
 import {readAddress} from '@/services/arte-article/collaboration';
 import type {ArticleTarget} from '@/services/arte-article/writing';
+import type {TagSelection} from '@/services/platform/resourceTags';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 
@@ -28,9 +30,30 @@ function ArticleWorkspace({userId}: { userId: string }) {
   const articleId = params.get('articleId');
   const publicationId = params.get('publicationId');
   const viewingArticle = !!articleId;
+  const tagId = params.get('tagId');
+  const tagTenant = params.get('tagTenantId');
+  const tagWorkspace = params.get('tagWorkspaceId');
+  const tagSelection = tagId && tagTenant && tagWorkspace ? {
+    tagId,
+    scope: {tenantId: tagTenant, workspaceId: tagWorkspace}
+  } : undefined;
+  const setTagSelection = (tag?: TagSelection, fromArticle = false) => {
+    const next = new URLSearchParams(params);
+    for (const key of ['tagId', 'tagTenantId', 'tagWorkspaceId']) next.delete(key);
+    if (tag) {
+      next.set('tagId', tag.tagId);
+      next.set('tagTenantId', tag.scope.tenantId);
+      next.set('tagWorkspaceId', tag.scope.workspaceId);
+    }
+    if (fromArticle) {
+      for (const key of ['articleId', 'tenantId', 'workspaceId', 'node', 'aiConversation']) next.delete(key);
+    }
+    setParams(next);
+  };
   const [loadedArticle, setLoadedArticle] = useState<ArticleTarget>();
   const navigation = useRef<ArticleNavigationRef['current']>(null);
   const home = useRef<ArticleHomeRef>(null);
+  const queryClient = useQueryClient();
   const {data: capabilities} = useArticleHomeCapabilities(userId);
   const organization = capabilities?.writing && capabilities.organization;
   const openArticle = ({scope, articleId, nodeId}: ArticleHomeSelection) => {
@@ -68,6 +91,8 @@ function ArticleWorkspace({userId}: { userId: string }) {
   return <>
     <div hidden={!!publicationId}>
       <ArticleSidebarLayout viewingArticle={viewingArticle} navigation={navigation}
+                            onTagFilter={tag => setTagSelection(tag, true)}
+                            onTagsChanged={() => void queryClient.invalidateQueries({queryKey: ['article-home', userId]})}
                                catalog={organization ? active => (
                                  <ArticleCatalogSidebar active={active} userId={userId}
                                                         onOpenArticle={openCatalogArticle}
@@ -77,7 +102,8 @@ function ArticleWorkspace({userId}: { userId: string }) {
                                ) : undefined}>
         <div className="h-full" hidden={viewingArticle}>
           <ArticleHome ref={home} userId={userId} onArticleSelect={openArticle} onArticleCreated={openArticle}
-                       onPublicArticleSelect={openPublication} readingPublicArticle={!!publicationId}/>
+                       onPublicArticleSelect={openPublication} readingPublicArticle={!!publicationId}
+                       tagSelection={tagSelection} onTagSelection={setTagSelection} readingArticle={viewingArticle}/>
         </div>
         {viewingArticle && <Suspense fallback={<Spin/>}>
           <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId} legacy={null}

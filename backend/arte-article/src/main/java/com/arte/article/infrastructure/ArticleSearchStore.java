@@ -111,6 +111,28 @@ public final class ArticleSearchStore {
         enqueue(Kind.PRIVATE, target.scope(), target.articleId(), version, now);
     }
 
+    /**
+     * 字典改名与投影任务同库提交。相同文章版本也须重新投影，作废正在运行的旧租约。
+     */
+    public void enqueueForTagRename(Scope scope, String tagId, Instant now) {
+        List<Target> targets = jdbc.query("""
+                SELECT b.resource_id FROM arte_platform_resource_tag b
+                JOIN arte_article_document d ON d.tenant_id=b.tenant_id AND d.workspace_id=b.workspace_id AND d.id=b.resource_id
+                WHERE b.tenant_id=? AND b.workspace_id=? AND b.tag_id=? AND b.resource_type='article' AND d.state='ACTIVE'
+                ORDER BY b.resource_id
+                """, (row, index) -> new Target(scope, row.getString(1)), scope.tenantId(), scope.workspaceId(), tagId);
+        for (Target target : targets) {
+            long version = jdbc.queryForObject("SELECT version FROM arte_article_document WHERE " + SCOPE + " AND id=? FOR UPDATE",
+                    Long.class, scope.tenantId(), scope.workspaceId(), target.articleId());
+            int refreshed = jdbc.update("""
+                    UPDATE arte_article_search_work SET source_version=?,state='PENDING',attempts=0,
+                      fencing=fencing+1,run_at=?,lease_until=NULL,error_code=NULL
+                    WHERE kind='PRIVATE' AND resource_id=? AND source_version<=?
+                    """, version, Timestamp.from(now), target.articleId(), version);
+            if (refreshed == 0) enqueue(Kind.PRIVATE, scope, target.articleId(), version, now);
+        }
+    }
+
     private void enqueue(Kind kind, Scope scope, String id, long version, Instant now) {
         List<Work> old = jdbc.query("SELECT * FROM arte_article_search_work WHERE kind=? AND resource_id=? FOR UPDATE", WORK,
                 kind.name(), id);

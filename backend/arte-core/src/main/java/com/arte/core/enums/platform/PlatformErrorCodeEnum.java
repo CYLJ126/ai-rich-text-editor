@@ -32,7 +32,11 @@ public enum PlatformErrorCodeEnum implements IEnum<Integer>, MyEnum<Integer> {
     TENANT_INACTIVE(115, "租户已停用或关闭中"),
     CURSOR_EXPIRED(116, "空间目录游标已过期，请刷新目录"),
     INVITATION_PENDING(117, "已有有效邀请，请等待处理或撤销后重新邀请"),
-    ALREADY_MEMBER(118, "该账号已是成员，请使用角色管理调整权限");
+    ALREADY_MEMBER(118, "该账号已是成员，请使用角色管理调整权限"),
+    TAG_NAME_CONFLICT(119, "该工作空间已使用此标签名称"),
+    TAG_HAS_ACTIVE_CHILDREN(120, "请先移动或归档仍活跃的子标签"),
+    TAG_INVALID_PARENT(121, "标签无法移动到自身或其子节点下"),
+    TAG_ARCHIVED(122, "标签已归档，请重新选择");
 
     private final Integer value;
     private final String description;

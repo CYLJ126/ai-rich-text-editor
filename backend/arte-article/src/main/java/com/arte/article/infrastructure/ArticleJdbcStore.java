@@ -1,12 +1,15 @@
 package com.arte.article.infrastructure;
 
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
+import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.spi.ArticleSearchIndex.Facets;
+import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -35,7 +38,11 @@ public final class ArticleJdbcStore {
             r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"),
             r.getTimestamp("created_at").toInstant());
     private final JdbcTemplate jdbc;
+    private static final String OLD_TAG_RELATION = "arte_article_document_tag";
+    private static final String PUBLIC_TAG_RELATION = "arte_platform_resource_tag";
+    private static final String ARTICLE_TAG_TYPE = " AND dt.resource_type='article'";
     private final ArticleSearchStore search;
+    private final boolean publicTags;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public ArticleJdbcStore(ArticlePersistenceContext context) {
@@ -43,8 +50,35 @@ public final class ArticleJdbcStore {
     }
 
     public ArticleJdbcStore(ArticlePersistenceContext context, ArticleSearchStore search) {
+        this(context, search, false);
+    }
+
+    public ArticleJdbcStore(ArticlePersistenceContext context, ArticleSearchStore search, boolean publicTags) {
         jdbc = new JdbcTemplate(context.dataSource());
         this.search = search;
+        this.publicTags = publicTags;
+    }
+
+    public boolean publicTags() {
+        return publicTags;
+    }
+
+    public boolean tagExists(TagSelection selection) {
+        return !jdbc.queryForList("SELECT id FROM arte_platform_tag WHERE " + TARGET + "id=?", String.class,
+                selection.scope().tenantId(), selection.scope().workspaceId(), selection.tagId()).isEmpty();
+    }
+
+    private String tagRelation() {
+        return publicTags ? PUBLIC_TAG_RELATION : OLD_TAG_RELATION;
+    }
+
+    private String tagDictionary() {
+        return publicTags ? "arte_platform_tag" : "arte_article_tag";
+    }
+
+    private String tagResourceJoin() {
+        return "dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt."
+                + (publicTags ? "resource_id=d.id" + ARTICLE_TAG_TYPE : "article_id=d.id");
     }
 
     /**
@@ -89,24 +123,26 @@ public final class ArticleJdbcStore {
     }
 
     private record FacetRow(String author, String folderId, Instant updatedAt, Instant createdAt, String tagId,
-                            String tagName) {
+                            String tagName, long tagVersion) {
     }
 
     public Facets facets(Target target, int characterCount) {
         List<FacetRow> rows = jdbc.query("""
-                        SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name
+                        SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name,%s
                         FROM arte_article_document d
                         LEFT JOIN arte_article_location l ON l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id
-                        LEFT JOIN arte_article_document_tag dt ON dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt.article_id=d.id
-                        LEFT JOIN arte_article_tag t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
+                        LEFT JOIN %s dt ON %s
+                        LEFT JOIN %s t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
                         WHERE d.tenant_id=? AND d.workspace_id=? AND d.id=? ORDER BY t.normalized_name,t.id
-                        """, (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.getTimestamp(3).toInstant(),
-                        row.getTimestamp(4).toInstant(), row.getString(5), row.getString(6)),
+                        """.formatted(publicTags ? "t.version" : "0", tagRelation(), tagResourceJoin(), tagDictionary()),
+                (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.getTimestamp(3).toInstant(),
+                        row.getTimestamp(4).toInstant(), row.getString(5), row.getString(6), row.getLong(7)),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
         FacetRow head = rows.getFirst();
         return new Facets(head.author(), head.folderId(), characterCount,
                 rows.stream().map(FacetRow::tagId).filter(Objects::nonNull).toList(),
-                rows.stream().map(FacetRow::tagName).filter(Objects::nonNull).toList(), head.updatedAt(), head.createdAt());
+                rows.stream().map(FacetRow::tagName).filter(Objects::nonNull).toList(), head.updatedAt(), head.createdAt(),
+                publicTags ? rows.stream().mapToLong(FacetRow::tagVersion).reduce(0L, Math::addExact) : null);
     }
 
     public boolean matchesFacets(Target target, RevisionData revision, Filters filter) {
@@ -117,9 +153,17 @@ public final class ArticleJdbcStore {
                 && (filter.minCharacterCount() == null || filter.minCharacterCount() <= current.characterCount())
                 && (filter.maxCharacterCount() == null || filter.maxCharacterCount() >= current.characterCount())
                 && current.tagIds().containsAll(filter.tagIds())
-                && current.tagNames().containsAll(filter.tagNames())
+                && tagsMatch(current.tagNames(), filter.tagNames())
                 && inRange(current.updateTime(), filter.updatedFrom(), filter.updatedTo())
                 && inRange(current.createTime(), filter.createdFrom(), filter.createdTo());
+    }
+
+    private boolean tagsMatch(List<String> current, List<String> requested) {
+        if (requested.isEmpty()) return true;
+        if (!publicTags) return current.containsAll(requested);
+        Set<String> normalized = new HashSet<>();
+        for (String name : current) normalized.add(ArticleOrganizationService.normalizeTag(name));
+        return requested.stream().map(ArticleOrganizationService::normalizeTag).allMatch(normalized::contains);
     }
 
     private static boolean inRange(Instant value, Instant from, Instant to) {
@@ -131,6 +175,18 @@ public final class ArticleJdbcStore {
      */
     public void refreshSearchMetadata(Target target, long articleVersion, Instant now) {
         if (search != null) search.dirtyMetadata(target, articleVersion, now);
+    }
+
+    public boolean advanceTagVersion(Target target, long expected) {
+        return jdbc.update("UPDATE arte_article_document SET version=version+1 WHERE " + TARGET
+                        + "id=? AND version=? AND state='ACTIVE'", target.scope().tenantId(), target.scope().workspaceId(),
+                target.articleId(), expected) == 1;
+    }
+
+    public void refreshTagDictionary(PublicEvent event) {
+        if (search == null) return;
+        search.enqueueForTagRename(new Scope(event.scope().tenantId(), event.scope().workspaceId()),
+                event.attributes().get("tagId"), event.occurredAt());
     }
 
     /**
@@ -195,17 +251,27 @@ public final class ArticleJdbcStore {
     }
 
     public List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag) {
-        return candidates(filters, cursor, limit, view, subject, tag, List.of(), null);
+        return candidates(filters, cursor, limit, view, subject, tag, List.of(), null, null);
+    }
+
+    public List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject,
+                                    String tag, TagSelection selection) {
+        return candidates(filters, cursor, limit, view, subject, tag, List.of(), null, selection);
     }
 
     public List<FeedRow> filteredCandidates(List<Scope> scopes, Cursor cursor, int limit, FeedView view, String subject,
                                             String tag, Filters filters) {
-        return candidates(scopes, cursor, limit, view, subject, tag, List.of(), filters);
+        return filteredCandidates(scopes, cursor, limit, view, subject, tag, filters, null);
     }
 
-    public List<Head> semanticCandidates(List<Scope> filters, List<String> ids, FeedView view, String subject, String tag) {
+    public List<FeedRow> filteredCandidates(List<Scope> scopes, Cursor cursor, int limit, FeedView view, String subject,
+                                            String tag, Filters filters, TagSelection selection) {
+        return candidates(scopes, cursor, limit, view, subject, tag, List.of(), filters, selection);
+    }
+
+    public List<Head> semanticCandidates(List<Scope> filters, List<String> ids, FeedView view, String subject, String tag, Filters facets, TagSelection selection) {
         if (ids.isEmpty()) return List.of();
-        return candidates(filters, null, ids.size(), view, subject, tag, ids, null).stream().map(FeedRow::head).toList();
+        return candidates(filters, null, ids.size(), view, subject, tag, ids, facets, selection).stream().map(FeedRow::head).toList();
     }
 
     public List<String> searchAuthors(List<Scope> scopes, String catalogId, String after, int limit) {
@@ -224,7 +290,7 @@ public final class ArticleJdbcStore {
     }
 
     private List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag,
-                                     List<String> ids, Filters facets) {
+                                     List<String> ids, Filters facets, TagSelection selection) {
         String timeColumn = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -252,14 +318,19 @@ public final class ArticleJdbcStore {
             sql.append(view == FeedView.CREATED ? " AND d.created_by=?" : " AND d.created_by<>?");
             args.add(subject);
         }
-        if (tag != null) {
-            sql.append("""
-                     AND EXISTS (SELECT 1 FROM arte_article_document_tag dt JOIN arte_article_tag t
-                     ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
-                     WHERE dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt.article_id=d.id
-                     AND t.normalized_name=?)
-                    """);
-            args.add(tag);
+        if (selection != null) {
+            sql.append(" AND d.tenant_id=? AND d.workspace_id=?");
+            args.add(selection.scope().tenantId());
+            args.add(selection.scope().workspaceId());
+            appendTagFilter(sql, args, "t.id", selection.tagId());
+        }
+        if (tag != null) appendTagFilter(sql, args, "t.normalized_name", tag);
+        if (publicTags && facets != null) {
+            for (String id : facets.tagIds()) appendTagFilter(sql, args, "t.id", id);
+            for (String name : facets.tagNames()) {
+                appendTagFilter(sql, args, "t.normalized_name",
+                        ArticleOrganizationService.normalizeTag(name));
+            }
         }
         appendWorkspaceFilters(sql, args, filters);
         if (cursor != null) {
@@ -273,6 +344,13 @@ public final class ArticleJdbcStore {
         args.add(limit);
         return jdbc.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.mapRow(row, index),
                 row.getTimestamp("feed_time").toInstant()), args.toArray());
+    }
+
+    private void appendTagFilter(StringBuilder sql, List<Object> args, String field, String value) {
+        sql.append(" AND EXISTS (SELECT 1 FROM ").append(tagRelation()).append(" dt JOIN ").append(tagDictionary())
+                .append(" t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id WHERE ")
+                .append(tagResourceJoin()).append(" AND ").append(field).append("=?)");
+        args.add(value);
     }
 
     private static void appendCatalogFilter(StringBuilder sql, List<Object> args, String catalogId) {

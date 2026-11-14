@@ -231,12 +231,12 @@ public final class ArticleProjectionService {
             expect(version >= minimumVersion);
             long revision = head.view().revisionNo();
             if (!readable || !head.state().equals("ACTIVE")) {
-                return new Projection(scope, kind, id, version, revision, List.of());
+                return new Projection(scope, kind, id, version, revision, List.of(), null, articles.publicTags());
             }
             ArticleJdbcStore.RevisionData data = articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             Facets facets = articles.facets(target, data.characterCount());
             return new Projection(scope, kind, id, version, revision,
-                    List.of(text(data, head.view().title(), semantic == null)), facets);
+                    List.of(text(data, head.view().title(), semantic == null)), facets, articles.publicTags());
         }
         Delivery publication = deliveries.get(id, false).map(ArticleDeliveryStore.Row::view)
                 .filter(row -> row.source().scope().equals(scope) && row.kind() == PUBLICATION)

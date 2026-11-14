@@ -33,6 +33,7 @@ public final class WorkspaceGovernanceLocks {
         final Set<String> subjects = new HashSet<>();
         final Set<String> tenants = new HashSet<>();
         final Set<String> lockedParents = new HashSet<>();
+        final Set<Scope> lockedWorkspaces = new HashSet<>();
         String lastSubject;
         String lastTenant;
         boolean failed;
@@ -138,7 +139,21 @@ public final class WorkspaceGovernanceLocks {
 
     public Optional<Workspace> lockWorkspace(Scope scope) {
         requireParent(scope.tenantId());
-        return authorizationFact(new FactKey(WorkspaceStore.class, scope, null), () -> acquire(() -> workspaces.lock(scope)));
+        var workspace = authorizationFact(new FactKey(WorkspaceStore.class, scope, null), () -> acquire(() -> workspaces.lock(scope)));
+        if (workspace.isPresent()) state().lockedWorkspaces.add(scope);
+        return workspace;
+    }
+
+    /**
+     * 核实内部生命周期参与者已在原事务取得空间门控。
+     */
+    public static void requireHeldWorkspace(PublicTransactionRunner transactions, Scope scope) {
+        transactions.requireWritable();
+        LockState state = transactions.resource(TRANSACTION_LOCK_STATE, LockState::new);
+        if (!state.failed && state.lockedWorkspaces.contains(scope)) return;
+        state.failed = true;
+        transactions.markRollbackOnly();
+        throw new IllegalStateException("Workspace governance lock must be held in the current transaction");
     }
 
     public Optional<TenantMembership> lockTenantMember(String tenantId, String subjectId) {

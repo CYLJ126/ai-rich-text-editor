@@ -1,3 +1,4 @@
+import type {TagSelection} from '@/services/platform/resourceTags';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import type {ArticleHomeQuery, ArticleScope} from './contract';
 import {articlePost, type ArticleSummary, type ArticleTarget} from './writing';
@@ -148,11 +149,12 @@ export interface RuleStatus {
   attempts: { articleId: string; state: string; reason: string | null; acceptedAt: string }[];
 }
 
-export const listOrganizedArticles = (query: ArticleHomeQuery, view: FeedView, tag?: string, signal?: AbortSignal) =>
+export const listOrganizedArticles = (query: ArticleHomeQuery, view: FeedView, tag?: string, signal?: AbortSignal, tagSelection?: TagSelection) =>
   articlePost<{ items: ArticleSummary[]; nextCursor: string | null }>('articles/organized', {
     ...query,
     view,
-    tag
+    tag,
+    ...(tagSelection ? {tagSelection} : {}),
   }, signal);
 export const articleFolderPageSize = 30;
 export const listDetachedCatalog = (cursor?: string, signal?: AbortSignal) =>

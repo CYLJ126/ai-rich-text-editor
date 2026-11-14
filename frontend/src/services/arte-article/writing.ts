@@ -112,6 +112,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         automation?: boolean;
         automationAgent?: boolean;
         organization?: boolean;
+        publicTags?: boolean;
         governance?: boolean;
         collaboration?: boolean;
         keywordSearch?: boolean;

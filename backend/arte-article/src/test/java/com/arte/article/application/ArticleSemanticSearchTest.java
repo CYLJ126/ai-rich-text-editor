@@ -117,7 +117,7 @@ class ArticleSemanticSearchTest {
                 new Hit(first, 4, 2, 2, firstChunk, 0, 5, .90),
                 new Hit(second, 4, 1, 2, secondChunk, 0, 6, .80)));
         when(store.applied(eq(projection.model().key()), anyList())).thenReturn(Map.of("first", new Applied(4, 2), "second", new Applied(4, 1), "hidden", new Applied(4, 1)));
-        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull()))
+        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull(), isNull(), isNull()))
                 .thenAnswer(call -> ((List<String>) call.getArgument(1)).stream().map(ArticleSemanticSearchTest::head).toList());
 
         AtomicBoolean revoke = new AtomicBoolean();
@@ -161,7 +161,7 @@ class ArticleSemanticSearchTest {
         Target hidden = new Target(SCOPE, "hidden");
         when(articles.revision(both, 2)).thenReturn(Optional.of(revision));
         when(articles.revision(text, 2)).thenReturn(Optional.of(revision));
-        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull()))
+        when(articles.semanticCandidates(eq(List.of(SCOPE)), anyList(), eq(ALL), eq("reader"), isNull(), nullable(Filters.class), isNull()))
                 .thenAnswer(call -> call.<List<String>>getArgument(1).stream().map(ArticleSemanticSearchTest::head).toList());
         when(authorization.batchCheck(eq(ACTOR), anyList())).thenAnswer(call -> call.<List<AccessRequest>>getArgument(1)
                 .stream().map(request -> allowed(!request.resource().resourceId().equals("hidden"))).toList());
@@ -181,7 +181,7 @@ class ArticleSemanticSearchTest {
         var hybrid = service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.HYBRID, ALL, null));
         assertEquals(List.of("both", "text"), hybrid.items().stream().map(item -> item.article().articleId()).toList());
         var filters = new Filters("作者", null, null, null, null, null, NOW, null, null, null);
-        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters)))
+        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters), isNull()))
                 .thenReturn(List.of(new ArticleJdbcStore.FeedRow(head("both"), NOW), new ArticleJdbcStore.FeedRow(head("hidden"), NOW)));
         when(index.fullText(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), eq(List.of("both"))))
                 .thenReturn(List.of(bothHit));
@@ -235,7 +235,7 @@ class ArticleSemanticSearchTest {
                 List.of()), new Metadata("文章摘要", null, null), new DocumentInput(SCHEMA_VERSION, DOCUMENT)), "digest", "撤销文章共享");
         when(articles.catalogScope("folder-1")).thenReturn(Optional.of(SCOPE));
         when(authorization.check(eq(ACTOR), any(AccessRequest.class))).thenReturn(allowed(false), allowed(true));
-        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters))).thenReturn(
+        when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters), isNull())).thenReturn(
                 List.of(new ArticleJdbcStore.FeedRow(head("hidden"), NOW), new ArticleJdbcStore.FeedRow(head("wrong-folder"), NOW),
                         new ArticleJdbcStore.FeedRow(head("matching"), NOW)));
         when(authorization.batchCheck(eq(ACTOR), anyList())).thenReturn(List.of(allowed(false), allowed(true), allowed(true)));
@@ -244,7 +244,7 @@ class ArticleSemanticSearchTest {
 
         var query = new Query(List.of(SCOPE), "", null, 10, Mode.INDEXED, ALL, null, filters);
         assertEquals(NOT_FOUND, assertThrows(ArticleFailure.class, () -> service.query(ACTOR, query)).code());
-        verify(articles, never()).filteredCandidates(anyList(), any(), anyInt(), any(), anyString(), any(), any());
+        verify(articles, never()).filteredCandidates(anyList(), any(), anyInt(), any(), anyString(), any(), any(), any());
         var results = service.query(ACTOR, query);
 
         assertEquals(Mode.SQL, results.mode());

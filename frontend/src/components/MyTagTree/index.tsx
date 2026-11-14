@@ -1,6 +1,6 @@
 import {i18nText} from '@/utils/i18n';
 import {DownOutlined} from '@ant-design/icons';
-import {Button, Checkbox, Flex, Input, Space, Tree} from 'antd';
+import {Button, Checkbox, Flex, Input, Tree} from 'antd';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import AddIcon from '@/icons/AddIcon';
 import DeleteIcon from '@/icons/DeleteIcon';
@@ -212,8 +212,6 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
   /** 防止并发重复请求 */
   const [loading, setLoading] = useState(false);
 
-  const {styles} = useTagStyles({title: titleText, color: node.color ?? '', level: node.level ?? 0});
-
   /** 勾选框变化处理 */
   async function handleCheckChange(nextChecked: boolean) {
     if (loading || !node.id || !showCheckbox || !sourceId || !tagType) return;
@@ -239,10 +237,10 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
   }
 
   return (
-    <Space>
-      <Space.Compact>
+    <MyTagTreeRow name={titleText} color={node.color} level={node.level}
+                  renderName={className => (
         <Input
-          className={styles.title}
+          className={className}
           value={titleText}
           onChange={(e) => setTitleText(e.target.value)}
           onBlur={() => onAction({
@@ -257,9 +255,8 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
             action: 'update',
           })}
         />
-      </Space.Compact>
-
-      <Space.Compact className={styles.addIcon}>
+                  )}
+                  addAction={(
         <AddIcon
           width={20}
           height={20}
@@ -276,9 +273,8 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
             action: 'add',
           })}
         />
-      </Space.Compact>
-
-      <Space.Compact className={styles.deleteIcon}>
+                  )}
+                  deleteAction={(
         <DeleteIcon
           color={node.color}
           onClick={() => onAction({
@@ -287,8 +283,7 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
             action: 'delete',
           })}
         />
-      </Space.Compact>
-
+                  )}>
       {/* 仅 tagTypes 长度为 1 时渲染 */}
       {showCheckbox && (
         <Checkbox
@@ -299,8 +294,75 @@ function Title({node, onAction, showCheckbox, sourceId, tagType}: TitleProps) {
           onClick={(e) => e.stopPropagation()}
         />
       )}
-    </Space>
+    </MyTagTreeRow>
   );
+}
+
+type MyTagTreeRowProps = {
+  name: string;
+  color?: string;
+  level?: number;
+  icon?: React.ReactNode;
+  renderName: (className: string) => React.ReactNode;
+  addAction?: React.ReactNode;
+  deleteAction?: React.ReactNode;
+  extraActions?: React.ReactNode;
+  children?: React.ReactNode;
+  chip?: boolean;
+};
+
+export function MyTagTreeRow({
+                               name, color = '', level = 0, icon, renderName, addAction, deleteAction,
+                               extraActions, children, chip
+                             }: MyTagTreeRowProps) {
+  const {styles, cx} = useTagStyles({title: name, color, level});
+  return <span className={styles.row}>
+    {icon}
+    {renderName(cx(styles.title, chip && styles.chip))}
+    {(addAction || deleteAction || extraActions) && <span className={styles.actions}>
+      {addAction}
+      {deleteAction && <span className={styles.deleteIcon}>{deleteAction}</span>}
+      {extraActions}
+    </span>}
+    {children}
+  </span>;
+}
+
+type TreeToolbar = {
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onExpandTop: () => void;
+  onAdd?: () => void;
+  disableExpansion?: boolean;
+  disableAdd?: boolean;
+  extra?: React.ReactNode;
+};
+
+type ControlledMyTagTreeProps = {
+  toolbar: TreeToolbar;
+  beforeTree?: React.ReactNode;
+  children: React.ReactNode;
+  pageHeight?: number;
+};
+
+function TagTreeLayout({toolbar, beforeTree, children, pageHeight}: ControlledMyTagTreeProps) {
+  const {styles} = useTreeStyles({pageHeight});
+  return <div className={styles.container}>
+    <Flex gap="small" wrap className={styles.buttonBar}>
+      <Button className={styles.toggleBtn} disabled={toolbar.disableExpansion} onClick={toolbar.onToggleExpand}>
+        {i18nText(toolbar.expanded ? 'app.common.mytagtree.13a5ec9f' : 'app.common.mytagtree.a18eaa8a')}
+      </Button>
+      <Button className={styles.toggleBtn} disabled={toolbar.disableExpansion} onClick={toolbar.onExpandTop}>
+        {i18nText('app.common.mytagtree.35dc27d4')}
+      </Button>
+      {toolbar.onAdd && <Button className={styles.addBtn} disabled={toolbar.disableAdd} onClick={toolbar.onAdd}>
+        {i18nText('app.common.mytagtree.657065b0')}
+      </Button>}
+      {toolbar.extra}
+    </Flex>
+    {beforeTree}
+    {pageHeight === undefined ? children : <div className={styles.treeScrollWrapper}>{children}</div>}
+  </div>;
 }
 
 export interface MyTagTreeProps {
@@ -318,7 +380,7 @@ export interface MyTagTreeProps {
   pageHeight?: number;
 }
 
-const MyTagTree: React.FC<MyTagTreeProps> = ({
+const LegacyMyTagTree: React.FC<MyTagTreeProps> = ({
                                                tagTypes = [],
                                                queryParam = {},
                                                sourceId,
@@ -633,47 +695,26 @@ const MyTagTree: React.FC<MyTagTreeProps> = ({
   }, [sourceId]);
 
   return (
-    <div className={styles.container}>
-      {/* 工具栏：固定高度，不参与滚动 */}
-      <Flex gap="small" className={styles.buttonBar}>
-        <Button
-          className={styles.toggleBtn}
-          onClick={toggleExpandState}
-        >
-          {expanded ? i18nText("app.common.mytagtree.13a5ec9f") : i18nText("app.common.mytagtree.a18eaa8a")}
-        </Button>
-        <Button
-          className={styles.toggleBtn}
-          onClick={expandTopTags}
-        >
-          {i18nText("app.common.mytagtree.35dc27d4")}
-        </Button>
-        <Button
-          className={styles.addBtn}
-          onClick={addRootTag}
-        >
-          {i18nText("app.common.mytagtree.657065b0")}
-        </Button>
-      </Flex>
-
-      {/* 滚动包裹层：flex:1 占满剩余空间，超出时滚动且不显示滚动条 */}
-      <div className={styles.treeScrollWrapper}>
-        <Tree
-          className={styles.tagTree}
-          ref={treeRef}
-          showLine
-          showIcon
-          draggable
-          blockNode
-          expandedKeys={expandedKeys}
-          onExpand={onExpand}
-          onDrop={onDrop}
-          switcherIcon={<DownOutlined/>}
-          treeData={treeData}
-        />
-      </div>
-    </div>
+    <TagTreeLayout pageHeight={pageHeight} toolbar={{
+      expanded, onToggleExpand: toggleExpandState, onExpandTop: expandTopTags, onAdd: addRootTag,
+    }}>
+      <Tree
+        className={styles.tagTree}
+        ref={treeRef}
+        showLine
+        showIcon
+        draggable
+        blockNode
+        expandedKeys={expandedKeys}
+        onExpand={onExpand}
+        onDrop={onDrop}
+        switcherIcon={<DownOutlined/>}
+        treeData={treeData}
+      />
+    </TagTreeLayout>
   );
 };
 
-export default MyTagTree;
+export default function MyTagTree(props: MyTagTreeProps | ControlledMyTagTreeProps) {
+  return 'toolbar' in props ? <TagTreeLayout {...props}/> : <LegacyMyTagTree {...props}/>;
+}

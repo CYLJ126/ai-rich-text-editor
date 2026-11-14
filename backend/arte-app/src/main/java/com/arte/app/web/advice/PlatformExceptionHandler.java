@@ -39,7 +39,7 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026/10/10 18:42 ✾
  */
 @RestControllerAdvice(assignableTypes = {WorkspaceController.class, WorkspaceLifecycleController.class, TenantDirectoryController.class, WorkspaceAccessController.class, MembershipGovernanceController.class,
-        WorkspaceAiConfigurationController.class, ResourceAccessController.class, ModelResourceController.class,
+        WorkspaceAiConfigurationController.class, ResourceAccessController.class, ResourceTagController.class, ModelResourceController.class,
         ModelDraftController.class, ModelPublicationController.class, ReviewedModelPlanController.class, ModelSharingController.class,
         ModelUsagePreparationController.class, AssistantManagementController.class, AssistantTrialController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -108,8 +108,9 @@ public class PlatformExceptionHandler {
             case CURSOR_EXPIRED -> HttpStatus.GONE;
             case VERSION_CONFLICT, MEMBER_ROLE_CONFLICT, OWNER_TRANSFER_REQUIRED, IDEMPOTENCY_CONFLICT,
                  SPACE_READ_ONLY, SPACE_CLOSING, CAPABILITY_NOT_ENABLED, IDENTITY_CONFLICT, TENANT_INACTIVE,
-                 INVITATION_PENDING, ALREADY_MEMBER ->
+                 INVITATION_PENDING, ALREADY_MEMBER, TAG_NAME_CONFLICT, TAG_HAS_ACTIVE_CHILDREN, TAG_ARCHIVED ->
                     HttpStatus.CONFLICT;
+            case TAG_INVALID_PARENT -> HttpStatus.BAD_REQUEST;
             case AUTHORITY_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
         };
     }

@@ -132,6 +132,7 @@ runner 共享；失败标记实际连接回滚，即使外层捕获异常也不�
    已有秒／纳秒结构须先停止旧版写入并备份，执行 `scripts/arte-platform-workspace-time-micros-migration-mysql.sql`，随后启动
    v3 应用；新建表脚本不能用于覆盖旧库。
    新装和升级均须在启动新版工作空间模块前执行 [成员邀请表 DDL](../scripts/arte-platform-membership-invitation-ddl-mysql.sql)。
+   在工作空间表之后执行 [公共标签表 DDL](../scripts/arte-platform-tag-ddl-mysql.sql)。公共标签随工作空间模块启用，启动时校验两张标签表。
 3. 所有 app 库连接的会话时区设为 UTC（例如 Druid connection-init-sqls 执行 SET time_zone = '+00:00'），JDBC serverTimezone
    同样设为 UTC。DDL 中的 SET 只影响执行脚本的连接，不能替代连接池设置。
 4. 已配置 Redis 后显式启用持久化；投递需另开 outbox-enabled。当前消费者尚未接入时可以保持投递关闭，事件仍可靠保存在数据库。

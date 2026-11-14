@@ -40,13 +40,15 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleGovernanceService> governance;
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
+    private final ObjectProvider<ArticleTagAdapter> tags;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
                                          ObjectProvider<ArticleCollaborationService> collaboration,
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceService> governance,
-                                         ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents) {
+                                         ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
+                                         ObjectProvider<ArticleTagAdapter> tags) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
@@ -55,6 +57,7 @@ public class ArticleCapabilitiesController {
         this.governance = governance;
         this.automation = automation;
         this.agents = agents;
+        this.tags = tags;
     }
 
     /**
@@ -73,7 +76,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && search.semanticAvailable()), Map.entry("aiWriting", aiWriting),
-                Map.entry("publication", collaborative),
+                Map.entry("publication", collaborative), Map.entry("publicTags", tags.getIfAvailable() != null),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null))));
     }

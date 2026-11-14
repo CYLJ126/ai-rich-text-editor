@@ -234,7 +234,7 @@ it('shows a failure-only dialog when the server rejects a preference', async () 
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
-it.each(['ai', 'policy'])('validates an explicit %s link and opens the corresponding detail tab', async tab => {
+it.each(['ai', 'policy', 'tags'])('validates an explicit %s link and opens the corresponding detail tab', async tab => {
   window.history.replaceState(null, '', `/Environment/Workspaces?account=alice&tenantId=t&workspaceId=B&tab=${tab}`);
   vi.mocked(getWorkspace).mockResolvedValue({body: {data: space}} as never);
   render(<Page/>);

@@ -4,6 +4,7 @@ import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.serialize.CanonicalJson;
 
 import java.time.Instant;
@@ -38,6 +39,16 @@ public final class ArticleSearch {
     }
 
     /**
+     * 精确匹配一个工作空间标签的直接绑定。
+     */
+    public record TagSelection(Scope scope, String tagId) {
+        public TagSelection {
+            if (scope == null) throw new IllegalArgumentException("tag scope required");
+            ResourceTags.tagId(tagId, "tagId");
+        }
+    }
+
+    /**
      * 搜索结果所属的阅读范围。
      */
     public enum Kind {
@@ -61,14 +72,19 @@ public final class ArticleSearch {
      * @param titleOnly        仅匹配文章标题
      */
     public record Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
-                        FeedView view, String tag, Filters filters, Boolean titleOnly) {
+                        FeedView view, String tag, Filters filters, Boolean titleOnly, TagSelection tagSelection) {
         public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode, FeedView view, String tag) {
-            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, null, false);
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, null, false, null);
         }
 
         public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
                      FeedView view, String tag, Filters filters) {
-            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, filters, false);
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, filters, false, null);
+        }
+
+        public Query(List<Scope> workspaceFilters, String keyword, String cursor, int limit, Mode mode,
+                     FeedView view, String tag, Filters filters, Boolean titleOnly) {
+            this(workspaceFilters, keyword, cursor, limit, mode, view, tag, filters, titleOnly, null);
         }
 
         public Query {

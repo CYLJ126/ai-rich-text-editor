@@ -605,6 +605,7 @@ public final class ArticleOrganizationService {
     }
 
     public Tags tags(TrustedActor actor, Target target) {
+        requireLegacyTags();
         return transactions.readOnly(() -> {
             requireRead(actor, target.scope(), article(target.scope(), target.articleId()), ARTICLE_READ);
             return new Tags(target.articleId(), store.tags(target), head(target, false).view().articleVersion());
@@ -612,6 +613,7 @@ public final class ArticleOrganizationService {
     }
 
     public CommandReceipt<Tags> setTags(TrustedActor actor, Target target, CommandMeta meta, long expected, List<String> names) {
+        requireLegacyTags();
         ArticleContracts.version(expected);
         if (names.size() > 50) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
@@ -642,6 +644,10 @@ public final class ArticleOrganizationService {
                     commands.changed(actor, scope, "article:tags:changed", operation, target.articleId(), expected + 1);
                     return new Result<>(new Tags(target.articleId(), store.tags(target), expected + 1), expected + 1);
                 });
+    }
+
+    private void requireLegacyTags() {
+        if (articles.publicTags()) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     public Restriction restriction(TrustedActor actor, Target target) {
