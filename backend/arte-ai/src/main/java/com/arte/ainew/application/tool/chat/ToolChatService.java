@@ -112,9 +112,9 @@ public final class ToolChatService {
     public Mono<ToolChatRunSnapshot> prepareCommand(ToolChatSubmission input, ToolManagementAccess.Session session,
                                                     ExecutionContext current, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
                                                     com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit,
-                                                    ContextRequest.HistoryMode historyMode) {
+                                                    ContextRequest.HistoryMode historyMode, boolean readOnly) {
         return authorization.prepare(current, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION), true,
-                trusted -> prepare(input, session, trusted, false, java.util.Objects.requireNonNull(settings), limit, historyMode));
+                trusted -> prepare(input, session, trusted, readOnly, java.util.Objects.requireNonNull(settings), limit, historyMode));
     }
 
     private Mono<ToolChatRunSnapshot> prepare(ToolChatSubmission input, ToolManagementAccess.Session session, ExecutionContext current,

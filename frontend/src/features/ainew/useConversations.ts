@@ -21,11 +21,12 @@ import {
 export const CONVERSATION_PAGE_SIZE = 20;
 
 /** The workspace component is remounted when scope changes. */
-export function useConversations(scope: AiScope | null, context?: BrowserContext, listEnabled = true) {
-  const [restored] = useState(() => readOperation<{ scope: AiScope; title: string }>(context, 'create', ''));
+export function useConversations(scope: AiScope | null, context?: BrowserContext, listEnabled = true, directoryId = '') {
+  const selectionKey = context ? storageKey(context, 'selectedConversation', directoryId) : null;
+  const [restored] = useState(() => readOperation<{ scope: AiScope; title: string }>(context, 'create', directoryId));
   const [storageWarning, setStorageWarning] = useState<string | null>(restored.warning);
   const persist = (value: { key: string; request: { scope: AiScope; title: string } } | null) => {
-    if (!saveOperation(context, 'create', '', value)) setStorageWarning(STORAGE_WARNING);
+    if (!saveOperation(context, 'create', directoryId, value)) setStorageWarning(STORAGE_WARNING);
   };
   const [records, setRecords] = useState<ConversationResponse[]>([]);
   const [page, setPage] = useState(1);
@@ -95,7 +96,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
       detailRequest.current = controller;
       setSelectedId(conversationId);
       setSelectionNotice(null);
-      if (context && !writeValue(storageKey(context, 'selectedConversation'), conversationId)) setStorageWarning(STORAGE_WARNING);
+      if (selectionKey && !writeValue(selectionKey, conversationId)) setStorageWarning(STORAGE_WARNING);
       setSelected(null);
       setDetailError(null);
       setDetailLoading(true);
@@ -109,7 +110,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
         if (!controller.signal.aborted) {
           if (context && error instanceof AiApiError && error.httpStatus === 404) {
             setSelectedId(null);
-            if (!removeValue(storageKey(context, 'selectedConversation'))) setStorageWarning(STORAGE_WARNING);
+            if (selectionKey && !removeValue(selectionKey)) setStorageWarning(STORAGE_WARNING);
             setSelectionNotice('原会话已不可访问，请从列表选择其他会话。');
           } else setDetailError(error);
         }
@@ -117,7 +118,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
         if (!controller.signal.aborted) setDetailLoading(false);
       }
     },
-    [scope],
+    [scope, selectionKey],
   );
 
   const create = async (title: string): Promise<boolean> => {
@@ -195,7 +196,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
     setDetailError(null);
     setDetailLoading(false);
     setSelectionNotice(null);
-    if (context && !writeValue(storageKey(context, 'selectedConversation'), value.conversationId)) setStorageWarning(STORAGE_WARNING);
+    if (selectionKey && !writeValue(selectionKey, value.conversationId)) setStorageWarning(STORAGE_WARNING);
   };
   const invalidateSelection = () => {
     detailRequest.current?.abort();
@@ -206,14 +207,14 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
 
   useEffect(() => {
     void loadPage(1);
-    const selected = context ? readValue<string>(storageKey(context, 'selectedConversation')) : null;
+    const selected = selectionKey ? readValue<string>(selectionKey) : null;
     if (typeof selected?.value === 'string') void select(selected.value);
     return () => {
       listRequest.current?.abort();
       detailRequest.current?.abort();
       createRequest.current?.abort();
     };
-  }, [loadPage]);
+  }, [loadPage, selectionKey]);
 
   return {
     selectionNotice,

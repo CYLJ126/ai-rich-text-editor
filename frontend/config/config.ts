@@ -291,6 +291,7 @@ export default defineConfig({
   exportStatic: {},
   define: {
     'process.env.CI': process.env.CI,
+    'process.env.ARTE_PUBLIC_CHAT_SEND': process.env.ARTE_PUBLIC_CHAT_SEND ?? 'false',
     'process.env.COMMIT_HASH': commitHash,
     'process.env.REACT_APP_GOOGLE_GENERATIVE_AI_API_KEY':
       process.env.REACT_APP_GOOGLE_GENERATIVE_AI_API_KEY,

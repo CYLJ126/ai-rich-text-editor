@@ -1,0 +1,78 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Alert, Button, Flex, Typography} from 'antd';
+import {
+  type ChatResultCandidate,
+  type ChatResultEvidence,
+  getChatResultEvidence
+} from '@/services/arte-ai/chatCommands';
+import {currentAiCredential} from '@/services/arte-ai/request';
+import type {ChatPanelOptions} from './ChatComposer';
+import type {BrowserContext} from './storage';
+
+/** Candidate identity and source permission are checked by the common evidence endpoint. */
+export default function ChatResultActions({context, candidate, extension, onRewrite, rewriteDisabled, toolName}: {
+  context: BrowserContext;
+  candidate: ChatResultCandidate;
+  extension?: ChatPanelOptions['resultActions'];
+  onRewrite?: (evidence: ChatResultEvidence) => void;
+  rewriteDisabled?: boolean;
+  toolName: (tool: NonNullable<ChatResultEvidence['tools']>[number]) => string;
+}) {
+  const [data, setData] = useState<ChatResultEvidence | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
+
+  async function open() {
+    if (inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const credential = currentAiCredential();
+    const current = () => !controller.signal.aborted && credential === currentAiCredential();
+    setLoading(true);
+    setError('');
+    try {
+      const evidence = await getChatResultEvidence(context.scope, candidate, {signal: controller.signal});
+      if (!current()) return;
+      if (evidence.query.conversationId !== candidate.conversationId || evidence.query.turnId !== candidate.turnId ||
+        evidence.query.candidate.executionId !== candidate.candidate.executionId ||
+        evidence.query.candidate.kind !== candidate.candidate.kind) throw new Error('Candidate changed');
+      setData(evidence);
+    } catch {
+      if (current()) setError('无法读取原回答或资料权限已变化。可以重新核对。');
+    } finally {
+      if (inFlight.current === controller) inFlight.current = null;
+      if (current()) setLoading(false);
+    }
+  }
+
+  return <Flex vertical gap={4}>
+    {!data ? <Button size="small" loading={loading} onClick={() => void open()}>查看回答来源与可用操作</Button> : <>
+      <details open>
+        <summary>回答来源 · {data.sources.length} 项</summary>
+        <Typography.Text type="secondary">助手 {data.assistant?.displayName ?? '无'} ·
+          工具 {data.tools?.map(toolName).join('、') || '无'}</Typography.Text>
+        {data.sources.map(source => <Typography.Paragraph key={source.citationId}>
+          {source.citationId} · {source.resource.resourceId} · {source.resource.version}
+          {source.resource.rangeRef && ` · ${source.resource.rangeRef}`}
+        </Typography.Paragraph>)}
+        {data.truncations.map(item => <Typography.Paragraph key={item.selectionId}>
+          {item.selectionId} · 省略 {item.omittedCharacters} 字符
+        </Typography.Paragraph>)}
+      </details>
+      <Flex gap={8} wrap>
+        {onRewrite &&
+          <Button size="small" disabled={rewriteDisabled} onClick={() => onRewrite(data)}>准备仅改写此回答</Button>}
+        {extension?.canShow(candidate) && (data.adoption === 'ELIGIBLE' ? extension.render(data) :
+          <Typography.Text type="secondary">{{
+            TOOL_RESTRICTED: '此回答依赖工具结果，暂不可采纳。',
+            INCOMPLETE_LINEAGE: '此回答的来源证据不完整，暂不可采纳。',
+            TRUNCATED: '此回答的资料有裁剪，暂不可采纳。',
+          }[data.adoption]}</Typography.Text>)}
+        <Button size="small" type="text" onClick={() => setData(null)}>收起</Button>
+      </Flex>
+    </>}
+    {error && <Alert type="warning" title={error}/>}
+  </Flex>;
+}

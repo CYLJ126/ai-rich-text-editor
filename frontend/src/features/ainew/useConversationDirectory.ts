@@ -3,6 +3,7 @@ import {
   AiApiError,
   type AiScope,
   changeConversationMetadata,
+  type ConversationCursorPage,
   type ConversationListItem,
   type ConversationMetadataReceipt,
   type ConversationMetadataRequest,
@@ -107,10 +108,24 @@ function validWindow(value: ConversationWindow) {
     throw new Error('Conversation window exceeds limit');
 }
 
+export interface ConversationDirectorySource {
+  window: (query: Parameters<typeof queryConversationWindow>[0], signal: AbortSignal) => Promise<ConversationWindow>;
+  next: (query: Parameters<typeof listConversationsCursor>[0], signal: AbortSignal) => Promise<ConversationCursorPage>;
+}
+
+const workspaceDirectory: ConversationDirectorySource = {
+  window: async (query, signal) => (await queryConversationWindow(query, {signal})).body.data,
+  next: async (query, signal) => (await listConversationsCursor(query, {signal})).body.data,
+};
+
 /** 仅新业务页使用；目录投影与当前聊天详情各自持有，不缓存已回收页。容器按账号／scope 挂载。 */
-export function useConversationDirectory(scope: AiScope, context: BrowserContext) {
+export function useConversationDirectory(
+  scope: AiScope, context: BrowserContext,
+  source: ConversationDirectorySource = workspaceDirectory,
+  directoryId = '',
+) {
   const stableScope = useMemo(() => scope, [scope.tenantId, scope.workspaceId]);
-  const selection = useConversations(stableScope, context, false);
+  const selection = useConversations(stableScope, context, false, directoryId);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const [state, setState] = useState<WindowState>(emptyWindow);
@@ -129,10 +144,10 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
     setSelectedName(value);
   };
   const [restored] = useState(() => ({
-    command: readOperation<ConversationMetadataRequest>(context, 'conversation-metadata', ''),
-    create: readOperation<DirectoryCreateRequest>(context, 'create-default', ''),
+    command: readOperation<ConversationMetadataRequest>(context, 'conversation-metadata', directoryId),
+    create: readOperation<DirectoryCreateRequest>(context, 'create-default', directoryId),
     editor: (() => {
-      const stored = readValue<TitleEditor>(storageKey(context, 'title-editor'));
+      const stored = readValue<TitleEditor>(storageKey(context, 'title-editor', directoryId));
       const v = stored.value;
       if (v && (typeof v.target?.conversationId !== 'string' || !v.target.conversationId || v.target.conversationId.length > 256
         || typeof v.target.title !== 'string' || !Number.isSafeInteger(v.target.metadataVersion)
@@ -165,7 +180,7 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
   const setEditor = (value: TitleEditor | null) => {
     editing.current = value;
     setEditorState(value);
-    const ok = value ? writeValue(storageKey(context, 'title-editor'), value) : removeValue(storageKey(context, 'title-editor'));
+    const ok = value ? writeValue(storageKey(context, 'title-editor', directoryId), value) : removeValue(storageKey(context, 'title-editor', directoryId));
     if (!ok) setStorageWarning(STORAGE_WARNING);
   };
   const pending = useRef(restored.command.value);
@@ -173,7 +188,7 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
   const persistCommand = (value: Operation<ConversationMetadataRequest> | null) => {
     pending.current = value;
     setPendingCommand(value);
-    if (!saveOperation(context, 'conversation-metadata', '', value)) setStorageWarning(STORAGE_WARNING);
+    if (!saveOperation(context, 'conversation-metadata', directoryId, value)) setStorageWarning(STORAGE_WARNING);
   };
   const pendingCreate = useRef(restored.create.value);
   const [hasPendingCreate, setHasPendingCreate] = useState(!!pendingCreate.current);
@@ -280,13 +295,13 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
     const fromFirst = first || !anchor;
     const run = (async () => {
       try {
-        const {body} = await queryConversationWindow({
+        const window = await source.window({
           scope,
           normalSize: fromFirst ? DIRECTORY_PAGE_SIZE : Math.max(DIRECTORY_PAGE_SIZE, current.current.normal.length),
           ...(anchor ? {anchorConversationId: anchor.id} : {})
-        }, {signal: controller.signal});
+        }, controller.signal);
         if (!alive.current || controller.signal.aborted || batch !== generation.current) return false;
-        if (!suspended.current) applyWindow(body.data, anchor, fromFirst);
+        if (!suspended.current) applyWindow(window, anchor, fromFirst);
         return true;
       } catch (error) {
         if (alive.current && !controller.signal.aborted && batch === generation.current) setListError(error);
@@ -321,14 +336,13 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
     setPaused(false);
     const run = (async () => {
       try {
-        const {body} = await listConversationsCursor({
+        const page = await source.next({
           scope,
           pinned: false,
           size: DIRECTORY_PAGE_SIZE,
           cursor
-        }, {signal: controller.signal});
+        }, controller.signal);
         if (!alive.current || controller.signal.aborted || batch !== generation.current) return false;
-        const page = body.data;
         if (!Array.isArray(page.records) || page.records.length > DIRECTORY_PAGE_SIZE || (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)))
           throw new Error('Invalid continuation');
         const value = current.current;
@@ -622,7 +636,7 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
       const original = pendingCreate.current ?? candidate;
       pendingCreate.current = original;
       setHasPendingCreate(true);
-      if (!saveOperation(context, 'create-default', '', original)) setStorageWarning(STORAGE_WARNING);
+      if (!saveOperation(context, 'create-default', directoryId, original)) setStorageWarning(STORAGE_WARNING);
       const controller = new AbortController();
       creatingRequest.current = controller;
       setCreating(true);
@@ -634,7 +648,7 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
         if (!alive.current || controller.signal.aborted) return false;
         pendingCreate.current = null;
         setHasPendingCreate(false);
-        if (!saveOperation(context, 'create-default', '', null)) setStorageWarning(STORAGE_WARNING);
+        if (!saveOperation(context, 'create-default', directoryId, null)) setStorageWarning(STORAGE_WARNING);
         void select(body.data.conversationId);
         if (!suspended.current) await readWindow(true, undefined, true);
         return true;
@@ -644,7 +658,7 @@ export function useConversationDirectory(scope: AiScope, context: BrowserContext
         if (knownFailure(error)) {
           pendingCreate.current = null;
           setHasPendingCreate(false);
-          if (!saveOperation(context, 'create-default', '', null)) setStorageWarning(STORAGE_WARNING);
+          if (!saveOperation(context, 'create-default', directoryId, null)) setStorageWarning(STORAGE_WARNING);
         }
         return false;
       } finally {

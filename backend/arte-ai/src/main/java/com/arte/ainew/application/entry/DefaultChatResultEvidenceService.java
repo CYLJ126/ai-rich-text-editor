@@ -26,6 +26,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -117,7 +118,8 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
                                     .then(payloads.find(owner, link.finalInvocationId(), run.result()))
                                     .switchIfEmpty(Mono.error(unavailable()))
                                     .map(result -> new Evidence(query, run.result(), run.version(), text(result), lineage.sources(),
-                                            snapshot.truncations(), lineage.lineage(), Adoption.TOOL_RESTRICTED)));
+                                            snapshot.truncations(), lineage.lineage(), Adoption.TOOL_RESTRICTED, snapshot.assistant(),
+                                            records.getT2().tools().entries().stream().map(entry -> entry.binding().definition()).toList())));
                 });
     }
 
@@ -138,7 +140,10 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         var result = payloads.resultInCurrentTransaction(owner, query.candidate().executionId(), value.result());
         if (snapshot == null || result == null) throw unavailable();
         TextInputs.requireActualSnapshot(value, snapshot);
-        if (!expected.equals(evidence(query, value, snapshot, result))) throw unavailable();
+        var actual = evidence(query, value, snapshot, result);
+        if (!expected.equals(actual) && !expected.equals(new Evidence(actual.query(), actual.result(), actual.executionVersion(),
+                actual.text(), actual.sources(), actual.truncations(), actual.lineage(), actual.adoption())))
+            throw unavailable();
         authorization.resourceContexts().requireInCurrentTransaction(expected.sources().stream().map(source -> source.resource()).toList(),
                 Purpose.REPLAY, current);
     }
@@ -148,7 +153,7 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         Adoption adoption = lineage == null || lineage.unknown() ? Adoption.INCOMPLETE_LINEAGE
                 : lineage.toolRestricted() ? Adoption.TOOL_RESTRICTED
                 : (!snapshot.truncations().isEmpty() || lineage.truncated()) ? Adoption.TRUNCATED : Adoption.ELIGIBLE;
-        return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage, adoption);
+        return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage, adoption, snapshot.assistant(), List.of());
     }
 
     private static boolean matches(Invocation value, Query query) {

@@ -1,3 +1,4 @@
+import './chatPanels.css';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {
@@ -58,7 +59,21 @@ import {
 } from '@/services/arte-ai/toolChat';
 import ToolChatRunPanel, {type RunPreparation} from './ToolChatRunPanel';
 import ToolChatSettings from './ToolChatSettings';
+import {getToolBinding} from '@/services/arte-ai/tool';
 import {useToolChatCommand} from './useToolChatCommand';
+import {
+  ChatCommandFeedback,
+  ChatComposer,
+  ChatMaterials,
+  type ChatPanelOptions,
+  toolBindingReference,
+  TurnSelectors,
+  useChatSelectionDirectory
+} from './ChatComposer';
+import {useChatCommands} from './useChatCommands';
+import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
+import {useChatComposerDraft} from './chatComposerDraft';
+import ChatResultActions from './ChatResultActions';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
 
@@ -101,7 +116,8 @@ export default function BusinessChatPanel({
                                             writable = true,
                                             location,
                                             onReturnLatest,
-                                            onLocationInvalidated
+                                            onLocationInvalidated,
+                                            presentation,
                                           }: {
   config: ChatTestConfig | null; conversation: ConversationResponse; dirty: boolean; context: BrowserContext;
   options: ChatModelOption[]; t: (key: string) => string; onUpdated: (value: ConversationResponse) => void;
@@ -115,12 +131,46 @@ export default function BusinessChatPanel({
   toolSettingsActive?: boolean;
   location?: LocatedHistory | null; onReturnLatest?: () => void;
   onLocationInvalidated?: (error: unknown, target: LocatedHistory) => void;
+  presentation?: ChatPanelOptions;
 }) {
   const assistantChat = !!conversation.chatProfile;
+  const publicSend = presentation?.publicSend === true;
+  const conversationId = conversation.conversationId;
+  const workArea = presentation?.workArea ?? 'chat';
+  const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
+  const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
   const [confirmation, confirmationContext] = Modal.useModal();
   const readingConfig = config ?? {...DEFAULT_CHAT_CONFIG, ...context.scope, temperature: null, topP: null};
   const option = options.find(item => config && item.binding.id === config.bindingId && item.binding.version === config.bindingVersion);
-  const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context, !!config && writable && !assistantUnavailable, writable, onTitleUpdated);
+  const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
+    !!config && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
+  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? [],
+    workArea === 'chat' && publicSend ? chat.draft : '');
+  const draft = publicSend ? draftState.draft.text : chat.draft;
+  const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
+  const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
+  const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
+    JSON.stringify([config, dirty, writable, conversation.state, !!location]), (receipt, revision, observeImmediately) => {
+      if (revision) draftState.syncAccepted(revision);
+      if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
+      else {
+        if (observeImmediately) setAcceptedRun(receipt.executionId);
+        chat.refreshAfterExternalExecution();
+      }
+    }, chat.refreshAfterExternalExecution);
+  const directory = useChatSelectionDirectory(context, publicSend);
+  const [settingsNotice, setSettingsNotice] = useState('');
+  const originalPublicSend = !!command.pending || command.unregistered;
+  const currentChoices = draftState.draft;
+  const effectiveTools = currentChoices.tools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : currentChoices.tools.values;
+  const toolChoices = effectiveTools.length ? {
+    maxModelRounds: 8,
+    maxToolCalls: 16,
+    maxConcurrentTools: 2,
+    budgetLimits: [{currency: chat.budget?.currency ?? 'CNY', amount: ''}],
+    ...currentChoices.toolSettings,
+    toolBindingIds: effectiveTools.map(ref => ref.id),
+  } : null;
   const located = useLocatedHistory(location, conversation, context.scope, (error, target) => onLocationInvalidated?.(error, target));
   const [toolChoice, setToolChoice] = useState<ToolChatChoice | null>(null);
   const [runContentRevision, setRunContentRevision] = useState(0);
@@ -133,15 +183,57 @@ export default function BusinessChatPanel({
     const latest = turnCandidates(turn).at(-1);
     return latest?.kind === 'TOOL_CHAT_RUN' ? [latest.executionId] : [];
   }), ...Object.entries(runStates).flatMap(([id, value]) => value.status && !runTerminal(value.status.state) ? [id] : []),
+    ...(acceptedRun ? [acceptedRun] : []),
     ...(chat.executionState?.activeExecution?.kind === 'RUN' ? [chat.executionState.activeExecution.executionId] : []),
     ...(toolCommand.stop ? [toolCommand.stop.runId] : []), ...(toolCommand.saved?.acceptedId ? [toolCommand.saved.acceptedId] : [])])];
   const runBusy = runGateIds.some(id => !runStates[id]?.status || !!runStates[id].error || !runTerminal(runStates[id].status?.state ?? 'ACCEPTED'));
   const toolPending = !!toolCommand.saved && !toolCommand.saved.acceptedId;
   const toolBlocked = toolCommand.blocked || toolCommand.storageError || toolCommand.busy || toolPending || runBusy || !!toolCommand.stop;
-  const toolModelUnsupported = !!toolChoice && option?.toolCallsSupported !== true;
-  const toolChoiceInvalid = !!toolChoice && (!toolChoice.toolBindingIds.length || !chat.budget || !toolChoice.budgetLimits.some(b => b.currency === chat.budget?.currency) || toolChoice.budgetLimits.some(b => !/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(b.amount)));
+  const toolModelUnsupported = publicSend
+    ? effectiveTools.length > 0 && option?.toolCallsSupported === false
+    : !!toolChoice && option?.toolCallsSupported !== true;
+  const currentToolChoice = publicSend ? toolChoices : toolChoice;
+  const toolChoiceInvalid = !!currentToolChoice && (!currentToolChoice.toolBindingIds.length || !chat.budget ||
+    !currentToolChoice.budgetLimits.some(b => b.currency === chat.budget?.currency) ||
+    currentToolChoice.budgetLimits.some(b => !/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(b.amount)));
+  const incompleteSelection = publicSend && [currentChoices.assistant, currentChoices.tools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
+  const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
 
   function sendMessage() {
+    if (publicSend) {
+      if (!config || !chat.executionState || !draftState.persist()) return;
+      void command.start({
+        conversationId,
+        conversationVersion: chat.executionState.version,
+        text: draft.trim(),
+        binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion},
+        capability: {type: 'capability', id: config.capabilityId, version: config.capabilityVersion},
+        modelBudgetRef: config.budgetRef,
+        maxInputTokens: config.maxInputTokens,
+        generation: {
+          maxOutputTokens: config.maxOutputTokens,
+          temperature: config.temperature,
+          topP: config.topP,
+          stopSequences: []
+        },
+        timeoutSeconds: config.timeoutSeconds,
+        assistant: currentChoices.assistant,
+        tools: currentChoices.tools,
+        resources: currentChoices.materials.map(material => material.selection),
+        historyMode: currentChoices.historyMode,
+        ...(currentChoices.rewriteSource ? {rewriteSource: currentChoices.rewriteSource} : {}),
+        ...(toolChoices ? {
+          toolLimits: {
+            timeout: `PT${config.timeoutSeconds}S`, maxModelRounds: toolChoices.maxModelRounds,
+            maxToolCalls: toolChoices.maxToolCalls, maxConcurrentTools: toolChoices.maxConcurrentTools
+          },
+          runBudgets: toolChoices.budgetLimits,
+          ...(toolChoices.readOnly ? {readOnlyTools: true} : {}),
+          toolBudgetRefs: Object.fromEntries(Object.entries(toolChoices.toolBudgetRefs ?? {}).filter(([id]) => toolChoices.toolBindingIds.includes(id))),
+        } : {}),
+      }, currentChoices.revision);
+      return;
+    }
     if (assistantChat || !toolChoice) {
       void chat.send();
       return;
@@ -177,6 +269,33 @@ export default function BusinessChatPanel({
     if (value.kind === 'rewrite') {
       setToolChoice(null);
       chat.setDraft(`请只改写以下历史回答，保留事实并改善表达。不调用工具、不读取最新数据。旧回答生成于 ${value.actions.answeredAt}，本次未核实来源时效。\n原问题：${value.actions.text}\n历史回答：\n${value.answer}`);
+    } else if (publicSend) {
+      // A refresh starts a new draft. Binding revisions and the read-only guarantee are checked again at admission.
+      const startRevision = currentChoices.revision;
+      void Promise.all(value.actions.readOnlyBindingIds.map(async id => {
+        const response = await getToolBinding(context.scope, id);
+        const binding = response.body.data.binding;
+        if (!binding.enabled || binding.bindingId !== id) throw new Error('Tool no longer available');
+        return toolBindingReference(binding);
+      })).then(refs => {
+        if (!draftState.isCurrent(startRevision)) return;
+        draftState.patch({
+          text: value.actions.text,
+          tools: {mode: 'OVERRIDE', values: refs},
+          materials: [], rewriteSource: undefined, historyMode: 'EXCLUDE_MANAGED',
+          toolSettings: {
+            toolBindingIds: refs.map(ref => ref.id),
+            readOnly: true,
+            maxModelRounds: 8,
+            maxToolCalls: 16,
+            maxConcurrentTools: 2,
+            budgetLimits: [{currency: chat.budget?.currency ?? 'CNY', amount: ''}],
+          },
+        });
+        requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+      }).catch(() => {
+        if (draftState.isCurrent(startRevision)) setSettingsNotice('旧回答中的部分只读工具已失效，请调整工具后准备新消息。');
+      });
     } else {
       setToolChoice({
         toolBindingIds: value.actions.readOnlyBindingIds,
@@ -190,6 +309,36 @@ export default function BusinessChatPanel({
     }
   }
 
+  function prepareRewrite(evidence: ChatResultEvidence) {
+    const fill = () => {
+      draftState.patch({
+        text: '请仅改写所选历史回答，保留事实并改善表达。',
+        rewriteSource: {query: evidence.query, expectedResult: evidence.result},
+        historyMode: 'NONE',
+        materials: [],
+        assistant: {mode: 'NONE', values: []},
+        tools: {mode: 'NONE', values: []},
+        toolSettings: undefined,
+      });
+      requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+    };
+    if (draft.trim() || currentChoices.materials.length || currentChoices.rewriteSource) confirmation.confirm({
+      title: '使用所选历史回答准备改写？', content: '将替换当前草稿和资料选择。发送后按原回答快照改写。',
+      okText: '替换草稿', cancelText: '保留草稿', focusable: {autoFocusButton: 'cancel'}, onOk: fill,
+    });
+    else fill();
+  }
+
+  function renderEvidence(turnId: string, candidate: import('@/services/arte-ai').AnswerCandidate, canRewrite: boolean) {
+    if (!publicSend) return null;
+    const query = {conversationId, turnId, candidate};
+    const extension = presentation?.resultActions;
+    return <ChatResultActions key={candidateKey(candidate)} context={context} candidate={query} extension={extension}
+                              toolName={directory.toolName}
+                              onRewrite={canRewrite ? prepareRewrite : undefined}
+                              rewriteDisabled={!writable || located.active || originalPublicSend}/>;
+  }
+
   function renderRun(id: string, allowActions = true) {
     return <ToolChatRunPanel key={id} context={context} runId={id} allowActions={allowActions}
                              onContent={() => setRunContentRevision(n => n + 1)}
@@ -201,11 +350,12 @@ export default function BusinessChatPanel({
                                  return {...previous, [id]: {status, error}};
                                });
                              }} onSettled={() => {
-      if (allowActions || toolCommand.saved?.acceptedId === id) chat.refreshAfterExternalExecution();
+      if (acceptedRun === id) setAcceptedRun(null);
+      if (allowActions || acceptedRun === id || toolCommand.saved?.acceptedId === id) chat.refreshAfterExternalExecution();
     }}
                              onStop={() => void toolCommand.cancel(id)} stopPending={toolCommand.stop?.runId === id}
                              disabled={!writable || dirty || toolBlocked || chat.activeIds.length > 0 || !!chat.pending || !!chat.pendingRegeneration}
-                             onPrepare={prepareRun}/>;
+                             onPrepare={prepareRun} sharedEvidenceActions={publicSend}/>;
   }
   const [viewed, setViewed] = useState<Record<string, string>>({});
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
@@ -226,17 +376,16 @@ export default function BusinessChatPanel({
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const [showBottomButton, setShowBottomButton] = useState(false);
   const lastVersion = useRef(conversation.version);
-  const composing = useRef(false);
   const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const [pendingFees, setPendingFees] = useState({budgetRef: '', count: 0});
 
   function copyQuestion(text: string) {
     const fill = () => {
-      chat.setDraft(text);
+      changeDraft(text);
       setNotice(t('recovery.copyPrepared'));
       requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
     };
-    if (chat.draft.trim()) confirmation.confirm({
+    if (draft.trim()) confirmation.confirm({
       title: t('recovery.replaceDraft'),
       content: t('recovery.copyHelp'),
       okText: t('recovery.replace'),
@@ -248,17 +397,25 @@ export default function BusinessChatPanel({
   }
   const available = !!chat.budget && hasAvailableBudget(chat.budget.available);
   const pending = !!chat.pending || !!chat.pendingRegeneration;
-  const blocked = assistantUnavailable || toolBlocked || toolChoiceInvalid || toolModelUnsupported || !config || !writable || dirty || chat.recoveryBlocked || conversation.state !== 'ACTIVE' || chat.historyLoading || !!chat.historyError || chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved || chat.budgetLoading || !!chat.budgetError || !available;
-  const regenerationBlocked = assistantUnavailable || toolBlocked || !writable || dirty || chat.recoveryBlocked || conversation.state !== 'ACTIVE' || chat.historyLoading || !!chat.historyError || chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved;
-  const tooLarge = !!option && new TextEncoder().encode(chat.draft.trim()).length > option.limits.maxInputBytes;
+  const sendConfigurationReady = writable && !dirty && !!config && !located.active && conversation.state === 'ACTIVE';
+  const executionBusy = chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved || toolBlocked;
+  const historyUnavailable = chat.recoveryBlocked || chat.historyLoading || !!chat.historyError;
+  const publicBlocked = command.available && (originalPublicSend || command.busy || command.storageError);
+  const draftBlocked = publicSend && (!command.ready || !!command.preview || draftState.storageError || incompatibleMaterials || incompleteSelection);
+  const blocked = (!publicSend && assistantUnavailable) || executionBusy || historyUnavailable || publicBlocked || draftBlocked ||
+    toolChoiceInvalid || toolModelUnsupported || !config || !writable || dirty || conversation.state !== 'ACTIVE' ||
+    chat.budgetLoading || !!chat.budgetError || !available;
+  const regenerationBlocked = publicBlocked || (!publicSend && assistantUnavailable) || executionBusy ||
+    historyUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
+  const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
 
   useEffect(() => {
     onInteraction({
-      pending: toolPending || toolCommand.busy || !!toolCommand.stop || pending || !!chat.pendingStop || chat.submitting || chat.stopping,
+      pending: originalPublicSend || toolPending || toolCommand.busy || !!toolCommand.stop || pending || !!chat.pendingStop || chat.submitting || chat.stopping,
       active: runBusy || chat.activeIds.length > 0,
-      unsafeToLeave: (chat.recoveryBlocked && !chat.recoveryIsolated) || toolCommand.storageError || unsafeReconciliation || unsafeManagedReconciliation || (!!chat.storageWarning && (pending || !!chat.pendingStop))
+      unsafeToLeave: command.storageError || (chat.recoveryBlocked && !chat.recoveryIsolated) || toolCommand.storageError || unsafeReconciliation || unsafeManagedReconciliation || (!!chat.storageWarning && (pending || !!chat.pendingStop))
     });
-  }, [pending, chat.pendingStop, chat.submitting, chat.stopping, chat.activeIds.length, chat.storageWarning, unsafeReconciliation, unsafeManagedReconciliation, toolPending, toolCommand.busy, toolCommand.stop, toolCommand.storageError, runBusy, chat.recoveryBlocked, chat.recoveryIsolated]);
+  }, [originalPublicSend, command.storageError, pending, chat.pendingStop, chat.submitting, chat.stopping, chat.activeIds.length, chat.storageWarning, unsafeReconciliation, unsafeManagedReconciliation, toolPending, toolCommand.busy, toolCommand.stop, toolCommand.storageError, runBusy, chat.recoveryBlocked, chat.recoveryIsolated]);
 
   const allTurns = located.active ? located.turns : [...new Map([...olderTurns, ...chat.turns].map(turn => [turn.turnId, turn])).values()].sort((a, b) => a.sequence - b.sequence);
   const visibleViews = located.active ? located.views : chat.invocations;
@@ -381,6 +538,12 @@ export default function BusinessChatPanel({
            action={retry && <Button onClick={retry}>重试</Button>}/> : null;
   const hasPendingFees = pendingFees.budgetRef === config?.budgetRef && pendingFees.count > 0;
   const reason = !writable ? '此空间当前只读，不能创建新调用。' : chat.recoveryBlocked ? t('recovery.damaged')
+    : originalPublicSend ? '原消息待确认。'
+      : draftState.storageError && publicSend ? '草稿保存失败，请检查浏览器存储。'
+        : incompleteSelection ? '请选择本轮指定的助手或工具。'
+          : publicSend && !command.ready ? '正在核对会话配置与原发送。'
+            : publicSend && located.active ? '返回最新聊天后可发送新消息。'
+              : incompatibleMaterials ? '本轮包含固定资料，请将工具设为仅本轮不使用。'
     : pending || toolPending ? t('recovery.confirmOriginal')
       : chat.executionLoading || chat.executionError || !chat.executionState ? t('recovery.occupancyUnknown')
         : chat.executionState.activeExecution || chat.activeIds.length || runBusy ? t('recovery.busy')
@@ -529,7 +692,10 @@ export default function BusinessChatPanel({
                 if (chosen?.kind === 'INVOCATION') void chat.inspectCandidate(chosen.executionId);
               }}/>}
             </Flex>
-            {runCandidate ? renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total) : <>
+            {runCandidate ? <>
+              {renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total)}
+              {runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
+            </> : <>
             {result ? result.outputs.map(message => <div key={message.messageId} data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
               <MarkdownText text={messageText(message)} invocationId={id}/></div>) : text ?
@@ -588,6 +754,8 @@ export default function BusinessChatPanel({
                   </time>}
                 </div>
               </Flex>
+              {candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete &&
+                invocation?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, candidate, true)}
               <div id={detailsId} className="ainew-execution-details" hidden={!detailsExpanded}>
                 {detailsExpanded && <>
                             <Typography.Paragraph>{t('recovery.copyHelp')}</Typography.Paragraph>
@@ -647,7 +815,46 @@ export default function BusinessChatPanel({
         }}/>
       </Tooltip>}
     </Flex>
-    <Flex vertical gap={8} className="ainew-composer">
+    <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
+                  blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
+                  busy={chat.submitting || toolCommand.busy || command.busy}
+                  reason={tooLarge ? '本轮文本超过模型输入字节上限。' : reason}
+                  recovery={originalPublicSend ? <Button type="primary" loading={command.busy}
+                                                         onClick={() => void command.recover('check')}>核对原发送</Button> : undefined}
+                  stop={chat.activeIds.length > 0 &&
+                    <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
+                            onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
+                  beforeInput={<>
+                    {command.available && <ChatCommandFeedback command={command} writable={writable}
+                                                               eligibleToContinue={publicSend || originalPublicSend}
+                                                               canConfirm={sendConfigurationReady}
+                                                               model={option?.displayName ?? config?.bindingId ?? '当前模型'}
+                                                               directory={directory}
+                                                               materials={currentChoices.materials}
+                                                               correction={writable && effectiveTools.length > 0 && (command.correction === 'tool-history'
+                                                                 ? <Flex wrap gap={6}>
+                                                                   <Button size="small"
+                                                                           onClick={() => draftState.patch({
+                                                                             tools: {
+                                                                               mode: 'NONE',
+                                                                               values: []
+                                                                             }
+                                                                           })}>本轮停用工具</Button>
+                                                                   {currentChoices.historyMode === 'DEFAULT' &&
+                                                                     <Button size="small"
+                                                                             onClick={() => draftState.patch({historyMode: 'EXCLUDE_MANAGED'})}>排除含受管资料的历史</Button>}
+                                                                   {currentChoices.historyMode !== 'NONE' &&
+                                                                     <Button size="small"
+                                                                             onClick={() => draftState.patch({historyMode: 'NONE'})}>本轮不使用历史</Button>}
+                                                                 </Flex>
+                                                                 : command.correction === 'tool-settings' ?
+                                                                   <Button size="small"
+                                                                           onClick={showToolSettings}>查看工具费用与限制</Button> : null)}/>}
+                    {publicSend && draftState.storageError &&
+                      <Alert type="warning" title="草稿暂时无法保存，请检查浏览器存储。"
+                             action={<Button size="small" onClick={draftState.persist}>重新保存</Button>}/>}
+                    {publicSend && <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
+                                                  disabled={!writable || !!command.preview}/>}
       {toolCommand.storageError &&
         <Alert type="warning" title="工具聊天恢复记录无法安全保存或读取，请保留页面并检查浏览器存储。"
                action={!toolCommand.blocked &&
@@ -662,6 +869,8 @@ export default function BusinessChatPanel({
         <Button loading={toolCommand.busy} disabled={toolCommand.blocked} onClick={() => void toolCommand.cancel()}>继续确认原
           Run 停止请求</Button>}
       {notice && <Typography.Paragraph role="status">{notice}</Typography.Paragraph>}
+                    {settingsNotice &&
+                      <Alert type="warning" title={settingsNotice} closable={{onClose: () => setSettingsNotice('')}}/>}
       {chat.recoveryBlocked && <Alert type="warning" title={t('recovery.damaged')}
                                       description={<>
                                         <Typography.Paragraph>{chat.recoveryIds.length ? t('recovery.knownId') : t('recovery.unrecoverable')}</Typography.Paragraph>
@@ -669,7 +878,7 @@ export default function BusinessChatPanel({
                                         {chat.recoveryIsolated &&
                                           <Typography.Paragraph>{t('recovery.isolated')}</Typography.Paragraph>}
                                         <Button
-                                          onClick={() => void copyText(chat.draft, setNotice)}>{t('recovery.saveDraft')}</Button>
+                                          onClick={() => void copyText(draft, setNotice)}>{t('recovery.saveDraft')}</Button>
                                         <Button onClick={() => confirmation.confirm({
                                           title: t('recovery.leave'),
                                           content: t('recovery.leaveWarning'),
@@ -693,28 +902,16 @@ export default function BusinessChatPanel({
         <Flex align="center" gap={8} wrap aria-label="助手示例问题">
           <Typography.Text type="secondary">示例问题</Typography.Text>
           {assistantExamples.map((example, index) => <Button key={index} size="small" title={example}
-                                                             disabled={!!chat.draft.trim() || pending || chat.activeIds.length > 0}
-                                                             onClick={() => chat.setDraft(example + '\n\n')}>填入示例 {index + 1}</Button>)}
+                                                             disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
+                                                             onClick={() => changeDraft(example + '\n\n')}>填入示例 {index + 1}</Button>)}
         </Flex>}
-      <Input.TextArea ref={composer} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
-                      className="ainew-composer-input" autoSize={{minRows: 3, maxRows: 10}}
-                      maxLength={1_000_000} value={chat.draft}
-                      onChange={event => chat.setDraft(event.target.value)} onCompositionStart={() => {
-        composing.current = true;
-      }} onCompositionEnd={() => {
-        composing.current = false;
-      }}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.keyCode !== 229) {
-                          event.preventDefault();
-                          if (!blocked && !tooLarge && chat.draft.trim()) sendMessage();
-                        }
-                      }}/>
-      <Flex align="center" gap={8} wrap className="ainew-compose-actions">
-        {!assistantChat && <Button disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
-                onClick={onOpenToolSettings}>
-          {toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}
-        </Button>}
+                  </>} controls={<>
+      {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   disabled={!writable || !!command.preview || !!currentChoices.rewriteSource}
+                                   onToolsSettings={showToolSettings}/> :
+        !assistantChat && <Button disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+                                  onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
+      {presentation?.modelPlacement !== 'host' &&
         <Select aria-label="当前发送模型" placeholder="选择模型" value={config ? modelOptionKey({
           binding: {
             type: 'binding',
@@ -724,23 +921,23 @@ export default function BusinessChatPanel({
         }) : undefined} options={options.map(item => ({
           value: modelOptionKey(item),
           label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
-        }))} onChange={onChooseModel}/>
-        <Typography.Text type="secondary" className="ainew-muted"
-                         role="status">{tooLarge ? '本轮文本超过模型输入字节上限。' : reason}</Typography.Text>
-        {chat.activeIds.length > 0 &&
-          <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
-                  onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
-        <Button aria-label="发送" type="primary" loading={chat.submitting || toolCommand.busy}
-                disabled={blocked || tooLarge || !chat.draft.trim()} onClick={sendMessage}>发送</Button>
-      </Flex>
-    </Flex>
-    {/* 表单呈现在侧栏，选择与执行限制仍由当前会话统一持有。 */}
-    {!assistantChat && toolSettingsContainer && createPortal(
-      <ToolChatSettings context={context} active={toolSettingsActive} value={toolChoice} onChange={setToolChoice}
-                        disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+        }))} onChange={onChooseModel}/>}
+    </>}/>
+    {(publicSend || !assistantChat) && toolSettingsContainer && createPortal(
+      <ToolChatSettings context={context} active={toolSettingsActive} value={publicSend ? toolChoices : toolChoice}
+                        onChange={publicSend ? value => draftState.patch({toolSettings: value ?? undefined}) : setToolChoice}
+                        fixedSelection={publicSend}
+                        disabled={publicSend ? !writable || !!command.preview : toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                         currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>,
       toolSettingsContainer,
     )}
+    {publicSend && !toolSettingsContainer && <Drawer title="本轮工具费用与限制" open={toolSettingsOpen}
+                                                     onClose={() => setToolSettingsOpen(false)}>
+      <ToolChatSettings context={context} active={toolSettingsOpen} value={toolChoices} fixedSelection
+                        onChange={value => draftState.patch({toolSettings: value ?? undefined})}
+                        disabled={!writable || !!command.preview}
+                        currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>
+    </Drawer>}
     <Drawer title="预算与费用" open={fees} forceRender onClose={() => setFees(false)}>
       {config ? <><Button loading={chat.budgetLoading} onClick={() => void chat.loadBudget()}>刷新余额</Button>
         {chat.budget && <Descriptions column={1} size="small" className="ainew-info ainew-budget-info" items={[

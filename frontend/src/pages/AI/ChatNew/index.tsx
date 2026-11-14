@@ -50,6 +50,7 @@ import {registerWorkspaceGuard, useCurrentWorkspace} from '@/features/workspace/
 import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ainew/ChatConfigurationForm';
+import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
 import AssistantWorkspace from '@/features/ainew/AssistantWorkspace';
 import {useAssistantRead} from '@/features/ainew/assistantState';
@@ -105,6 +106,7 @@ function WorkspaceChat({
   protectRef: React.RefObject<((proceed: () => void) => void) | null>;
 }) {
   const {initialState} = useModel('@@initialState');
+  const publicSend = process.env.ARTE_PUBLIC_CHAT_SEND === 'true';
   const hasWorkspaceMenu = initialState?.currentUser?.menus?.includes('EnvironmentWorkspaces') === true;
   const context = useMemo<BrowserContext>(() => ({userId, scope: workspace.scope}), [userId, workspace.scope]);
   const {saved: preparedModel} = useModelChatHandoff(context);
@@ -537,7 +539,12 @@ function WorkspaceChat({
             {key: 'budget', label: '预算', children: config?.budgetRef ?? '尚未选择'},
           ]}/><Button
           onClick={() => setTab('models')}>选择模型与生成参数</Button>
-          <Typography.Paragraph>应用后用于此会话之后的新消息；保存在当前浏览器。已发送消息保留原配置。</Typography.Paragraph>
+          <Typography.Paragraph>模型与生成参数应用后用于之后的新消息，保存在当前浏览器。</Typography.Paragraph>
+          {publicSend && conversations.selected && <ChatConversationDefaults
+            key={conversations.selected.conversationId} context={context}
+            conversationId={conversations.selected.conversationId}
+            writable={workspace.state === 0 || workspace.state === null}
+            active={layout.visible.settings && tab === 'settings'}/>}
           {conversations.selected && <Collapse ghost size="small" className="ainew-info-collapse"
                                                styles={{header: {padding: '8px 0'}, body: {padding: '0 0 8px'}}}
                                                items={[{
@@ -700,7 +707,8 @@ function WorkspaceChat({
         label: '',
         icon: <Tooltip title='工具配置'><FunctionOutlined aria-label="工具配置"/></Tooltip>,
         children: <div ref={setToolSettingsContainer}>
-          {profile && <Typography.Paragraph>助手会话使用纯文本模式。工具配置可在通用会话中使用。</Typography.Paragraph>}
+          {profile && !publicSend &&
+            <Typography.Paragraph>助手会话使用纯文本模式。工具配置可在通用会话中使用。</Typography.Paragraph>}
           {(!conversations.selected || conversations.detailLoading || !!conversations.detailError) &&
             <Typography.Paragraph>请选择并加载一个会话后设置本次聊天的工具。</Typography.Paragraph>}
         </div>
@@ -718,7 +726,9 @@ function WorkspaceChat({
   const content = <Flex component="section" vertical className="ainew-main">
     {assistantUnavailable && <Alert type="warning"
                                     title={assistantIdentity.value?.disabled ? '此助手已停用。' : '当前账号已失去此助手的使用资格。'}
-                                    description="可以查看旧会话，也可以从助手目录开启其他会话。"
+                                    description={publicSend
+                                      ? '可在输入区重新选择助手，或设为仅本轮不使用。'
+                                      : '可以查看旧会话，也可以从助手目录开启其他会话。'}
                                     action={<Button onClick={() => {
                                       setTab('assistants');
                                       layout.open('settings');
@@ -767,6 +777,7 @@ function WorkspaceChat({
             onClick={() => conversations.selectedId && void conversations.select(conversations.selectedId)}>重试</Button>}/> : conversations.selected ?
             <BusinessChatPanel
               key={conversations.selected.conversationId} context={context} config={config}
+              presentation={{workArea: 'chat', publicSend, modelPlacement: 'composer'}}
               location={location?.conversationId === selectedId ? location : null}
               onReturnLatest={() => setLocation(null)}
               onLocationInvalidated={(error, target) => search.invalidate({

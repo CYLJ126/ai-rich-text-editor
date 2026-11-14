@@ -15,6 +15,7 @@ export default function ToolChatSettings({
                                            disabled,
                                            currency,
                                            modelSupportsTools = false,
+                                           fixedSelection = false,
                                          }: {
   context: BrowserContext;
   active: boolean;
@@ -23,6 +24,7 @@ export default function ToolChatSettings({
   disabled: boolean;
   currency?: string;
   modelSupportsTools?: boolean;
+  fixedSelection?: boolean;
 }) {
   const [enabled, setEnabled] = useState(false),
     [error, setError] = useState('');
@@ -45,7 +47,7 @@ export default function ToolChatSettings({
         if (controller.signal.aborted || credential !== currentAiCredential())
           return;
         setEnabled(availability.body.data.enabled);
-        if (!availability.body.data.enabled) return;
+        if (!availability.body.data.enabled || fixedSelection) return;
         const response = await listToolBindings(context.scope, cursor, {
           signal: controller.signal,
         });
@@ -78,6 +80,7 @@ export default function ToolChatSettings({
     return () => controller.abort();
   }, [
     active,
+    fixedSelection,
     cursor,
     revision,
     context.userId,
@@ -114,17 +117,17 @@ export default function ToolChatSettings({
         重新检查工具
       </Button>
       <Form layout="vertical">
-        <Form.Item label="允许助手调用工具">
+        {!fixedSelection && <Form.Item label="允许助手调用工具">
           <Switch
             aria-label="允许助手调用工具"
             checked={!!value}
             disabled={disabled || ((!enabled || !modelSupportsTools) && !value)}
             onChange={(checked) => onChange(checked ? choice : null)}
           />
-        </Form.Item>
+        </Form.Item>}
         {value && (
           <>
-            <Form.Item label="允许使用的工具">
+            {!fixedSelection && <Form.Item label="允许使用的工具">
               <Select
                 mode="multiple"
                 aria-label="允许使用的工具"
@@ -151,8 +154,8 @@ export default function ToolChatSettings({
                   ),
                 })}
               />
-            </Form.Item>
-            {hasMore && (
+            </Form.Item>}
+            {!fixedSelection && hasMore && (
               <Button
                 loading={loading}
                 onClick={() => setCursor(nextCursor.current)}

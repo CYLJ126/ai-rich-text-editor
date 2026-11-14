@@ -3,10 +3,12 @@ package com.arte.ainew.api.entry;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.execution.ResultRef;
+import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -31,7 +33,12 @@ public interface ChatResultEvidenceService {
     enum Adoption {ELIGIBLE, TOOL_RESTRICTED, INCOMPLETE_LINEAGE, TRUNCATED}
 
     record Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
-                    List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption) {
+                    List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption,
+                    AssistantSource assistant, List<DefinitionRef> tools) {
+        public Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
+                        List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption) {
+            this(query, result, executionVersion, text, sources, truncations, lineage, adoption, null, List.of());
+        }
     }
 
     /**

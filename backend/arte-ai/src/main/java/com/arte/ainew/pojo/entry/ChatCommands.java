@@ -85,13 +85,24 @@ public final class ChatCommands {
                          Map<String, String> toolBudgetRefs,
                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ResourceSelection> resources,
                          @JsonInclude(JsonInclude.Include.NON_NULL) HistoryMode historyMode,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) ResultSelection rewriteSource) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) ResultSelection rewriteSource,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean readOnlyTools) {
         public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
                       DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
                       GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
                       ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs) {
             this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef,
-                    maxInputTokens, generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs, List.of(), null, null);
+                    maxInputTokens, generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs, List.of(), null, null, null);
+        }
+
+        public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
+                      DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
+                      GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                      ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs,
+                      List<ResourceSelection> resources, HistoryMode historyMode, ResultSelection rewriteSource) {
+            this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef,
+                    maxInputTokens, generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets,
+                    toolBudgetRefs, resources, historyMode, rewriteSource, null);
         }
 
         public Intent {
@@ -105,6 +116,7 @@ public final class ChatCommands {
             ContractChecks.range(maxInputTokens, "maxInputTokens", 1, 10_000_000);
             ContractChecks.range(timeoutSeconds, "timeoutSeconds", 1, 3600);
             Objects.requireNonNull(generation, "generation");
+            readOnlyTools = Boolean.TRUE.equals(readOnlyTools) ? Boolean.TRUE : null;
             runBudgets = ContractChecks.list(runBudgets == null ? List.of() : runBudgets, "runBudgets", 0, 8);
             ContractChecks.require(rewriteSource == null || rewriteSource.query().conversationId().equals(conversationId),
                     "Rewrite source must belong to the same conversation");

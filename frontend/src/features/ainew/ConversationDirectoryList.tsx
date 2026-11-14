@@ -1,3 +1,4 @@
+import './chatPanels.css';
 import React, {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Alert, Avatar, Button, Dropdown, Empty, Flex, Input, Spin, Typography} from 'antd';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
@@ -6,6 +7,9 @@ import type {ConversationDirectory, DirectoryAnchor, TitleEditor} from './useCon
 
 interface RowActions {
   open: (id: string) => void;
+  configure?: (id: string) => void;
+  rowClick: (id: string, event: React.MouseEvent) => void;
+  rowDoubleClick: (id: string, event: React.MouseEvent) => void;
   edit: (id: string) => void;
   pin: (item: ConversationListItem) => void;
   change: (text: string) => void;
@@ -23,6 +27,15 @@ function dateLabel(value: string | null) {
   return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}`;
 }
 
+export interface DirectoryPresentation {
+  onConfigure?: (id: string) => void;
+  mouseShortcuts?: boolean;
+  canRename?: (item: ConversationListItem) => boolean;
+  canPin?: (item: ConversationListItem) => boolean;
+  emptyText?: string;
+  hideUnavailableActions?: boolean;
+}
+
 const DirectoryRow = memo(function DirectoryRow({
                                                   item,
                                                   selected,
@@ -32,11 +45,16 @@ const DirectoryRow = memo(function DirectoryRow({
                                                   pinFull,
                                                   busy,
                                                   menuOpen,
-                                                  onMenu
+                                                  onMenu,
+                                                  canRename,
+                                                  canPin,
+                                                  canConfigure,
+                                                  hideUnavailableActions,
                                                 }: {
   item: ConversationListItem; selected: boolean; editor: TitleEditor | null;
   actions: React.RefObject<RowActions>; writable: boolean; pinFull: boolean; busy: boolean;
   menuOpen: boolean; onMenu: (id: string | null) => void;
+  canRename: boolean; canPin: boolean; canConfigure: boolean; hideUnavailableActions: boolean;
 }) {
   const input = useRef<import('antd').InputRef>(null);
   const composing = useRef(false);
@@ -48,7 +66,8 @@ const DirectoryRow = memo(function DirectoryRow({
                className={`ainew-directory-row${selected ? ' is-selected' : ''}`}
                data-conversation-id={item.conversationId} data-normal-id={item.pinned ? undefined : item.conversationId}
                aria-current={selected ? 'true' : undefined}
-               onClick={() => actions.current.open(item.conversationId)}>
+               onClick={event => actions.current.rowClick(item.conversationId, event)}
+               onDoubleClick={event => actions.current.rowDoubleClick(item.conversationId, event)}>
     {/* 会话图标 */}
     <Button type="text" shape="circle" className="ainew-directory-icon" aria-label={`打开会话：${item.title}`}
             onClick={event => {
@@ -103,7 +122,8 @@ const DirectoryRow = memo(function DirectoryRow({
             <Button size="small" onMouseDown={event => event.preventDefault()}
                     onClick={() => actions.current.cancel()}>取消</Button>
           </Flex>}
-      </div> : <Button type="text" block autoInsertSpace={false} className="ainew-directory-title" disabled={!writable}
+      </div> : <Button type="text" block autoInsertSpace={false} className="ainew-directory-title"
+                       disabled={!writable || !canRename}
                        aria-label={`修改会话名称：${item.title}`} title={item.title}
                        onClick={event => {
                          event.stopPropagation();
@@ -118,29 +138,30 @@ const DirectoryRow = memo(function DirectoryRow({
         {/* 会话日期 */}
         <time dateTime={item.lastMessageGeneratedAt ?? undefined}>{dateLabel(item.lastMessageGeneratedAt)}</time>
         {/* 会话下拉操作列表 */}
-        <Dropdown trigger={['click']} placement="bottomRight" classNames={{root: 'ainew-directory-menu'}}
+        {(canPin || canRename || !hideUnavailableActions) &&
+          <Dropdown trigger={['click']} placement="bottomRight" classNames={{root: 'ainew-directory-menu'}}
                   open={menuOpen} onOpenChange={open => onMenu(open ? item.conversationId : null)}
                   menu={{
                     items: [
-                      {
+                      ...(canPin ? [{
                         key: 'pin', label: item.pinned ? '取消置顶' : '置顶',
                         icon: <DynamicIcon iconName={item.pinned ? 'PushpinFilled' : 'PushpinOutlined'}/>,
                         title: !item.pinned && pinFull ? '置顶已达7个上限，请先取消一个置顶。' : undefined,
                         disabled: !writable || busy || (!item.pinned && pinFull)
-                      },
-                      {
+                      }] : []),
+                      ...(canRename ? [{
                         key: 'edit', label: '编辑', icon: <DynamicIcon iconName="EditOutlined"/>,
                         disabled: !writable || busy
-                      },
-                      {
+                      }] : []),
+                      ...(!hideUnavailableActions ? [{
                         key: 'archive', label: '归档', icon: <DynamicIcon iconName="InboxOutlined"/>,
                         title: '归档（暂未开放）', disabled: true
                       },
-                      {type: 'divider'},
+                        {type: 'divider' as const},
                       {
                         key: 'delete', label: '删除', icon: <DynamicIcon iconName="DeleteOutlined"/>,
                         title: '删除（暂未开放）', danger: true, disabled: true
-                      },
+                      }] : []),
                     ], onClick: ({key, domEvent}) => {
                       domEvent.stopPropagation();
                       onMenu(null);
@@ -151,25 +172,66 @@ const DirectoryRow = memo(function DirectoryRow({
           {/* 会话操作...图标，悬浮展示下拉操作列表 */}
           <Button type="text" size="small" aria-label={`会话操作：${item.title}`}
                   icon={<DynamicIcon iconName="MoreOutlined" size={18}/>}/>
-        </Dropdown>
+          </Dropdown>}
       </div>
+      {canConfigure && <Button type="text" size="small" aria-label={`配置会话：${item.title}`}
+                               onClick={event => {
+                                 event.stopPropagation();
+                                 actions.current.configure?.(item.conversationId);
+                               }}>配置</Button>}
       {/* 会话轮数 */}
       <span>{item.userMessageCount == null ? '—' : `${item.userMessageCount}轮`}</span>
     </div>
   </Flex>;
 });
 
-export default function ConversationDirectoryList({directory, writable, readBlocked, onOpen}: {
+export default function ConversationDirectoryList({directory, writable, readBlocked, onOpen, presentation}: {
   directory: ConversationDirectory; writable: boolean; readBlocked: boolean;
-  onOpen: (id: string) => void;
+  onOpen: (id: string) => void; presentation?: DirectoryPresentation;
 }) {
   const scroller = useRef<HTMLElement>(null);
   const latest = useRef(directory);
   latest.current = directory;
   const [menu, setMenu] = useState<string | null>(null);
-  const onMenu = React.useCallback((id: string | null) => setMenu(id), []);
+  const clickTimer = useRef<number | undefined>(undefined);
+  const cancelClick = React.useCallback(() => {
+    window.clearTimeout(clickTimer.current);
+    clickTimer.current = undefined;
+  }, []);
+  const onMenu = React.useCallback((id: string | null) => {
+    cancelClick();
+    setMenu(id);
+  }, [cancelClick]);
+  useLayoutEffect(() => cancelClick, [directory.revision, readBlocked, presentation?.mouseShortcuts, cancelClick]);
+  const interactive = (event: React.MouseEvent) =>
+    event.target instanceof Element && !!event.target.closest('button, input, a, [role="menu"], .ainew-directory-edit');
+  const mouse = (event: React.MouseEvent) => (event.nativeEvent as PointerEvent).pointerType === 'mouse' ||
+    !(event.nativeEvent as PointerEvent).pointerType && !('sourceCapabilities' in event.nativeEvent &&
+      (event.nativeEvent.sourceCapabilities as { firesTouchEvents?: boolean } | null)?.firesTouchEvents);
+  const open = (id: string) => {
+    cancelClick();
+    onOpen(id);
+  };
   const handlers: RowActions = {
-    open: onOpen, edit: id => {
+    open,
+    configure: id => {
+      cancelClick();
+      presentation?.onConfigure?.(id);
+    },
+    rowClick: (id, event) => {
+      if (readBlocked || interactive(event)) return;
+      if (!presentation?.mouseShortcuts || !presentation.onConfigure || !mouse(event) || event.detail === 0) {
+        open(id);
+        return;
+      }
+      cancelClick();
+      if (event.detail === 1) clickTimer.current = window.setTimeout(() => actions.current.configure?.(id), 300);
+    },
+    rowDoubleClick: (id, event) => {
+      if (!readBlocked && presentation?.mouseShortcuts && presentation.onConfigure && mouse(event) && !interactive(event)) open(id);
+    },
+    edit: id => {
+      cancelClick();
       void directory.beginEdit(id);
     }, pin: item => {
       void directory.setPinned(item);
@@ -235,6 +297,10 @@ export default function ConversationDirectoryList({directory, writable, readBloc
                                                                   writable={writable && !readBlocked && !directory.listLoading}
                                                                   busy={directory.commandBusy || !!directory.pendingCommand || directory.listLoading}
                                                                   pinFull={directory.pinned.length >= 7}
+                                                                  canPin={presentation?.canPin?.(item) ?? true}
+                                                                  canRename={presentation?.canRename?.(item) ?? true}
+                                                                  canConfigure={!!presentation?.onConfigure && !readBlocked}
+                                                                  hideUnavailableActions={presentation?.hideUnavailableActions ?? false}
                                                                   menuOpen={menu === item.conversationId}
                                                                   onMenu={onMenu}/>;
   return <Flex vertical gap={12} className="ainew-directory-content">
@@ -284,7 +350,7 @@ export default function ConversationDirectoryList({directory, writable, readBloc
                                      role="status">当前账号暂时无法读取此空间的会话列表。</Typography.Text>}
     {/* 保留 section 语义和真实滚动节点，支持键盘方向键及 Home/End。 */}
     <Flex component="section" vertical gap={0} ref={scroller} className="ainew-directory-scroll"
-          aria-label="会话滚动列表" tabIndex={0}
+          aria-label="会话滚动列表" tabIndex={0} onMouseLeave={cancelClick} onPointerDownCapture={cancelClick}
           onWheel={event => {
             intent.current = true;
             programmatic.current = false;
@@ -331,7 +397,7 @@ export default function ConversationDirectoryList({directory, writable, readBloc
       <Flex component="ul" vertical gap={0} className="ainew-directory-rows"
             aria-label="普通会话">{directory.normal.map(renderRow)}</Flex>
       {!readBlocked && !directory.listLoading && !directory.listError && directory.records.length === 0 &&
-        <Empty description="此空间还没有会话。"/>}
+        <Empty description={presentation?.emptyText ?? "此空间还没有会话。"}/>}
       {(directory.listLoading || directory.loadingMore)
         && <Flex align="center" justify="center" gap={8} role="status" className="ainew-directory-status">
           <Spin size="small"/>

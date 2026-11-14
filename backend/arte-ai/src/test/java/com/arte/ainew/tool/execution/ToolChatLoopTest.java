@@ -329,7 +329,16 @@ public class ToolChatLoopTest {
 
     @Test
     public void publicSendRunsAssistantAndToolInSameTurnAndKeepsOriginalReceipt() throws Exception {
-        try (var r = new Rig()) {
+        publicSendWithTool(CapabilityDescriptor.SideEffect.READ_ONLY);
+    }
+
+    @Test
+    public void publicReadOnlyRefreshRejectsWriteToolsBeforeAdmission() throws Exception {
+        publicSendWithTool(CapabilityDescriptor.SideEffect.RESOURCE_WRITE);
+    }
+
+    private void publicSendWithTool(CapabilityDescriptor.SideEffect effect) throws Exception {
+        try (var r = new Rig(effect != CapabilityDescriptor.SideEffect.READ_ONLY, effect)) {
             new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                     new org.springframework.core.io.ClassPathResource("arte-ai-chat-command-migration.sql")).execute(r.f.source);
             var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(r.f.source, r.f.codec, r.f.io);
@@ -381,7 +390,15 @@ public class ToolChatLoopTest {
                     input.capability(), input.modelBudgetRef(), input.maxInputTokens(), input.generation(), 60,
                     new com.arte.ainew.pojo.entry.ChatCommands.Selection(com.arte.ainew.pojo.entry.ChatCommands.Mode.OVERRIDE, List.of(profile)),
                     new com.arte.ainew.pojo.entry.ChatCommands.Selection(com.arte.ainew.pojo.entry.ChatCommands.Mode.OVERRIDE, List.of(tool)),
-                    input.limits(), input.budgetLimits(), input.toolBudgetRefs());
+                    input.limits(), input.budgetLimits(), input.toolBudgetRefs(), List.of(), null, null, true);
+            if (effect != CapabilityDescriptor.SideEffect.READ_ONLY) {
+                var error = assertThrows(com.arte.ainew.application.support.AdmissionException.class,
+                        () -> commands.preflight(intent, r.session, r.context).block(WAIT));
+                assertEquals(com.arte.core.enums.ResultCodeEnum.AI_TOOL_POLICY_DENIED, error.getResultCode());
+                assertEquals(0, r.count("arte_ai_tool_chat_run"));
+                assertEquals(0, r.count("arte_ai_turn"));
+                return;
+            }
             var preview = commands.preflight(intent, r.session, r.context).block(WAIT);
             assertEquals(AcceptedExecution.Kind.RUN, preview.kind());
             assertEquals(profile, preview.effective().assistant());

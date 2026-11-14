@@ -5,6 +5,7 @@ import * as api from '@/services/arte-ai';
 import {saveOperation, storageKey, writeValue} from './storage';
 import {type ConversationDirectory, useConversationDirectory} from './useConversationDirectory';
 import ConversationDirectorySidebar from './ConversationDirectorySidebar';
+import type {DirectoryPresentation} from './ConversationDirectoryList';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/components/DynamicIcon', () => ({
@@ -39,7 +40,7 @@ const page = (start: number, count = 20): api.ConversationCursorPage => ({
 });
 let current: ConversationDirectory;
 
-function Harness({writable = true}: { writable?: boolean }) {
+function Harness({writable = true, presentation}: { writable?: boolean; presentation?: DirectoryPresentation }) {
   const directory = useConversationDirectory(scope, context);
   current = directory;
   return <>
@@ -47,6 +48,7 @@ function Harness({writable = true}: { writable?: boolean }) {
     <button onClick={() => void directory.loadMore(true)}>续页</button>
     <span data-testid="selected">{directory.selectedId}</span><textarea aria-label="聊天草稿" defaultValue="保持草稿"/>
     <ConversationDirectorySidebar directory={directory} writable={writable} readBlocked={false}
+                                  presentation={presentation}
                                onOpen={id => {
                                  void directory.select(id);
                                }} onCreate={() => {
@@ -287,4 +289,35 @@ it('does not page a hidden Splitter region when collapse resets its scroll posit
   Object.defineProperty(root, 'clientHeight', {configurable: true, value: 0});
   fireEvent.scroll(root);
   expect(api.listConversationsCursor).not.toHaveBeenCalled();
+});
+
+
+it('offers explicit article actions and cancels the mouse shortcut on a double click or exit', async () => {
+  const configure = vi.fn();
+  render(<Harness
+    presentation={{onConfigure: configure, mouseShortcuts: true, canPin: () => false, hideUnavailableActions: true}}/>);
+  const button = await screen.findByRole('button', {name: '配置会话：会话0'});
+  const row = button.closest('li')!;
+  fireEvent.click(button);
+  expect(configure).toHaveBeenCalledWith('c0');
+  configure.mockClear();
+
+  fireEvent.click(row, {detail: 1});
+  fireEvent.click(row, {detail: 2});
+  fireEvent.doubleClick(row, {detail: 2});
+  await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('c0'));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 320));
+  });
+  expect(configure).not.toHaveBeenCalled();
+
+  fireEvent.click(row, {detail: 1});
+  fireEvent.mouseLeave(screen.getByRole('region', {name: '会话滚动列表'}));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 320));
+  });
+  expect(configure).not.toHaveBeenCalled();
+
+  fireEvent.click(row, {detail: 1});
+  await waitFor(() => expect(configure).toHaveBeenCalledWith('c0'));
 });

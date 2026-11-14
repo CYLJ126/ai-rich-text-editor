@@ -302,6 +302,7 @@ public final class ChatCommandService {
                                     "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
                                     "historyPolicy", "recent-v1"));
                             if (settings.tools().isEmpty()) {
+                                require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
                                 require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
                                 return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes());
                             }
@@ -365,13 +366,15 @@ public final class ChatCommandService {
         var input = new ToolChatSubmission(intent.conversationId(), intent.conversationVersion(), intent.text(), intent.binding(),
                 intent.capability(), intent.modelBudgetRef(), intent.maxInputTokens(), intent.generation(),
                 settings.tools().stream().map(ref -> ref.id()).toList(), intent.toolLimits(), intent.runBudgets(), intent.toolBudgetRefs());
-        return service.prepareCommand(input, session, current, settings, limit, historyMode(intent)).flatMap(snapshot ->
+        return service.prepareCommand(input, session, current, settings, limit, historyMode(intent), Boolean.TRUE.equals(intent.readOnlyTools())).flatMap(snapshot ->
                 guard.authorize(ToolChatAdmissionChecks.of(snapshot, current, maxOutputBytes, clock))
                         .map(permit -> {
                             var plan = snapshot.budgetPlan();
                             var accounts = plan.selections().stream().map(s -> s.budgetRef()).filter(Objects::nonNull).distinct().toList();
                             var toolScope = CanonicalJson.digest(CanonicalJson.fields("scope", scope,
                                     "tools", ToolChatRunDigests.tools(snapshot.tools()), "selections", plan.selections()));
+                            if (Boolean.TRUE.equals(intent.readOnlyTools()))
+                                toolScope = CanonicalJson.digest(CanonicalJson.fields("scope", toolScope, "readOnly", true));
                             var configuration = CanonicalJson.digest(CanonicalJson.fields("modelLimit", limit,
                                     "toolScope", toolScope, "budgetPlan", plan));
                             return prepared(intent, settings, AcceptedExecution.Kind.RUN, snapshot.initialContext(),

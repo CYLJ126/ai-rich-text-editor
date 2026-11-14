@@ -36,6 +36,7 @@ export default function ToolChatRunPanel({
                                            onPrepare,
                                            onContent,
                                            allowActions = true,
+                                           sharedEvidenceActions = false,
                                          }: {
   context: BrowserContext;
   runId: string;
@@ -47,6 +48,7 @@ export default function ToolChatRunPanel({
   onPrepare: (value: RunPreparation) => void;
   onContent?: () => void;
   allowActions?: boolean;
+  sharedEvidenceActions?: boolean;
 }) {
   const run = useToolChatRun(context, runId, onStatus);
   const status = run.status;
@@ -256,13 +258,13 @@ export default function ToolChatRunPanel({
           </Button>
           {allowActions && (
             <>
-              <Button
+              {!sharedEvidenceActions && <Button
                 size="small"
                 disabled={disabled || preparing}
                 onClick={() => void prepare('rewrite')}
               >
                 只重写回答
-              </Button>
+              </Button>}
               <Button
                 size="small"
                 disabled={disabled || preparing}

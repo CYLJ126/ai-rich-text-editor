@@ -102,6 +102,7 @@ export function useChatSession(
   writesAllowed = true,
   onTitleUpdated?: (conversationId: string, value: import('@/services/arte-ai').ConversationTitleMetadata) => void,
   article?: SubmitChatRequest['article'],
+  persistLegacyDraft = true,
 ) {
   const rejected = useRef(onConfigurationRejected);
   rejected.current = onConfigurationRejected;
@@ -1248,7 +1249,7 @@ export function useChatSession(
   }, [config.budgetRef, sendingEnabled]);
 
   useEffect(() => {
-    if (context && alive.current && !writeValue(storageKey(context, 'draft', target), draft)) setStorageWarning(STORAGE_WARNING);
+    if (persistLegacyDraft && context && alive.current && !writeValue(storageKey(context, 'draft', target), draft)) setStorageWarning(STORAGE_WARNING);
   }, [draft]);
   useEffect(() => {
     const logout = (event: Event) => {
@@ -1273,6 +1274,12 @@ export function useChatSession(
     window.addEventListener('beforeunload', beforeUnload);
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, []);
+
+  function refreshAfterExternalExecution() {
+    historyRevision.current++;
+    void loadHistory();
+    void loadBudget(true);
+  }
 
   return {
     storageWarning: storageWarning === RECOVERY_WARNING && !recoveryBlocked ? '已按调用 ID 恢复状态；原浏览器请求记录损坏，已保留供排查。' : storageWarning,
@@ -1305,10 +1312,14 @@ export function useChatSession(
     historyError,
     loadHistory,
     /** Run 受理／完成可能与历史读取并发，先作废旧版本再复用现有刷新队列。 */
-    refreshAfterExternalExecution: () => {
-      historyRevision.current++;
-      void loadHistory();
-      void loadBudget(true);
+    refreshAfterExternalExecution,
+    observePublicInvocation: (id: string, active: boolean) => {
+      if (active) {
+        created.current = id;
+        setInvocationId(id);
+        watch([...watched.current, id]);
+      }
+      refreshAfterExternalExecution();
     },
     budget,
     budgetLoading,

@@ -12,8 +12,14 @@ import BusinessChatPanel from './BusinessChatPanel';
 import ReconciliationPanel from './ReconciliationPanel';
 import {discoverToolChat, submitToolChat} from '@/services/arte-ai/toolChat';
 import {listToolBindings} from '@/services/arte-ai/tool';
+import * as publicChat from '@/services/arte-ai/chatCommands';
 import {availableToolBudgets} from '@/services/arte-ai/toolInvocation';
 
+vi.mock('@/services/arte-ai/chatCommands', async original => ({
+  ...await original<typeof import('@/services/arte-ai/chatCommands')>(),
+  getChatDefaults: vi.fn(), getChatCommandStatus: vi.fn(), getRecentChatCommands: vi.fn(),
+  preflightChat: vi.fn(), sendChatCommand: vi.fn(),
+}));
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/toolChat', async original => ({
   ...(await original<typeof import('@/services/arte-ai/toolChat')>()),
@@ -309,6 +315,60 @@ it('keeps Shift+Enter and composing Enter from sending, then allows ordinary Ent
   fireEvent.compositionEnd(input);
   fireEvent.keyDown(input, {key: 'Enter'});
   await waitFor(() => expect(api.turnsForChat).toHaveBeenCalledTimes(1));
+});
+
+it('uses the same public composer for a host model and sends only after explicit confirmation', async () => {
+  const assistant = {type: 'chat-profile' as const, id: 'writer', version: '1'};
+  const settings = {assistant, tools: []};
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  vi.mocked(publicChat.preflightChat).mockResolvedValue({
+    confirmation: 'preview-token', effective: settings, kind: 'INVOCATION', fees: [{currency: 'CNY', amount: '0.20'}],
+    inputTokens: 30, maxInputTokens: 32768, maxOutputTokens: 512, historyTurnIds: [], materials: null,
+    expiresAt: '2099-11-14T10:00:00Z', canReuse: false, canRemember: true, accountRefs: ['budget'],
+  });
+  vi.mocked(publicChat.sendChatCommand).mockImplementation(async (_, operationKey) => ({
+    conversationId: conversation.conversationId,
+    operationKey,
+    kind: 'INVOCATION',
+    state: 'PENDING',
+    deadline: '2099-11-14T10:00:00Z',
+  }));
+  const selection = {resourceType: 'article', resourceId: 'a1', version: 'v3'};
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            presentation={{
+                              workArea: 'article:a1', publicSend: true, modelPlacement: 'host',
+                              initialMaterials: [{label: '正文', selection}]
+                            }}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  expect(screen.queryByRole('combobox', {name: '当前发送模型'})).toBeNull();
+  expect(screen.getByRole('combobox', {name: '助手使用方式'})).toBeInTheDocument();
+  expect(screen.getByRole('combobox', {name: '工具使用方式'})).toBeInTheDocument();
+  const input = screen.getByLabelText('输入问题');
+  fireEvent.change(input, {target: {value: '检查正文'}});
+  await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, {key: 'Enter'});
+  expect(publicChat.preflightChat).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, {key: 'Enter'});
+  await waitFor(() => expect(publicChat.preflightChat).toHaveBeenCalledOnce());
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('确认本轮发送')).toBeInTheDocument();
+  expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+  expect(vi.mocked(publicChat.preflightChat).mock.calls[0][0].intent).toMatchObject({
+    text: '检查正文', defaultsVersion: 7, resources: [selection], historyMode: 'DEFAULT',
+    assistant: {mode: 'INHERIT', values: []}, tools: {mode: 'INHERIT', values: []},
+  });
+  const confirmButton = within(dialog).getByRole('button', {name: '仅本轮确认并发送'});
+  await waitFor(() => expect(confirmButton).toBeEnabled());
+  fireEvent.click(confirmButton);
+  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(await screen.findByText('核对原发送')).toBeInTheDocument();
+  expect(input).toHaveValue('检查正文');
 });
 
 it('collapses chat operations to one expand button and preserves the draft without submitting', async () => {
