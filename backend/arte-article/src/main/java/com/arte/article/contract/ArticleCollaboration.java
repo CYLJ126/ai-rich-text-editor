@@ -83,8 +83,9 @@ public final class ArticleCollaboration {
      *
      * @param thread 批注线程的信息及状态
      * @param comments 当前可见的评论或回复
+     * @param checkedRevisionNo 用于校验当前锚点的正式修订号
      */
-    public record Discussion(ThreadView thread, List<Comment> comments) {
+    public record Discussion(ThreadView thread, List<Comment> comments, long checkedRevisionNo) {
     }
 
     /**

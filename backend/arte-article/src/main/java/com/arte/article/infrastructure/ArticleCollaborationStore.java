@@ -57,7 +57,7 @@ public final class ArticleCollaborationStore {
 
     public List<ThreadView> threads(Target target, int limit, long offset) {
         return jdbc.query("SELECT * FROM arte_article_comment_thread WHERE " + ARTICLE
-                        + " ORDER BY created_at,id LIMIT ? OFFSET ?", (row, index) -> thread(target, row),
+                        + " AND state<>'DELETED' ORDER BY created_at,id LIMIT ? OFFSET ?", (row, index) -> thread(target, row),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), limit, offset);
     }
 

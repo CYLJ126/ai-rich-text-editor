@@ -8,7 +8,10 @@ create table if not exists arte_article_comment_thread
     article_id   varchar(64) character set ascii collate ascii_bin not null comment '关联文章 ID',
     anchor_json  text                                              not null comment '正文锚点 JSON，包含正式修订号、节点 ID、UTF-16 选区及选中文本摘要',
     creator      varchar(256)                                      not null comment '创建线程的稳定主体 ID',
-    state        varchar(16)                                       not null comment '线程状态：OPEN 讨论中、RESOLVED 已解决',
+    state varchar
+(
+    16
+) not null comment '线程状态：OPEN 讨论中、RESOLVED 已解决、DELETED 已删除',
     version      bigint                                            not null comment '批注线程乐观锁版本号，回复或调整线程时递增',
     created_at   datetime(6)                                       not null comment '创建时间（UTC）',
     constraint uk_article_thread_scope

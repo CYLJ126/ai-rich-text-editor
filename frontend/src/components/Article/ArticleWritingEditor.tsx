@@ -3,9 +3,10 @@ import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
 import {type ClipboardEvent, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import {
-  type Anchor,
   collaborationWrite,
+  type Discussion,
   readAttachment,
   readIndependentAttachment,
   uploadAttachment
@@ -15,11 +16,21 @@ import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
-import {ArticleDiscussionPanel, errorText, useArticleDiscussions} from './ArticleDiscussionPanel';
+import {
+  ArticleDiscussionDrawer,
+  ArticleDiscussionPanel,
+  errorText,
+  useArticleDiscussions
+} from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
 import {ArticleAttachmentContext} from './extension/ArticleAttachmentView';
-import {selectedAnchor} from './extension/articleCommentAnchors';
+import {
+  canLocateDiscussion,
+  type CommentSelection,
+  selectedAnchor,
+  showDiscussion
+} from './extension/articleCommentAnchors';
 import {ARTICLE_SCHEMA, supportsArticleSchema} from '@/services/arte-article/contract';
 import {
   type ArticleDetail,
@@ -48,7 +59,7 @@ import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
-import {useArticleNavigation} from './ArticleSidebarLayout';
+import {useArticleDiscussionSlot, useArticleNavigation} from './ArticleSidebarLayout';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
 import {exportPdf} from '@/utils/fileUtil';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
@@ -451,7 +462,8 @@ function EditorSession({
   const clean = !model.dirty && !model.pending && !markdownDirty;
   const canWrite = editable && editing && !markdownDirty;
   const canvasAccess = useMemo(() => classicLayout ? {editable: canWrite} : null, [classicLayout, canWrite]);
-  const canComment = classicLayout ? canRevise : !!collaboration;
+  const commentBase = clean && !model.draft;
+  const discussionSlot = useArticleDiscussionSlot();
   const shareTarget = useMemo(() => resource(detail.article.scope, 'article', detail.article.articleId), [detail.article]);
   const [aiOpen, setAiOpen] = useState(!!aiConversationId);
   const [aiVisited, setAiVisited] = useState(!!aiConversationId);
@@ -494,7 +506,10 @@ function EditorSession({
     }
   };
   const [panel, setPanel] = useState<'discussion' | 'export' | 'publication' | 'sharing/links'>();
-  const [anchor, setAnchor] = useState<Anchor>();
+  const [commentSelection, setCommentSelection] = useState<CommentSelection>();
+  const [selectedThreadId, setSelectedThreadId] = useState('');
+  const [pendingLocation, setPendingLocation] = useState<Discussion>();
+  const captureRequest = useRef(0);
   const [uploading, setUploading] = useState(false);
   const uploadInFlight = useRef(false);
   const [remoteUrl, setRemoteUrl] = useState<string>();
@@ -510,7 +525,7 @@ function EditorSession({
     if (local) localFiles.current.delete(id);
     return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
-  const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, clean && !model.draft);
+  const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const currentRevision = useRef(model.revisionNo);
   currentRevision.current = model.revisionNo;
@@ -603,16 +618,61 @@ function EditorSession({
       setUploading(false);
     }
   };
+  const captureCommentSelection = () => {
+    if (!commentBase) throw new Error('请先保存正文，再选择批注位置。');
+    if (!editor || format === 'markdown' || editor.state.selection.empty) {
+      throw new Error('请在已保存的富文本正文中选中文字。');
+    }
+    return selectedAnchor(editor, model.revisionNo);
+  };
+  const showDiscussions = () => {
+    if (classicLayout && discussionSlot) discussionSlot.open();
+    else setPanel('discussion');
+  };
   const openDiscussions = async () => {
-    setAnchor(undefined);
-    if (clean && !model.draft && editor && !editor.state.selection.empty) {
+    showDiscussions();
+    const request = ++captureRequest.current;
+    if (editor && format !== 'markdown' && !editor.state.selection.empty) {
       try {
-        setAnchor(await selectedAnchor(editor, model.revisionNo));
+        const selection = await captureCommentSelection();
+        if (request === captureRequest.current && !editor.isDestroyed) {
+          setCommentSelection(selection);
+          setUiError('');
+        }
       } catch (failure) {
-        setUiError(errorText(failure));
+        if (request === captureRequest.current) {
+          setCommentSelection(undefined);
+          setUiError(errorText(failure));
+        }
       }
     }
-    setPanel('discussion');
+  };
+  const locateDiscussion = (discussion: Discussion) => {
+    if (!commentBase || !editor || !canLocateDiscussion(discussion, model.revisionNo)) return;
+    if (!classicLayout || !discussionSlot) setPanel(undefined);
+    if (classicLayout && format === 'markdown') {
+      selectFormat('split');
+      setPendingLocation(discussion);
+    } else {
+      showDiscussion(editor, discussion.thread.anchor);
+    }
+  };
+  useEffect(() => {
+    if (!pendingLocation || format === 'markdown') return;
+    setPendingLocation(undefined);
+    if (editor && commentBase && canLocateDiscussion(pendingLocation, model.revisionNo)) {
+      showDiscussion(editor, pendingLocation.thread.anchor);
+    }
+  }, [pendingLocation, format, editor, commentBase, model.revisionNo]);
+  const discussionProps = {
+    target, subjectId, loginName, state: discussions, selection: commentSelection,
+    clearSelection: () => {
+      captureRequest.current++;
+      setCommentSelection(undefined);
+    },
+    captureSelection: captureCommentSelection, clean: commentBase, revision: model.revisionNo,
+    canComment: canRevise, canEditArticle: currentDetail.editable, selectedThreadId,
+    onSelectThread: setSelectedThreadId, onLocate: locateDiscussion, governance,
   };
   const setMarkdownText = (value: string) => {
     if (!editor || !editable || !editing) return;
@@ -677,7 +737,13 @@ function EditorSession({
   ] : [];
 
   const editorBody = <div className={`h-full min-h-0 min-w-0 flex-1 ${editorStyles.richTextArea}`}>
-    <div className="tiptap-editor-content">
+    <div className="tiptap-editor-content" onClick={event => {
+      if (!(event.target instanceof Element) || !editor?.state.selection.empty) return;
+      const threadId = event.target.closest('[data-comment-thread]')?.getAttribute('data-comment-thread');
+      if (!threadId) return;
+      setSelectedThreadId(threadId);
+      showDiscussions();
+    }}>
       <ArticleAttachmentContext.Provider value={collaboration ? attachmentLoader : null}>
         <ArticleCanvasContext.Provider value={canvasAccess}>
           <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
@@ -728,7 +794,7 @@ function EditorSession({
                              hasCover={!!currentDetail.metadata.cover} coverDisabled={!canWrite || !clean}
                              onCover={editing && currentDetail.editable ? () => setCoverOpen(true) : undefined}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
-                             onComment={canComment ? () => void openDiscussions() : undefined}
+                             onComment={canRevise ? () => void openDiscussions() : undefined}
                              onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
                              onContinue={aiWriting ? () => openEditorAction('CONTINUE', true) : undefined}
                              onExport={currentDetail.exportable ? value => void exportArticle(value) : undefined}
@@ -756,9 +822,13 @@ function EditorSession({
                                          if (!saved) throw new Error('封面未保存，请处理当前保存状态后重试。');
                                        }} onSuccess={() => setCoverOpen(false)}/>}
       {sharingOpen && <ArticleSharingPanel target={shareTarget} editorSharing onClose={() => setSharingOpen(false)}/>}
-      {canComment && <ArticleDiscussionPanel editor={editor} target={target} subjectId={subjectId}
-                                             open={panel === 'discussion'} close={() => setPanel(undefined)}
-                                             state={discussions} anchor={anchor} clean={clean}/>}
+      {discussionSlot?.target && createPortal(collaboration
+          ? <ArticleDiscussionPanel {...discussionProps} active={discussionSlot.active}/>
+          : <div className="p-3"><Typography.Text type="secondary">当前未启用文章批注。</Typography.Text></div>,
+        discussionSlot.target)}
+      {!discussionSlot && collaboration && <ArticleDiscussionDrawer {...discussionProps}
+                                                                    active={panel === 'discussion'}
+                                                                    close={() => setPanel(undefined)}/>}
       {panel === 'export' && <ArticleExportPanel target={target} revisionNo={model.revisionNo} open
                                                  close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>}
       {editorAction &&
@@ -856,9 +926,7 @@ function EditorSession({
           },
         })}>移入回收站</Button>
       </Space>
-      <ArticleDiscussionPanel editor={editor} target={target} subjectId={subjectId} open={panel === 'discussion'}
-                              close={() => setPanel(undefined)} state={discussions} anchor={anchor}
-                              clean={clean && !model.draft} governance={governance}/>
+      <ArticleDiscussionDrawer {...discussionProps} active={panel === 'discussion'} close={() => setPanel(undefined)}/>
       <ArticleExportPanel target={target} revisionNo={model.revisionNo} open={panel === 'export'}
                           close={() => setPanel(undefined)}/>
       {(panel === 'publication' || panel === 'sharing/links') &&

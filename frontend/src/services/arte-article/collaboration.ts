@@ -18,6 +18,7 @@ export interface Comment {
   body: string;
   state: string;
   version: number;
+  createdAt?: string;
 }
 
 export interface Discussion {
@@ -30,6 +31,7 @@ export interface Discussion {
     anchorNeedsConfirmation: boolean
   };
   comments: Comment[];
+  checkedRevisionNo: number;
 }
 
 export interface Attachment {

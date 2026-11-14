@@ -24,7 +24,12 @@ export const ArticleCommentAnchors = Extension.create({
 
 const leafText = (node: Node) => node.type.name === 'hardBreak' ? '\n' : '';
 
-export async function selectedAnchor(editor: Editor, revisionNo: number): Promise<Anchor> {
+export interface CommentSelection {
+  anchor: Anchor;
+  text: string;
+}
+
+export async function selectedAnchor(editor: Editor, revisionNo: number): Promise<CommentSelection> {
   const {from, to, $from, $to} = editor.state.selection;
   const node = $from.parent;
   if (from === to || !$from.sameParent($to) || !node.isTextblock || !node.attrs.nodeId) {
@@ -34,8 +39,11 @@ export async function selectedAnchor(editor: Editor, revisionNo: number): Promis
   const text = node.textBetween($from.parentOffset, $to.parentOffset, '', leafText);
   if (!text) throw new Error('请选中正文中的文字');
   return {
-    revisionNo, nodeId: node.attrs.nodeId, start, end: start + text.length,
-    selectedTextDigest: await digest(new TextEncoder().encode(text).buffer)
+    anchor: {
+      revisionNo, nodeId: node.attrs.nodeId, start, end: start + text.length,
+      selectedTextDigest: await digest(new TextEncoder().encode(text).buffer)
+    },
+    text,
   };
 }
 
@@ -52,8 +60,14 @@ function position(node: Node, textOffset: number): number | undefined {
   return result;
 }
 
-export function markDiscussions(editor: Editor, discussions: Discussion[]) {
-  const active = discussions.filter(({thread}) => !thread.anchorNeedsConfirmation && thread.state === 'OPEN');
+export function canLocateDiscussion(discussion: Discussion, revision: number) {
+  return discussion.checkedRevisionNo === revision && !discussion.thread.anchorNeedsConfirmation;
+}
+
+export function markDiscussions(editor: Editor, discussions: Discussion[], revision: number, selectedThreadId?: string) {
+  if (editor.isDestroyed) return;
+  const active = discussions.filter(discussion => canLocateDiscussion(discussion, revision)
+    && (discussion.thread.state === 'OPEN' || discussion.thread.id === selectedThreadId));
   const decorations: Decoration[] = [];
   editor.state.doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
@@ -64,15 +78,16 @@ export function markDiscussions(editor: Editor, discussions: Discussion[]) {
       if (start !== undefined && end !== undefined && start < end) {
         decorations.push(Decoration.inline(pos + 1 + start, pos + 1 + end, {
           'data-comment-thread': thread.id,
-          style: 'background: color-mix(in srgb, #eab308 24%, transparent); text-decoration: underline dotted #a16207',
+          style: `cursor: pointer; background: color-mix(in srgb, #eab308 ${thread.id === selectedThreadId ? 48 : 24}%, transparent); text-decoration: underline dotted #a16207`,
         }));
       }
     }
   });
-  if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(marks, DecorationSet.create(editor.state.doc, decorations)));
+  editor.view.dispatch(editor.state.tr.setMeta(marks, DecorationSet.create(editor.state.doc, decorations)));
 }
 
 export function showDiscussion(editor: Editor, anchor: Anchor) {
+  if (editor.isDestroyed) return;
   editor.state.doc.descendants((node, pos) => {
     if (!node.isTextblock || node.attrs.nodeId !== anchor.nodeId) return;
     const start = position(node, anchor.start);

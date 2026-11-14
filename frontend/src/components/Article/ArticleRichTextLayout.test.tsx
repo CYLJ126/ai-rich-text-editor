@@ -1,17 +1,29 @@
 import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import type {Editor} from '@tiptap/core';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
-import {type ArticleDetail, locateWritingArticle, submitArticleWrite} from '@/services/arte-article/writing';
+import {type Anchor, collaborationWrite, digest, type Discussion} from '@/services/arte-article/collaboration';
+import {
+  type ArticleDetail,
+  articlePost,
+  locateWritingArticle,
+  submitArticleWrite
+} from '@/services/arte-article/writing';
 import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
+  articlePost: vi.fn(async () => []),
   locateWritingArticle: vi.fn(),
   submitArticleWrite: vi.fn(),
+}));
+vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
+  collaborationWrite: vi.fn(),
 }));
 
 const detail: ArticleDetail = {
@@ -63,6 +75,7 @@ describe('原版文章内容页', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    vi.mocked(articlePost).mockResolvedValue([]);
   });
 
   it('从文章路由打开，使用原版工具栏和后端文章范围保存标题及 Markdown 修改', async () => {
@@ -281,10 +294,97 @@ describe('原版文章内容页', () => {
     expect(await screen.findByRole('button', {name: '修订模式'})).toBeInTheDocument();
     const comment = await screen.findByRole('button', {name: '添加批注'});
     fireEvent.click(comment);
-    expect(await screen.findByText('文章批注')).toBeInTheDocument();
+    const sidebar = within(screen.getByRole('complementary'));
+    expect(await sidebar.findByRole('region', {name: '文章批注'})).toBeVisible();
+    expect(sidebar.getByRole('button', {name: '批注'})).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveAttribute('readonly');
     expect((await screen.findByText('原来的正文')).closest('.tiptap')).toHaveAttribute('contenteditable', 'false');
     expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('从收起的侧栏创建选区批注，并从正文高亮打开同一线程', async () => {
+    let items: Discussion[] = [];
+    vi.mocked(articlePost).mockImplementation(async (_path, body) => {
+      const {threadId} = body as { threadId?: string };
+      return items.filter(item => item.thread.id === threadId) as never;
+    });
+    vi.mocked(collaborationWrite).mockImplementation(async (_path, fields) => {
+      const {anchor, body} = fields as { anchor: Anchor; body: string };
+      items = [{
+        checkedRevisionNo: detail.article.revisionNo,
+        thread: {id: 'thread', anchor, creator: 'owner', state: 'OPEN', version: 0, anchorNeedsConfirmation: false},
+        comments: [{id: 'first', author: 'owner', body, state: 'ACTIVE', version: 0}],
+      }];
+      return {value: {id: 'thread'}} as never;
+    });
+    openArticle({editable: false, commentable: true}, true);
+    const content = await screen.findByText('原来的正文');
+    const dom = content.closest('.tiptap') as HTMLElement & { editor: Editor };
+    const sidebar = screen.getByRole('complementary');
+    const splitter = sidebar.parentElement!.parentElement!;
+    Object.defineProperty(splitter, 'offsetWidth', {value: 1000});
+    const boxSize = [{inlineSize: 1000, blockSize: 0}];
+    await act(async () => notifySplitterResize([{
+      target: splitter, contentRect: new DOMRect(0, 0, 1000, 0), borderBoxSize: boxSize, contentBoxSize: boxSize,
+      devicePixelContentBoxSize: boxSize,
+    }]));
+    fireEvent.click(screen.getByRole('button', {name: 'Toggle end panel'}));
+    expect(screen.queryByRole('complementary')).toBeNull();
+    act(() => {
+      dom.editor.commands.setTextSelection({from: 1, to: 3});
+    });
+    fireEvent.click(screen.getByRole('button', {name: '添加批注'}));
+    const panel = within(await screen.findByRole('region', {name: '文章批注'}));
+    const composer = await panel.findByRole('textbox', {name: '添加选区批注'});
+    expect(composer).toHaveFocus();
+    expect(panel.getByText('原来')).toBeVisible();
+    fireEvent.change(composer, {target: {value: '请补充上下文'}});
+    fireEvent.click(panel.getByRole('button', {name: /^提\s*交$/}));
+    expect(await panel.findByText('请补充上下文', {selector: 'p'})).toBeVisible();
+    expect(collaborationWrite).toHaveBeenCalledWith('comments/createThread', {
+      target: {scope: detail.article.scope, articleId: 'doc'}, body: '请补充上下文', anchor: {
+        revisionNo: 3, nodeId: 'p1', start: 0, end: 2,
+        selectedTextDigest: await digest(new TextEncoder().encode('原来').buffer),
+      },
+    }, expect.any(String));
+    expect(articlePost).toHaveBeenCalledWith('comments/listThreads', {
+      target: {scope: detail.article.scope, articleId: 'doc'}, threadId: 'thread',
+    }, expect.any(AbortSignal));
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+
+    fireEvent.click(within(sidebar).getByRole('button', {name: '章节'}));
+    act(() => {
+      dom.editor.commands.setTextSelection(1);
+    });
+    const highlight = dom.querySelector('[data-comment-thread="thread"]')!;
+    expect(highlight).toHaveTextContent('原来');
+    fireEvent.click(highlight);
+    expect(await panel.findByRole('button', {name: '收起线程'})).toBeVisible();
+  });
+
+  it('允许只读用户筛选和查看线程，并禁止定位旧校验结果', async () => {
+    const anchor = {revisionNo: 2, nodeId: 'p1', start: 0, end: 2, selectedTextDigest: 'digest'};
+    const thread = {id: 'open', creator: 'owner', state: 'OPEN', version: 0, anchorNeedsConfirmation: false, anchor};
+    vi.mocked(articlePost).mockResolvedValue([
+      {checkedRevisionNo: 4, thread, comments: [{id: 'first', author: 'owner', body: '未解决的评论'}]},
+      {
+        checkedRevisionNo: 3, thread: {...thread, id: 'resolved', state: 'RESOLVED', anchorNeedsConfirmation: true},
+        comments: [{id: 'second', author: 'owner', body: '已解决的评论'}]
+      },
+    ]);
+    openArticle({editable: false}, true);
+    const sidebar = within(await screen.findByRole('complementary'));
+    fireEvent.click(sidebar.getByRole('button', {name: '批注'}));
+    const panel = within(await sidebar.findByRole('region', {name: '文章批注'}));
+    expect(await panel.findByText('未解决的评论')).toBeVisible();
+    fireEvent.click(panel.getByRole('button', {name: '查看线程'}));
+    expect(panel.queryByRole('button', {name: '定位选区'})).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', {name: '回复'})).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', {name: /删除|编辑|解决/})).not.toBeInTheDocument();
+    fireEvent.click(panel.getByText('已解决', {exact: true}));
+    expect(panel.getByText('已解决的评论')).toBeVisible();
+    expect(panel.getByText('锚点需确认')).toBeVisible();
+    expect(collaborationWrite).not.toHaveBeenCalled();
   });
 
   it('切换目录文章前确认未保存的修改', async () => {

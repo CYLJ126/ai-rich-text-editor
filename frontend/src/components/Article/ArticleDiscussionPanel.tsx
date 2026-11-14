@@ -1,202 +1,471 @@
 import type {Editor} from '@tiptap/core';
-import {Alert, Button, Drawer, Input, Modal, Select, Space, Tag, Typography} from 'antd';
-import {useCallback, useEffect, useState} from 'react';
-import {type Anchor, collaborationWrite, type Comment, type Discussion} from '@/services/arte-article/collaboration';
+import {Alert, Button, Drawer, Empty, Input, Modal, Segmented, Select, Spin, Tag, Typography} from 'antd';
+import type {TextAreaRef} from 'antd/es/input/TextArea';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {AiApiError} from '@/services/arte-ai/request';
+import {collaborationWrite, type Comment, type Discussion} from '@/services/arte-article/collaboration';
 import {governanceRead} from '@/services/arte-article/governance';
 import {articlePost, type ArticleTarget} from '@/services/arte-article/writing';
-import {markDiscussions, showDiscussion} from './extension/articleCommentAnchors';
+import {canLocateDiscussion, type CommentSelection, markDiscussions} from './extension/articleCommentAnchors';
 
-export function useArticleDiscussions(editor: Editor | null, target: ArticleTarget, revision: number, enabled: boolean, clean: boolean) {
+const threadPageSize = 20;
+const replyPageSize = 50;
+
+export function useArticleDiscussions(editor: Editor | null, target: ArticleTarget, revision: number, enabled: boolean,
+                                      clean: boolean, selectedThreadId?: string) {
   const {articleId, scope: {tenantId, workspaceId}} = target;
   const [items, setItems] = useState<Discussion[]>([]);
   const [error, setError] = useState('');
-  const [threadPage, setThreadPage] = useState(1);
+  const [loading, setLoading] = useState(false);
   const [more, setMore] = useState(false);
-  const reload = useCallback(async (signal?: AbortSignal, size = 20) => {
-    if (!enabled) return;
+  const loadedPage = useRef(0);
+  const request = useRef<AbortController>(null);
+  const pinnedThread = useRef<string>(undefined);
+  const load = useCallback(async (append: boolean) => {
+    if (!enabled || (append && request.current)) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const first = append ? loadedPage.current + 1 : 1;
+    const last = append ? first : Math.max(1, loadedPage.current);
+    setLoading(true);
+    setError('');
     try {
-      const page = await articlePost<Discussion[]>('comments/listThreads', {
-        target: {articleId, scope: {tenantId, workspaceId}}, page: {current: 1, size},
-      }, signal);
-      if (!signal?.aborted) {
-        setItems(page);
-        setMore(page.length === size && size < 100);
-        setError('');
+      const next: Discussion[] = [];
+      let page = first;
+      let hasMore = false;
+      for (; page <= last; page++) {
+        const records = await articlePost<Discussion[]>('comments/listThreads', {
+          target: {articleId, scope: {tenantId, workspaceId}}, page: {current: page, size: threadPageSize},
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+        next.push(...records);
+        if (pinnedThread.current && records.some(item => item.thread.id === pinnedThread.current)) {
+          pinnedThread.current = undefined;
+        }
+        hasMore = records.length === threadPageSize;
+        if (!hasMore) break;
       }
+      const pinned = pinnedThread.current;
+      if (!append && pinned && !next.some(item => item.thread.id === pinned)) {
+        try {
+          const records = await articlePost<Discussion[]>('comments/listThreads', {
+            target: {articleId, scope: {tenantId, workspaceId}}, threadId: pinned,
+          }, controller.signal);
+          if (controller.signal.aborted) return;
+          next.push(...records);
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          if (!(failure instanceof AiApiError) || failure.httpStatus !== 404) throw failure;
+          if (pinnedThread.current === pinned) pinnedThread.current = undefined;
+        }
+      }
+      loadedPage.current = Math.min(page, last);
+      setItems(previous => {
+        const existing = append ? previous : [];
+        return Array.from(new Map([...existing, ...next].map(item => [item.thread.id, item])).values());
+      });
+      setMore(hasMore);
     } catch (failure) {
-      if (!signal?.aborted) setError(errorText(failure));
+      if (controller.signal.aborted) return;
+      if (failure instanceof AiApiError && [401, 403, 404].includes(failure.httpStatus)) {
+        loadedPage.current = 0;
+        pinnedThread.current = undefined;
+        setItems([]);
+        setMore(false);
+      }
+      setError(errorText(failure));
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
     }
   }, [articleId, tenantId, workspaceId, enabled]);
+
   useEffect(() => {
-    const controller = new AbortController();
-    void reload(controller.signal, threadPage * 20);
-    return () => controller.abort();
-  }, [reload, revision, threadPage]);
+    if (enabled) void load(false);
+    else {
+      loadedPage.current = 0;
+      pinnedThread.current = undefined;
+      setItems([]);
+      setMore(false);
+      setLoading(false);
+      setError('');
+    }
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [load, revision, enabled]);
+
   useEffect(() => {
-    if (editor && enabled) markDiscussions(editor, clean ? items : []);
-  }, [editor, enabled, clean, items]);
+    if (editor) markDiscussions(editor, enabled && clean ? items : [], revision, selectedThreadId);
+  }, [editor, enabled, clean, items, revision, selectedThreadId]);
+
   return {
-    items,
-    error,
-    reload: () => reload(undefined, threadPage * 20),
-    more,
-    next: () => setThreadPage(value => value + 1)
+    items, error, loading, more, reload: (threadId?: string) => {
+      if (threadId) pinnedThread.current = threadId;
+      return load(false);
+    }, next: () => load(true)
   };
 }
 
-export function ArticleDiscussionPanel({editor, target, subjectId, open, close, state, anchor, clean, governance}:
-                                       {
-                                         editor: Editor | null;
-                                         target: ArticleTarget;
-                                         subjectId: string;
-                                         open: boolean;
-                                         close: () => void;
-                                         state: ReturnType<typeof useArticleDiscussions>;
-                                         anchor: Anchor | undefined;
-                                         clean: boolean;
-                                         governance?: boolean
-                                       }) {
+interface DiscussionPanelProps {
+  target: ArticleTarget;
+  subjectId: string;
+  loginName?: string | null;
+  state: ReturnType<typeof useArticleDiscussions>;
+  selection?: CommentSelection;
+  clearSelection: () => void;
+  captureSelection: () => Promise<CommentSelection>;
+  clean: boolean;
+  revision: number;
+  active: boolean;
+  canComment: boolean;
+  canEditArticle: boolean;
+  selectedThreadId?: string;
+  onSelectThread: (id: string) => void;
+  onLocate: (discussion: Discussion) => void;
+  governance?: boolean;
+}
+
+export function ArticleDiscussionDrawer({active, close, ...props}: DiscussionPanelProps & { close: () => void }) {
+  return <Drawer open={active} onClose={close} title="文章批注" width={460}>
+    <ArticleDiscussionPanel {...props} active={active}/>
+  </Drawer>;
+}
+
+type Composer = { kind: 'reply'; threadId: string } | { kind: 'edit'; threadId: string; comment: Comment };
+type Operation = 'createThread' | 'reply' | 'edit' | 'delete' | 'resolve' | 'reopen' | 'reanchor' | 'deleteThread';
+
+export function ArticleDiscussionPanel({
+                                         target,
+                                         subjectId,
+                                         loginName,
+                                         active,
+                                         state,
+                                         selection,
+                                         clearSelection,
+                                         captureSelection,
+                                         clean,
+                                         revision,
+                                         canComment,
+                                         canEditArticle,
+                                         selectedThreadId,
+                                         onSelectThread,
+                                         onLocate,
+                                         governance,
+                                       }: DiscussionPanelProps) {
+  const [filter, setFilter] = useState<'OPEN' | 'RESOLVED'>('OPEN');
   const [text, setText] = useState('');
-  const [threadId, setThreadId] = useState('');
-  const [comment, setComment] = useState<Comment>();
-  const [extraReplies, setExtraReplies] = useState<Record<string, Comment[]>>({});
-  const [replyPages, setReplyPages] = useState<Record<string, number>>({});
+  const [composer, setComposer] = useState<Composer>();
+  const [replies, setReplies] = useState<Record<string, { items: Comment[]; page: number; more: boolean }>>({});
+  const [loadingReplies, setLoadingReplies] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [mentionSubjects, setMentionSubjects] = useState<string[]>([]);
   const [confirm, context] = Modal.useModal();
+  const input = useRef<TextAreaRef>(null);
+  const threadList = useRef<HTMLDivElement>(null);
+  const write = useRef<{ payload: string; key: string }>(null);
+  const inFlight = useRef(false);
+  const replyRequest = useRef<AbortController>(null);
+  const {items, reload} = state;
   const {articleId, scope: {tenantId, workspaceId}} = target;
+  const selected = items.find(item => item.thread.id === selectedThreadId);
+  const pendingAnchor = clean && selection?.anchor.revisionNo === revision ? selection.anchor : undefined;
+  const composerThread = composer && items.find(({thread}) => thread.id === composer.threadId);
 
   useEffect(() => {
     setMentionSubjects([]);
-    if (!open || !governance) return;
+    if (!active || !canComment || !governance) return;
     const controller = new AbortController();
     void governanceRead<string[]>('reviews/reviewers', {
-      target: {articleId, scope: {tenantId, workspaceId}},
-      page: 1
+      target: {articleId, scope: {tenantId, workspaceId}}, page: 1,
     }, controller.signal)
       .then(value => {
         if (!controller.signal.aborted) setMentionSubjects(value.filter(id => id !== subjectId));
       })
-      .catch(failure => {
-        if (!controller.signal.aborted) setError(errorText(failure));
+      .catch(() => {
       });
     return () => controller.abort();
-  }, [articleId, governance, open, subjectId, tenantId, workspaceId]);
+  }, [active, canComment, articleId, governance, subjectId, tenantId, workspaceId]);
 
-  const execute = async (operation: string, fields: object) => {
+  useEffect(() => {
+    setReplies({});
+    setLoadingReplies(undefined);
+    return () => replyRequest.current?.abort();
+  }, [items]);
+
+  useEffect(() => {
+    if (selected?.thread.state === 'OPEN' || selected?.thread.state === 'RESOLVED') {
+      setFilter(selected.thread.state);
+    }
+  }, [selected?.thread.id, selected?.thread.state]);
+
+  useEffect(() => {
+    if (!active || !selectedThreadId) return;
+    const card = Array.from(threadList.current?.children ?? [])
+      .find(element => (element as HTMLElement).dataset.threadId === selectedThreadId);
+    card?.scrollIntoView?.({block: 'nearest'});
+  }, [active, selected?.thread.id, filter]);
+
+  useEffect(() => {
+    if (!selection) return;
+    setText('');
+    setComposer(undefined);
+    setError('');
+  }, [selection]);
+
+  useEffect(() => {
+    if (active && canComment && (pendingAnchor || composer)) input.current?.focus();
+  }, [active, canComment, pendingAnchor, composer]);
+
+  const clearComposer = () => {
+    setText('');
+    setComposer(undefined);
+    clearSelection();
+  };
+
+  const execute = async (operation: Operation, fields: object, onSuccess?: (id: string) => void) => {
+    if (inFlight.current) return;
+    const body = {target, ...fields};
+    const payload = JSON.stringify([operation, body]);
+    const key = write.current?.payload === payload ? write.current.key : crypto.randomUUID();
+    write.current = {payload, key};
+    inFlight.current = true;
     setBusy(true);
     setError('');
     try {
-      await collaborationWrite(`comments/${operation}`, {target, ...fields});
-      setText('');
-      setComment(undefined);
-      setExtraReplies({});
-      setReplyPages({});
-      await state.reload();
+      const receipt = await collaborationWrite<{ id: string }>(`comments/${operation}`, body, key);
+      write.current = null;
+      onSuccess?.(receipt.value.id);
+      await reload(operation === 'createThread' ? receipt.value.id : undefined);
     } catch (failure) {
-      setError(errorText(failure));
+      if (failure instanceof AiApiError) {
+        if (failure.code === 'STALE_ANCHOR') {
+          setError('正式正文已变化。请打开最新版本并重新选中文字。');
+        } else if (failure.httpStatus === 409) {
+          setError('批注已变化，已请求最新状态。请核对后重试。');
+        } else {
+          setError(errorText(failure));
+        }
+        if ([401, 403, 404, 409].includes(failure.httpStatus)) await reload();
+      } else {
+        setError(errorText(failure));
+      }
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   const submit = () => {
     const body = text.trim();
-    if (!body) return;
-    if (comment) void execute('edit', {threadId, commentId: comment.id, body, expectedVersion: comment.version});
-    else if (threadId) {
-      const thread = state.items.find(item => item.thread.id === threadId)?.thread;
-      if (thread) void execute('reply', {threadId, body, expectedVersion: thread.version});
-    } else if (clean && anchor) void execute('createThread', {anchor, body});
+    if (!canComment || !body) return;
+    if (composer?.kind === 'edit') {
+      const {threadId, comment} = composer;
+      void execute('edit', {threadId, commentId: comment.id, body, expectedVersion: comment.version}, clearComposer);
+    } else if (composer?.kind === 'reply') {
+      const thread = items.find(item => item.thread.id === composer.threadId)?.thread;
+      if (thread?.state === 'OPEN') {
+        void execute('reply', {threadId: thread.id, body, expectedVersion: thread.version}, clearComposer);
+      }
+    } else if (pendingAnchor) {
+      void execute('createThread', {anchor: pendingAnchor, body}, id => {
+        clearComposer();
+        onSelectThread(id);
+        setFilter('OPEN');
+      });
+    }
   };
 
-  return <Drawer open={open} onClose={close} title="文章批注" width={460}>
+  const loadReplies = async (threadId: string) => {
+    if (replyRequest.current && !replyRequest.current.signal.aborted) return;
+    const controller = new AbortController();
+    replyRequest.current = controller;
+    setLoadingReplies(threadId);
+    try {
+      const previous = replies[threadId];
+      const page = (previous?.page ?? 1) + 1;
+      const next = await articlePost<Comment[]>('comments/listReplies', {
+        target, threadId, page: {current: page, size: replyPageSize},
+      }, controller.signal);
+      if (!controller.signal.aborted) {
+        setReplies(current => ({
+          ...current, [threadId]: {
+            items: [...(previous?.items ?? []), ...next], page, more: next.length === replyPageSize,
+          }
+        }));
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorText(failure));
+    } finally {
+      if (replyRequest.current === controller) {
+        replyRequest.current = null;
+        setLoadingReplies(undefined);
+      }
+    }
+  };
+
+  const reanchor = async (thread: Discussion['thread']) => {
+    setError('');
+    try {
+      const next = await captureSelection();
+      confirm.confirm({
+        title: '将批注定位到这段文字？',
+        content: <blockquote
+          className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{next.text}</blockquote>,
+        onOk: () => execute('reanchor', {
+          threadId: thread.id, expectedVersion: thread.version, anchor: next.anchor,
+        }, clearSelection),
+      });
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  };
+
+  const filtered = items.filter(({thread}) => thread.state === filter);
+  const composing = canComment && (composer || selection);
+  const composerCanSubmit = composer?.kind === 'reply'
+    ? composerThread?.thread.state === 'OPEN'
+    : composer?.kind === 'edit'
+      ? !!composerThread
+      : !!pendingAnchor;
+
+  return <section aria-label="文章批注" className="flex h-full min-h-0 flex-col">
     {context}
-    <Space direction="vertical" className="w-full" size="large">
+    <div className="space-y-3 border-b border-[var(--ant-color-border-secondary)] p-3">
+      <Segmented<'OPEN' | 'RESOLVED'> block size="small"
+                                      options={[{value: 'OPEN', label: '未解决'}, {value: 'RESOLVED', label: '已解决'}]}
+                                      value={filter} onChange={value => {
+        setFilter(value);
+        onSelectThread('');
+      }}/>
       {(error || state.error) && <Alert type="warning" title={error || state.error} showIcon/>}
-      {state.items.map(({thread, comments}) => <section key={thread.id} className="space-y-2 border-b pb-3">
-        <Space wrap>
-          <Tag>{thread.state === 'RESOLVED' ? '已解决' : '讨论中'}</Tag>
-          <Tag color={thread.anchorNeedsConfirmation ? 'warning' : 'default'}>
-            {thread.anchorNeedsConfirmation ? '锚点需确认' : `修订 ${thread.anchor.revisionNo}`}
-          </Tag>
-          {clean && editor && !thread.anchorNeedsConfirmation &&
-            <Button type="link" size="small" onClick={() => {
-              close();
-              showDiscussion(editor, thread.anchor);
-            }}>定位选区</Button>}
-        </Space>
-        {[...comments, ...(extraReplies[thread.id] ?? [])].map(item => <div key={item.id}>
-          <Typography.Text type="secondary">{item.author}</Typography.Text>
-          <p className="whitespace-pre-wrap break-words">{item.state === 'DELETED' ? '此评论已删除' : item.body}</p>
-          {item.state === 'ACTIVE' && <Space>
-            {item.author === subjectId && <Button size="small" type="link" onClick={() => {
-              setThreadId(thread.id);
-              setComment(item);
-              setText(item.body);
-            }}>编辑</Button>}
-            <Button size="small" danger type="link" onClick={() => confirm.confirm({
-              title: '删除这条评论？',
-              onOk: () => execute('delete', {threadId: thread.id, commentId: item.id, expectedVersion: item.version}),
-            })}>删除</Button>
-          </Space>}
-        </div>)}
-        {comments.length === 50 && (extraReplies[thread.id]?.length ?? 0) % 50 === 0 &&
-          <Button type="link" size="small" onClick={async () => {
-            try {
-              const current = (replyPages[thread.id] ?? 1) + 1;
-              const next = await articlePost<Comment[]>('comments/listReplies', {
-                target,
-                threadId: thread.id,
-                page: {current, size: 50}
-              });
-              setReplyPages(values => ({...values, [thread.id]: current}));
-              setExtraReplies(values => ({...values, [thread.id]: [...(values[thread.id] ?? []), ...next]}));
-            } catch (failure) {
-              setError(errorText(failure));
-            }
-          }}>更多回复</Button>}
-        <Space wrap>
-          {thread.state === 'OPEN' && <Button size="small" onClick={() => {
-            setThreadId(thread.id);
-            setComment(undefined);
-            setText('');
-          }}>回复</Button>}
-          <Button size="small" disabled={busy}
-                  onClick={() => void execute(thread.state === 'OPEN' ? 'resolve' : 'reopen',
-                    {
-                      threadId: thread.id,
-                      expectedVersion: thread.version
-                    })}>{thread.state === 'OPEN' ? '解决' : '重开'}</Button>
-          {clean && anchor && thread.anchorNeedsConfirmation &&
-            <Button size="small" disabled={busy} onClick={() => void execute('reanchor',
-              {threadId: thread.id, expectedVersion: thread.version, anchor})}>重定位到当前选区</Button>}
-        </Space>
-      </section>)}
-      {state.more && <Button onClick={state.next}>更多批注</Button>}
-      {(threadId || (clean && anchor)) ? <Space direction="vertical" className="w-full">
-        <Input.TextArea value={text} onChange={event => setText(event.target.value)} maxLength={4000} showCount
-                        placeholder={comment ? '编辑评论' : threadId ? '回复线程' : '对当前选区添加批注'}/>
-        {!comment && mentionSubjects.length > 0 && <Select aria-label="提及文章协作者" placeholder="@ 提及协作者"
-                                                           showSearch value={undefined} disabled={busy}
-                                                           options={mentionSubjects.map(id => ({value: id, label: id}))}
-                                                           onChange={id => setText(previous => {
-                                                             const mention = `@{${id}}`;
-                                                             if (previous.includes(mention) || previous.length + mention.length + 2 > 4000) return previous;
-                                                             return `${previous.trimEnd()} ${mention} `.trimStart();
-                                                           })}/>}
-        <Space>
-          <Button type="primary" onClick={submit} loading={busy} disabled={!text.trim()}>提交</Button>
-          {threadId && <Button onClick={() => {
-            setThreadId('');
-            setComment(undefined);
-            setText('');
-          }}>取消</Button>}
-        </Space>
-      </Space> : <Typography.Text type="secondary">在已保存的正文段落中选中文字，再打开批注。</Typography.Text>}
-    </Space>
-  </Drawer>;
+      {state.error && <Button size="small" onClick={() => void reload()} loading={state.loading}>重试加载批注</Button>}
+      {composing ? <div className="space-y-2">
+        {!composer && selection && <blockquote
+          className="max-h-24 overflow-auto whitespace-pre-wrap break-words border-l-2 border-[var(--ant-color-border)] pl-2 text-sm">
+          {selection.text}
+        </blockquote>}
+        <Input.TextArea ref={input} value={text} onChange={event => setText(event.target.value)}
+                        aria-label={composer?.kind === 'edit' ? '编辑评论' : composer ? '回复线程' : '添加选区批注'}
+                        placeholder={composer?.kind === 'edit' ? '编辑评论' : composer ? '回复线程' : '对当前选区添加批注'}
+                        autoSize={{minRows: 2, maxRows: 5}} maxLength={8000} disabled={busy}/>
+        {composer?.kind !== 'edit' && mentionSubjects.length > 0 &&
+          <Select className="w-full" aria-label="提及文章协作者"
+                  placeholder="@ 提及协作者" showSearch value={undefined} disabled={busy}
+                  options={mentionSubjects.map(id => ({value: id, label: id}))}
+                  onChange={id => setText(previous => {
+                    const mention = `@{${id}}`;
+                    if (previous.includes(mention) || previous.length + mention.length + 2 > 8000) return previous;
+                    return `${previous.trimEnd()} ${mention} `.trimStart();
+                  })}/>}
+        {!composerCanSubmit && <Typography.Text type="secondary">
+          {composer ? '该线程已变化，请选择可操作的评论。' : '请在已保存的正文中重新选择文字。'}
+        </Typography.Text>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="small" onClick={clearComposer} disabled={busy}>取消</Button>
+          <Button size="small" type="primary" onClick={submit} loading={busy}
+                  disabled={!text.trim() || !composerCanSubmit}>提交</Button>
+        </div>
+      </div> : canComment && <Typography.Text type="secondary">
+        {clean ? '选中正文文字后，点击「添加批注」。' : '保存正文后可添加选区批注。'}
+      </Typography.Text>}
+    </div>
+
+    <div className="min-h-0 flex-1 overflow-auto p-3">
+      {state.loading && items.length === 0 && <Spin/>}
+      {!state.loading && !state.error && filtered.length === 0 &&
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+               description={state.more ? '已加载的批注中没有此状态的线程' : filter === 'OPEN' ? '暂无未解决的批注' : '暂无已解决的批注'}/>}
+      <div ref={threadList} className="space-y-3">
+        {filtered.map(discussion => {
+          const {thread, comments} = discussion;
+          const expanded = selectedThreadId === thread.id;
+          const canLocate = clean && canLocateDiscussion(discussion, revision);
+          const canManage = thread.creator === subjectId ? canComment : canEditArticle;
+          const visible = expanded ? [...comments, ...(replies[thread.id]?.items ?? [])] : comments.slice(0, 1);
+          const hasMore = replies[thread.id]?.more ?? comments.length === replyPageSize;
+          return <section key={thread.id} data-thread-id={thread.id}
+                          className={`space-y-2 rounded border p-3 ${expanded ? 'border-[var(--ant-color-primary)]' : 'border-[var(--ant-color-border-secondary)]'}`}>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button size="small" type="link" aria-expanded={expanded} onClick={() => {
+                onSelectThread(expanded ? '' : thread.id);
+                if (!expanded && canLocate) onLocate(discussion);
+              }}>{expanded ? '收起线程' : '查看线程'}</Button>
+              {thread.anchorNeedsConfirmation ? <Tag color="warning">锚点需确认</Tag> :
+                <Tag>修订 {thread.anchor.revisionNo}</Tag>}
+            </div>
+            {visible.map(item => {
+              const own = item.author === subjectId;
+              const canEdit = own && canComment;
+              return <div key={item.id} className="rounded bg-[var(--ant-color-fill-quaternary)] p-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-1 break-all text-xs">
+                  <Typography.Text strong>{own && loginName ? loginName : item.author}</Typography.Text>
+                  {item.createdAt && <Typography.Text type="secondary">
+                    <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+                  </Typography.Text>}
+                </div>
+                <p className="m-0 whitespace-pre-wrap break-words">{item.body}</p>
+                {expanded && <div className="flex flex-wrap justify-end">
+                  {canEdit && <Button size="small" type="link" disabled={busy} onClick={() => {
+                    clearSelection();
+                    setComposer({kind: 'edit', threadId: thread.id, comment: item});
+                    setText(item.body);
+                  }}>编辑评论</Button>}
+                  {(own ? canComment : canEditArticle) && <Button size="small" danger type="link" disabled={busy}
+                                                                  onClick={() => confirm.confirm({
+                                                                    title: '删除这条评论？',
+                                                                    onOk: () => execute('delete', {
+                                                                      threadId: thread.id,
+                                                                      commentId: item.id,
+                                                                      expectedVersion: item.version,
+                                                                    }, () => {
+                                                                      if (composer?.kind === 'edit' && composer.comment.id === item.id) clearComposer();
+                                                                    }),
+                                                                  })}>删除评论</Button>}
+                </div>}
+              </div>;
+            })}
+            {!comments.length && <Typography.Text type="secondary">此线程暂无可见评论</Typography.Text>}
+            {!expanded && comments.length > 1 &&
+              <Typography.Text type="secondary">{comments.length - 1}{hasMore ? '+' : ''} 条回复</Typography.Text>}
+            {expanded && <div className="flex flex-wrap gap-1">
+              {hasMore && <Button size="small" type="link" loading={loadingReplies === thread.id}
+                                  onClick={() => void loadReplies(thread.id)}>更多回复</Button>}
+              {canLocate && <Button size="small" type="link" onClick={() => onLocate(discussion)}>定位选区</Button>}
+              {canComment && thread.state === 'OPEN' && <Button size="small" disabled={busy} onClick={() => {
+                clearSelection();
+                setComposer({kind: 'reply', threadId: thread.id});
+                setText('');
+              }}>回复</Button>}
+              {canManage && <>
+                <Button size="small" disabled={busy}
+                        onClick={() => void execute(thread.state === 'OPEN' ? 'resolve' : 'reopen', {
+                          threadId: thread.id, expectedVersion: thread.version,
+                        })}>{thread.state === 'OPEN' ? '解决' : '重开'}</Button>
+                {clean && thread.anchorNeedsConfirmation && <Button size="small" disabled={busy}
+                                                                    onMouseDown={event => event.preventDefault()}
+                                                                    onClick={() => void reanchor(thread)}>重定位到当前选区</Button>}
+                <Button size="small" danger disabled={busy} onClick={() => confirm.confirm({
+                  title: '删除整个批注线程？', content: '该线程及其中的回复将从文章中移除。',
+                  onOk: () => execute('deleteThread', {threadId: thread.id, expectedVersion: thread.version}, () => {
+                    onSelectThread('');
+                    if (composer?.threadId === thread.id) clearComposer();
+                  }),
+                })}>删除线程</Button>
+              </>}
+            </div>}
+          </section>;
+        })}
+      </div>
+      {state.more && <Button block className="mt-3" size="small" loading={state.loading}
+                             onClick={() => void state.next()}>更多批注</Button>}
+    </div>
+  </section>;
 }
 
 export function errorText(failure: unknown): string {

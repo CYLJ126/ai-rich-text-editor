@@ -8,7 +8,7 @@ import {
   TagsOutlined,
 } from '@ant-design/icons';
 import {Splitter} from 'antd';
-import {createContext, type ReactNode, useContext, useState} from 'react';
+import {createContext, type ReactNode, useCallback, useContext, useRef, useState} from 'react';
 import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
@@ -26,6 +26,11 @@ const sidebarTabs = [
 
 const ArticleOutlineTarget = createContext<HTMLDivElement | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
+const ArticleDiscussionSlot = createContext<{
+  target: HTMLDivElement | null;
+  active: boolean;
+  open: () => void;
+} | null>(null);
 
 export interface ArticleNavigationRef {
   current: ((navigate: () => void) => void) | null;
@@ -39,6 +44,10 @@ export function useArticleNavigation() {
   return useContext(ArticleNavigation);
 }
 
+export function useArticleDiscussionSlot() {
+  return useContext(ArticleDiscussionSlot);
+}
+
 export function ArticleSidebarLayout({viewingArticle, children, catalog, navigation}: {
   viewingArticle: boolean;
   children: ReactNode;
@@ -46,9 +55,22 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   navigation?: ArticleNavigationRef;
 }) {
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(20);
+  const expandedWidth = useRef(20);
+  const sidebarCollapsed = sidebarWidth === 0;
   const [activeTab, setActiveTab] = useState('toc');
   const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
+  const [discussionTarget, setDiscussionTarget] = useState<HTMLDivElement | null>(null);
+  const openDiscussions = useCallback(() => {
+    setSidebarWidth(width => width || expandedWidth.current);
+    setActiveTab('comments');
+  }, []);
+  const resizeSidebar = ([main, side]: number[]) => {
+    if (main + side <= 0) return;
+    const width = (side / (main + side)) * 100;
+    if (width > 0) expandedWidth.current = width;
+    setSidebarWidth(width);
+  };
   const sidebarPanels: SidePanel[] = sidebarTabs.map(tab => ({
     ...tab,
     noPadding: true,
@@ -56,19 +78,30 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
       <div ref={setOutlineTarget} className="h-full">
         {!viewingArticle && <EmptySidebar/>}
       </div>
+    ) : tab.id === 'comments' ? (
+      <div ref={setDiscussionTarget} className="h-full min-h-0">
+        {!viewingArticle && activeTab === 'comments' && <EmptySidebar/>}
+      </div>
     ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
 
-  return <Splitter style={{height}} onCollapse={([, collapsed]) => setSidebarCollapsed(collapsed)}>
-    <Splitter.Panel defaultSize="80%" min="30%" style={{minWidth: 0}}>
+  return <Splitter style={{height}} onResize={resizeSidebar}>
+    <Splitter.Panel size={`${100 - sidebarWidth}%`} min="30%" style={{minWidth: 0}}>
       <ArticleNavigation.Provider value={navigation ?? null}>
-        <ArticleOutlineTarget.Provider value={outlineTarget}>{children}</ArticleOutlineTarget.Provider>
+        <ArticleOutlineTarget.Provider value={outlineTarget}>
+          <ArticleDiscussionSlot.Provider value={{
+            target: discussionTarget,
+            active: viewingArticle && activeTab === 'comments' && !sidebarCollapsed, open: openDiscussions
+          }}>
+            {children}
+          </ArticleDiscussionSlot.Provider>
+        </ArticleOutlineTarget.Provider>
       </ArticleNavigation.Provider>
     </Splitter.Panel>
-    <Splitter.Panel defaultSize="20%" min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
+    <Splitter.Panel size={`${sidebarWidth}%`} min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
       <aside className="h-full" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
-        <RightSidebar panels={sidebarPanels} onActiveIdChange={setActiveTab}/>
+        <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={setActiveTab}/>
       </aside>
     </Splitter.Panel>
   </Splitter>;

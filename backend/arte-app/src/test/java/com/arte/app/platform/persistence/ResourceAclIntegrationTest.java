@@ -5,6 +5,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.pojo.automation.Automation;
 import com.arte.ainew.pojo.budget.Money;
+import com.arte.app.config.WebConfig;
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
 import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
@@ -58,6 +59,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -927,7 +929,73 @@ class ResourceAclIntegrationTest {
                 ArticleContracts.SaveReason.MANUAL_SAVE, "批注", articleDocument("甲乙")));
         var discussion = fixture.collaboration().threads(bob, target, new PageQuery(1, 20)).getFirst();
         assertTrue(discussion.thread().anchorNeedsConfirmation());
+        assertEquals(2, discussion.checkedRevisionNo());
         assertEquals("选中的字", discussion.comments().getFirst().body());
+    }
+
+    @Test
+    void articleCommentCreateAcceptsBrowserPayloadWithoutExpectedVersion() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("http-comment-document"), scope, null,
+                "文章批注", articleDocument("甲🌱乙"))).value().articleId();
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        var mapper = new WebConfig().objectMapper();
+        String canonical = fixture.writing().get(alice, target).document().canonicalJson();
+        String node = mapper.readTree(canonical).path("content").get(0).path("attrs").path("nodeId").asString();
+        Anchor anchor = new Anchor(1, node, 1, 3, sha("🌱".getBytes(StandardCharsets.UTF_8)));
+        String json = mapper.writeValueAsString(Map.of("target", target, "anchor", anchor, "body", "选区批注"));
+        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
+                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class))
+                    .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
+                    .setControllerAdvice(new ArticleWritingErrors()).build();
+            mvc.perform(post("/arte/article/comments/createThread").contextPath("/arte")
+                            .header("Idempotency-Key", "http-comment-create").contentType(MediaType.APPLICATION_JSON).content(json))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.anchor.nodeId").value(node));
+        }
+        assertEquals("选区批注", fixture.collaboration().threads(alice, target, new PageQuery(1, 20))
+                .getFirst().comments().getFirst().body());
+    }
+
+    @Test
+    void articleCommentThreadDeletionChecksPermissionAndVersionAndHidesReplies() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("thread-document"), scope, null,
+                "批注线程", articleDocument("正文"))).value().articleId();
+        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
+        give("thread-commenter", "bob", Set.of(ARTICLE_READ, ARTICLE_COMMENT));
+        give("thread-reader", "carol", Set.of(ARTICLE_READ));
+        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
+        var collaboration = fixture.collaboration();
+        String canonical = fixture.writing().get(alice, target).document().canonicalJson();
+        String node = tools.jackson.databind.json.JsonMapper.builder().build().readTree(canonical)
+                .path("content").get(0).path("attrs").path("nodeId").asString();
+        Anchor anchor = new Anchor(1, node, 0, 2, sha("正文".getBytes(StandardCharsets.UTF_8)));
+        var create = meta("thread-create");
+        String thread = collaboration.create(bob, target, create, anchor, "初始批注").value().id();
+        var reply = meta("thread-reply");
+        var comment = collaboration.reply(alice, target, reply, thread, 0, "回复").value();
+        assertEquals(2, collaboration.replies(carol, target, thread, new PageQuery(1, 20)).size());
+        assertEquals(thread, collaboration.threads(carol, target, new PageQuery(1, 20), thread).getFirst().thread().id());
+        assertThrows(PlatformException.class, () ->
+                collaboration.transition(carol, target, meta("thread-reader-delete"), thread, 1, "deleteThread", null));
+        assertThrows(ArticleFailure.class, () ->
+                collaboration.transition(bob, target, meta("thread-stale-delete"), thread, 0, "deleteThread", null));
+
+        var delete = meta("thread-delete");
+        var removed = collaboration.transition(alice, target, delete, thread, 1, "deleteThread", null);
+        assertEquals("DELETED", removed.value().state());
+        assertEquals(removed.operationId(),
+                collaboration.transition(alice, target, delete, thread, 1, "deleteThread", null).operationId());
+        assertTrue(collaboration.threads(carol, target, new PageQuery(1, 20)).isEmpty());
+        assertThrows(ArticleFailure.class, () -> collaboration.threads(carol, target, new PageQuery(1, 20), thread));
+        assertThrows(ArticleFailure.class, () -> collaboration.replies(carol, target, thread, new PageQuery(1, 20)));
+        assertThrows(ArticleFailure.class, () -> collaboration.create(bob, target, create, anchor, "初始批注"));
+        assertThrows(ArticleFailure.class, () -> collaboration.reply(alice, target, reply, thread, 0, "回复"));
+        assertThrows(ArticleFailure.class, () -> collaboration.edit(alice, target, meta("thread-edit-reply"),
+                thread, comment.id(), 0, "修改", false));
+        assertThrows(ArticleFailure.class, () -> collaboration.transition(bob, target, meta("thread-reopen"), thread, 2, "reopen", null));
+        assertEquals(1, fixture.writing().get(alice, target).article().revisionNo());
     }
 
     @Test

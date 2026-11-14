@@ -73,7 +73,17 @@ public class ArticleCollaborationController {
     }
 
     /**
-     * 提交评论、回复或更新线程的请求。
+     * 在正式修订的选区上创建批注线程的请求。
+     *
+     * @param target 本次操作的目标文章
+     * @param anchor 批注所在的修订及选区
+     * @param body   线程的首条评论
+     */
+    public record CreateThreadCommand(Target target, Anchor anchor, String body) {
+    }
+
+    /**
+     * 回复或更新已有批注线程与评论的请求。
      *
      * @param target          本次操作的目标文章或资源
      * @param threadId        批注线程标识
@@ -210,7 +220,7 @@ public class ArticleCollaborationController {
     /** 分页读取文章的批注线程。 */
     @PostMapping("/comments/listThreads")
     public ResultContext<?> threads(@RequestBody DiscussionPage body) {
-        return ResultContext.success(collaboration.threads(actors.currentActor(), body.target(), page(body.page())));
+        return ResultContext.success(collaboration.threads(actors.currentActor(), body.target(), page(body.page()), body.threadId()));
     }
 
     /** 分页读取指定线程中的评论。 */
@@ -221,7 +231,7 @@ public class ArticleCollaborationController {
 
     /** 在固定修订的选区创建批注。 */
     @PostMapping("/comments/createThread")
-    public ResultContext<?> createThread(@RequestHeader("Idempotency-Key") String key, @RequestBody CommentCommand body) {
+    public ResultContext<?> createThread(@RequestHeader("Idempotency-Key") String key, @RequestBody CreateThreadCommand body) {
         return mutate(actor -> collaboration.create(actor, body.target(), meta(key), body.anchor(), body.body()));
     }
 
@@ -239,8 +249,10 @@ public class ArticleCollaborationController {
                 body.expectedVersion(), body.body(), operation.equals("delete")));
     }
 
-    /** 解决、重开或重新定位批注线程。 */
-    @PostMapping("/comments/{operation:resolve|reopen|reanchor}")
+    /**
+     * 解决、重开、重新定位或删除批注线程。
+     */
+    @PostMapping("/comments/{operation:resolve|reopen|reanchor|deleteThread}")
     public ResultContext<?> transition(@RequestHeader("Idempotency-Key") String key, @PathVariable String operation,
                                        @RequestBody CommentCommand body) {
         return mutate(actor -> collaboration.transition(actor, body.target(), meta(key), body.threadId(), body.expectedVersion(),

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static com.arte.article.application.ArticleOrganizationCommands.expect;
@@ -69,14 +70,21 @@ public final class ArticleCollaborationService {
     }
 
     public List<Discussion> threads(TrustedActor actor, Target target, PageQuery page) {
+        return threads(actor, target, page, null);
+    }
+
+    public List<Discussion> threads(TrustedActor actor, Target target, PageQuery page, String selectedThreadId) {
         return transactions.readOnly(() -> {
             requireRead(actor, target);
-            ArticleJdbcStore.Head head = head(target, false);
-            String canonical = revision(target, head.view().revisionNo()).view().document().canonicalJson();
-            return store.threads(target, (int) page.size(), (page.current() - 1) * page.size()).stream()
+            long revisionNo = head(target, false).view().revisionNo();
+            String canonical = revision(target, revisionNo).view().document().canonicalJson();
+            List<ThreadView> threads = selectedThreadId == null
+                    ? store.threads(target, (int) page.size(), (page.current() - 1) * page.size())
+                    : List.of(thread(target, selectedThreadId, false));
+            return threads.stream()
                     .map(thread -> new Discussion(new ThreadView(thread.id(), target, thread.anchor(), thread.creator(),
                             thread.state(), !ArticleAnchors.matches(thread.anchor(), canonical), thread.version(),
-                            thread.createdAt()), store.comments(target, thread.id(), 50, 0))).toList();
+                            thread.createdAt()), store.comments(target, thread.id(), 50, 0), revisionNo)).toList();
         });
     }
 
@@ -92,26 +100,27 @@ public final class ArticleCollaborationService {
         String text = commentBody(body);
         List<String> fields = new ArrayList<>(List.of(text));
         fields.addAll(anchorFields(anchor));
-        return commentCommand(actor, target, meta, "article:comment:create", THREAD_RESULT, ThreadView.class, fields, operation -> {
-            validateAnchor(target, anchor);
-            Instant now = commands.now();
-            ThreadView thread = new ThreadView(commands.id(), target, anchor, subject(actor), "OPEN", false, 0, now);
-            store.insertThread(thread);
-            store.insertComment(target, new Comment(commands.id(), thread.id(), subject(actor), text, "ACTIVE", 0, now, now));
-            if (governance != null) {
-                governance.commentPosted(actor, target, thread.id(), null, text, operation);
-            }
-            store.notice(target, now);
-            commands.changed(actor, target.scope(), "article:comment:created", operation, target.articleId(), 0);
-            return new Result<>(thread, 0);
-        });
+        return commentCommand(actor, target, meta, "article:comment:create", THREAD_RESULT, ThreadView.class, fields,
+                previous -> thread(target, previous.id(), true), operation -> {
+                    validateAnchor(target, anchor);
+                    Instant now = commands.now();
+                    ThreadView thread = new ThreadView(commands.id(), target, anchor, subject(actor), "OPEN", false, 0, now);
+                    store.insertThread(thread);
+                    store.insertComment(target, new Comment(commands.id(), thread.id(), subject(actor), text, "ACTIVE", 0, now, now));
+                    if (governance != null) {
+                        governance.commentPosted(actor, target, thread.id(), null, text, operation);
+                    }
+                    store.notice(target, now);
+                    commands.changed(actor, target.scope(), "article:comment:created", operation, target.articleId(), 0);
+                    return new Result<>(thread, 0);
+                });
     }
 
     public CommandReceipt<Comment> reply(TrustedActor actor, Target target, CommandMeta meta, String id, long expected, String body) {
         String text = commentBody(body);
         ArticleContracts.version(expected);
         return commentCommand(actor, target, meta, "article:comment:reply", COMMENT_RESULT, Comment.class,
-                List.of(id, Long.toString(expected), text), operation -> {
+                List.of(id, Long.toString(expected), text), previous -> thread(target, id, true), operation -> {
                     ThreadView old = thread(target, id, true);
                     expect(old.version() == expected && old.state().equals("OPEN"));
                     Instant now = commands.now();
@@ -136,8 +145,12 @@ public final class ArticleCollaborationService {
         String action = delete ? "article:comment:delete" : "article:comment:edit";
         return commands.execute(actor, target.scope(), meta, action, COMMENT_RESULT, Comment.class,
                 List.of(target.articleId(), threadId, commentId, Long.toString(expected), text),
-                List.of(request(target.scope(), ref(target), ARTICLE_READ)), old -> commentPermission(actor, target, old, delete),
+                List.of(request(target.scope(), ref(target), ARTICLE_READ)), old -> {
+                    thread(target, threadId, true);
+                    commentPermission(actor, target, old, delete);
+                },
                 operation -> {
+                    thread(target, threadId, true);
                     Comment old = store.comment(target, threadId, commentId).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     commentPermission(actor, target, old, delete);
                     expect(old.version() == expected && old.state().equals("ACTIVE"));
@@ -159,16 +172,22 @@ public final class ArticleCollaborationService {
             case "resolve" -> "RESOLVED";
             case "reopen" -> "OPEN";
             case "reanchor" -> null;
+            case "deleteThread" -> "DELETED";
             default -> throw new IllegalArgumentException("unknown thread operation");
         };
         List<String> fields = new ArrayList<>(List.of(target.articleId(), id, Long.toString(expected)));
         if (anchor != null) {
             fields.addAll(anchorFields(anchor));
         }
-        String action = "article:thread:" + kind;
+        String action = "article:thread:" + (kind.equals("deleteThread") ? "delete" : kind);
         return commands.execute(actor, target.scope(), meta, action, THREAD_RESULT, ThreadView.class, fields,
                 List.of(request(target.scope(), ref(target), ARTICLE_READ)),
-                old -> threadPermission(actor, target, thread(target, id, true)), operation -> {
+                previous -> {
+                    if (!"DELETED".equals(state)) {
+                        thread(target, id, true);
+                    }
+                    threadPermission(actor, target, previous);
+                }, operation -> {
                     ThreadView old = thread(target, id, true);
                     threadPermission(actor, target, old);
                     expect(old.version() == expected);
@@ -290,13 +309,13 @@ public final class ArticleCollaborationService {
     }
 
     private <T> CommandReceipt<T> commentCommand(TrustedActor actor, Target target, CommandMeta meta, String action,
-                                                 String schema, Class<T> type, List<String> fields, Function<String, Result<T>> work) {
+                                                 String schema, Class<T> type, List<String> fields,
+                                                 Consumer<T> replay, Function<String, Result<T>> work) {
         List<String> digest = new ArrayList<>(List.of(target.articleId()));
         digest.addAll(fields);
         return commands.execute(actor, target.scope(), meta, action, schema, type, digest,
                 List.of(request(target.scope(), ref(target), ARTICLE_READ), request(target.scope(), ref(target), ARTICLE_COMMENT)),
-                ignored -> {
-                }, work);
+                replay, work);
     }
 
     private void threadPermission(TrustedActor actor, Target target, ThreadView thread) {
@@ -324,7 +343,8 @@ public final class ArticleCollaborationService {
 
     private ThreadView thread(Target target, String id, boolean current) {
         ArticleContracts.resourceId(id);
-        return store.thread(target, id, current).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        return store.thread(target, id, current).filter(value -> !value.state().equals("DELETED"))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
     private void validateAnchor(Target target, Anchor anchor) {
