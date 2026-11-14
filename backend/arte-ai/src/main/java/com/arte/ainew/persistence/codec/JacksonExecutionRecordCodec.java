@@ -9,6 +9,7 @@ import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.embedding.EmbeddingRequest;
+import com.arte.ainew.pojo.entry.ChatCommands;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationEvent;
@@ -49,6 +50,10 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
     }
 
     private static final Map<Class<?>, String> ROOTS = Map.ofEntries(
+            Map.entry(ChatCommands.Defaults.class, "chat-defaults"),
+            Map.entry(ChatCommands.ConfirmedScope.class, "chat-confirmation-scope"),
+            Map.entry(ChatCommands.Ticket.class, "chat-confirmation"),
+            Map.entry(ChatCommands.Registered.class, "chat-command"),
             Map.entry(ToolChatRunSnapshot.class, "tool-chat-run-input"),
             Map.entry(ToolChatRun.class, "tool-chat-run"),
             Map.entry(ToolChatRunEvent.class, "tool-chat-run-event"),
@@ -162,10 +167,10 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
                 || version == 2 && (expectedType == InvocationResult.class || expectedType == ToolDefinitionRevision.class
                 || expectedType == ToolBindingResolution.class || expectedType == ToolChatBudgetAllocation.class
                 || expectedType == ToolChatRunSnapshot.class || expectedType == Turn.class || expectedType == ResolvedBinding.class
-                || expectedType == ContextSnapshot.class
+                || expectedType == ContextSnapshot.class || expectedType == Invocation.class
                 || expectedType == ToolBindingReceipt.class || expectedType == ToolExecutionSnapshot.class)
                 || expectedType == ToolExecutionSnapshot.class && version >= 3 && version <= 7
-                || expectedType == ToolChatRunSnapshot.class && (version == 3 || version == 4)
+                || expectedType == ToolChatRunSnapshot.class && version >= 3 && version <= 5
                 || (expectedType == ToolDefinitionRevision.class || expectedType == ToolBindingResolution.class) && version == 3;
         if (!supported || !alias.equals(node.path("type").asString()))
             throw new IllegalArgumentException("Unsupported snapshot schema");
@@ -183,7 +188,7 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
                 && (!body.isObject() || version == 1 && body.has("target") || version == 2 && !body.has("target")))
             throw new IllegalArgumentException("Binding snapshot shape does not match version");
         var value = mapper.treeToValue(body, expectedType);
-        if ((value instanceof ToolExecutionSnapshot || value instanceof ToolDefinitionRevision || value instanceof ToolBindingResolution
+        if ((value instanceof Invocation || value instanceof ToolExecutionSnapshot || value instanceof ToolDefinitionRevision || value instanceof ToolBindingResolution
                 || value instanceof ToolChatRunSnapshot || value instanceof ToolChatBudgetAllocation || value instanceof InvocationResult)
                 && version != schemaVersion(value))
             throw new IllegalArgumentException("Paid snapshot shape does not match version");
@@ -205,6 +210,8 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
                 return 3;
             return s.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? 1 : 2;
         }
+        if (value instanceof Invocation invocation && invocation.request().options().spendLimit() != null) return 2;
+        if (value instanceof ToolChatRunSnapshot run && run.spendLimit() != null) return 5;
         if (value instanceof ToolChatRunSnapshot s)
             return s.tools().entries().stream().anyMatch(e -> e.binding().tool().mcp()) ? 4 : s.budgetPlan() == null ? 1 : s.tools().entries().stream().anyMatch(e -> e.binding().tool().tool().price() != null) ? 3 : 2;
         if (value instanceof ToolDefinitionRevision r && r.mcp() || value instanceof ToolBindingResolution b && b.tool().mcp())

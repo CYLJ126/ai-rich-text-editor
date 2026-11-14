@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -28,9 +29,19 @@ import java.util.function.Supplier;
 public final class HttpEgressPolicy {
 
     private final Supplier<List<URI>> origins;
+    private final LongSupplier revision;
 
     public HttpEgressPolicy(Supplier<List<URI>> origins) {
+        this(origins, () -> 0L);
+    }
+
+    public HttpEgressPolicy(Supplier<List<URI>> origins, LongSupplier revision) {
         this.origins = Objects.requireNonNull(origins);
+        this.revision = Objects.requireNonNull(revision);
+    }
+
+    public long revision() {
+        return revision.getAsLong();
     }
 
     /**

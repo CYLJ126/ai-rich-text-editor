@@ -172,6 +172,298 @@ public class ChatHttpIntegrationTest {
         return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
+    private com.arte.ainew.persistence.mybatis.JdbcChatCommandStore configurePublicCommands() {
+        return configurePublicCommands(null);
+    }
+
+    private com.arte.ainew.persistence.mybatis.JdbcChatCommandStore configurePublicCommands(
+            com.arte.ainew.infrastructure.http.HttpEgressPolicy egress) {
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-chat-command-migration.sql")).execute(dataSource);
+        var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(dataSource, fixture.codec, scheduler);
+        store.verifySchema();
+        fixture.executions.withChatCommandGate(store);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("gateway", new ModelGateway() {
+            @Override
+            public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
+                return true;
+            }
+
+            @Override
+            public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call) {
+                throw new AssertionError("Preflight must not call the model");
+            }
+        });
+        var guard = ((com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard) fixture.catalog.admissionGuard())
+                .egress(egress, scheduler);
+        var publicCommands = new com.arte.ainew.application.entry.ChatCommandService(store, fixture.conversations, fixture.chat,
+                fixture.coordinator, beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolChatService.class),
+                beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolSetService.class),
+                beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), fixture.authorization,
+                guard, fixture.catalog.entitlementAdapter(), fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), beans.getBeanProvider(ModelGateway.class), egress, scheduler,
+                fixture.executions, Clock.systemUTC(), fixture.properties.limits(), true);
+        var http = new NewAiHttpContext(fixture.factory, fixture.properties.deployment());
+        mvc = MockMvcBuilders.standaloneSetup(new com.arte.ainew.web.controller.NewAiChatCommandController(publicCommands,
+                                http, beans.getBeanProvider(com.arte.ainew.spi.auth.ToolManagementAccess.class), fixture.properties.deployment()),
+                        new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, fixture.properties.deployment())),
+                        new NewAiChatController(fixture.chat, fixture.catalog, http, fixture.properties.deployment()))
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+        return store;
+    }
+
+    private Map<String, Object> publicIntent(String id, String text) {
+        var intent = new LinkedHashMap<String, Object>();
+        intent.put("conversationId", id);
+        intent.put("conversationVersion", 0);
+        intent.put("defaultsVersion", 0);
+        intent.put("text", text);
+        intent.put("capability", AdmissionFixture.CAP);
+        intent.put("binding", AdmissionFixture.BINDING);
+        intent.put("modelBudgetRef", "alice-budget");
+        intent.put("maxInputTokens", 768);
+        intent.put("generation", Map.of("maxOutputTokens", 128, "stopSequences", List.of()));
+        intent.put("timeoutSeconds", 60);
+        return intent;
+    }
+
+    private JsonNode command(String action, Map<String, ?> payload, String key, int status) throws Exception {
+        var request = post("/ai-new/chat/commands/" + action).content(json.writeValueAsString(payload));
+        if (key != null) request.header("Idempotency-Key", key);
+        return body(send(request, status)).path("data");
+    }
+
+    @Test
+    public void publicPreviewAndOriginalReceiptAreReadAcrossRequests() throws Exception {
+        configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "公共发送");
+        var query = Map.of("scope", SCOPE, "conversationId", id, "operationKey", "send-once");
+        var preview = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200);
+        assertEquals("INVOCATION", preview.path("kind").asString());
+        assertEquals(0, count("arte_ai_invocation"));
+        assertEquals(0, count("arte_ai_turn"));
+        String ticket = preview.path("confirmation").asString();
+        var payload = Map.of("scope", SCOPE, "intent", intent, "confirmation", ticket);
+        var accepted = command("send", payload, "send-once", 200);
+        assertEquals(accepted.toString(), "ACCEPTED", accepted.path("state").asString());
+        assertEquals(accepted, command("status", query, null, 200));
+        assertEquals(accepted, command("continue", query, "send-once", 200));
+        assertEquals(accepted, command("send", payload, "send-once", 200));
+        assertEquals(accepted, command("reconcile", query, "send-once", 200));
+        assertEquals(accepted, command("withdraw", query, "send-once", 200));
+        assertEquals(1, count("arte_ai_invocation"));
+        assertEquals(1, count("arte_ai_turn"));
+        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox WHERE kind='DISPATCH'", Long.class).longValue());
+        var changed = Map.of("scope", SCOPE, "intent", publicIntent(id, "异内容"), "confirmation", ticket);
+        command("send", changed, "send-once", 409);
+        login("bob");
+        command("status", query, null, 404);
+    }
+
+    @Test
+    public void durablePendingBlocksLegacyAndClosesAfterRestart() throws Exception {
+        var store = configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "尚未提交底层");
+        String confirmation = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200)
+                .path("confirmation").asString();
+        var current = fixture.context("alice", "pending");
+        var c = fixture.conversations.find(id, current).block(AdmissionFixture.TIMEOUT);
+        var ticket = store.ticket(c, confirmation).block(AdmissionFixture.TIMEOUT);
+        var pending = store.register(c, "pending", "test-digest", confirmation, ticket, com.arte.ainew.pojo.entry.ChatCommands.Confirmation.ONCE, current, () -> {
+                })
+                .block(AdmissionFixture.TIMEOUT);
+        assertEquals(com.arte.ainew.pojo.entry.ChatCommands.State.PENDING, pending.status().state());
+        var query = Map.of("scope", SCOPE, "conversationId", id);
+        assertEquals("pending", command("status", query, null, 200).path("operationKey").asString());
+        submit(request(id, 0, "旧入口"), "legacy-pending", 409);
+        jdbc.update("UPDATE arte_ai_chat_command SET expires_ms=0");
+        var restarted = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(dataSource, fixture.codec, scheduler);
+        // Set the stored command deadline as well, since the sweeper rechecks the authoritative plan under lock.
+        var command = pending.command();
+        var overdue = new com.arte.ainew.pojo.entry.ChatCommands.Registered(command.conversationId(), command.kind(), command.plan(), command.requestDigest(),
+                command.executionId(), command.turnId(), command.downstreamKey(), command.releaseRef(), java.time.Instant.EPOCH);
+        jdbc.update("UPDATE arte_ai_chat_command SET payload=?", fixture.codec.encode(overdue));
+        assertEquals(Integer.valueOf(1), restarted.expire(64).block(AdmissionFixture.TIMEOUT));
+        assertEquals("NOT_ACCEPTED", command("status", Map.of("scope", SCOPE, "conversationId", id, "operationKey", "pending"), null, 200)
+                .path("state").asString());
+        assertEquals(0, count("arte_ai_turn"));
+        submit(request(id, 0, "占用解除"), "legacy-after-expiry", 202);
+        assertEquals(1, count("arte_ai_turn"));
+    }
+
+    @Test
+    public void rememberedScopeIsSharedAndRevocationInvalidatesReuseTicket() throws Exception {
+        configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "记住本会话的确认范围");
+        var query = Map.of("scope", SCOPE, "conversationId", id);
+        var first = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200);
+        assertTrue(first.path("canRemember").asBoolean());
+        assertFalse(first.path("canReuse").asBoolean());
+        var accepted = command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", first.path("confirmation").asString(),
+                "mode", "REMEMBER"), "remember", 200);
+        assertEquals("ACCEPTED", accepted.path("state").asString());
+        var confirmed = command("confirmation/get", query, null, 200);
+        assertEquals(1, confirmed.path("version").asInt());
+        String executionId = accepted.path("executionId").asString();
+        var cancelled = fixture.executions.requestControl(AdmissionFixture.owner("alice-id"),
+                new com.arte.ainew.pojo.execution.ExecutionControlRequest("cancel-scope-test", executionId, "cancel-scope-test",
+                        com.arte.ainew.pojo.execution.ControlReceipt.Command.CANCEL)).block(AdmissionFixture.TIMEOUT);
+        assertTrue(cancelled.successful());
+        var next = publicIntent(id, "同范围追问");
+        var c = fixture.conversations.find(id, fixture.context("alice", "query-scope-test")).block(AdmissionFixture.TIMEOUT);
+        next.put("conversationVersion", c.version());
+        var preview = command("preflight", Map.of("scope", SCOPE, "intent", next), null, 200);
+        assertTrue(preview.toString(), preview.path("canReuse").asBoolean());
+        var revoke = Map.of("scope", SCOPE, "conversationId", id, "version", confirmed.path("version").asLong());
+        assertTrue(command("confirmation/revoke", revoke, null, 200).asBoolean());
+        assertTrue(command("confirmation/get", query, null, 200).isNull());
+        command("send", Map.of("scope", SCOPE, "intent", next, "confirmation", preview.path("confirmation").asString(),
+                "mode", "REUSE"), "revoked-reuse", 409);
+        assertEquals(1, count("arte_ai_turn"));
+    }
+
+    @Test
+    public void concurrentPublicSubmissionsCreateOneTurnAndOriginalKeyWinsOnRetry() throws Exception {
+        configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "两个入口同时发送");
+        var draft = Map.of("scope", SCOPE, "intent", intent);
+        String firstTicket = command("preflight", draft, null, 200).path("confirmation").asString();
+        String secondTicket = command("preflight", draft, null, 200).path("confirmation").asString();
+        var first = Map.of("scope", SCOPE, "intent", intent, "confirmation", firstTicket);
+        var second = Map.of("scope", SCOPE, "intent", intent, "confirmation", secondTicket);
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var a = pool.submit(() -> competingSend(first, "public-a", start));
+            var b = pool.submit(() -> competingSend(second, "public-b", start));
+            start.countDown();
+            assertEquals(Set.of(200, 409), Set.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)));
+        }
+        var recent = command("recent", Map.of("scope", SCOPE, "conversationId", id), null, 200);
+        assertEquals(1, recent.size());
+        assertEquals("ACCEPTED", recent.get(0).path("state").asString());
+        String key = recent.get(0).path("operationKey").asString();
+        assertEquals(recent.get(0), command("send", "public-a".equals(key) ? first : second, key, 200));
+        assertEquals(1, count("arte_ai_turn"));
+        assertEquals(1, count("arte_ai_invocation"));
+    }
+
+    private int competingSend(Map<String, ?> payload, String key, CountDownLatch start) throws Exception {
+        login("alice");
+        try {
+            assertTrue(start.await(5, TimeUnit.SECONDS));
+            var request = post("/ai-new/chat/commands/send").contentType(MediaType.APPLICATION_JSON)
+                    .header("Idempotency-Key", key).content(json.writeValueAsString(payload));
+            var result = mvc.perform(request).andReturn();
+            if (result.getRequest().isAsyncStarted()) {
+                result.getAsyncResult(5000);
+                result = mvc.perform(asyncDispatch(result)).andReturn();
+            }
+            return result.getResponse().getStatus();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    public void publicReceiptRollsBackWithOutboxAndContinueUsesOriginalIdentity() throws Exception {
+        var store = configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "原键恢复");
+        String ticket = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200)
+                .path("confirmation").asString();
+        var payload = Map.of("scope", SCOPE, "intent", intent, "confirmation", ticket);
+        var query = Map.of("scope", SCOPE, "conversationId", id, "operationKey", "outbox-retry");
+        jdbc.execute("ALTER TABLE arte_ai_outbox ADD CONSTRAINT reject_public_dispatch CHECK (kind<>'DISPATCH')");
+        command("send", payload, "outbox-retry", 500);
+        var pending = command("status", query, null, 200);
+        assertEquals("PENDING", pending.path("state").asString());
+        assertTrue(pending.path("executionId").isNull());
+        var conversation = fixture.conversations.find(id, fixture.context("alice", "recover-read")).block(AdmissionFixture.TIMEOUT);
+        var registered = store.read(conversation, "outbox-retry").block(AdmissionFixture.TIMEOUT).command();
+        assertEquals(0, count("arte_ai_invocation"));
+        assertEquals(0, count("arte_ai_turn"));
+        jdbc.execute("ALTER TABLE arte_ai_outbox DROP CONSTRAINT reject_public_dispatch");
+        var accepted = command("continue", query, "outbox-retry", 200);
+        assertEquals("ACCEPTED", accepted.path("state").asString());
+        assertEquals(pending.path("deadline"), accepted.path("deadline"));
+        assertEquals(registered.executionId(), accepted.path("executionId").asString());
+        assertEquals(registered.turnId(), accepted.path("turnId").asString());
+        assertNull(store.read(conversation, "outbox-retry").block(AdmissionFixture.TIMEOUT).command().plan());
+        assertEquals(accepted, command("send", payload, "outbox-retry", 200));
+        assertEquals(1, count("arte_ai_turn"));
+        assertEquals(1, count("arte_ai_invocation"));
+    }
+
+    @Test
+    public void defaultsHaveIndependentVersionsAndAStalePreviewCannotBeRegistered() throws Exception {
+        configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "版本校验");
+        var draft = Map.of("scope", SCOPE, "intent", intent);
+        String original = command("preflight", draft, null, 200).path("confirmation").asString();
+        var query = Map.of("scope", SCOPE, "conversationId", id);
+        assertEquals(0, command("defaults/get", query, null, 200).path("version").asInt());
+        var edit = Map.of("scope", SCOPE, "conversationId", id,
+                "defaults", Map.of("expectedVersion", 0, "settings", Map.of("tools", List.of())));
+        var applied = command("defaults/apply", edit, "apply-defaults", 200);
+        assertEquals(1, applied.path("version").asInt());
+        assertEquals(applied, command("defaults/apply", edit, "apply-defaults", 200));
+        command("defaults/apply", edit, "stale-defaults", 409);
+        command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", original), "stale-send", 409);
+        assertEquals(0, count("arte_ai_chat_command"));
+        intent.put("defaultsVersion", 1);
+        String current = command("preflight", draft, null, 200).path("confirmation").asString();
+        assertEquals("ACCEPTED", command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", current),
+                "current-send", 200).path("state").asString());
+    }
+
+    @Test
+    public void rateIncreaseInvalidatesPreviousConfirmationBeforeAdmission() throws Exception {
+        configurePublicCommands();
+        String id = create();
+        var intent = publicIntent(id, "按显示费用确认");
+        var draft = Map.of("scope", SCOPE, "intent", intent);
+        var initial = command("preflight", draft, null, 200);
+        var previous = fixture.properties;
+        var changed = new TestAiConfiguration(previous.enabled(), previous.dataSourceBean(), previous.releaseRef(), previous.persistence(),
+                previous.limits(), previous.grants(), previous.capabilities(), previous.bindings(), previous.connections(),
+                List.of(new ControlConfiguration.Rate(AdmissionFixture.RATE, AdmissionFixture.money("3"), AdmissionFixture.money("4"))),
+                previous.budgets());
+        fixture = new AdmissionFixture(dataSource, scheduler, fixture.codec, changed);
+        configurePublicCommands();
+        command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", initial.path("confirmation").asString()),
+                "old-quote", 409);
+        assertEquals(0, count("arte_ai_chat_command"));
+        assertEquals(0, count("arte_ai_invocation"));
+        assertEquals(0, count("arte_ai_reservation"));
+        var current = command("preflight", draft, null, 200);
+        assertNotEquals(initial.path("fees"), current.path("fees"));
+    }
+
+    @Test
+    public void egressPolicyRevisionChangeRequiresNewConfirmationEvenForSameDestination() throws Exception {
+        var revision = new java.util.concurrent.atomic.AtomicLong(1);
+        configurePublicCommands(new com.arte.ainew.infrastructure.http.HttpEgressPolicy(
+                () -> List.of(java.net.URI.create("https://example.invalid")), revision::get));
+        String id = create();
+        var intent = publicIntent(id, "出口版本须重新确认");
+        var draft = Map.of("scope", SCOPE, "intent", intent);
+        var preview = command("preflight", draft, null, 200);
+        revision.incrementAndGet();
+        command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", preview.path("confirmation").asString()),
+                "old-egress", 409);
+        assertEquals(0, count("arte_ai_chat_command"));
+        assertEquals(0, count("arte_ai_invocation"));
+        var refreshed = command("preflight", draft, null, 200);
+        var accepted = command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", refreshed.path("confirmation").asString()),
+                "new-egress", 200);
+        assertEquals("ACCEPTED", accepted.path("state").asString());
+    }
+
     @Test
     public void deadlineCoversSubmissionAfterAuthorizationAndReturns504() throws Exception {
         var id = create();

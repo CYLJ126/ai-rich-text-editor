@@ -1,0 +1,411 @@
+package com.arte.ainew.application.entry;
+
+import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.execution.BudgetService;
+import com.arte.ainew.api.execution.InvocationCoordinator;
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.execution.GenerationPricing;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.application.support.TextInputs;
+import com.arte.ainew.application.tool.chat.ToolChatAdmissionChecks;
+import com.arte.ainew.application.tool.chat.ToolChatService;
+import com.arte.ainew.application.tool.chat.ToolSetService;
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.infrastructure.control.ExecutionPolicies;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ainew.persistence.mybatis.JdbcChatCommandStore;
+import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ContextRequest;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.entry.ChatCommands.*;
+import com.arte.ainew.pojo.entry.EntryRequests;
+import com.arte.ainew.pojo.execution.ExecutionOptions;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.tool.ToolChatSubmission;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.serialization.ToolChatRunDigests;
+import com.arte.ainew.spi.assistant.AssistantContextAccess;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
+import com.arte.ainew.spi.control.AiResourceEntitlementService;
+import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.Scope;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import static com.arte.core.enums.ResultCodeEnum.*;
+
+/**
+ * 会话命令服务
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/14 19:12 ✾
+ */
+public final class ChatCommandService {
+
+    private static final Set<String> SEND_SCOPES = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE);
+    private static final Set<ResultCodeEnum> DEFINITIVE_REJECTIONS = Set.of(AI_VERSION_CONFLICT, AI_DEADLINE_EXCEEDED,
+            AI_CONFIGURATION_NOT_AVAILABLE, AI_CONTEXT_EXPIRED_OR_INVALID, AI_CONTEXT_CAPACITY_EXCEEDED,
+            AI_CONVERSATION_NOT_ACTIVE, AI_CHAT_SELECTION_NOT_SUPPORTED, AI_CONTEXT_SELECTION_NOT_SUPPORTED,
+            AI_UNSUPPORTED_CAPABILITY, AI_INSUFFICIENT_BUDGET, AI_RATE_MISMATCH, AI_TOOL_NOT_AVAILABLE,
+            AI_TOOL_POLICY_DENIED, AI_BUDGET_NOT_AVAILABLE, AI_INPUT_LIMIT_EXCEEDED, AI_EXECUTION_LIMIT_EXCEEDED,
+            AI_CONTEXT_CAPACITY_MISMATCH, AI_INVALID_CONTEXT_SNAPSHOT, AI_BUDGET_NOT_INITIALIZED, AI_BUDGET_CONFIGURATION_CONFLICT,
+            AI_TOOL_CONFIGURATION_INVALID, AI_TOOL_PLAN_CHANGED, AI_OUTPUT_RESERVATION_EXCEEDED);
+    private final JdbcChatCommandStore store;
+    private final ConversationService conversations;
+    private final DefaultChatService chat;
+    private final InvocationCoordinator coordinator;
+    private final ObjectProvider<ToolChatService> tools;
+    private final ObjectProvider<ToolSetService> toolSets;
+    private final ObjectProvider<AssistantContextAccess> assistants;
+    private final AdmissionAuthorization authorization;
+    private final AiAdmissionAuthorizationGuard guard;
+    private final AiResourceEntitlementService entitlements;
+    private final PublishedAiCatalog catalog;
+    private final AiExecutionPolicyProvider policies;
+    private final ObjectProvider<ModelGateway> gateways;
+    private final HttpEgressPolicy egress;
+    private final reactor.core.scheduler.Scheduler persistenceScheduler;
+    private final BudgetService budgets;
+    private final Clock clock;
+    private final NewAiProperties.Limits limits;
+    private final boolean newSends;
+
+    public ChatCommandService(JdbcChatCommandStore store, ConversationService conversations, DefaultChatService chat,
+                              InvocationCoordinator coordinator, ObjectProvider<ToolChatService> tools,
+                              ObjectProvider<ToolSetService> toolSets, ObjectProvider<AssistantContextAccess> assistants,
+                              AdmissionAuthorization authorization, AiAdmissionAuthorizationGuard guard,
+                              AiResourceEntitlementService entitlements, PublishedAiCatalog catalog, AiExecutionPolicyProvider policies, ObjectProvider<ModelGateway> gateways, HttpEgressPolicy egress, reactor.core.scheduler.Scheduler persistenceScheduler, BudgetService budgets,
+                              Clock clock, NewAiProperties.Limits limits, boolean newSends) {
+        this.store = store;
+        this.conversations = conversations;
+        this.chat = chat;
+        this.coordinator = coordinator;
+        this.tools = tools;
+        this.toolSets = toolSets;
+        this.assistants = assistants;
+        this.authorization = authorization;
+        this.guard = guard;
+        this.entitlements = entitlements;
+        this.catalog = catalog;
+        this.policies = policies;
+        this.gateways = gateways;
+        this.egress = egress;
+        this.persistenceScheduler = persistenceScheduler;
+        this.budgets = budgets;
+        this.clock = clock;
+        this.limits = limits;
+        this.newSends = newSends;
+    }
+
+    public Mono<Defaults> defaults(String conversationId, ExecutionContext current) {
+        return conversations.find(conversationId, current).flatMap(store::defaults);
+    }
+
+    public Mono<Defaults> appliedDefaults(String conversationId, String key, ApplyDefaults request, ExecutionContext current) {
+        return conversations.find(conversationId, current).flatMap(c -> store.appliedDefaults(c, key, request));
+    }
+
+    public Mono<Defaults> applyDefaults(String conversationId, String key, ApplyDefaults request,
+                                        ToolManagementAccess.Session session, ExecutionContext current) {
+        require(newSends, AI_DISPATCH_NOT_ENABLED);
+        return authorization.requireWrite(current, AdmissionAuthorization.CONVERSATION).flatMap(trusted ->
+                conversations.find(conversationId, trusted).flatMap(c ->
+                        store.appliedDefaults(c, key, request).switchIfEmpty(Mono.defer(() ->
+                                validateSettings(request.settings(), session, trusted).then(store.applyDefaults(c, key, request,
+                                        () -> authorization.requireInCurrentTransaction(trusted, AdmissionAuthorization.CONVERSATION)))))));
+    }
+
+    private Mono<Void> validateSettings(Settings settings, ToolManagementAccess.Session session, ExecutionContext current) {
+        Mono<Void> assistant = settings.assistant() == null ? Mono.empty()
+                : configured(assistants).resolve(current, settings.assistant()).then();
+        return assistant.then(Mono.defer(() -> {
+            if (settings.tools().isEmpty()) return Mono.empty();
+            require(session != null, AI_CONFIGURATION_NOT_AVAILABLE);
+            var scope = new Scope(current.authorization().tenantId(), current.authorization().workspaceId());
+            return configured(toolSets).prepare(session, scope, settings.tools().stream()
+                            .map(ref -> new ToolSetService.Selection(ref.id(), null)).toList())
+                    .doOnNext(set -> {
+                        require(set.owner().equals(ExecutionOwners.from(current)), AI_CONFIGURATION_NOT_AVAILABLE);
+                        require(set.entries().stream().map(e -> e.binding().definition()).toList().equals(settings.tools()),
+                                AI_TOOL_NOT_AVAILABLE);
+                    }).then();
+        }));
+    }
+
+    public Mono<Preview> preflight(Intent intent, ToolManagementAccess.Session session, ExecutionContext current) {
+        require(newSends, AI_DISPATCH_NOT_ENABLED);
+        require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
+        return authorization.prepare(current, SEND_SCOPES, true, trusted -> conversations.find(intent.conversationId(), trusted)
+                .flatMap(c -> store.defaults(c).flatMap(d -> {
+                    require(c.state() == Conversation.State.ACTIVE, AI_CONVERSATION_NOT_ACTIVE);
+                    require(c.version() == intent.conversationVersion() && d.version() == intent.defaultsVersion(), AI_VERSION_CONFLICT);
+                    String confirmation = UUID.randomUUID().toString();
+                    var previewContext = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
+                            trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-preview-v1", confirmation));
+                    return authorization.prepare(previewContext, SEND_SCOPES, true, preview ->
+                                    prepare(intent, d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation))
+                            .flatMap(prepared -> store.saveTicket(c, confirmation, prepared.plan(), prepared.snapshotExpiry())
+                                    .flatMap(ticket -> store.confirmedScope(c).map(java.util.Optional::of)
+                                            .defaultIfEmpty(java.util.Optional.empty()).map(scope -> {
+                                                var plan = ticket.plan();
+                                                boolean canReuse = scope.filter(value -> value.version() == ticket.scopeVersion()
+                                                        && JdbcChatCommandStore.matching(value, plan)).isPresent();
+                                                return new Preview(confirmation, plan.settings(), plan.kind(), plan.fees(), plan.accountRefs(),
+                                                        plan.inputTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(),
+                                                        ticket.expiresAt(), plan.reusableScopeDigest() != null, canReuse, plan.historyTurnIds());
+                                            })));
+                })));
+    }
+
+    public Mono<Status> existing(Intent intent, String confirmation, Confirmation mode, String key, ExecutionContext read) {
+        String digest = requestDigest(intent, confirmation, mode);
+        return conversations.find(intent.conversationId(), read).flatMap(c -> store.read(c, key))
+                .map(record -> original(record, digest));
+    }
+
+    public Mono<Status> send(Intent intent, String confirmation, Confirmation mode, String key,
+                             ToolManagementAccess.Session session, ExecutionContext current) {
+        String digest = requestDigest(intent, confirmation, mode);
+        return conversations.find(intent.conversationId(), current).flatMap(c -> store.read(c, key)
+                .flatMap(prior -> {
+                    original(prior, digest);
+                    return continueCommand(c, prior, session, current);
+                })
+                .switchIfEmpty(Mono.defer(() -> {
+                    require(newSends, AI_DISPATCH_NOT_ENABLED);
+                    require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
+                    return authorization.prepare(current, SEND_SCOPES, true, trusted -> store.ticket(c, confirmation).flatMap(ticket -> {
+                        require(ticket.plan().intent().equals(intent), AI_VERSION_CONFLICT);
+                        var validation = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
+                                trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-validate-v1", confirmation));
+                        return authorization.prepare(validation, SEND_SCOPES, true, checked ->
+                                        prepare(intent, ticket.plan().settings(), session, checked, confirmation))
+                                .flatMap(prepared -> {
+                                    require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
+                                    return store.register(c, key, digest, confirmation, ticket, mode, trusted,
+                                            () -> requireWriteInTransaction(trusted));
+                                })
+                                .flatMap(record -> {
+                                    original(record, digest);
+                                    return continueCommand(c, record, session, trusted);
+                                });
+                    }));
+                })).onErrorResume(error -> existing(intent, confirmation, mode, key, current)
+                        .filter(status -> status.state() != State.PENDING).switchIfEmpty(Mono.error(error))));
+    }
+
+    private void requireWriteInTransaction(ExecutionContext context) {
+        authorization.requireInCurrentTransaction(context, AdmissionAuthorization.CONVERSATION);
+        authorization.requireInCurrentTransaction(context, AdmissionAuthorization.INVOKE);
+    }
+
+    public Mono<ConfirmedScope> confirmedScope(String conversationId, ExecutionContext read) {
+        return conversations.find(conversationId, read).flatMap(store::confirmedScope);
+    }
+
+    public Mono<Boolean> revokeScope(String conversationId, long version, ExecutionContext current) {
+        return conversations.find(conversationId, current).flatMap(c -> store.revokeScope(c, version,
+                () -> authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION)));
+    }
+
+    public Mono<Status> status(String conversationId, String key, ExecutionContext read) {
+        return conversations.find(conversationId, read).flatMap(c -> store.read(c, key))
+                .map(JdbcChatCommandStore.Record::status);
+    }
+
+    public Mono<List<Status>> recent(String conversationId, ExecutionContext read) {
+        return conversations.find(conversationId, read).flatMap(store::recent);
+    }
+
+    public Mono<Status> continueSend(String conversationId, String key, ToolManagementAccess.Session session, ExecutionContext current) {
+        return conversations.find(conversationId, current).flatMap(c -> find(c, key)
+                .flatMap(record -> continueCommand(c, record, session, current)));
+    }
+
+    public Mono<Status> close(String conversationId, String key, boolean withdraw, ExecutionContext current) {
+        return conversations.find(conversationId, current).flatMap(c -> store.close(c, key,
+                        withdraw ? "WITHDRAWN" : AI_DEADLINE_EXCEEDED.name(), !withdraw,
+                        () -> authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION)))
+                .map(JdbcChatCommandStore.Record::status);
+    }
+
+    private Mono<JdbcChatCommandStore.Record> find(Conversation c, String key) {
+        return store.read(c, key).switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)));
+    }
+
+    private Mono<Status> continueCommand(Conversation c, JdbcChatCommandStore.Record record,
+                                         ToolManagementAccess.Session session, ExecutionContext current) {
+        var status = record.status();
+        if (status.state() != State.PENDING || !newSends) return Mono.just(status);
+        var original = record.command();
+        return store.close(c, status.operationKey(), AI_DEADLINE_EXCEEDED.name(), true).flatMap(latest -> {
+            if (latest.status().state() != State.PENDING) return Mono.just(latest.status());
+            return authorization.prepare(current, SEND_SCOPES, true, trusted -> {
+                require(Objects.equals(original.releaseRef(), trusted.releaseRef()), AI_CONFIGURATION_NOT_AVAILABLE);
+                var intent = original.plan().intent();
+                var fixed = new ExecutionContext(original.executionId(), trusted.traceId(), trusted.authorization(),
+                        original.deadline(), null, null, original.releaseRef(), original.downstreamKey());
+                var prepared = authorization.prepare(fixed, SEND_SCOPES, true, refreshed ->
+                        prepare(intent, original.plan().settings(), session, refreshed, original.turnId()));
+                return prepared.flatMap(plan -> {
+                    require(original.plan().equals(plan.plan()), AI_VERSION_CONFLICT);
+                    return authorization.prepare(fixed, SEND_SCOPES, true, refreshed -> plan.submit().get())
+                            .then(find(c, status.operationKey())).map(JdbcChatCommandStore.Record::status);
+                });
+            }).onErrorResume(error -> {
+                String reason = rejection(error);
+                if (reason != null)
+                    return store.close(c, status.operationKey(), reason, false).map(JdbcChatCommandStore.Record::status);
+                return find(c, status.operationKey()).map(JdbcChatCommandStore.Record::status)
+                        .filter(actual -> actual.state() != State.PENDING).switchIfEmpty(Mono.error(error));
+            });
+        });
+    }
+
+    private record Prepared(Plan plan, java.time.Instant snapshotExpiry, Supplier<Mono<AcceptedExecution>> submit) {
+    }
+
+    private Mono<Prepared> prepare(Intent intent, Settings settings, ToolManagementAccess.Session session,
+                                   ExecutionContext current, String turnId) {
+        return policies.current(current).map(policy -> policy.intersect(ExecutionPolicies.from(limits))).flatMap(policy ->
+                entitlements.resolve(intent.binding(), intent.capability(), current).flatMap(entitlement ->
+                        catalog.rate(entitlement.binding().rate(), current).zipWith(egressRevision(entitlement.connection())).flatMap(quote -> {
+                            var rate = quote.getT1();
+                            Money maximum = GenerationPricing.amount(rate, intent.maxInputTokens(), intent.generation().maxOutputTokens());
+                            var limit = new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(entitlement.binding(), entitlement.connection()),
+                                    CanonicalJson.digest(policy), quote.getT2(), rate.definition(), maximum);
+                            String scope = CanonicalJson.digest(CanonicalJson.fields("model", intent.binding(), "capability", intent.capability(),
+                                    "destination", limit.destinationDigest(), "rate", rate, "release", current.releaseRef(),
+                                    "policy", policy, "egressRevision", quote.getT2(), "modelBudget", intent.modelBudgetRef(), "settings", settings,
+                                    "toolLimits", settings.tools().isEmpty() ? null : intent.toolLimits(),
+                                    "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
+                                    "historyPolicy", "recent-v1"));
+                            if (settings.tools().isEmpty()) {
+                                require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
+                                return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes());
+                            }
+                            require(intent.toolLimits() != null
+                                    && intent.toolLimits().timeout().compareTo(policy.maximumTimeout()) <= 0, AI_EXECUTION_LIMIT_EXCEEDED);
+                            return run(intent, settings, session, current, turnId, limit, scope, policy.maxOutputBytes());
+                        }))).switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
+    }
+
+    private Mono<Long> egressRevision(com.arte.ainew.pojo.control.ConnectionDefinition connection) {
+        if (egress == null) return Mono.just(0L);
+        return Mono.fromCallable(() -> {
+            long revision = egress.revision();
+            require(HttpEgressPolicy.allows(egress.allowedOrigins(), connection.endpoint()), AI_CONFIGURATION_NOT_AVAILABLE);
+            require(revision == egress.revision(), AI_VERSION_CONFLICT);
+            return revision;
+        }).subscribeOn(persistenceScheduler);
+    }
+
+    private Mono<Prepared> text(Intent intent, Settings settings, ExecutionContext current, String turnId,
+                                ResolvedBinding model, ExecutionOptions.SpendLimit limit,
+                                String scope, long maxOutputBytes) {
+        var context = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), current.deadline(),
+                null, intent.modelBudgetRef(), current.releaseRef(), current.idempotencyKey());
+        var budget = new ContextBudget(model.contextWindowTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(), 0);
+        var message = new ChatMessage(turnId, ChatMessage.Role.USER, List.of(new ChatMessage.Text(intent.text())), List.of(), null);
+        var selection = new ContextRequest(List.of(message), null, List.of(), List.of(), null, budget);
+        var options = new ExecutionOptions(context.deadline(), 1, maxOutputBytes, 0, 0,
+                Duration.ofSeconds(intent.timeoutSeconds()), limit);
+        var request = new EntryRequests.Chat(intent.conversationId(), intent.conversationVersion(), null, null,
+                selection, intent.capability(), intent.binding(), intent.generation(), options);
+        return budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
+                .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
+                    require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
+                    require(account.available().compareTo(limit.maximum().amount()) >= 0, AI_INSUFFICIENT_BUDGET);
+                    return authorization.prepare(context, SEND_SCOPES, true, trusted ->
+                            chat.prepareCommand(request, trusted, turnId, settings.assistant()).flatMap(submission -> {
+                                var check = new AiAdmissionAuthorizationGuard.Check(submission.request(), model, submission.snapshot(),
+                                        null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION);
+                                String configuration = CanonicalJson.digest(CanonicalJson.fields("limit", limit, "scope", scope));
+                                Supplier<Mono<AcceptedExecution>> submit = () -> authorization.prepare(submission.request().context(),
+                                        SEND_SCOPES, true, refreshed -> coordinator.submit(submission));
+                                return guard.authorize(check).map(permit -> prepared(intent, settings, AcceptedExecution.Kind.INVOCATION,
+                                        submission.snapshot(), configuration, List.of(limit.maximum()), List.of(intent.modelBudgetRef()), scope, submit));
+                            }));
+                });
+    }
+
+    private Mono<Prepared> run(Intent intent, Settings settings, ToolManagementAccess.Session session, ExecutionContext current,
+                               String turnId, ExecutionOptions.SpendLimit limit, String scope, long maxOutputBytes) {
+        require(session != null, AI_CONFIGURATION_NOT_AVAILABLE);
+        require(intent.toolLimits() != null, AI_CHAT_SELECTION_NOT_SUPPORTED);
+        var service = configured(tools);
+        var input = new ToolChatSubmission(intent.conversationId(), intent.conversationVersion(), intent.text(), intent.binding(),
+                intent.capability(), intent.modelBudgetRef(), intent.maxInputTokens(), intent.generation(),
+                settings.tools().stream().map(ref -> ref.id()).toList(), intent.toolLimits(), intent.runBudgets(), intent.toolBudgetRefs());
+        return service.prepareCommand(input, session, current, settings, limit).flatMap(snapshot ->
+                guard.authorize(ToolChatAdmissionChecks.of(snapshot, current, maxOutputBytes, clock))
+                        .map(permit -> {
+                            var plan = snapshot.budgetPlan();
+                            var accounts = plan.selections().stream().map(s -> s.budgetRef()).filter(Objects::nonNull).distinct().toList();
+                            var toolScope = CanonicalJson.digest(CanonicalJson.fields("scope", scope,
+                                    "tools", ToolChatRunDigests.tools(snapshot.tools()), "selections", plan.selections()));
+                            var configuration = CanonicalJson.digest(CanonicalJson.fields("modelLimit", limit,
+                                    "toolScope", toolScope, "budgetPlan", plan));
+                            return prepared(intent, settings, AcceptedExecution.Kind.RUN, snapshot.initialContext(),
+                                    configuration, plan.limits(), accounts, toolScope,
+                                    () -> service.submitPrepared(input, snapshot, turnId, current));
+                        }));
+    }
+
+    private static Prepared prepared(Intent intent, Settings settings, AcceptedExecution.Kind kind, ContextSnapshot snapshot,
+                                     String configuration, List<Money> fees, List<String> accounts, String scope,
+                                     Supplier<Mono<AcceptedExecution>> submit) {
+        String digest = CanonicalJson.digest(CanonicalJson.fields("messages", TextInputs.semanticMessages(snapshot.messages()),
+                "history", snapshot.history(), "fragments", snapshot.fragments(), "historySources", snapshot.historySources(),
+                "assistant", snapshot.assistant(), "budget", snapshot.budget(), "truncations", snapshot.truncations()));
+        var history = snapshot.history() == null ? List.<String>of() : snapshot.history().turnIds();
+        return new Prepared(new Plan(intent, settings, kind, digest, configuration, fees, accounts, snapshot.inputTokens(),
+                snapshot.sources().isEmpty() ? scope : null, history), snapshot.expiresAt(), submit);
+    }
+
+    private static Status original(JdbcChatCommandStore.Record record, String digest) {
+        require(record.command().requestDigest().equals(digest), AI_IDEMPOTENCY_CONFLICT);
+        return record.status();
+    }
+
+    private static String requestDigest(Intent intent, String confirmation, Confirmation mode) {
+        com.arte.ainew.common.validation.ContractChecks.id(confirmation, "confirmation");
+        return CanonicalJson.digest(CanonicalJson.fields("intent", intent, "confirmation", confirmation, "mode", mode));
+    }
+
+    private static String rejection(Throwable error) {
+        if (error instanceof AdmissionException rejected && DEFINITIVE_REJECTIONS.contains(rejected.getResultCode()))
+            return rejected.getResultCode().name();
+        if (error instanceof AccessDeniedException) return "ACCESS_DENIED";
+        return null;
+    }
+
+    private static <T> T configured(ObjectProvider<T> provider) {
+        var component = provider.getIfAvailable();
+        require(component != null, AI_CONFIGURATION_NOT_AVAILABLE);
+        return component;
+    }
+
+    private static void require(boolean condition, ResultCodeEnum code) {
+        if (!condition) throw new AdmissionException(code);
+    }
+}

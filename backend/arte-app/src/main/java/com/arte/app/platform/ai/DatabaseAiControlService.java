@@ -895,6 +895,10 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         return new EgressPolicyView(row.getVersion(), List.of(json.read(row.getPayload(), String[].class)));
     }
 
+    long modelEgressRevision() {
+        return egressPolicy(false).version();
+    }
+
     List<URI> modelOrigins(boolean lock) {
         return egressPolicy(lock).origins().stream().map(URI::create).map(HttpEgressPolicy::normalizeOrigin).toList();
     }

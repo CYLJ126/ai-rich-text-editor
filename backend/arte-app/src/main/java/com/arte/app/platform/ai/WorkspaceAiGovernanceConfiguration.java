@@ -37,7 +37,7 @@ public class WorkspaceAiGovernanceConfiguration {
             } catch (RuntimeException failure) {
                 throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE");
             }
-        });
+        }, control::modelEgressRevision);
     }
 
     @Bean

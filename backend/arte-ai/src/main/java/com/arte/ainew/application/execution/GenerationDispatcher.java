@@ -280,7 +280,7 @@ public final class GenerationDispatcher {
                             });
                 })
                 .flatMap(GenerationDispatcher::applied)
-                .onErrorResume(AdmissionException.class, error -> assistantDenied(prepared, error)
+                .onErrorResume(AdmissionException.class, error -> confirmedPlanUnavailable(prepared, error)
                         ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
                 .onErrorResume(AccessDeniedException.class, error -> !prepared.snapshot().sources().isEmpty()
                         ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
@@ -334,8 +334,9 @@ public final class GenerationDispatcher {
                         value.request().context().executionId(), value.request().context().traceId(), value.state(), code, fact.phase())).then();
     }
 
-    private static boolean assistantDenied(Prepared prepared, AdmissionException error) {
-        return prepared.snapshot().assistant() != null && error.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE;
+    private static boolean confirmedPlanUnavailable(Prepared prepared, AdmissionException error) {
+        return error.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE
+                && (prepared.snapshot().assistant() != null || prepared.request().options().spendLimit() != null);
     }
 
     private static boolean predictable(Throwable error) {
@@ -439,7 +440,7 @@ public final class GenerationDispatcher {
 
         Mono<Void> run(DispatchPreparationStore.PreparedDispatch atomic) {
             Mono<Void> work = (atomic == null ? reserveAndSend() : sendPrepared(atomic)).onErrorResume(AdmissionException.class, error -> {
-                if (atomic == null && assistantDenied(prepared, error)) {
+                if (atomic == null && confirmedPlanUnavailable(prepared, error)) {
                     return finish(new GenerationSignal.Failure(new ExecutionError(error.getResultCode().name(),
                             ExecutionError.Phase.AUTHORIZATION, false, ExecutionError.SideEffect.NONE,
                             ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()), Usage.unknown(), null));

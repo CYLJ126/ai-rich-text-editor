@@ -6,12 +6,16 @@ import com.arte.ainew.application.support.ExecutionPolicyChecks;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.control.AiExecutionPolicy;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit;
 import com.arte.ainew.pojo.execution.InvocationRequest;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
@@ -19,6 +23,7 @@ import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.core.enums.ResultCodeEnum;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 import java.util.Set;
@@ -42,6 +47,14 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
     private final AiExecutionPolicy ceiling;
     private final Clock clock;
     private com.arte.ainew.spi.assistant.AssistantContextAccess assistants;
+    private HttpEgressPolicy egress;
+    private Scheduler egressScheduler;
+
+    public ConfigurationAiAdmissionAuthorizationGuard egress(HttpEgressPolicy egress, Scheduler scheduler) {
+        this.egress = egress;
+        this.egressScheduler = scheduler;
+        return this;
+    }
 
     public ConfigurationAiAdmissionAuthorizationGuard assistants(com.arte.ainew.spi.assistant.AssistantContextAccess assistants) {
         this.assistants = assistants;
@@ -88,6 +101,7 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                         if (!entitlement.binding().equals(check.binding()) || !configuration.releaseRef().equals(current.releaseRef())) {
                             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
                         }
+                        requireConfirmedSpend(configuration, entitlement, request, check);
                         requireOutputLimit(entitlement, request);
                         return budgets.resolve(check.budgetRef(), current, BudgetDefinitionProvider.Operation.EXECUTE).flatMap(budget -> {
                             // 确认所选预算归属于原执行主体／空间，且使用模型绑定指定的固定费率。
@@ -96,6 +110,7 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                             }
                             // 读取本次适用政策并与部署上限取交集，复核输入、输出、执行期限和快照约束。
                             return policies.current(current).map(value -> {
+                                requireConfirmedPolicy(request, value.intersect(ceiling));
                                 // 借助 ExecutionPolicyChecks 对调用请求做共用政策检查
                                 InvocationRequest<?> refreshed = new InvocationRequest<>(request.capability(), request.binding(),
                                         request.kind(), request.input(), request.options(), current);
@@ -120,6 +135,12 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
             var permit = check.boundary() == Boundary.EXTERNAL_SEND
                     ? authorization.revalidate(request.context(), prepare)
                     : authorization.prepare(request.context(), Set.of(AdmissionAuthorization.INVOKE), false, prepare);
+            if (egress != null && request.options().spendLimit() != null) {
+                permit = permit.flatMap(value -> Mono.fromCallable(() -> {
+                    requireEgress(request.options().spendLimit(), value.connection());
+                    return value;
+                }).subscribeOn(egressScheduler));
+            }
             if (check.snapshot() == null || check.snapshot().assistant() == null || check.boundary() == Boundary.ADMISSION) {
                 return permit;
             }
@@ -158,6 +179,8 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
             if (check.snapshot() != null && check.snapshot().assistant() != null) {
                 assistants.requireCurrent(actual.context(), check.snapshot());
             }
+            requireConfirmedSpend(configuration, entitlement, actual, check);
+            requireEgress(actual.options().spendLimit(), entitlement.connection());
             requireOutputLimit(entitlement, actual);
             // 在原事务中重新读取所选预算定义并核验当前执行使用资格。
             BudgetDefinition budget = budgets.resolveInCurrentTransaction(check.budgetRef(), actual.context(), BudgetDefinitionProvider.Operation.EXECUTE);
@@ -166,9 +189,47 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                 throw new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH);
             }
             // 按事务内取得的当前政策与部署上限的交集，再次复核原请求和输入快照的执行限制。
-            ExecutionPolicyChecks.require(check, policies.inCurrentTransaction(actual.context()).intersect(ceiling), clock);
+            var policy = policies.inCurrentTransaction(actual.context()).intersect(ceiling);
+            requireConfirmedPolicy(actual, policy);
+            ExecutionPolicyChecks.require(check, policy, clock);
             return null;
         });
+    }
+
+    private void requireEgress(SpendLimit limit, ConnectionDefinition connection) {
+        if (egress == null || limit == null) return;
+        long revision = egress.revision();
+        if (limit.egressRevision() != revision
+                || !HttpEgressPolicy.allows(egress.allowedOrigins(), connection.endpoint())
+                || revision != egress.revision()) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+        }
+    }
+
+    private static void requireConfirmedPolicy(InvocationRequest<?> request, AiExecutionPolicy policy) {
+        var limit = request.options().spendLimit();
+        if (limit != null && !limit.policyDigest().equals(CanonicalJson.digest(policy))) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+        }
+    }
+
+    private static void requireConfirmedSpend(ControlConfiguration configuration, AiEntitlement entitlement,
+                                              InvocationRequest<?> request, Check check) {
+        var limit = request.options().spendLimit();
+        if (limit == null) return;
+        if (!(request.input() instanceof GenerationRequest generation) || check.snapshot() == null
+                || !limit.rate().equals(entitlement.binding().rate())
+                || !limit.destinationDigest().equals(SpendLimit.destination(entitlement.binding(), entitlement.connection()))) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+        }
+        var rate = configuration.rates().stream().filter(value -> value.definition().equals(limit.rate()))
+                .findFirst().map(ControlReadAdapter::rate)
+                .orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+        var quote = com.arte.ainew.application.execution.GenerationPricing.amount(rate,
+                check.snapshot().budget().maxInputTokens(), generation.options().maxOutputTokens());
+        if (!quote.currency().equals(limit.maximum().currency()) || quote.amount().compareTo(limit.maximum().amount()) > 0) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+        }
     }
 
     private static void requireOutputLimit(AiEntitlement entitlement, InvocationRequest<?> request) {

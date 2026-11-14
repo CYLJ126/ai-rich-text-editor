@@ -105,36 +105,61 @@ public final class ToolChatService {
     }
 
     private Mono<AcceptedExecution> create(ToolChatSubmission input, ToolManagementAccess.Session session, ExecutionContext current, boolean readOnly) {
+        return prepare(input, session, current, readOnly, null, null)
+                .flatMap(snapshot -> submitPrepared(input, snapshot, UUID.randomUUID().toString(), current));
+    }
+
+    public Mono<ToolChatRunSnapshot> prepareCommand(ToolChatSubmission input, ToolManagementAccess.Session session,
+                                                    ExecutionContext current, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
+                                                    com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit) {
+        return authorization.prepare(current, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION), true,
+                trusted -> prepare(input, session, trusted, false, java.util.Objects.requireNonNull(settings), limit));
+    }
+
+    private Mono<ToolChatRunSnapshot> prepare(ToolChatSubmission input, ToolManagementAccess.Session session, ExecutionContext current,
+                                              boolean readOnly, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
+                                              com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit) {
         var received = clock.instant();
         return conversations.find(input.conversationId(), current).flatMap(conversation -> {
-            if (conversation.state() != Conversation.State.ACTIVE || conversation.chatProfile() != null || !conversation.resources().isEmpty())
+            if (conversation.state() != Conversation.State.ACTIVE || settings == null && conversation.chatProfile() != null
+                    || !conversation.resources().isEmpty()) {
                 return Mono.error(new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED));
-            return toolModel(input, current).flatMap(model -> sets.prepare(session,
-                    new Scope(current.authorization().tenantId(), current.authorization().workspaceId()),
+            }
+            var scope = new Scope(current.authorization().tenantId(), current.authorization().workspaceId());
+            return toolModel(input, current).flatMap(model -> sets.prepare(session, scope,
                     input.toolBindingIds().stream().map(id -> new ToolSetService.Selection(id, null)).toList()).flatMap(set -> {
-                        requireReadOnly(set, readOnly);
-                        var user = new ChatMessage(com.arte.ainew.serialization.CanonicalJson.key("tool-chat-user-v1", current.authorization().tenantId(),
-                                current.authorization().workspaceId(), current.authorization().principal().subjectId(), current.idempotencyKey()),
-                                ChatMessage.Role.USER, List.of(new ChatMessage.Text(input.text())), List.of(), null);
-                        var capacity = new ContextBudget(model.contextWindowTokens(), input.maxInputTokens(), input.generation().maxOutputTokens(), 0);
-                        var selection = new ContextRequest(List.of(user), new ContextRequest.HistorySelection(input.conversationId(), input.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS),
-                                List.of(), List.of(), null, capacity);
-                return policies.current(current).flatMap(policy -> contexts.assemble(selection, model, current).flatMap(initial -> {
-                    var fixedInput = ToolChatInputs.snapshot(initial.snapshotId(), initial, initial.messages(), set, initial.createdAt(), ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
-                            var deadline = current.deadline().isBefore(received.plus(input.limits().timeout())) ? current.deadline() : received.plus(input.limits().timeout());
-                            if (initial.expiresAt().isBefore(deadline)) deadline = initial.expiresAt();
-                            var root = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), deadline, null, null,
-                                    current.releaseRef(), current.idempotencyKey());
-                            var prepared = new ToolChatRunSnapshot(root, fixedInput, model, input.generation(), set, input.limits(), received);
-                            return budgets.prepare(prepared, input.budgetLimits(), input.modelBudgetRef(), input.toolBudgetRefs(), current).flatMap(plan -> {
-                                var fixed = new ToolChatRunSnapshot(root, fixedInput, model, input.generation(), set, input.limits(), received, plan);
-                                return catalogStore.nextTurnSequence(ExecutionOwners.from(current), input.conversationId())
-                                        .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
-                                        .flatMap(sequence -> commit(fixed, input.conversationId(), UUID.randomUUID().toString(), sequence, input.expectedVersion(), current));
-                            });
+                requireReadOnly(set, readOnly);
+                if (settings != null && !settings.tools().equals(set.entries().stream().map(e -> e.binding().definition()).toList())) {
+                    throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+                }
+                var user = new ChatMessage(com.arte.ainew.serialization.CanonicalJson.key("tool-chat-user-v1", scope.tenantId(),
+                        scope.workspaceId(), current.authorization().principal().subjectId(), current.idempotencyKey()),
+                        ChatMessage.Role.USER, List.of(new ChatMessage.Text(input.text())), List.of(), null);
+                var capacity = new ContextBudget(model.contextWindowTokens(), input.maxInputTokens(), input.generation().maxOutputTokens(), 0);
+                var selection = new ContextRequest(List.of(user), new ContextRequest.HistorySelection(input.conversationId(),
+                        input.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS), List.of(), List.of(), null, capacity);
+                var initial = settings == null || settings.assistant() == null ? contexts.assemble(selection, model, current)
+                        : contexts.assembleForAssistant(selection, model, current, settings.assistant());
+                return policies.current(current).flatMap(policy -> initial.flatMap(snapshot -> {
+                    var fixedInput = ToolChatInputs.snapshot(snapshot.snapshotId(), snapshot, snapshot.messages(), set, snapshot.createdAt(),
+                            ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
+                    var deadline = current.deadline().isBefore(received.plus(input.limits().timeout()))
+                            ? current.deadline() : received.plus(input.limits().timeout());
+                    if (snapshot.expiresAt().isBefore(deadline)) deadline = snapshot.expiresAt();
+                    var root = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), deadline, null, null,
+                            current.releaseRef(), current.idempotencyKey());
+                    var prepared = new ToolChatRunSnapshot(root, fixedInput, model, input.generation(), set, input.limits(), received);
+                    return budgets.prepare(prepared, input.budgetLimits(), input.modelBudgetRef(), input.toolBudgetRefs(), current)
+                            .map(plan -> new ToolChatRunSnapshot(root, fixedInput, model, input.generation(), set, input.limits(), received, plan, limit));
                 }));
-                    }));
+            }));
         });
+    }
+
+    public Mono<AcceptedExecution> submitPrepared(ToolChatSubmission input, ToolChatRunSnapshot fixed, String turnId, ExecutionContext current) {
+        return catalogStore.nextTurnSequence(ExecutionOwners.from(current), input.conversationId())
+                .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
+                .flatMap(sequence -> commit(fixed, input.conversationId(), turnId, sequence, input.expectedVersion(), current));
     }
 
     /**

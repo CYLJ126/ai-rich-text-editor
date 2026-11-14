@@ -194,7 +194,7 @@ public final class ToolChatCoordinator {
                     .flatMap(context -> policies.current(current).flatMap(policy -> {
                         var input = new GenerationRequest(((ToolChatStep.Model) step.input()).context().messages(), fixed.generation(), fixed.tools().descriptions(), new GenerationRequest.TextOutput());
                         var options = new ExecutionOptions(context.deadline(), 1, policy.intersect(ExecutionPolicies.from(properties.limits())).maxOutputBytes(),
-                                Math.min(100, fixed.limits().maxToolCalls()), fixed.limits().maxConcurrentTools(), fixed.limits().timeout());
+                                Math.min(100, fixed.limits().maxToolCalls()), fixed.limits().maxConcurrentTools(), fixed.limits().timeout(), fixed.spendLimit());
                         var request = new InvocationRequest<>(fixed.model().capability().definition(), fixed.model().definition(), input.kind(), input, options, context);
                         return invocations.submit(new InvocationSubmission<>(request, ((ToolChatStep.Model) step.input()).context(), null, null, null));
                     })).then(park(lease));

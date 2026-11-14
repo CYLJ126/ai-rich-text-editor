@@ -37,7 +37,15 @@ import java.util.Objects;
  */
 public record ToolChatRunSnapshot(ExecutionContext context, ContextSnapshot initialContext, ResolvedBinding model,
                                   GenerationOptions generation, ToolSetSnapshot tools, Limits limits,
-                                  Instant receivedAt, ToolChatBudgetPlan budgetPlan) {
+                                  Instant receivedAt, ToolChatBudgetPlan budgetPlan,
+                                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                  com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit spendLimit) {
+
+    public ToolChatRunSnapshot(ExecutionContext context, ContextSnapshot initialContext, ResolvedBinding model,
+                               GenerationOptions generation, ToolSetSnapshot tools, Limits limits,
+                               Instant receivedAt, ToolChatBudgetPlan budgetPlan) {
+        this(context, initialContext, model, generation, tools, limits, receivedAt, budgetPlan, null);
+    }
 
     /**
      * S4-02／03 旧快照仅可读取及恢复材料，没有收费子派发资格。

@@ -44,7 +44,7 @@ public final class ToolChatAdmissionChecks {
                 : clock.instant().plus(fixed.limits().timeout());
         // 执行选项
         ExecutionOptions options = new ExecutionOptions(deadline, 1, maxOutputBytes, Math.min(100,
-                fixed.limits().maxToolCalls()), fixed.limits().maxConcurrentTools(), fixed.limits().timeout());
+                fixed.limits().maxToolCalls()), fixed.limits().maxConcurrentTools(), fixed.limits().timeout(), fixed.spendLimit());
         // 调用请求
         InvocationRequest<GenerationRequest> request = new InvocationRequest<>(fixed.model().capability().definition(),
                 fixed.model().definition(), input.kind(), input, options, current);

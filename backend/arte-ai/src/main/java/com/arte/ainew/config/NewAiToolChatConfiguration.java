@@ -78,7 +78,8 @@ public class NewAiToolChatConfiguration {
 
     @Bean
     MybatisToolChatRunStore toolChatRunStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                             @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
-        return new MybatisToolChatRunStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
+                                             @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
+                                             ObjectProvider<com.arte.ainew.persistence.mybatis.JdbcChatCommandStore> chatCommands) {
+        return new MybatisToolChatRunStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler).withChatCommandGate(chatCommands.getIfAvailable());
     }
 }

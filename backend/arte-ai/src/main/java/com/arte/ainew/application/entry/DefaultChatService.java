@@ -87,6 +87,17 @@ public final class DefaultChatService implements ChatService {
 
     private <T> Mono<T> prepare(EntryRequests.Chat request, ExecutionContext context,
                                 Function<InvocationSubmission<GenerationRequest>, Mono<T>> use) {
+        return prepare(request, context, null, null, use);
+    }
+
+    public Mono<InvocationSubmission<GenerationRequest>> prepareCommand(EntryRequests.Chat request, ExecutionContext context,
+                                                                        String turnId, com.arte.core.pojo.reference.DefinitionRef assistant) {
+        return prepare(request, context, Objects.requireNonNull(turnId), assistant, Mono::just);
+    }
+
+    private <T> Mono<T> prepare(EntryRequests.Chat request, ExecutionContext context,
+                                String fixedTurnId, com.arte.core.pojo.reference.DefinitionRef assistant,
+                                Function<InvocationSubmission<GenerationRequest>, Mono<T>> use) {
         return authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION), false, currentContext ->
                         // 查找会话
                         conversationsService.find(request.conversationId(), currentContext).flatMap(conversation -> {
@@ -102,12 +113,13 @@ public final class DefaultChatService implements ChatService {
                                     conversation.conversationId(), request.expectedVersion(), List.of(), ChatHistoryLoader.MAX_TURNS),
                                     input.memoryIds(), Stream.concat(conversation.resources().stream(), input.resources().stream()).distinct().toList(),
                                     input.target(), input.budget());
+                            var profile = fixedTurnId == null ? conversation.chatProfile() : assistant;
                             // 解析绑定
                             return bindingManager.resolve(request.binding(), request.capability(), currentContext)
                                     // 组装上下文
-                                    .flatMap(binding -> conversation.chatProfile() == null
+                                    .flatMap(binding -> profile == null
                                             ? contextService.assemble(selection, binding, currentContext)
-                                            : contextService.assembleForAssistant(selection, binding, currentContext, conversation.chatProfile()))
+                                            : contextService.assembleForAssistant(selection, binding, currentContext, profile))
                                     // 提交执行
                                     .flatMap(snapshot -> admissionCatalogStore.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
                                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
@@ -116,7 +128,7 @@ public final class DefaultChatService implements ChatService {
                                                 InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(request.capability(), request.binding(), generation.kind(), generation, request.options(), currentContext);
                                                 Instant now = clock.instant();
                                                 // 组装轮次
-                                                Turn turn = new Turn(UUID.randomUUID().toString(), conversation.conversationId(),
+                                                Turn turn = new Turn(fixedTurnId == null ? UUID.randomUUID().toString() : fixedTurnId, conversation.conversationId(),
                                                         sequence, null, null, TextInputs.userMessage(snapshot),
                                                         List.of(currentContext.executionId()), null, 0, now, now);
                                                 Invocation.ConversationLink link = new Invocation.ConversationLink(conversation.conversationId(), request.expectedVersion(), turn.turnId());

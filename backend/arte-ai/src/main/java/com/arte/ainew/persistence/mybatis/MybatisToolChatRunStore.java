@@ -50,6 +50,7 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
  */
 public final class MybatisToolChatRunStore implements ToolChatRunStore {
 
+    private JdbcChatCommandStore chatCommands;
     private final ToolChatRunMapper mapper;
     private final SystemMapper system;
     private final AdmissionMapper admission;
@@ -62,6 +63,11 @@ public final class MybatisToolChatRunStore implements ToolChatRunStore {
     private final Scheduler scheduler;
     private final TransactionTemplate tx;
     private final ToolSchemaValidator schemas = new ToolSchemaValidator();
+
+    public MybatisToolChatRunStore withChatCommandGate(JdbcChatCommandStore gate) {
+        this.chatCommands = gate;
+        return this;
+    }
 
     public MybatisToolChatRunStore(DataSource source, ExecutionRecordCodec codec, Scheduler scheduler) {
         var session = new SqlSessionTemplate(ExecutionSqlSessionFactory.create(Objects.requireNonNull(source)));
@@ -284,6 +290,8 @@ public final class MybatisToolChatRunStore implements ToolChatRunStore {
         var gate = admission.conversationGateCurrent(key(turn.conversationId()));
         require(gate.versionNo() == version && conversation.version() == version, VERSION_CONFLICT);
         require(gate.activeInvocation() == null, CONVERSATION_BUSY);
+        if (chatCommands != null) chatCommands.acceptInCurrentTransaction(conversation, snapshot.context(),
+                turn.turnId(), com.arte.ainew.common.execution.AcceptedExecution.Kind.RUN, run.acceptedAt());
         var history = snapshot.initialContext().history();
         require(history == null || history.conversationId().equals(turn.conversationId()) && history.conversationVersion() == version, INVALID_STATE);
         var candidate = AnswerCandidate.run(run.runId());

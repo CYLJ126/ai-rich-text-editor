@@ -6,7 +6,6 @@ import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.control.ConnectionManager;
 import com.arte.ainew.api.conversation.ConversationService;
 import com.arte.ainew.api.entry.AiActionService;
-import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.execution.InvocationCoordinator;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
@@ -15,6 +14,7 @@ import com.arte.ainew.application.context.ResourceContexts;
 import com.arte.ainew.application.context.TextContextService;
 import com.arte.ainew.application.control.*;
 import com.arte.ainew.application.conversation.DefaultConversationService;
+import com.arte.ainew.application.entry.ChatCommandService;
 import com.arte.ainew.application.entry.DefaultAiActionService;
 import com.arte.ainew.application.entry.DefaultChatService;
 import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
@@ -24,6 +24,7 @@ import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.infrastructure.control.*;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.*;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
@@ -134,9 +135,11 @@ public class NewAiAdmissionConfiguration {
     @Bean("newAiExecutionPersistence")
     MybatisExecutionPersistence executionPersistence(NewAiProperties properties, ListableBeanFactory beans,
                                                      ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                     LocalExecutionEventNotifier notifier, LocalDispatchNotifier dispatchNotifier, NewAiExecutionProperties executionProperties) {
+                                                     LocalExecutionEventNotifier notifier, LocalDispatchNotifier dispatchNotifier, NewAiExecutionProperties executionProperties,
+                                                     ObjectProvider<JdbcChatCommandStore> chatCommands) {
         return new MybatisExecutionPersistence(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler,
-                notifier::wakePublisher, dispatchNotifier::committed, executionProperties.scheduling(), true);
+                notifier::wakePublisher, dispatchNotifier::committed, executionProperties.scheduling(), true)
+                .withChatCommandGate(chatCommands.getIfAvailable());
     }
 
     /**
@@ -325,9 +328,11 @@ public class NewAiAdmissionConfiguration {
                                                  AiResourceEntitlementService entitlements, BudgetDefinitionProvider budgets, AiExecutionPolicyProvider policies,
                                                  AiControlConfigurationSource source, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                  @Qualifier("newAiClock") Clock clock,
-                                                 ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants) {
+                                                 ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
+                                                 @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
         return new ConfigurationAiAdmissionAuthorizationGuard(controlReader(source, scheduler), authorization,
-                entitlements, budgets, policies, properties.limits(), clock).assistants(assistants.getIfAvailable());
+                entitlements, budgets, policies, properties.limits(), clock).assistants(assistants.getIfAvailable())
+                .egress(egress.getIfAvailable(), scheduler);
     }
 
     private ControlConfigurationReader controlReader(AiControlConfigurationSource source, Scheduler scheduler) {
@@ -407,8 +412,40 @@ public class NewAiAdmissionConfiguration {
     }
 
     @Bean("newAiChatService")
-    ChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
+    DefaultChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
                             ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock, MybatisExecutionPersistence executions, NewAiProperties properties) {
         return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, executions, properties);
+    }
+
+    @Bean(initMethod = "verifySchema")
+    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    JdbcChatCommandStore chatCommandStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
+                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
+        return new JdbcChatCommandStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    ChatCommandService chatCommandService(JdbcChatCommandStore commands, ConversationService conversations, DefaultChatService chat,
+                                          InvocationCoordinator coordinator,
+                                          ObjectProvider<com.arte.ainew.application.tool.chat.ToolChatService> tools,
+                                          ObjectProvider<com.arte.ainew.application.tool.chat.ToolSetService> toolSets,
+                                          ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
+                                          AdmissionAuthorization authorization, AiAdmissionAuthorizationGuard guard,
+                                          AiResourceEntitlementService entitlements, PublishedAiCatalog catalog, AiExecutionPolicyProvider policies,
+                                          ObjectProvider<ModelGateway> gateways, MybatisExecutionPersistence budgets,
+                                          @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
+                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
+                                          @Qualifier("newAiClock") Clock clock, NewAiProperties properties,
+                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-new-chat-command.send-enabled:false}") boolean enabled,
+                                          NewAiExecutionProperties execution) {
+        return new ChatCommandService(commands, conversations, chat, coordinator, tools, toolSets, assistants,
+                authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(), scheduler, budgets, clock, properties.limits(), enabled && execution.enabled());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    ChatCommandExpiry chatCommandExpiry(JdbcChatCommandStore commands) {
+        return new ChatCommandExpiry(commands);
     }
 }

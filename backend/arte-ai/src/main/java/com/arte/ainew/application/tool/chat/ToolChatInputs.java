@@ -55,7 +55,7 @@ public final class ToolChatInputs {
         if (tokens > original.budget().maxInputTokens())
             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
         return new ContextSnapshot(id, original.history(), original.modelBinding(), messages, List.of(), original.budget(),
-                tokens, true, TOKENIZER, List.of(), digest(messages, tools), at, original.expiresAt());
+                tokens, true, TOKENIZER, List.of(), digest(messages, tools), at, original.expiresAt(), original.assistant());
     }
 
     public static void verify(ContextSnapshot input, ToolSetSnapshot tools, NewAiProperties.Limits limits) {

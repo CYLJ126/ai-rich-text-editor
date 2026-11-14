@@ -26,6 +26,8 @@ public final class ToolChatRunDigests {
                 "contextBudget", c.budget(), "inputTokens", c.inputTokens(), "estimated", c.estimatedTokens(), "tokenizer", c.tokenizerVersion(),
                 "truncations", c.truncations(), "tools", tools(s.tools()), "generation", s.generation(), "limits", s.limits(),
                 "scopeCeiling", new TreeSet<>(s.context().authorization().scopes()), "release", s.context().releaseRef());
+        if (c.assistant() != null) fields.put("assistant", c.assistant());
+        if (s.spendLimit() != null) fields.put("spendLimit", s.spendLimit());
         if (s.budgetPlan() == null) return CanonicalJson.digest(fields);
         return CanonicalJson.digest(CanonicalJson.fields("input", fields, "budgetPlan", s.budgetPlan()));
     }
@@ -40,7 +42,7 @@ public final class ToolChatRunDigests {
                 "features", c.features().stream().map(Enum::name).sorted().toList(), "sideEffect", c.sideEffect(), "availability", c.availability());
     }
 
-    private static Object tools(ToolSetSnapshot tools) {
+    public static Object tools(ToolSetSnapshot tools) {
         return tools.entries().stream().map(entry -> {
             var b = entry.binding();
             return CanonicalJson.fields("name", entry.modelName(), "binding", b.definition(), "revision", b.revision(), "owner", b.owner(),

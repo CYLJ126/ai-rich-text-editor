@@ -61,6 +61,7 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 public final class MybatisExecutionPersistence implements ToolBillingStore, ExecutionStore, ExecutionReadStore, ExecutionEventStore,
         ExecutionOutboxStore, AdmissionCatalogStore, BudgetService, ReconciliationStore, DispatchLimitStore, DispatchPreparationStore, ToolRecoveryStore, DispatchSchedulingStore {
 
+    private JdbcChatCommandStore chatCommands;
     private final DispatchSchedulingPersistence scheduling;
     private final SchedulingMapper schedulingMapper;
     private final ToolApprovalMapper toolApprovals;
@@ -96,6 +97,11 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
 
     private final Runnable eventWakeup;
     private final Runnable dispatchWakeup;
+
+    public MybatisExecutionPersistence withChatCommandGate(JdbcChatCommandStore gate) {
+        this.chatCommands = gate;
+        return this;
+    }
 
     public MybatisExecutionPersistence(DataSource dataSource, ExecutionRecordCodec codec, Scheduler scheduler) {
         this(dataSource, codec, scheduler, () -> {
@@ -621,6 +627,7 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
         lock(hash("invocation-id", id(candidate)));
         require(workspaceSnapshot(execution.invocationSnapshot(hash(id(candidate)), false), Invocation.class) == null, IDEMPOTENCY_CONFLICT);
         var link = candidate.conversation();
+        var acceptedAt = now();
         if (link != null) {
             var conversation = workspaceSnapshot(admission.conversationSnapshot(hash(link.conversationId()), true), Conversation.class);
             require(conversation != null, NOT_FOUND);
@@ -633,6 +640,10 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
             // 新终态在原事务正常释放；受理不修复、猜测或清理任何旧占用。
             require(row.activeInvocation() == null, CONVERSATION_BUSY);
             var turn = command.turn();
+            acceptedAt = now();
+            if (chatCommands != null)
+                chatCommands.acceptInCurrentTransaction(conversation, candidate.request().context(),
+                        turn.turnId(), com.arte.ainew.common.execution.AcceptedExecution.Kind.INVOCATION, acceptedAt);
             lock(hash("turn-id", turn.turnId()));
             var oldTurn = workspaceSnapshot(admission.turnSnapshot(hash(turn.turnId()), true), Turn.class);
             if (oldTurn == null) {
@@ -678,7 +689,7 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
             admission.advanceConversation(updatedConversation.version(), hash(id(candidate)), codec.encode(updatedConversation), hash(link.conversationId()));
         }
         persistContext.run();
-        var acceptedAt = now();
+        if (link == null) acceptedAt = now();
         var accepted = new Invocation(candidate.request(), candidate.requestDigest(), link, candidate.contextSnapshotId(),
                 candidate.replacesInvocationId(), Invocation.State.ACCEPTED, 0, null, null, null, acceptedAt, acceptedAt);
         execution.insertInvocation(hash(id(accepted)), ownerKey(owner), codec.encode(accepted), tool && !waitingApproval ? 1 : 0);

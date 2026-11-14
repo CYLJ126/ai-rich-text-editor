@@ -36,7 +36,7 @@ import java.util.Locale;
  * @since 2026/10/7 15:38 ✾
  */
 @RestControllerAdvice(assignableTypes = {NewAiConversationController.class, NewAiChatController.class,
-        NewAiInvocationController.class, NewAiToolInvocationController.class, NewAiToolChatController.class, com.arte.ainew.web.controller.NewAiToolChatCommandController.class, NewAiConversationSearchController.class, NewAiBudgetController.class, NewAiReconciliationController.class, NewAiConfigurationController.class})
+        com.arte.ainew.web.controller.NewAiChatCommandController.class, NewAiInvocationController.class, NewAiToolInvocationController.class, NewAiToolChatController.class, com.arte.ainew.web.controller.NewAiToolChatCommandController.class, NewAiConversationSearchController.class, NewAiBudgetController.class, NewAiReconciliationController.class, NewAiConfigurationController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
 public class ConversationExceptionHandler {
@@ -104,6 +104,7 @@ public class ConversationExceptionHandler {
                         HttpStatus.NOT_FOUND;
                 case AI_PIN_LIMIT_REACHED, AI_VERSION_CONFLICT, AI_IDEMPOTENCY_CONFLICT, AI_CONVERSATION_BUSY,
                      AI_RESULT_NOT_AVAILABLE -> HttpStatus.CONFLICT;
+                case AI_CONVERSATION_CONFIGURATION_NOT_SUPPORTED -> HttpStatus.CONFLICT;
                 case AI_CURSOR_EXPIRED -> HttpStatus.GONE;
                 case AI_DEADLINE_EXCEEDED -> HttpStatus.GATEWAY_TIMEOUT;
                 default -> HttpStatus.BAD_REQUEST;

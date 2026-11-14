@@ -1,0 +1,181 @@
+package com.arte.ainew.web.controller;
+
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.entry.ChatCommandService;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.pojo.entry.ChatCommands.*;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ainew.web.NewAiHttpContext;
+import com.arte.ainew.web.request.ConversationRequests;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.ResultContext;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * 会话命令控制器
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/14 19:12 ✾
+ */
+@RestController
+@RequestMapping("/ai-new/chat/commands")
+@PreAuthorize("isAuthenticated()")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-chat-command.gate-enabled"}, havingValue = "true")
+public class NewAiChatCommandController {
+    private static final Set<String> READ = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
+    private static final Set<String> SEND = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
+    private final ChatCommandService commands;
+    private final NewAiHttpContext contexts;
+    private final ObjectProvider<ToolManagementAccess> toolAccess;
+    private final Duration controlTimeout;
+    private final Duration maximumTimeout;
+
+    public NewAiChatCommandController(ChatCommandService commands, NewAiHttpContext contexts,
+                                      ObjectProvider<ToolManagementAccess> toolAccess, NewAiProperties properties) {
+        this.commands = commands;
+        this.contexts = contexts;
+        this.toolAccess = toolAccess;
+        this.maximumTimeout = properties.limits().maximumTimeout();
+        this.controlTimeout = shorter(Duration.ofSeconds(15), maximumTimeout);
+    }
+
+    public record Query(@Valid @NotNull ConversationRequests.Scope scope, @NotNull String conversationId,
+                        String operationKey) {
+    }
+
+    public record Edit(@Valid @NotNull ConversationRequests.Scope scope, @NotNull String conversationId,
+                       @NotNull ApplyDefaults defaults) {
+    }
+
+    public record Draft(@Valid @NotNull ConversationRequests.Scope scope, @NotNull Intent intent) {
+    }
+
+    public record Send(@Valid @NotNull ConversationRequests.Scope scope, @NotNull Intent intent,
+                       @NotNull String confirmation, Confirmation mode) {
+        public Send {
+            if (mode == null) mode = Confirmation.ONCE;
+        }
+    }
+
+    public record Revoke(@Valid @NotNull ConversationRequests.Scope scope, @NotNull String conversationId,
+                         long version) {
+    }
+
+    @PostMapping("/defaults/get")
+    public Mono<ResultContext<Defaults>> defaults(@Valid @RequestBody Query request, Locale locale) {
+        return contexts.read(request.scope(), READ, controlTimeout, false, current -> commands.defaults(request.conversationId(), current))
+                .map(value -> success(value, locale));
+    }
+
+    @PostMapping("/defaults/apply")
+    public Mono<ResultContext<Defaults>> apply(@Valid @RequestBody Edit request, @RequestHeader("Idempotency-Key") String key,
+                                               Authentication authentication, Locale locale) {
+        var session = capture(authentication);
+        var write = contexts.prepare(request.scope(), READ, controlTimeout, null, key,
+                current -> commands.applyDefaults(request.conversationId(), key, request.defaults(), session, current));
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> commands.appliedDefaults(request.conversationId(), key, request.defaults(), current))
+                .switchIfEmpty(write).map(value -> success(value, locale));
+    }
+
+    @PostMapping("/confirmation/get")
+    public Mono<ResultContext<ConfirmedScope>> confirmation(@Valid @RequestBody Query request, Locale locale) {
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> commands.confirmedScope(request.conversationId(), current))
+                .map(value -> success(value, locale)).defaultIfEmpty(success(null, locale));
+    }
+
+    @PostMapping("/confirmation/revoke")
+    public Mono<ResultContext<Boolean>> revoke(@Valid @RequestBody Revoke request, Locale locale) {
+        return contexts.prepare(request.scope(), READ, controlTimeout, null, null,
+                        current -> commands.revokeScope(request.conversationId(), request.version(), current))
+                .map(value -> success(value, locale));
+    }
+
+    @PostMapping("/preflight")
+    public Mono<ResultContext<Preview>> preflight(@Valid @RequestBody Draft request, Authentication authentication, Locale locale) {
+        var session = capture(authentication);
+        return contexts.prepare(request.scope(), SEND, controlTimeout, null, null,
+                        current -> commands.preflight(request.intent(), session, current))
+                .map(value -> success(value, locale));
+    }
+
+    @PostMapping("/send")
+    public Mono<ResultContext<Status>> send(@Valid @RequestBody Send request, @RequestHeader("Idempotency-Key") String key,
+                                            Authentication authentication, Locale locale) {
+        var session = capture(authentication);
+        var timeout = shorter(Duration.ofSeconds(request.intent().timeoutSeconds()), maximumTimeout);
+        var write = contexts.prepare(request.scope(), SEND, timeout, null, key,
+                current -> commands.send(request.intent(), request.confirmation(), request.mode(), key, session, current));
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> commands.existing(request.intent(), request.confirmation(), request.mode(), key, current))
+                .filter(value -> value.state() != State.PENDING)
+                .switchIfEmpty(write).map(value -> success(value, locale));
+    }
+
+    @PostMapping("/status")
+    public Mono<ResultContext<Status>> status(@Valid @RequestBody Query request, Locale locale) {
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> commands.status(request.conversationId(), request.operationKey(), current))
+                .map(value -> success(value, locale)).defaultIfEmpty(success(null, locale));
+    }
+
+    @PostMapping("/recent")
+    public Mono<ResultContext<List<Status>>> recent(@Valid @RequestBody Query request, Locale locale) {
+        return contexts.read(request.scope(), READ, controlTimeout, false,
+                        current -> commands.recent(request.conversationId(), current))
+                .map(value -> success(value, locale));
+    }
+
+    @PostMapping("/continue")
+    public Mono<ResultContext<Status>> resume(@Valid @RequestBody Query request, @RequestHeader("Idempotency-Key") String key,
+                                              Authentication authentication, Locale locale) {
+        var session = capture(authentication);
+        var write = contexts.prepare(request.scope(), SEND, maximumTimeout, null, key,
+                current -> commands.continueSend(request.conversationId(), key, session, current));
+        return contexts.read(request.scope(), READ, controlTimeout, false, current -> commands.status(request.conversationId(), key, current))
+                .filter(value -> value.state() != State.PENDING)
+                .switchIfEmpty(write).map(value -> success(value, locale));
+    }
+
+    @PostMapping("/reconcile")
+    public Mono<ResultContext<Status>> reconcile(@Valid @RequestBody Query request, @RequestHeader("Idempotency-Key") String key, Locale locale) {
+        return close(request, key, false, locale);
+    }
+
+    @PostMapping("/withdraw")
+    public Mono<ResultContext<Status>> withdraw(@Valid @RequestBody Query request, @RequestHeader("Idempotency-Key") String key, Locale locale) {
+        return close(request, key, true, locale);
+    }
+
+    private Mono<ResultContext<Status>> close(Query request, String key, boolean withdraw, Locale locale) {
+        return contexts.prepare(request.scope(), READ, controlTimeout, null, key,
+                        current -> commands.close(request.conversationId(), key, withdraw, current))
+                .map(value -> success(value, locale)).defaultIfEmpty(success(null, locale));
+    }
+
+    private ToolManagementAccess.Session capture(Authentication authentication) {
+        var access = toolAccess.getIfAvailable();
+        return access == null ? null : access.capture(authentication);
+    }
+
+    private static Duration shorter(Duration first, Duration second) {
+        return first.compareTo(second) <= 0 ? first : second;
+    }
+
+    private static <T> ResultContext<T> success(T value, Locale locale) {
+        return ResultContext.success(value, ResultCodeEnum.SUCCESS, locale);
+    }
+}

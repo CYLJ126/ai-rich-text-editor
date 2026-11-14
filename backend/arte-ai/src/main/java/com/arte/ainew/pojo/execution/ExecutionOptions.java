@@ -26,7 +26,31 @@ import java.util.Objects;
  */
 public record ExecutionOptions(Instant deadline, int maxAttempts, long maxOutputBytes,
                                int maxToolSteps, int maxConcurrentTools,
-                               Duration requestedTimeout) implements Serializable {
+                               Duration requestedTimeout,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                               SpendLimit spendLimit) implements Serializable {
+    public record SpendLimit(String destinationDigest, String policyDigest, long egressRevision,
+                             com.arte.core.pojo.reference.DefinitionRef rate,
+                             com.arte.ainew.pojo.budget.Money maximum) implements Serializable {
+        public static String destination(com.arte.ainew.pojo.control.ResolvedBinding binding,
+                                         com.arte.ainew.pojo.control.ConnectionDefinition connection) {
+            return com.arte.ainew.serialization.CanonicalJson.digest(
+                    com.arte.ainew.serialization.CanonicalJson.fields("connection", connection, "target", binding.target()));
+        }
+
+        public SpendLimit {
+            ContractChecks.digest(destinationDigest, "destination digest");
+            ContractChecks.digest(policyDigest, "execution policy digest");
+            ContractChecks.range(egressRevision, "egress revision", 0, Long.MAX_VALUE);
+            Objects.requireNonNull(rate, "rate").requireType("rate");
+            Objects.requireNonNull(maximum, "maximum");
+        }
+    }
+
+    public ExecutionOptions(Instant deadline, int maxAttempts, long maxOutputBytes, int maxToolSteps,
+                            int maxConcurrentTools, Duration requestedTimeout) {
+        this(deadline, maxAttempts, maxOutputBytes, maxToolSteps, maxConcurrentTools, requestedTimeout, null);
+    }
     /**
      * 兼容原始绝对期限契约；需要在重新分配身份／期限后重放的入口须显式提供 requestedTimeout。
      */

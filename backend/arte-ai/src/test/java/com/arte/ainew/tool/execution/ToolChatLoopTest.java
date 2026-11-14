@@ -315,6 +315,88 @@ public class ToolChatLoopTest {
     }
 
     @Test
+    public void publicSendRunsAssistantAndToolInSameTurnAndKeepsOriginalReceipt() throws Exception {
+        try (var r = new Rig()) {
+            new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                    new org.springframework.core.io.ClassPathResource("arte-ai-chat-command-migration.sql")).execute(r.f.source);
+            var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(r.f.source, r.f.codec, r.f.io);
+            r.f.executions.withChatCommandGate(store);
+            r.runs.withChatCommandGate(store);
+            var profile = ref("chat-profile", "writer");
+            var source = new com.arte.ainew.pojo.context.AssistantSource("writer", profile, null, 1, "a".repeat(64), "Writer", null);
+            var assistants = new com.arte.ainew.spi.assistant.AssistantContextAccess() {
+                public Mono<Prompt> resolve(ExecutionContext current, DefinitionRef actual) {
+                    assertEquals(profile, actual);
+                    return Mono.just(new Prompt(source, "Write concise answers."));
+                }
+
+                public void requireNewConversation(ExecutionContext current, DefinitionRef actual) {
+                    assertEquals(profile, actual);
+                }
+
+                public void requireCurrent(ExecutionContext current, com.arte.ainew.pojo.context.ContextSnapshot snapshot) {
+                    assertEquals(source, snapshot.assistant());
+                    assertEquals(ChatMessage.Role.SYSTEM, snapshot.messages().getFirst().role());
+                }
+
+                public Mono<Void> requireEligible(ExecutionContext current, com.arte.ainew.pojo.context.ContextSnapshot snapshot) {
+                    return Mono.fromRunnable(() -> requireCurrent(current, snapshot));
+                }
+            };
+            var properties = r.properties.deployment();
+            var contexts = new TextContextService(r.authorization, r.catalog, r.f.payloads, properties.limits(), r.f.clock,
+                    r.history, r.catalog.policyProvider()).assistants(assistants);
+            var guard = ((com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard) r.catalog.admissionGuard()).assistants(assistants);
+            var sets = new ToolSetService(r.f.bindingService, r.f.catalog, r.f.metadata, Duration.ofSeconds(5));
+            var toolChat = new ToolChatService(r.runs, r.conversations, r.f.executions, r.catalog.entitlementAdapter(), contexts, sets,
+                    r.budgets, r.authorization, r.access, properties, r.f.clock, () -> r.gateway, r.catalog.policyProvider(), guard);
+            var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+            beans.addBean("toolChat", toolChat);
+            beans.addBean("sets", sets);
+            beans.addBean("assistants", assistants);
+            var chat = new com.arte.ainew.application.entry.DefaultChatService(r.authorization, r.conversations, r.catalog, contexts,
+                    r.invocationCoordinator, r.f.clock, r.f.executions, r.f.executions, properties);
+            var commands = new com.arte.ainew.application.entry.ChatCommandService(store, r.conversations, chat, r.invocationCoordinator,
+                    beans.getBeanProvider(ToolChatService.class), beans.getBeanProvider(ToolSetService.class),
+                    beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), r.authorization, guard,
+                    r.catalog.entitlementAdapter(), r.catalog.readAdapter(), r.catalog.policyProvider(),
+                    beans.getBeanProvider(ModelGateway.class), null, r.f.io, r.f.executions, r.f.clock,
+                    properties.limits(), true);
+            var input = r.input();
+            var tool = r.f.bindingService.resolve(r.f.owner, r.f.binding.bindingId()).block(WAIT).value().definition();
+            var intent = new com.arte.ainew.pojo.entry.ChatCommands.Intent(r.conversation, 0, 0, input.text(), input.binding(),
+                    input.capability(), input.modelBudgetRef(), input.maxInputTokens(), input.generation(), 60,
+                    new com.arte.ainew.pojo.entry.ChatCommands.Selection(com.arte.ainew.pojo.entry.ChatCommands.Mode.OVERRIDE, List.of(profile)),
+                    new com.arte.ainew.pojo.entry.ChatCommands.Selection(com.arte.ainew.pojo.entry.ChatCommands.Mode.OVERRIDE, List.of(tool)),
+                    input.limits(), input.budgetLimits(), input.toolBudgetRefs());
+            var preview = commands.preflight(intent, r.session, r.context).block(WAIT);
+            assertEquals(AcceptedExecution.Kind.RUN, preview.kind());
+            assertEquals(profile, preview.effective().assistant());
+            assertEquals(0, r.count("arte_ai_tool_chat_run"));
+            var accepted = commands.send(intent, preview.confirmation(), com.arte.ainew.pojo.entry.ChatCommands.Confirmation.ONCE,
+                    "public-run", r.session, r.context).block(WAIT);
+            assertEquals(accepted.toString(), com.arte.ainew.pojo.entry.ChatCommands.State.ACCEPTED, accepted.state());
+            assertEquals(accepted, commands.continueSend(r.conversation, "public-run", r.session, r.context).block(WAIT));
+            assertEquals(source, r.runs.snapshot(r.f.owner, accepted.executionId()).block(WAIT).initialContext().assistant());
+            assertEquals(1, r.count("arte_ai_turn"));
+            var coordinator = new ToolChatCoordinator(r.runs, r.f.executions, r.f.payloads, r.invocationCoordinator, r.toolAdmission,
+                    r.budgets, r.authorization, r.access, r.f.store, properties, r.f.clock, Duration.ofMillis(100), r.catalog.policyProvider(), guard);
+            for (int i = 0; i < 20 && !r.runs.find(r.f.owner, accepted.executionId()).block(WAIT).state().terminal(); i++) {
+                r.runs.wake(r.f.owner, accepted.executionId()).block(WAIT);
+                for (var lease : r.runs.claim("test", 1, Duration.ofSeconds(30)).block(WAIT))
+                    coordinator.process(lease).block(WAIT);
+                r.dispatch();
+            }
+            var run = r.runs.find(r.f.owner, accepted.executionId()).block(WAIT);
+            assertEquals(run.toString(), ToolChatRun.State.SUCCEEDED, run.state());
+            assertEquals(2, r.modelCalls.get());
+            assertEquals(1, r.f.invocations.get());
+            assertTrue(r.sent.stream().allMatch(request -> request.messages().getFirst().content()
+                    .equals(List.of(new ChatMessage.Text("Write concise answers."))) && request.tools().size() == 1));
+        }
+    }
+
+    @Test
     public void actualProviderModelMayDifferFromRequestNameAcrossToolLoopAndRecovery() throws Exception {
         try (var r = new Rig()) {
             r.reportedModel = "actual-provider-model";
