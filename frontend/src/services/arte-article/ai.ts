@@ -1,5 +1,10 @@
 import type {AiRequestOptions} from '@/services/arte-ai/request';
 import {postResult} from '@/services/arte-ai/request';
+import {
+  conversationPageSchema,
+  conversationWindowSchema,
+  directoryData
+} from '@/services/arte-ai/conversationDirectorySchema';
 import type {AiScope, DefinitionRef, GenerationOptions, ResourceRef} from '@/services/arte-ai/types';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_API} from './contract';
@@ -194,12 +199,15 @@ export const createArticleChat = (data: NewArticleConversation, key: string, opt
 export const articleChatWindow = (target: ArticleTarget, title: string, window: {
   normalSize: number; anchorConversationId?: string;
 }, options?: AiRequestOptions) =>
-  call<import('@/services/arte-ai').ConversationWindow>('conversations/window', {target, title, window}, options);
+  call<import('@/services/arte-ai').ConversationWindow>('conversations/window', {target, title, window}, options)
+    .then(directoryData(conversationWindowSchema));
 
 export const articleChatPage = (target: ArticleTarget, title: string, page: {
   pinned: boolean; size: number; cursor: string | null; includeTotal?: boolean;
 }, options?: AiRequestOptions) =>
-  call<import('@/services/arte-ai').ConversationCursorPage>('conversations/page', {target, title, page}, options);
+  call<import('@/services/arte-ai').ConversationCursorPage>('conversations/page', {target, title, page}, options)
+    .then(directoryData(conversationPageSchema.refine(value => value.records.length <= page.size &&
+      value.records.every(item => item.pinned === page.pinned))));
 
 export type ArticleChatAction = 'APPEND' | 'REPLACE' | 'SUMMARY' | 'NEW_ARTICLE';
 

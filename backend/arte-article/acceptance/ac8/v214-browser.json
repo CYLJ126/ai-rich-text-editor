@@ -1,0 +1,44 @@
+{
+  "scope": "Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP",
+  "revision": "dfab154d2375222bd2a65f393b1378f5e72a371f",
+  "recordedAt": "2026-11-14T13:36:37.235Z",
+  "status": "PASS",
+  "checks": [
+    "capability-retry",
+    "workspace-home-and-detail",
+    "writing-without-ai",
+    "outline-and-history",
+    "reading-editing-and-markdown-without-save",
+    "save-lost-response-original-receipt",
+    "return-to-home",
+    "readonly-reader-and-390px",
+    "shared-directory-settings-and-messages-without-submission",
+    "same-article-chat-on-narrow-screen",
+    "article-deep-link-restores-authorized-conversation",
+    "same-conversation-round-trip-through-chatnew",
+    "modern-link-does-not-enter-legacy",
+    "explicit-legacy-capability"
+  ],
+  "viewport": {
+    "width": 390,
+    "body": 390,
+    "editor": 288
+  },
+  "counters": {
+    "mode": "legacy",
+    "loseAcknowledgement": false,
+    "saves": 1,
+    "receipts": 1,
+    "legacyCalls": 0,
+    "aiSubmits": 0,
+    "automationAdvances": 0,
+    "articleConversationOpens": [
+      "conversation-r1",
+      "conversation-r1",
+      "conversation-r1",
+      "conversation-r1",
+      "conversation-r1"
+    ]
+  },
+  "pageErrors": []
+}

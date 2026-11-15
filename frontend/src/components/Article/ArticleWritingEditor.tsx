@@ -1591,25 +1591,6 @@ function EditorSession({
       <ArticleGovernancePanel target={target} subjectId={subjectId} revisionNo={model.revisionNo}
                               editable={detail.editable} clean={clean && !model.draft}
                               onClose={() => setGovernanceOpen(false)} onOpenArticle={onOpenArticle}/>}
-      {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
-        <ArticleAiSidebar active={aiSlot.active} target={target} subjectId={subjectId} chatUserId={chatUserId}
-                          title={model.title} initialConversationId={aiConversationId} base={aiBase}
-                          instance={model.instance}
-                          taskPreset={taskPreset} currentSummary={currentDetail.metadata.summary}
-                          clean={clean && status !== 'conflict'} editable={editable} capture={captureAiRange}
-                          chapters={aiChapters}
-                          governance={governance} automation={automation} automationAgent={automationAgent}
-                          documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                          onNavigate={proceed => leave(proceed, '打开 ChatNew')}
-                          onAdopt={async (value, base, metadataOnly) => {
-                            if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
-                              leave(() => onOpenArticle?.(value.target.articleId), '打开采纳后的文章');
-                            } else if (metadataOnly) {
-                              await refreshAdoptedSummary(value, base);
-                            } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
-                              setUiError('采纳已保存，当前编辑内容已保留。请比较远端版本后同步。');
-                            }
-                          }}/>, aiSlot.target)}
       {aiWriting && aiVisited && !sharedArticleAi &&
       <ArticleAiPanel governance={governance} automation={automation} automationAgent={automationAgent}
                       open={aiOpen} close={() => setAiOpen(false)} target={target}
@@ -1725,6 +1706,25 @@ function EditorSession({
              onChange={event => setMedia(current => current && {...current, url: event.target.value})}/>
     </Modal>
     </>}
+    {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
+      <ArticleAiSidebar active={aiSlot.active} target={target} subjectId={subjectId} chatUserId={chatUserId}
+                        title={model.title} initialConversationId={aiConversationId} base={aiBase}
+                        instance={model.instance}
+                        taskPreset={taskPreset} currentSummary={currentDetail.metadata.summary}
+                        clean={clean && status !== 'conflict'} editable={editable} capture={captureAiRange}
+                        chapters={aiChapters}
+                        governance={governance} automation={automation} automationAgent={automationAgent}
+                        documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
+                        onNavigate={proceed => leave(proceed, '打开 ChatNew')}
+                        onAdopt={async (value, base, metadataOnly) => {
+                          if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
+                            leave(() => onOpenArticle?.(value.target.articleId), '打开采纳后的文章');
+                          } else if (metadataOnly) {
+                            await refreshAdoptedSummary(value, base);
+                          } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
+                            setUiError('采纳已保存，当前编辑内容已保留。请比较远端版本后同步。');
+                          }
+                        }}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {

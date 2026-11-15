@@ -178,7 +178,8 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     ) : tab.id === 'aiChat' ? (
       <div className="h-full min-h-0 w-full">
         {!viewingArticle && activeTab === 'aiChat' && <EmptySidebar/>}
-        {viewingArticle && !aiEnabled && <div className="p-3" role="status">当前文章工作台未开放共享 AI 会话。</div>}
+        {viewingArticle && activeTab === 'aiChat' && !aiEnabled &&
+          <div className="p-3" role="status">当前文章工作台未开放共享 AI 会话。</div>}
         {narrow && viewingArticle && aiEnabled && <Button onClick={() => setAiDrawer(true)}>打开文章 AI</Button>}
         {viewingArticle && aiEnabled && <Drawer open={aiOpen} title="文章 AI" onClose={() => setAiDrawer(false)}
                                                 classNames={{section: 'article-ai-drawer-panel'}}

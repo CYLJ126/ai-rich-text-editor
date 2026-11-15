@@ -28,7 +28,7 @@ const article = {
 };
 const other = summary('article-r1-other', secondScope, '另一空间文章');
 
-export async function startArticleFixture() {
+export async function startArticleFixture({sharedChat = false} = {}) {
   const style = await compile(await readFile(resolve(frontend, 'tailwind.css'), 'utf8'), {
     base: frontend,
     onDependency() {
@@ -49,7 +49,8 @@ export async function startArticleFixture() {
     receipts: 0,
     legacyCalls: 0,
     aiSubmits: 0,
-    automationAdvances: 0
+    automationAdvances: 0,
+    articleConversationOpens: [],
   };
   const receipts = new Map();
   const revisions = [];
@@ -62,6 +63,18 @@ export async function startArticleFixture() {
   });
   recordRevision('CREATE', '初始修订');
   const target = {scope, articleId: article.article.articleId};
+  const conversation = {
+    conversationId: 'conversation-r1', title: '关联验收会话', version: 1, chatProfile: null,
+    resources: [], state: 'ACTIVE', createdAt: at, updatedAt: at
+  };
+  const link = {target, conversationId: conversation.conversationId, title: conversation.title, chatProfile: null};
+  const directoryItem = {
+    conversationId: conversation.conversationId, title: conversation.title,
+    metadataVersion: 1, pinned: false, previewText: null, userMessageCount: 0, lastMessageGeneratedAt: null,
+    sortActivityAt: at, createdAt: at, statisticsReady: true, titleManuallyEdited: true, autoTitleResolved: false,
+    executionState: 'PENDING'
+  };
+  const directoryPage = records => ({records, nextCursor: null, hasMore: false, total: records.length});
   const outlineDigest = 'b'.repeat(64);
   const automation = {
     id: 'a'.repeat(64),
@@ -97,7 +110,10 @@ export async function startArticleFixture() {
     configFile: false,
     cacheDir: resolve(frontend, 'node_modules/.vite-article-ac8'),
     esbuild: {jsx: 'automatic'},
-    define: {'process.env': JSON.stringify({NODE_ENV: 'development', UMI_ENV: 'dev'})},
+    define: {
+      'process.env.ARTE_PUBLIC_CHAT_SEND': JSON.stringify(String(sharedChat)),
+      'process.env': JSON.stringify({NODE_ENV: 'development', UMI_ENV: 'dev'}),
+    },
     resolve: {
       dedupe: ['react', 'react-dom'], alias: {
         '@': resolve(frontend, 'src'), '@root': frontend,
@@ -155,7 +171,8 @@ export async function startArticleFixture() {
                 : send(envelope({
                   capabilities: {
                     writing: state.mode !== 'legacy',
-                    aiWriting: state.mode === 'writing-ai' || state.mode === 'automation',
+                    aiWriting: state.mode === 'writing-ai' || state.mode === 'automation' || state.mode === 'shared-chat',
+                    aiSharedChat: state.mode === 'shared-chat',
                     governance: state.mode === 'governance',
                     automation: state.mode === 'automation'
                   }
@@ -212,14 +229,13 @@ export async function startArticleFixture() {
               };
               recordRevision(body.reason);
               const receipt = {
-                operationId: 'save-fixture-' + state.saves, status: 'APPLIED', delivery: 'APPLIED',
+                operationId: 'save-fixture-' + state.saves, status: 1, delivery: 0,
                 value: {...article.article, contentDigest: 'a'.repeat(64), noChange: false}
               };
               receipts.set(key, receipt);
               if (state.loseAcknowledgement) {
                 state.loseAcknowledgement = false;
-                res.writeHead(502, {'Content-Type': 'text/plain'});
-                return res.end('fixture upstream connection lost after commit');
+                return send(failure('保存结果待确认'), 502);
               }
               return send(envelope(receipt));
             }
@@ -231,6 +247,52 @@ export async function startArticleFixture() {
             case '/arte/article/ai/conversations/list':
             case '/arte/article/ai/operations':
               return send(envelope([]));
+            case '/arte/article/ai/conversations/window': {
+              if (!writer || body.target?.articleId !== target.articleId || body.target?.scope?.workspaceId !== scope.workspaceId)
+                return send(failure('会话不可读'), 403);
+              const match = directoryItem.title.includes(body.title ?? '');
+              return send(envelope({
+                pinned: directoryPage([]), normal: directoryPage(match ? [directoryItem] : []),
+                anchorConversationId: null, anchorFallback: false
+              }));
+            }
+            case '/arte/article/ai/conversations/origin':
+              return send(envelope({
+                link: writer && body.conversationId === link.conversationId && body.scope?.workspaceId === scope.workspaceId
+                  ? link : null
+              }));
+            case '/arte/workspace/getWorkspace':
+              return send(envelope({scope, name: '验收空间', state: 0, currentRole: 0, version: 1}));
+            case '/arte/workspace/ai/getConfiguration':
+              return send(envelope({
+                mode: 'DATABASE', configuration: null, workspaceVersion: 1, canManage: false,
+                needsImport: false, templateVersion: 0, models: [], defaults: null
+              }));
+            case '/arte/ai-new/conversation/getConversation':
+              if (body.conversationId !== conversation.conversationId || body.scope?.workspaceId !== scope.workspaceId)
+                return send(failure('会话不可读'), 404);
+              state.articleConversationOpens.push(body.conversationId);
+              return send(envelope(conversation));
+            case '/arte/ai-new/conversation/getConversationExecutionState':
+              return send(envelope({
+                conversationId: conversation.conversationId,
+                version: 1,
+                activeExecution: null,
+                observedAt: at
+              }));
+            case '/arte/ai-new/conversation/queryConversationWindow':
+              return send(envelope({
+                pinned: directoryPage([]), normal: directoryPage([directoryItem]),
+                anchorConversationId: null, anchorFallback: false
+              }));
+            case '/arte/ai-new/conversation/queryTurnsOfConversation':
+              return send({...envelope(null), records: [], current: 1, size: 20, total: 0});
+            case '/arte/ai-new/chat/commands/defaults/get':
+              return send(envelope({version: 0, settings: {assistant: null, tools: []}}));
+            case '/arte/ai-new/chat/commands/recent':
+              return send(envelope([]));
+            case '/arte/ai-new/chat/commands/confirmation/get':
+              return send(envelope(null));
             case '/arte/article/automation/skills/list':
               return send(envelope([]));
             case '/arte/article/automation/runs/recent':
@@ -253,7 +315,8 @@ export async function startArticleFixture() {
               return send(envelope({modelOptions: []}));
             default:
               if (path.startsWith('/arte/richText')) state.legacyCalls++;
-              if (path.endsWith('/turnsForChat') || path.endsWith('/ai/submit') || path.endsWith('/conversations/create')) state.aiSubmits++;
+              if (path.endsWith('/turnsForChat') || path.endsWith('/ai/submit') || path.endsWith('/conversations/create') ||
+                path.endsWith('/conversations/public-create') || path.endsWith('/commands/send')) state.aiSubmits++;
               return send(failure('未定义的夹具端点'), 404);
           }
         });

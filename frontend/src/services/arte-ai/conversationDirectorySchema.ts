@@ -18,6 +18,7 @@ export const conversationItemSchema: z.ZodType<ConversationListItem> = z.object(
   titleManuallyEdited: z.boolean(), autoTitleResolved: z.boolean(), previewText: z.string().nullable(),
   userMessageCount: version.nullable(), lastMessageGeneratedAt: time.nullable(), sortActivityAt: time,
   createdAt: time, statisticsReady: z.boolean(),
+  executionState: z.enum(['PENDING', 'INVOCATION', 'TOOL_CHAT_RUN']).nullish(),
 });
 export const conversationPageSchema: z.ZodType<ConversationCursorPage> = z.object({
   records: z.array(conversationItemSchema).max(100), nextCursor: z.string().min(1).max(2048).nullable(),

@@ -9,7 +9,8 @@ export const useIntl = () => ({
 export const getIntl = useIntl;
 export const getAllLocales = () => ['zh-CN'];
 export const setLocale = () => undefined;
-export const useModel = () => ({});
+export const useModel = (name: string) => name === '@@initialState'
+  ? {initialState: {currentUser: {id: localStorage.getItem('user_token')}}} : {};
 export const history = {push: (path: string) => location.assign(path)};
 export const Link = 'a';
 export const useAccess = () => ({});

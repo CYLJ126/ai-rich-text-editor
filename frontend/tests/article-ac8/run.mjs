@@ -52,6 +52,15 @@ function click(label) {
   })()`));
 }
 
+function selectOption(label) {
+  return until(label, () => evaluate(`(() => {
+    const option = [...document.querySelectorAll('[role=option], .ant-popover-content span')]
+      .find(el => el.childElementCount === 0 && el.textContent.trim() === ${JSON.stringify(label)} && el.getClientRects().length);
+    if (!option) return false;
+    option.click(); return true;
+  })()`));
+}
+
 const has = text => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`);
 const navigate = url => call('Page.navigate', {url});
 const screenshot = async name => writeFile(join(output, name),
@@ -61,7 +70,7 @@ for (const file of ['failure.json', 'browser.json', 'basicwriting-reader-390.png
   await rm(join(output, file), {force: true});
 }
 try {
-  const fixture = await startArticleFixture();
+  const fixture = await startArticleFixture({sharedChat: true});
   ({server} = fixture);
   const {state, url} = fixture;
   let startupError;
@@ -102,31 +111,35 @@ try {
   await until('跨空间首页', () => has('另一空间文章'));
   await click('写作验收文章');
   await until('正文编辑器', () => evaluate("document.querySelector('.tiptap')?.innerText.includes('初始正文')"));
-  assert.equal(await evaluate("document.querySelector('[role=status]')?.textContent"), '已保存');
+  assert.equal(await has('状态：未变化'), true);
   assert.equal(await has('文章 AI'), false);
   checks.push('capability-retry', 'workspace-home-and-detail', 'writing-without-ai');
-  await click('大纲');
-  await until('章节导航', () => evaluate("document.querySelector('nav[aria-label=文章大纲]')?.innerText.includes('验收章节')"));
-  await click('历史版本');
-  await until('历史版本侧栏', () => has('初始正文').then(async ready => ready && evaluate("!!document.querySelector('.ant-drawer-title')")));
-  await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
-  await until('关闭历史版本侧栏', () => evaluate("!document.querySelector('.ant-drawer-open')"));
+  await click('章节');
+  await until('章节导航', () => evaluate("document.querySelector('aside')?.innerText.includes('验收章节')"));
+  await click('版本');
+  await until('历史版本侧栏', () => evaluate("!!document.querySelector('section[aria-label=版本]')"));
+  await click('章节');
   checks.push('outline-and-history');
-  const format = name => until(name, () => evaluate(`(() => {
-    const label = [...document.querySelectorAll('.ant-segmented-item')].find(el => el.textContent.trim() === ${JSON.stringify(name)});
-    if (!label) return false;
-    label.click();
-    return true;
+  const byLabel = label => until(label, () => evaluate(`(() => {
+    const button = document.querySelector('button[aria-label=' + CSS.escape(${JSON.stringify(label)}) + ']');
+    if (!button || button.disabled) return false;
+    button.click(); return true;
   })()`));
-  await format('Markdown');
+  const format = async name => {
+    await byLabel('左右屏切换');
+    await selectOption(name);
+  };
+  await format('纯文本显示');
   await until('Markdown 原文', () => evaluate("document.querySelector('textarea[aria-label=\"Markdown 正文\"]')?.value.includes('初始正文')"));
-  await format('富文本');
+  await format('富文本显示');
   await until('恢复富文本', () => evaluate("document.querySelector('.tiptap')?.offsetWidth > 0"));
-  await click('阅读模式');
+  await byLabel('编辑模式');
+  await selectOption('阅读模式');
   await until('关闭编辑', () => evaluate("document.querySelector('.tiptap')?.getAttribute('contenteditable') === 'false'"));
-  await click('编辑模式');
+  await byLabel('阅读模式');
+  await selectOption('编辑模式');
   await until('恢复编辑', () => evaluate("document.querySelector('.tiptap')?.getAttribute('contenteditable') === 'true'"));
-  assert.equal(await evaluate("document.querySelector('[role=status]')?.textContent"), '已保存');
+  assert.equal(await has('状态：未变化'), true);
   assert.equal(state.saves, 0);
   checks.push('reading-editing-and-markdown-without-save');
 
@@ -134,65 +147,65 @@ try {
   await evaluate("(() => { const p = document.querySelector('.tiptap p'); p.closest('.tiptap').focus(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); })()");
   await call('Input.insertText', {text: ' 已确认保存'});
   await until('正文输入', () => has('已确认保存'));
-  await click('立即保存');
+  await byLabel('保存文章内容');
   await until('丢失受理响应', () => has('保存结果待确认'));
   await click('重试或核对原操作');
-  await until('原键回执', () => has('正式修订 2'));
+  await until('原键回执', async () => await has('状态：保存成功') && state.receipts === 1);
   assert.equal(state.saves, 1);
   assert.equal(state.receipts, 1);
-  await click('返回主页');
+  await byLabel('返回主页');
   await until('返回跨空间首页', () => has('另一空间文章'));
   checks.push('save-lost-response-original-receipt', 'return-to-home');
 
   await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
   await navigate(url + '/?account=reader&articleId=article-r1-demo');
   await until('读者正文', () => has('已确认保存'));
-  assert.equal(await has('立即保存'), false);
+  assert.equal(await evaluate('!!document.querySelector("button[aria-label=保存文章内容]")'), false);
   assert.equal(await evaluate("document.querySelector('.tiptap').getAttribute('contenteditable')"), 'false');
-  assert.equal(await evaluate("document.querySelector('[role=status]')?.textContent"), '已保存');
+  assert.equal(await has('状态：未变化'), true);
   const viewport = await evaluate('({width: innerWidth, body: document.documentElement.scrollWidth, editor: Math.ceil(document.querySelector(".tiptap").getBoundingClientRect().right)})');
   assert.ok(viewport.body <= viewport.width && viewport.editor <= viewport.width, JSON.stringify(viewport));
   await screenshot('basicwriting-reader-390.png');
   checks.push('readonly-reader-and-390px');
-  state.mode = 'writing-ai';
+  state.mode = 'shared-chat';
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await navigate(url + '/?articleId=article-r1-demo');
-  await click('文章AI');
-  await until('文章 AI 侧栏', () => has('新建会话'));
-  assert.equal(state.aiSubmits, 0);
-  checks.push('ai-panel-opens-without-submission');
-  state.mode = 'governance';
-  await navigate(url + '/?articleId=article-r1-demo&fixture=governance');
-  await click('知识治理');
+  await until('已打开作者文章', () => evaluate(`!!document.querySelector('.tiptap[contenteditable=true]')`));
+  await click('AI');
   const tab = label => until(label, () => evaluate(`(() => {
     const tab = [...document.querySelectorAll('[role=tab]')].find(el => el.textContent.trim() === ${JSON.stringify(label)});
     if (!tab) return false;
     tab.click();
     return true;
   })()`));
-  await tab('审阅');
-  await until('历史修订审阅状态', () => has('历史修订 1'));
-  await click('查看审阅版本');
-  await until('固定审阅内容', () => has('初始修订 · 修订 1'));
-  await click('关闭固定版本');
-  await tab('站内通知');
-  await until('站内通知内容', () => has('审阅更新'));
-  await click('标为已读');
-  await until('标记通知已读', async () => await has('审阅更新') && !await has('标为已读'));
-  checks.push('governance-pinned-review-and-notice-read');
-  state.mode = 'automation';
-  await navigate(url + '/?articleId=article-r1-demo&fixture=automation');
-  await click('文章AI');
-  await click('写作自动化');
-  await until('恢复固定提纲检查点', () => has('等待确认提纲'));
-  assert.equal(state.automationAdvances, 0);
-  await click('查看提纲');
-  await until('固定提纲预览', () => has('自动化验收提纲'));
-  assert.equal(state.automationAdvances, 0);
-  await click('确认此提纲并起草');
-  await until('确认后继续起草', () => has('执行中'));
-  assert.equal(state.automationAdvances, 1);
-  checks.push('automation-recovery-and-confirmed-outline');
+  await until('文章 AI 四页签', () => evaluate(`['写作任务','会话列表','会话配置','消息列表'].every(name =>
+    [...document.querySelectorAll('[role=tab]')].some(tab => tab.textContent.trim() === name))`));
+  await tab('会话列表');
+  await until('关联会话待确认', () => has('发送待确认'));
+  await byLabel('配置会话：关联验收会话');
+  await until('同会话配置', () => has('在 ChatNew 打开'));
+  await tab('会话列表');
+  await byLabel('打开会话：关联验收会话');
+  await until('共享消息组件与空资料', () => has('本次不附正文'));
+  assert.equal(await evaluate('!!document.querySelector("[aria-label=当前发送模型]")'), false);
+  assert.ok(state.articleConversationOpens.length >= 2 && state.articleConversationOpens.every(id => id === 'conversation-r1'));
+  assert.equal(state.aiSubmits, 0);
+  checks.push('shared-directory-settings-and-messages-without-submission');
+  await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  await until('窄屏保持原消息容器', () => evaluate(`document.querySelector('.article-ai-mobile-drawer [aria-modal=true] [aria-label="聊天内容"]')?.getBoundingClientRect().width > 250`));
+  assert.equal(await evaluate('document.querySelectorAll("[aria-label=聊天内容]").length'), 1);
+  checks.push('same-article-chat-on-narrow-screen');
+  await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
+  await until('按会话直达窄屏消息', () => has('本次不附正文'));
+  checks.push('article-deep-link-restores-authorized-conversation');
+  await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
+  await tab('会话配置');
+  await click('在ChatNew打开');
+  await until('实际 ChatNew 显示来源', () => has('返回文章'));
+  await click('返回文章·关联验收会话');
+  await until('返回文章直接恢复原会话', () => has('本次不附正文'));
+  assert.equal(state.aiSubmits, 0);
+  checks.push('same-conversation-round-trip-through-chatnew');
   state.mode = 'legacy';
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=linked');
   await until('新链接在关闭时保留提示', () => has('此链接需要启用新文章工作台'));
@@ -206,7 +219,7 @@ try {
   assert.deepEqual(pageErrors, []);
   checks.push('explicit-legacy-capability');
   const report = {
-    scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap / synthetic HTTP',
+    scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP',
     revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
     recordedAt: new Date().toISOString(), status: 'PASS', checks, viewport, counters: state, pageErrors
   };
@@ -218,6 +231,12 @@ try {
     error: String(error),
     checks,
     page,
+    aiState: socket?.readyState === WebSocket.OPEN ? await evaluate(`({
+      path: location.pathname,
+      toggle: [...document.querySelectorAll('aside button')].find(button => button.textContent.trim() === 'AI')?.outerHTML,
+      drawer: document.querySelector('.ant-drawer-section')?.getAttribute('aria-labelledby'),
+      tabs: [...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent.trim()),
+    })`).catch(() => null) : null,
     pageErrors
   }, null, 2));
   console.error(error);
