@@ -3,9 +3,11 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.api.conversation.ConversationService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.control.ChatConfigurationQueryService;
+import com.arte.ainew.application.entry.ChatCommandService;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiAdmissionConfiguration;
+import com.arte.ainew.config.NewAiExecutionConfiguration;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ainew.pojo.budget.BudgetCommands;
@@ -14,6 +16,8 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.entry.ChatCommands.Settings;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
@@ -28,6 +32,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +42,7 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 
 import javax.sql.DataSource;
@@ -72,7 +78,9 @@ class DatabaseAiControlIntegrationTest {
         for (String file : List.of("../arte-ai/scripts/arte-ai-new-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql", "scripts/arte-ai-model-egress-policy-ddl-mysql.sql")) {
             String sql = Files.readString(Path.of(file));
             if (f.mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
-                    .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
+                    .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "")
+                    .replaceAll("(?i)ROW_FORMAT\\s*=\\s*dynamic\\s+DEFAULT CHARSET\\s*=\\s*utf8mb4\\s+COLLATE\\s*=\\s*utf8mb4_bin", "")
+                    .replaceAll("(?im)^SET\\s+[^;]*;", "");
             try (var connection = f.source.getConnection()) {
                 ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             }
@@ -161,6 +169,63 @@ class DatabaseAiControlIntegrationTest {
 
     CommandMeta meta(String key) {
         return new CommandMeta(key, "database-ai-test");
+    }
+
+    @Test
+    void linkedConversationCreatesAndReplaysWithDatabaseAuthorization() {
+        Scope scope = f.initialize().value().workspace().scope();
+        f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
+        context().withUserConfiguration(NewAiExecutionConfiguration.class)
+                .withPropertyValues("arte.ai-new-chat-command.gate-enabled=true", "arte.ai-new-chat-command.send-enabled=true",
+                        "arte.ai-new-execution.enabled=true").run(c -> {
+                    assertNull(c.getStartupFailure());
+                    DatabaseAiControlService source = c.getBean(DatabaseAiControlService.class);
+                    DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));
+                    DatabaseAiTestCatalog.prepare(c, f.actor, scope);
+                    Set<String> scopes = Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
+                    ExecutionContext current = execution(source, scope, scopes, "linked-create");
+                    ChatCommandService commands = c.getBean(ChatCommandService.class);
+                    Settings settings = new Settings(null, List.of());
+                    String digest = "a".repeat(64);
+
+                    Conversation created = commands.createLinked("Article chat", digest, settings, null, current,
+                            conversation -> f.jdbc.update("INSERT INTO test_chat_link VALUES (?)", conversation.conversationId())).block(WAIT);
+                    assertNotNull(created);
+                    assertEquals(1, commands.defaults(created.conversationId(), current).block(WAIT).version());
+
+                    ExecutionContext retry = execution(source, scope, scopes, "linked-create");
+                    Conversation replayed = commands.createLinked("Article chat", digest, settings, null, retry,
+                            ignored -> fail("Replaying creation must not link the conversation again")).block(WAIT);
+                    assertNotNull(replayed);
+                    assertEquals(created.conversationId(), replayed.conversationId());
+                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_chat_link", Integer.class));
+                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_new", Integer.class));
+                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_chat_defaults", Integer.class));
+                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_creation", Integer.class));
+                });
+    }
+
+    @Test
+    void databaseTransactionAuthorizationRejectsReadOnlyAndRevokedMembership() {
+        Scope scope = f.initialize().value().workspace().scope();
+        context().run(c -> {
+            assertNull(c.getStartupFailure());
+            DatabaseAiControlService source = c.getBean(DatabaseAiControlService.class);
+            DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));
+            DatabaseAiTestCatalog.prepare(c, f.actor, scope);
+            ExecutionContext current = execution(source, scope, Set.of(AdmissionAuthorization.CONVERSATION), "linked-create");
+            PublicTransactionRunner tx = c.getBean(PublicTransactionRunner.class);
+            assertThrows(IllegalStateException.class, () -> source.requireInCurrentTransaction(current));
+            assertThrows(IllegalStateException.class, () -> tx.readOnly(() -> {
+                source.requireInCurrentTransaction(current);
+                return null;
+            }));
+            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            assertThrows(AccessDeniedException.class, () -> tx.required(() -> {
+                source.requireInCurrentTransaction(current);
+                return null;
+            }));
+        });
     }
 
     @Test

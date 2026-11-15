@@ -2,10 +2,17 @@
 
 ## 启用
 
-1. 在文章应用库安装 [AC6 MySQL DDL](scripts/arte-article-ac6-ddl-mysql.sql)。文章和 ainew 继续使用同一个物理数据源。
+1. 新库安装 [AC6 MySQL DDL](scripts/arte-article-ac6-ddl-mysql.sql)
+   和 [ainew 全量 DDL](../arte-ai/scripts/arte-ai-new-ddl-mysql.sql)。
+   已有库在升级前执行 [公共聊天命令迁移](../arte-ai/scripts/arte-ai-chat-command-migration.sql)
+   和 [文章提案迁移](scripts/arte-article-ac12-chat-proposal-migration.sql)。 文章和 ainew 使用同一个物理数据源。
 2. 按 [AC5](AC5.md) 配置文章资料、平台资源 ACL、外发政策和 ainew 执行 Worker。将 `arte.article.ai-writing.enabled` 设为
    `true`，重建、重启后确认文章能力接口返回 `implementationStage=AC6`、`aiWriting=true`。
 3. 在 BasicWriting 打开文章，进入「文章 AI」。面板使用文章实际归属空间，候选模型、已发布助手和兼容账户来自该空间的 ainew 配置。
+
+公共聊天门控、发送和文章提案在应用配置中默认开启。已有库升级后，按需在 `backend/profile/app.properties` 覆盖
+`arte.ai-new-chat-command.gate-enabled`、`arte.ai-new-chat-command.send-enabled` 或
+`arte.article.ai-chat-proposal.enabled`，重新生成配置资源并重启后端。
 
 ## 会话、资料与恢复
 

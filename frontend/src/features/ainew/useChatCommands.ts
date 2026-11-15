@@ -2,7 +2,6 @@ import {useEffect, useRef, useState} from 'react';
 import {
   CHAT_DEFAULTS_CHANGED,
   type ChatCommandIntent,
-  type ChatConfirmationMode,
   type ChatDefaults,
   type ChatPreview,
   type ChatSendReceipt,
@@ -24,13 +23,6 @@ interface SavedSend {
   workArea: string;
   draftRevision: string;
   request: ChatSendRequest;
-}
-
-interface Confirmation {
-  intent: ChatCommandIntent;
-  plan: ChatPreview;
-  draftRevision: string;
-  configurationIdentity: string;
 }
 
 const expired = (date: string) => Date.parse(date) <= Date.now();
@@ -72,7 +64,6 @@ export function useChatCommands(
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
-  const [preview, setPreview] = useState<Confirmation | null>(null);
   const [effective, setEffective] = useState<ChatPreview | null>(null);
   const [correction, setCorrection] = useState<'tool-history' | 'tool-settings' | null>(null);
   const observed = useRef(new Set<string>());
@@ -161,7 +152,6 @@ export function useChatCommands(
     ]);
     signal.throwIfAborted();
     setDefaults(settings);
-    setPreview(previous => previous && previous.intent.defaultsVersion !== settings.version ? null : previous);
     if (known && original) requireReceipt(known, original.key);
     const originalReceipt = known ?? recent.find(value => value.operationKey === original?.key);
     if (originalReceipt) apply(originalReceipt);
@@ -272,33 +262,8 @@ export function useChatCommands(
     }
   }
 
-  async function submit(snapshot: Confirmation, mode: ChatConfirmationMode, signal: AbortSignal) {
-    setPreview(null);
-    if (callbacks.current.draftRevision !== snapshot.draftRevision ||
-      callbacks.current.configurationIdentity !== snapshot.configurationIdentity || expired(snapshot.plan.expiresAt)) {
-      setProblem('确认已过期或草稿已修改，请重新预检。');
-      return;
-    }
-    const original: SavedSend = {
-      key: crypto.randomUUID(), workArea, draftRevision: snapshot.draftRevision,
-      request: {scope: context.scope, intent: snapshot.intent, confirmation: snapshot.plan.confirmation, mode},
-    };
-    // Another entry may have mounted while this preview was open.
-    if (findLocal()) {
-      await refresh(signal, true);
-      return;
-    }
-    if (!writeValue(key, original)) {
-      setStorageError(true);
-      return;
-    }
-    local.current = original;
-    setUnregistered(true);
-    await transmit(original, signal, true);
-  }
-
   function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'>, revision: string) {
-    if (!enabled || !ready || local.current || pending || storageError || preview) return;
+    if (!enabled || !ready || local.current || pending || storageError) return;
     const identity = callbacks.current.configurationIdentity;
     return run(async signal => {
       setLastReceipt(null);
@@ -307,11 +272,30 @@ export function useChatCommands(
       const versioned = {...intent, defaultsVersion: settings.version};
       const plan = await preflightChat({scope: context.scope, intent: versioned}, {signal});
       signal.throwIfAborted();
-      if (callbacks.current.draftRevision !== revision || callbacks.current.configurationIdentity !== identity) return;
+      if (callbacks.current.draftRevision !== revision || callbacks.current.configurationIdentity !== identity) {
+        setProblem('发送内容或配置已更改，请重新发送。');
+        return;
+      }
+      if (expired(plan.expiresAt)) {
+        setProblem('本轮预检已过期，请重新发送。');
+        return;
+      }
       setEffective(plan);
-      const snapshot = {intent: versioned, plan, draftRevision: revision, configurationIdentity: identity};
-      if (plan.canReuse) await submit(snapshot, 'REUSE', signal);
-      else setPreview(snapshot);
+      if (findLocal()) {
+        await refresh(signal, true);
+        return;
+      }
+      const original: SavedSend = {
+        key: crypto.randomUUID(), workArea, draftRevision: revision,
+        request: {scope: context.scope, intent: versioned, confirmation: plan.confirmation, mode: 'ONCE'},
+      };
+      if (!writeValue(key, original)) {
+        setStorageError(true);
+        return;
+      }
+      local.current = original;
+      setUnregistered(true);
+      await transmit(original, signal, true);
     }, '预检或原发送尚未确认，请核对当前状态。');
   }
 
@@ -352,15 +336,9 @@ export function useChatCommands(
     unregistered,
     lastReceipt,
     effective,
-    preview,
     reload,
     start,
     recover,
-    closePreview: () => setPreview(null),
-    confirm: (mode: 'ONCE' | 'REMEMBER') => {
-      if (preview && (mode === 'ONCE' || preview.plan.canRemember))
-        void run(signal => submit(preview, mode, signal), '发送结果未确认，请核对原发送。');
-    },
     retryStorage: () => {
       const current = readValue<SavedSend>(key);
       if (!current.warning && validSavedSend(current.value, context, conversationId)) {

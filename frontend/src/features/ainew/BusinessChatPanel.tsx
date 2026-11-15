@@ -401,7 +401,7 @@ export default function BusinessChatPanel({
   const executionBusy = chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved || toolBlocked;
   const historyUnavailable = chat.recoveryBlocked || chat.historyLoading || !!chat.historyError;
   const publicBlocked = command.available && (originalPublicSend || command.busy || command.storageError);
-  const draftBlocked = publicSend && (!command.ready || !!command.preview || draftState.storageError || incompatibleMaterials || incompleteSelection);
+  const draftBlocked = publicSend && (!command.ready || draftState.storageError || incompatibleMaterials || incompleteSelection);
   const blocked = (!publicSend && assistantUnavailable) || executionBusy || historyUnavailable || publicBlocked || draftBlocked ||
     toolChoiceInvalid || toolModelUnsupported || !config || !writable || dirty || conversation.state !== 'ACTIVE' ||
     chat.budgetLoading || !!chat.budgetError || !available;
@@ -549,7 +549,8 @@ export default function BusinessChatPanel({
         : chat.executionState.activeExecution || chat.activeIds.length || runBusy ? t('recovery.busy')
           : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
             : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
-              : !config ? '请选择模型和兼容预算。' : dirty ? '有未应用配置，请应用或取消修改。'
+                          : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
+                            : !config ? '请选择模型和兼容预算。' : dirty ? '有未应用配置，请应用或取消修改。'
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
                     : !available ? hasPendingFees ? t('recovery.insufficientWithPending')
@@ -827,8 +828,6 @@ export default function BusinessChatPanel({
                   beforeInput={<>
                     {command.available && <ChatCommandFeedback command={command} writable={writable}
                                                                eligibleToContinue={publicSend || originalPublicSend}
-                                                               canConfirm={sendConfigurationReady}
-                                                               model={option?.displayName ?? config?.bindingId ?? '当前模型'}
                                                                directory={directory}
                                                                materials={currentChoices.materials}
                                                                correction={writable && effectiveTools.length > 0 && (command.correction === 'tool-history'
@@ -854,7 +853,7 @@ export default function BusinessChatPanel({
                       <Alert type="warning" title="草稿暂时无法保存，请检查浏览器存储。"
                              action={<Button size="small" onClick={draftState.persist}>重新保存</Button>}/>}
                     {publicSend && <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
-                                                  disabled={!writable || !!command.preview}/>}
+                                                  disabled={!writable}/>}
       {toolCommand.storageError &&
         <Alert type="warning" title="工具聊天恢复记录无法安全保存或读取，请保留页面并检查浏览器存储。"
                action={!toolCommand.blocked &&
@@ -907,7 +906,7 @@ export default function BusinessChatPanel({
         </Flex>}
                   </>} controls={<>
       {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
-                                   disabled={!writable || !!command.preview || !!currentChoices.rewriteSource}
+                                   disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> :
         !assistantChat && <Button disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                                   onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
@@ -927,7 +926,7 @@ export default function BusinessChatPanel({
       <ToolChatSettings context={context} active={toolSettingsActive} value={publicSend ? toolChoices : toolChoice}
                         onChange={publicSend ? value => draftState.patch({toolSettings: value ?? undefined}) : setToolChoice}
                         fixedSelection={publicSend}
-                        disabled={publicSend ? !writable || !!command.preview : toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+                        disabled={publicSend ? !writable : toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                         currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>,
       toolSettingsContainer,
     )}
@@ -935,7 +934,7 @@ export default function BusinessChatPanel({
                                                      onClose={() => setToolSettingsOpen(false)}>
       <ToolChatSettings context={context} active={toolSettingsOpen} value={toolChoices} fixedSelection
                         onChange={value => draftState.patch({toolSettings: value ?? undefined})}
-                        disabled={!writable || !!command.preview}
+                        disabled={!writable}
                         currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>
     </Drawer>}
     <Drawer title="预算与费用" open={fees} forceRender onClose={() => setFees(false)}>

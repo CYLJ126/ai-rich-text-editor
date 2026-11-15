@@ -2,15 +2,26 @@ import React, {useEffect, useRef, useState} from 'react';
 import {history, useModel} from '@umijs/max';
 import {Alert, Button, Flex, Select, Typography} from 'antd';
 import {type AiModel, getWorkspaceAi, type ModelSelection, refKey} from '@/services/platform/ai';
+import type {ModelUsageRequest} from '@/services/platform/modelUsage';
 import {type BrowserContext, sameScope} from './storage';
 import {aiLocation} from './aiNavigation';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import ModelUsagePreparationPanel from './ModelUsagePreparationPanel';
 
 /** 聊天仅检查空间条件和准备本人账户；治理编辑统一跳转工作空间配置。 */
-export default function WorkspaceAiUsagePanel({context, disabled, onUnsafeChange, onPrepared, onNavigate}: {
+export default function WorkspaceAiUsagePanel({
+                                                context,
+                                                disabled,
+                                                automaticTarget,
+                                                onClearAutomaticTarget,
+                                                onUnsafeChange,
+                                                onPrepared,
+                                                onNavigate
+                                              }: {
   context: BrowserContext; disabled: boolean; onUnsafeChange: (unsafe: boolean) => void;
   onPrepared: () => void; onNavigate: (proceed: () => void) => void
+  automaticTarget?: Omit<ModelUsageRequest, 'scope'>;
+  onClearAutomaticTarget?: () => void;
 }) {
   const {initialState} = useModel('@@initialState');
   const hasMenu = initialState?.currentUser?.menus?.includes('EnvironmentWorkspaces') === true;
@@ -75,11 +86,14 @@ export default function WorkspaceAiUsagePanel({context, disabled, onUnsafeChange
             disabled={disabled || unsafe} options={models.map(model => ({
       value: JSON.stringify([model.resourceId, refKey(model.binding)]),
       label: `${model.name} · ${model.kind === 'PERSONAL' ? '个人' : '租户'} · ${model.binding.id}@${model.binding.version}`
-    }))} onChange={setSelected}/>
-    <ModelUsagePreparationPanel context={context} target={target ? {
+    }))} onChange={value => {
+      setSelected(value);
+      onClearAutomaticTarget?.();
+    }}/>
+    <ModelUsagePreparationPanel context={context} autoPrepare={!!automaticTarget} target={automaticTarget ?? (target ? {
       resourceId: target.resourceId,
       binding: {...target.binding, type: 'binding'}
-    } : null}
+    } : null)}
                                 refreshRevision={revision} disabled={disabled} navigationDisabled
                                 onPrepared={onPrepared} onUnsafeChange={usageChanged}/>
     {canManage ? hasMenu ? <Button disabled={disabled || unsafe} onClick={() => configure()}>配置此空间 AI</Button>

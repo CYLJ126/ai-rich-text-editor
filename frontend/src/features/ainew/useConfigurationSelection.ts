@@ -8,7 +8,7 @@ import {
 } from '@/services/arte-ai';
 
 /** 每次显式加载替换旧请求；scope 变化／卸载后忽略迟到响应，包括不遵守 signal 的传输。 */
-export function useConfigurationDiscovery() {
+export function useConfigurationDiscovery(includeUnpreparedModels = false) {
   const request = useRef<AbortController | null>(null);
   const [state, setState] = useState<{
     scope: AiScope | null;
@@ -30,7 +30,7 @@ export function useConfigurationDiscovery() {
     setState({scope, options: [], loading: true, error: null});
     try {
       const {body} = await discoverChatOptions(
-        {scope},
+        {scope, ...(includeUnpreparedModels && {includeUnpreparedModels: true})},
         {signal: controller.signal},
       );
       if (controller.signal.aborted || request.current !== controller)

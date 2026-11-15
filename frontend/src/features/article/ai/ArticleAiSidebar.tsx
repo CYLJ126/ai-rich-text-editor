@@ -1,6 +1,6 @@
-import {Alert, Button, Flex, Input, Modal, Select, Tabs, Typography} from 'antd';
+import {Alert, Button, Flex, Input, Select, Tabs, Typography} from 'antd';
 import {history} from '@umijs/max';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
 import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
 import {referenceKey, toolBindingReference, useChatSelectionDirectory} from '@/features/ainew/ChatComposer';
@@ -38,6 +38,19 @@ type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'share
 };
 
 const t = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;
+const conversationTitleTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function defaultConversationTitle(title: string) {
+  const {year, month, day, hour, minute} = Object.fromEntries(
+    conversationTitleTime.formatToParts(new Date()).map(({type, value}) => [type, value]),
+  );
+  const timestamp = `${year}${month}${day}${hour}${minute}`;
+  const articleTitle = title.trim().slice(0, 256 - timestamp.length).replace(/[\uD800-\uDBFF]$/, '');
+  return `${articleTitle}${timestamp}`;
+}
 
 export default function ArticleAiSidebar(props: Props) {
   const {target, active} = props;
@@ -45,11 +58,13 @@ export default function ArticleAiSidebar(props: Props) {
     [props.chatUserId, props.subjectId, target.scope.tenantId, target.scope.workspaceId]);
   const configKey = storageKey(context, 'article-sidebar-chat-config', target.articleId);
   const [applied, setApplied] = useState(() => chatConfigSchema.safeParse(readValue(configKey).value).data ?? null);
-  const [model, setModel] = useState(applied ? referenceKey({
+  const [requestedModel, setRequestedModel] = useState<string>();
+  const appliedModel = applied ? referenceKey({
     id: applied.bindingId,
     version: applied.bindingVersion
-  }) : undefined);
-  const [budget, setBudget] = useState(applied?.budgetRef);
+  }) : undefined;
+  const model = requestedModel ?? appliedModel;
+  const [budgetChoice, setBudgetChoice] = useState(applied?.budgetRef);
   const [limits, setLimits] = useState(() => applied && {
     maxInputTokens: String(applied.maxInputTokens),
     maxOutputTokens: String(applied.maxOutputTokens),
@@ -73,7 +88,8 @@ export default function ArticleAiSidebar(props: Props) {
   const [interaction, setInteraction] = useState<ChatInteractionState>({pending: false, active: false});
   const [result, setResult] = useState<{ evidence: ChatResultEvidence; availability: Availability } | null>(null);
   const [notice, setNotice] = useState('');
-  const [creation, setCreation] = useState(false);
+  const [creation, setCreation] = useState<'editing' | 'submitting' | null>(null);
+  const creating = creation === 'submitting';
   const [budgetUnsafe, setBudgetUnsafe] = useState(false);
   const [adoptionRecovery, setAdoptionRecovery] = useState(false);
   const adoption = readPendingArticleAdoption(context, target);
@@ -96,9 +112,12 @@ export default function ArticleAiSidebar(props: Props) {
   const appliedOption = options.find(option => applied && option.binding.id === applied.bindingId && option.binding.version === applied.bindingVersion);
   const config = applied && appliedOption && selectedChatConfigSchema(appliedOption).safeParse(applied).success ? applied : null;
   const selectedModel = options.find(option => modelOptionKey(option) === model);
-  const dirty = model !== (appliedOption && modelOptionKey(appliedOption)) || budget !== applied?.budgetRef ||
-    !!(limits && applied && (Number(limits.maxInputTokens) !== applied.maxInputTokens ||
-      Number(limits.maxOutputTokens) !== applied.maxOutputTokens || Number(limits.timeoutSeconds) !== applied.timeoutSeconds));
+  const compatibleBudgets = selectedModel?.budgetRefs ?? [];
+  const budget = budgetChoice && compatibleBudgets.includes(budgetChoice) ? budgetChoice
+    : compatibleBudgets.length === 1 ? compatibleBudgets[0] : undefined;
+  const editedParameters = !!(limits && applied && (Number(limits.maxInputTokens) !== applied.maxInputTokens ||
+    Number(limits.maxOutputTokens) !== applied.maxOutputTokens || Number(limits.timeoutSeconds) !== applied.timeoutSeconds));
+  const dirty = !!requestedModel || editedParameters;
   const writable = workspace?.writable === true;
   useEffect(() => {
     const error = directory.listError;
@@ -141,6 +160,18 @@ export default function ArticleAiSidebar(props: Props) {
 
   const navigation = useRef<AbortController | null>(null);
 
+  function beginCreation() {
+    if (interaction.unsafeToLeave) {
+      setRouteError('请先在原会话核对浏览器里的待确认操作。');
+      return;
+    }
+    navigation.current?.abort();
+    setOpening(false);
+    setRouteError('');
+    setCreation('editing');
+    setTab('settings');
+  }
+
   async function open(id: string, to: Tab) {
     if (interaction.unsafeToLeave && id !== linked) {
       setRouteError('请先在原会话核对浏览器里的待确认操作。');
@@ -162,6 +193,7 @@ export default function ArticleAiSidebar(props: Props) {
       }, {signal: controller.signal});
       if (controller.signal.aborted || detail.conversationId !== id || !await current.current.finishEdit() || controller.signal.aborted) return;
       current.current.openPrepared(detail);
+      setCreation(null);
       setInteraction({pending: false, active: false});
       setLinked(id);
       setTab(to);
@@ -183,45 +215,54 @@ export default function ArticleAiSidebar(props: Props) {
   }, [visited, props.initialConversationId, context, directoryId]);
 
   function chooseModel(key: string) {
+    if (budgetUnsafe || loading) return;
     const option = options.find(item => modelOptionKey(item) === key);
+    if (!option) return;
     setPreferenceError('');
-    setModel(key);
-    setBudget(option?.budgetRefs.length === 1 ? option.budgetRefs[0] : undefined);
-    setLimits(option ? {
-      maxInputTokens: String(option.defaults.maxInputTokens), maxOutputTokens: String(option.defaults.maxOutputTokens),
-      timeoutSeconds: String(option.defaults.timeoutSeconds),
-    } : null);
+    if (config && key === appliedModel) {
+      setBudgetChoice(config.budgetRef);
+      setRequestedModel(undefined);
+      return;
+    }
+    setBudgetChoice(current => option.budgetRefs.includes(current ?? '') ? current : undefined);
+    setRequestedModel(key);
   }
 
-  function applyPreferences() {
-    if (!selectedModel || !budget) return;
-    const next: ChatTestConfig = {
-      ...context.scope,
-      bindingId: selectedModel.binding.id, bindingVersion: selectedModel.binding.version,
-      capabilityId: selectedModel.capability.id, capabilityVersion: selectedModel.capability.version,
-      budgetRef: budget, ...selectedModel.defaults,
-      ...(limits && {
-        maxInputTokens: Number(limits.maxInputTokens),
-        maxOutputTokens: Number(limits.maxOutputTokens),
-        timeoutSeconds: Number(limits.timeoutSeconds)
-      }),
-      temperature: null, topP: null,
-    };
-    if (!selectedChatConfigSchema(selectedModel).safeParse(next).success) {
+  const savePreferences = useCallback((option: ChatModelOption, next: ChatTestConfig) => {
+    if (!selectedChatConfigSchema(option).safeParse(next).success) {
       setPreferenceError('请核对预算、输入输出上限和超时。');
-      return;
+      return false;
     }
-    if (!writeValue(configKey, next)) {
-      setPreferenceError('浏览器暂时无法保存发送偏好。');
-      return;
-    }
+    setPreferenceError(writeValue(configKey, next) ? '' : '本次设置已生效，浏览器暂时无法保存。');
     setApplied(next);
+    setBudgetChoice(next.budgetRef);
     setLimits({
       maxInputTokens: String(next.maxInputTokens),
       maxOutputTokens: String(next.maxOutputTokens),
       timeoutSeconds: String(next.timeoutSeconds),
     });
-    setPreferenceError('');
+    return true;
+  }, [configKey]);
+
+  useEffect(() => {
+    if (!active || !requestedModel || !selectedModel || !budget || budgetUnsafe || loading || modelError) return;
+    const next: ChatTestConfig = config && requestedModel === appliedModel ? {...config, budgetRef: budget} : {
+      ...context.scope,
+      bindingId: selectedModel.binding.id, bindingVersion: selectedModel.binding.version,
+      capabilityId: selectedModel.capability.id, capabilityVersion: selectedModel.capability.version,
+      budgetRef: budget, ...selectedModel.defaults, temperature: null, topP: null,
+    };
+    if (savePreferences(selectedModel, next)) setRequestedModel(undefined);
+  }, [active, requestedModel, selectedModel, budget, budgetUnsafe, loading, modelError, config, appliedModel, context.scope, savePreferences]);
+
+  function saveParameters() {
+    if (!config || !appliedOption || !limits || requestedModel) return;
+    savePreferences(appliedOption, {
+      ...config,
+      maxInputTokens: Number(limits.maxInputTokens),
+      maxOutputTokens: Number(limits.maxOutputTokens),
+      timeoutSeconds: Number(limits.timeoutSeconds),
+    });
   }
 
   const pane = (key: Tab, child: React.ReactNode) => <div
@@ -229,34 +270,32 @@ export default function ArticleAiSidebar(props: Props) {
   return <section className="article-ai-sidebar" aria-label="文章 AI">
     <Flex vertical gap={6} className="article-ai-model">
       <Select aria-label="文章 AI 可用模型" placeholder="选择文章 AI 模型" value={model} loading={loading}
-              showSearch={{optionFilterProp: 'label'}} onChange={key => chooseModel(key)} disabled={budgetUnsafe}
+              showSearch={{optionFilterProp: 'label'}} onSelect={chooseModel} disabled={budgetUnsafe || loading}
               options={options.map(item => ({
                 value: modelOptionKey(item),
                 label: `${item.displayName} · ${item.binding.version}${item.budgetRefs.length ? '' : ' · 预算待准备'}`
               }))}/>
-      <Typography.Text type="secondary">
-        {config ? `已应用 ${appliedOption?.displayName} · ${config.budgetRef}` : '请选择模型并应用可用预算'}
-        {dirty && model ? ' · 有待应用选择' : ''}
-      </Typography.Text>
-      {selectedModel && (dirty || !config) && <Flex wrap gap={6} align="center">
-        <Select aria-label="文章 AI 兼容预算" placeholder="兼容预算" value={budget} onChange={setBudget}
-                options={selectedModel.budgetRefs.map(value => ({value, label: value}))}/>
-        <Button size="small" disabled={!budget || budgetUnsafe} onClick={applyPreferences}>应用发送偏好</Button>
-        {config && <Button size="small" onClick={() => {
-          setModel(modelOptionKey(appliedOption!));
-          setBudget(config.budgetRef);
-          setLimits({
-            maxInputTokens: String(config.maxInputTokens),
-            maxOutputTokens: String(config.maxOutputTokens),
-            timeoutSeconds: String(config.timeoutSeconds)
-          });
-        }}>取消修改</Button>}
-      </Flex>}
-      {selectedModel?.resourceId && !selectedModel.budgetRefs.length && <details>
+      {compatibleBudgets.length > 1 &&
+        <Select aria-label="文章 AI 兼容预算" placeholder="选择兼容预算" value={budget}
+                disabled={budgetUnsafe || loading} onChange={value => {
+          setBudgetChoice(value);
+          setRequestedModel(model);
+        }}
+                options={compatibleBudgets.map(value => ({value, label: value}))}/>}
+      {selectedModel && !compatibleBudgets.length &&
+        <Typography.Text type="secondary">所选模型的本人预算待准备</Typography.Text>}
+      {requestedModel && !selectedModel && !loading && !modelError &&
+        <Typography.Text type="warning">所选模型已不可用，请重新选择。</Typography.Text>}
+      {selectedModel?.resourceId && (!selectedModel.budgetRefs.length || budgetUnsafe) && <details
+        open={!!requestedModel || budgetUnsafe || undefined}>
         <summary>准备兼容预算</summary>
         <ModelUsagePreparationPanel context={context}
                                     target={{resourceId: selectedModel.resourceId, binding: selectedModel.binding}}
-                                    onPrepared={() => setModelRevision(n => n + 1)} onUnsafeChange={setBudgetUnsafe}/>
+                                    disabled={!writable} autoPrepare={active && !!requestedModel}
+                                    onPrepared={() => {
+                                      setRequestedModel(model);
+                                      setModelRevision(n => n + 1);
+                                    }} onUnsafeChange={setBudgetUnsafe}/>
       </details>}
       {preferenceError && <Alert type="warning" title={preferenceError}/>}
       {modelError && <Alert type="warning" title={modelError}
@@ -275,14 +314,18 @@ export default function ArticleAiSidebar(props: Props) {
       {
         key: 'tasks',
         label: '写作任务',
+        disabled: creating,
         children: pane('tasks', visited && <ArticleAiPanel {...props} close={() => undefined}
                                                            inlineTasks open sharedConfig={dirty ? null : config}/>)
       },
       {
-        key: 'directory', label: '会话列表', children: pane('directory', <ConversationDirectorySidebar
+        key: 'directory',
+        label: '会话列表',
+        disabled: creating,
+        children: pane('directory', <ConversationDirectorySidebar
           directory={{...directory, hasPendingCreate: pendingCreate}} writable={writable}
           readBlocked={directoryRestricted} createBesideSearch
-          onCreate={() => setCreation(true)}
+          onCreate={beginCreation}
           onOpen={id => void open(id, 'messages')}
           presentation={{
             onConfigure: id => void open(id, 'settings'), mouseShortcuts: true, hideUnavailableActions: true,
@@ -302,30 +345,56 @@ export default function ArticleAiSidebar(props: Props) {
         />)
       },
       {
-        key: 'settings', label: '会话配置', children: pane('settings', <>
-          {conversation ? <ChatConversationDefaults key={conversation.conversationId} context={context}
-                                                    conversationId={conversation.conversationId}
-                                                    writable={writable} active={active && tab === 'settings'}/> :
+        key: 'settings', label: '会话配置', children: pane('settings', creation ?
+          <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
+                             onBusy={busy => setCreation(value => value && (busy ? 'submitting' : 'editing'))}
+                             onClose={() => {
+                               setCreation(null);
+                               setTab('directory');
+                             }} onPending={setPendingCreate}
+                             onCreated={id => {
+                               setCreation(null);
+                               setQuery('');
+                               setTitle('');
+                               setSearchRevision(n => n + 1);
+                               void open(id, 'messages');
+                             }}/> : <>
+            {conversation ? <>
+                <Input className="mb-2" aria-label="会话名称" value={conversation.title} readOnly/>
+                <ChatConversationDefaults key={conversation.conversationId} context={context}
+                                          conversationId={conversation.conversationId}
+                                          writable={writable} active={active && tab === 'settings'}/>
+              </> :
             <Button onClick={() => setTab('directory')}>选择或创建会话</Button>}
+            {config && <Typography.Text type="secondary" className="my-2 block break-all">
+              已应用 {appliedOption?.displayName} · {config.budgetRef}
+            </Typography.Text>}
           <details>
             <summary>发送偏好 · 仅此浏览器</summary>
             {limits && <Flex vertical gap={6}>
               {([
                 ['maxInputTokens', '输入 Token 上限'], ['maxOutputTokens', '输出 Token 上限'], ['timeoutSeconds', '超时秒数'],
               ] as const).map(([field, label]) => <label key={field}>{label}
-                <Input type="number" min={1} aria-label={label} value={limits[field]} onChange={event =>
+                <Input type="number" min={1} aria-label={label} value={limits[field]}
+                       disabled={!config || !!requestedModel} onChange={event =>
                   setLimits({...limits, [field]: event.target.value})}/></label>)}
-              <Button disabled={!selectedModel || !budget} onClick={applyPreferences}>应用发送偏好</Button>
+              <Button disabled={!config || !!requestedModel || !editedParameters}
+                      onClick={saveParameters}>保存参数</Button>
             </Flex>}
           </details>
           {conversation && <ArticleChatInfo context={context} conversation={conversation} articleTitle={props.title}
                                             space={workspace?.name ?? target.scope.workspaceId}
+                                            onEnter={() => setTab('messages')}
                                             active={active && tab === 'settings'} onOpen={() => props.onNavigate(() =>
             history.push(`/AI/ChatNew?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`))}/>}
         </>)
       },
       {
-        key: 'messages', label: '消息列表', forceRender: !!conversation, children: pane('messages', conversation
+        key: 'messages',
+        label: '消息列表',
+        disabled: creating,
+        forceRender: !!conversation,
+        children: pane('messages', conversation
           ? <BusinessChatPanel key={conversation.conversationId} config={config} conversation={conversation}
                                context={context}
                                options={options} dirty={!!dirty} t={t} onUpdated={directory.updateConversation}
@@ -335,6 +404,9 @@ export default function ArticleAiSidebar(props: Props) {
                                onInteraction={setInteraction} writable={writable}
                                presentation={{
                                  workArea: directoryId, publicSend: true, modelPlacement: 'host',
+                                 configurationPendingMessage: requestedModel
+                                   ? '所选模型尚未就绪，请核对侧栏顶部的预算状态。'
+                                   : '请在会话配置中保存修改后的参数。',
                                  renderMaterialPicker: controls => <ArticleChatMaterials {...controls} target={target}
                                                                                          base={props.base}
                                                                                          active={active && tab === 'messages'}
@@ -353,15 +425,6 @@ export default function ArticleAiSidebar(props: Props) {
           : <Button onClick={() => setTab('directory')}>选择或创建会话</Button>)
       },
     ]}/>
-    {creation && <CreateArticleChat target={target} context={context} title={props.title} writable={writable}
-                                    onClose={() => setCreation(false)} onPending={setPendingCreate}
-                                    onCreated={id => {
-                                      setCreation(false);
-                                      setQuery('');
-                                      setTitle('');
-                                      setSearchRevision(n => n + 1);
-                                      void open(id, 'messages');
-                                    }}/>}
     {visited && !result && !adoptionRecovery &&
       (adoption.value || adoption.warning) &&
       <Button size="small" onClick={() => setAdoptionRecovery(true)}>核对原采纳操作</Button>}
@@ -379,30 +442,30 @@ export default function ArticleAiSidebar(props: Props) {
   </section>;
 }
 
-function ArticleChatInfo({context, conversation, articleTitle, space, active, onOpen}: {
+function ArticleChatInfo({context, conversation, articleTitle, space, active, onEnter, onOpen}: {
   context: BrowserContext; conversation: import('@/services/arte-ai').ConversationResponse;
-  articleTitle: string; space: string; active: boolean; onOpen: () => void;
+  articleTitle: string; space: string; active: boolean; onEnter: () => void; onOpen: () => void;
 }) {
   const execution = useConversationExecutionState(context.scope, conversation.conversationId, active);
   return <Flex vertical gap={4}>
-    <Typography.Text strong>{conversation.title}</Typography.Text>
     <Typography.Text>关联文章 {articleTitle} · {space}</Typography.Text>
     <Typography.Text>最近活动 {new Date(conversation.updatedAt).toLocaleString('zh-CN')}</Typography.Text>
     <Typography.Text>{execution.loading ? '正在核对会话状态…' : execution.error ? '会话状态待核对' : execution.state?.activeExecution ? '有活动执行' : '无活动执行'}</Typography.Text>
+    <Button type="primary" onClick={onEnter}>进入聊天</Button>
     <Button onClick={onOpen}>在 ChatNew 打开</Button>
   </Flex>;
 }
 
-function CreateArticleChat({target, context, title, writable, onClose, onCreated, onPending}: {
+function CreateArticleChat({target, context, title, writable, busy, onBusy, onClose, onCreated, onPending}: {
   target: Props['target']; context: BrowserContext; title: string; writable: boolean;
+  busy: boolean; onBusy: (busy: boolean) => void;
   onClose: () => void; onCreated: (id: string) => void; onPending: (pending: boolean) => void;
 }) {
   const key = storageKey(context, 'article-shared-chat-create', target.articleId);
   const [restored, setRestored] = useState(() => readValue<{ key: string; input: NewArticleConversation }>(key));
-  const [name, setName] = useState(`${title}会话`.slice(0, 256));
+  const [name, setName] = useState(() => restored.value?.input?.title ?? defaultConversationTitle(title));
   const [settings, setSettings] = useState<ChatDefaultSettings>({assistant: null, tools: []});
   const [failure, setFailure] = useState('');
-  const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const choices = useChatSelectionDirectory(context, true);
   useEffect(() => {
@@ -431,7 +494,7 @@ function CreateArticleChat({target, context, title, writable, onClose, onCreated
     }
     setRestored({value, warning: null});
     onPending(true);
-    setBusy(true);
+    onBusy(true);
     setFailure('');
     const controller = new AbortController();
     request.current = controller;
@@ -452,41 +515,44 @@ function CreateArticleChat({target, context, title, writable, onClose, onCreated
       setFailure(error instanceof Error ? error.message : '会话创建结果待确认，请核对原操作。');
     }).finally(() => {
       request.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) onBusy(false);
     });
   }
 
-  return <Modal title={restored.value ? '确认原会话创建' : '新建文章会话'} open onCancel={onClose} onOk={submit}
-                okText={restored.value ? '核对原创建' : '创建并打开消息'} cancelText="返回" confirmLoading={busy}
-                okButtonProps={{disabled: !writable || !!restored.warning || (!restored.value && !name.trim())}}>
-    <Flex vertical gap={8}>
-      {restored.warning && <Alert type="warning" title={restored.warning}/>}
-      {failure && <Alert type="warning" title={failure}/>}
-      {restored.value ? <Typography.Text>{restored.value.input.title}</Typography.Text> : <>
-        <Input aria-label="新会话名称" value={name} maxLength={256} onChange={event => setName(event.target.value)}/>
-        <Select aria-label="新会话默认助手" placeholder="默认助手 · 无" allowClear loading={choices.loading}
-                value={settings.assistant ? referenceKey(settings.assistant) : undefined}
-                options={choices.assistants.map(item => ({
-                  value: referenceKey(item.chatProfile),
-                  label: item.displayName
-                }))}
-                onChange={value => setSettings({
-                  ...settings,
-                  assistant: choices.assistants.find(item => referenceKey(item.chatProfile) === value)?.chatProfile ?? null
-                })}/>
-        <Select mode="multiple" aria-label="新会话默认工具" placeholder="默认工具 · 无" loading={choices.loading}
-                value={settings.tools.map(referenceKey)}
-                options={choices.tools.map(item => ({
-                  value: referenceKey(toolBindingReference(item)),
-                  label: item.name
-                }))}
-                onChange={values => setSettings({
-                  ...settings,
-                  tools: choices.tools.map(toolBindingReference).filter(ref => values.includes(referenceKey(ref)))
-                })}/>
-        {choices.issue &&
-          <Alert type="warning" title={choices.issue} action={<Button onClick={choices.retry}>重读目录</Button>}/>}
-      </>}
-    </Flex>
-  </Modal>;
+  return <Flex vertical gap={8}>
+    <Input aria-label="会话名称" value={restored.value?.input?.title ?? name} maxLength={256}
+           readOnly={!!restored.value || !!restored.warning || busy || !writable}
+           onChange={event => setName(event.target.value)}/>
+    {restored.warning && <Alert type="warning" title={restored.warning}/>}
+    {failure && <Alert type="warning" title={failure}/>}
+    {!restored.value && !restored.warning && <>
+      <Select aria-label="新会话默认助手" placeholder="默认助手 · 无" allowClear loading={choices.loading}
+              value={settings.assistant ? referenceKey(settings.assistant) : undefined}
+              options={choices.assistants.map(item => ({
+                value: referenceKey(item.chatProfile),
+                label: item.displayName
+              }))}
+              onChange={value => setSettings({
+                ...settings,
+                assistant: choices.assistants.find(item => referenceKey(item.chatProfile) === value)?.chatProfile ?? null
+              })}/>
+      <Select mode="multiple" aria-label="新会话默认工具" placeholder="默认工具 · 无" loading={choices.loading}
+              value={settings.tools.map(referenceKey)}
+              options={choices.tools.map(item => ({
+                value: referenceKey(toolBindingReference(item)),
+                label: item.name
+              }))}
+              onChange={values => setSettings({
+                ...settings,
+                tools: choices.tools.map(toolBindingReference).filter(ref => values.includes(referenceKey(ref)))
+              })}/>
+      {choices.issue &&
+        <Alert type="warning" title={choices.issue} action={<Button onClick={choices.retry}>重读目录</Button>}/>}
+    </>}
+    <Button type="primary" loading={busy} onClick={submit}
+            disabled={!writable || !!restored.warning || (!restored.value && !name.trim())}>
+      {restored.value && !busy ? '核对原创建' : '进入聊天'}
+    </Button>
+    <Button disabled={busy} onClick={onClose}>返回会话列表</Button>
+  </Flex>;
 }

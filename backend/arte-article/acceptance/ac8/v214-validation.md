@@ -36,9 +36,9 @@
   `localhost:18080/Article` 已验证可进入登录页，API 转发到 12636。
 - `backend/profile/app.properties` 指定的 `appDataSource`
   缺少公共发送和提案共六张表。已在该本机验收库执行 [公共发送迁移](../../../arte-ai/scripts/arte-ai-chat-command-migration.sql)
-  与[文章提案迁移](../../scripts/arte-article-ac12-chat-proposal-migration.sql)，仅新增表。目标环境开关待联验准备就绪后启用。
-- 受控联验启用 `arte.ai-new-chat-command.gate-enabled`、`arte.ai-new-chat-command.send-enabled` 和
-  `arte.article.ai-chat-proposal.enabled`，前端构建使用 `ARTE_PUBLIC_CHAT_SEND=true`。回退先关闭 `send-enabled`
+  与[文章提案迁移](../../scripts/arte-article-ac12-chat-proposal-migration.sql)，仅新增表。
+- 应用配置默认启用 `arte.ai-new-chat-command.gate-enabled`、`arte.ai-new-chat-command.send-enabled` 和
+  `arte.article.ai-chat-proposal.enabled`。前端根据后端能力启用共享聊天。回退先关闭 `send-enabled`
   ，保留会话门控、原回执及兼容的执行节点。生产开放仍依赖 AV90 的工作空间与 Worker 就绪判定。
 - 真实模型验收需使用明确的测试空间和验收身份。在 Arte
   配置固定模型绑定并验证凭据，准备该空间的预算及审批场景。独立用户试用按 [R1 发布清单](../ac0/release-manifest.json)

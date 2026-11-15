@@ -473,22 +473,32 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         });
     }
 
+    /**
+     * 在调用方的写事务内复核主体、空间及权限，不加载模型目录和预算。
+     */
+    @Override
+    public void requireInCurrentTransaction(ExecutionContext context) {
+        tx.requireWritable();
+        snapshot(context, false);
+    }
+
     @Override
     public ControlConfiguration configurationInCurrentTransaction(ExecutionContext context) {
         tx.requireActive();
         if (tx.isReadOnly()) {
             throw new IllegalStateException("AI admission requires a writable transaction");
         }
-        return snapshot(context).configuration();
+        return snapshot(context, true).configuration();
     }
 
-    private CurrentSnapshot snapshot(ExecutionContext context) {
+    private CurrentSnapshot snapshot(ExecutionContext context, boolean includeConfiguration) {
         var principal = context.authorization().principal();
         if (principal.kind() != ExecutionPrincipal.Kind.USER)
             throw new AccessDeniedException("Stable identity mismatch");
         try {
             return tx.required(() -> currentSnapshot(principal.subjectName(), principal.subjectId(),
-                    new Scope(context.authorization().tenantId(), context.authorization().workspaceId()), context.authorization().scopes(), true));
+                    new Scope(context.authorization().tenantId(), context.authorization().workspaceId()),
+                    context.authorization().scopes(), includeConfiguration));
         } catch (PlatformException failure) {
             if (failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE) throw failure;
             throw new AccessDeniedException("Workspace AI access denied", failure);
@@ -497,17 +507,17 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     @Override
     public ControlConfiguration.Grant grant(ExecutionContext context) {
-        return snapshot(context).configuration().grants().getFirst();
+        return snapshot(context, true).configuration().grants().getFirst();
     }
 
     @Override
     public ControlConfiguration configuration(ExecutionContext context) {
-        return snapshot(context).configuration();
+        return snapshot(context, true).configuration();
     }
 
     @Override
     public PreparedConfiguration prepareConfiguration(ExecutionContext context) {
-        var value = snapshot(context);
+        var value = snapshot(context, true);
         return new PreparedConfiguration(value.configuration(), value.catalogRevision());
     }
 

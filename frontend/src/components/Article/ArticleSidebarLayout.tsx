@@ -154,7 +154,6 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const sidebarPanels: SidePanel[] = sidebarTabs.map(tab => ({
     ...tab,
     noPadding: true,
-    disabled: tab.id === 'aiChat' ? process.env.ARTE_PUBLIC_CHAT_SEND !== 'true' : undefined,
     component: tab.id === 'toc' ? (
       <div ref={setOutlineTarget} className="h-full">
         {!viewingArticle && <EmptySidebar/>}

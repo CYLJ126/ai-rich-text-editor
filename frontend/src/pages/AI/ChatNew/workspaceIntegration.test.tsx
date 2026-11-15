@@ -1,11 +1,12 @@
 import React from 'react';
 import {history} from '@umijs/max';
 import {articleConversationOrigin} from '@/services/arte-article/ai';
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import * as api from '@/services/arte-ai';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import * as platform from '@/services/platform/workspace';
+import * as modelUsage from '@/services/platform/modelUsage';
 import ChatNewPage from './index';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import messages from '@/locales/zh-CN/aiChat';
@@ -36,6 +37,10 @@ vi.mock('@/services/platform/workspace', async original => ({
   ...(await original<typeof import('@/services/platform/workspace')>()),
   getWorkspacePreference: vi.fn(), browseAccessibleWorkspaces: vi.fn(), getWorkspace: vi.fn(),
   checkWorkspaceAccess: vi.fn(), updateWorkspacePreference: vi.fn(),
+}));
+vi.mock('@/services/platform/modelUsage', async original => ({
+  ...(await original<typeof import('@/services/platform/modelUsage')>()),
+  getModelUsageChecks: vi.fn(), getModelUsagePreparation: vi.fn(), prepareModelUsage: vi.fn(),
 }));
 vi.mock('@/services/arte-ai', async original => ({
   ...(await original<typeof import('@/services/arte-ai')>()),
@@ -211,6 +216,54 @@ it('reuses the workspace model directory when switching conversations', async ()
   expect(api.discoverChatOptions).toHaveBeenCalledTimes(directoryReads);
 });
 
+it('prepares an approved personal budget only after choosing the model and fills it before application', async () => {
+  const pro: api.ChatModelOption = {
+    ...model, displayName: 'Pro 模型', resourceId: 'pro-resource',
+    binding: {...model.binding, id: 'pro'}, budgetRefs: []
+  };
+  const preparable: modelUsage.ModelUsagePreparation = {
+    scope, resource: {tenantId: scope.tenantId, type: 'model', resourceId: pro.resourceId!}, binding: pro.binding,
+    rate: {type: 'rate', id: 'pro-rate', version: 'v1'}, state: 'PREPARABLE', reason: 'BUDGET_NOT_PREPARED',
+    budgetRefs: [], approvedLimit: {amount: '100', currency: 'CNY'}, allowedActions: ['PREPARE_OWN_BUDGET'],
+  };
+  const ready: modelUsage.ModelUsagePreparation = {
+    ...preparable,
+    state: 'READY',
+    reason: 'READY',
+    budgetRefs: ['pro-budget']
+  };
+  let prepared = false;
+  vi.mocked(api.discoverChatOptions).mockImplementation(async request => reply({
+    modelOptions: [model,
+      ...(request.includeUnpreparedModels || prepared ? [prepared ? {...pro, budgetRefs: ready.budgetRefs} : pro] : [])]
+  }));
+  vi.mocked(modelUsage.getModelUsageChecks).mockRejectedValue(new Error('无分项检查数据'));
+  vi.mocked(modelUsage.getModelUsagePreparation).mockImplementation(async () => prepared ? ready : preparable);
+  vi.mocked(modelUsage.prepareModelUsage).mockImplementation(async () => {
+    prepared = true;
+    return {
+      operationId: 'budget-operation',
+      status: 1,
+      delivery: 0,
+      value: ready,
+      resultVersion: 0,
+      acceptedAt: 'now',
+      completedAt: 'now'
+    };
+  });
+  app();
+  await chooseConversation();
+  const composer = screen.getByRole('combobox', {name: '当前发送模型'});
+  expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
+  fireEvent.mouseDown(composer);
+  fireEvent.click(await screen.findByText('Pro 模型 · pro@v1', {selector: '.ant-select-item-option-content'}));
+  await waitFor(() => expect(modelUsage.prepareModelUsage).toHaveBeenCalledExactlyOnceWith(
+    {scope, resourceId: pro.resourceId, binding: pro.binding}, expect.any(String)));
+  const form = within(await screen.findByRole('form', {name: messages['app.aiChat.configuration']}));
+  await waitFor(() => expect(form.getByRole('textbox', {name: messages['app.aiChat.field.budgetRef']})).toHaveValue('pro-budget'));
+  expect(form.getByRole('button', {name: '应用配置'})).toBeEnabled();
+});
+
 
 function app() {
   return render(<><WorkspaceQuickSelect userId={state.userId}/><ChatNewPage/></>);
@@ -251,7 +304,10 @@ it('isolates scope, drafts and uncertain writes when switching away and back thr
   await screen.findByText('此空间尚无可用 AI 模型或兼容预算。');
   expect(screen.queryByLabelText('输入问题')).not.toBeInTheDocument();
   expect(api.turnsForChat).toHaveBeenCalledTimes(1);
-  expect(api.discoverChatOptions).toHaveBeenCalledWith({scope: otherScope}, expect.anything());
+  expect(api.discoverChatOptions).toHaveBeenCalledWith({
+    scope: otherScope,
+    includeUnpreparedModels: true
+  }, expect.anything());
   await selectFromHeader('空间A');
   await screen.findByText('重试确认原提交');
   expect(screen.getByLabelText('输入问题')).toHaveValue('下一条草稿');
@@ -293,7 +349,10 @@ it('keeps the explicit FIXED connection after a failed public selection and clea
   vi.mocked(platform.getWorkspace).mockImplementation(loadWorkspace);
   await selectFromHeader('空间B');
   await waitFor(() => expect(screen.queryByText('当前使用手动指定的已有 AI scope')).not.toBeInTheDocument());
-  await waitFor(() => expect(api.discoverChatOptions).toHaveBeenLastCalledWith({scope: otherScope}, expect.anything()));
+  await waitFor(() => expect(api.discoverChatOptions).toHaveBeenLastCalledWith({
+    scope: otherScope,
+    includeUnpreparedModels: true
+  }, expect.anything()));
   expect(api.turnsForChat).not.toHaveBeenCalled();
 });
 

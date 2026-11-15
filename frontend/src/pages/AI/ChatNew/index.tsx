@@ -1,4 +1,5 @@
 import {useConfigurationDiscovery} from '@/features/ainew/useConfigurationSelection';
+import type {ModelUsageRequest} from '@/services/platform/modelUsage';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {history, useIntl, useModel} from '@umijs/max';
 import {
@@ -106,12 +107,12 @@ function WorkspaceChat({
   protectRef: React.RefObject<((proceed: () => void) => void) | null>;
 }) {
   const {initialState} = useModel('@@initialState');
-  const publicSend = process.env.ARTE_PUBLIC_CHAT_SEND === 'true';
   const hasWorkspaceMenu = initialState?.currentUser?.menus?.includes('EnvironmentWorkspaces') === true;
   const context = useMemo<BrowserContext>(() => ({userId, scope: workspace.scope}), [userId, workspace.scope]);
   const {saved: preparedModel} = useModelChatHandoff(context);
   const conversations = useConversationDirectory(workspace.scope, context);
   const selectedId = conversations.selectedId ?? '';
+  const publicSend = conversations.selected?.publicChatCommands === true;
   const profile = conversations.selected?.chatProfile;
   const assistantIdentity = useAssistantRead(profile ? JSON.stringify([selectedId, profile]) : null, signal =>
     getConversationAssistant({scope: context.scope, conversationId: selectedId}, {signal}), true);
@@ -149,6 +150,7 @@ function WorkspaceChat({
     resourceId?: string;
     refresh?: boolean
   }>();
+  const [automaticBudgetTarget, setAutomaticBudgetTarget] = useState<Omit<ModelUsageRequest, 'scope'>>();
   const [editingId, setEditingId] = useState(selectedId);
   const [applyRevision, setApplyRevision] = useState(0);
   const [cancelRevision, setCancelRevision] = useState(0);
@@ -158,6 +160,7 @@ function WorkspaceChat({
     setCancelRevision(0);
     setInvalidation(0);
     setExternalModel(undefined);
+    setAutomaticBudgetTarget(undefined);
   }, [selectedId]);
   // 布局，各栏状态、可见性、尺寸等计算
   const layout = useChatLayout();
@@ -193,7 +196,7 @@ function WorkspaceChat({
       warning: recent.warning ?? (recent.value && !parsed.success ? '已保存配置失效，请重新选择。' : null)
     };
   }, [selectedId, context]);
-  const discovery = useConfigurationDiscovery();
+  const discovery = useConfigurationDiscovery(true);
 
   function activate(value: ChatTestConfig, option: ChatModelOption) {
     if (interaction.unsafeToLeave) {
@@ -275,11 +278,16 @@ function WorkspaceChat({
     }
   };
 
+  function prepareSelectedBudget(option?: ChatModelOption) {
+    setAutomaticBudgetTarget(option?.resourceId && !option.budgetRefs.length
+      ? {resourceId: option.resourceId, binding: option.binding} : undefined);
+  }
+
   function chooseModel(key: string) {
     const option = options.find(item => modelOptionKey(item) === key);
-    if (!option) return;
-    // A choice requiring a budget stays a draft; all entry points use this same application flow.
-    setExternalModel({key, revision: (externalModel?.revision ?? 0) + 1});
+    if (!option || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe) return;
+    prepareSelectedBudget(option);
+    setExternalModel(previous => ({key, revision: (previous?.revision ?? 0) + 1}));
     setTab('models');
     setModelMode('catalog');
     layout.open('settings');
@@ -288,6 +296,7 @@ function WorkspaceChat({
   function choosePreparedModel(handoff: ModelChatHandoff) {
     if (!sameScope(handoff.request.scope, workspace.scope)) return;
     guard(() => {
+      setAutomaticBudgetTarget(undefined);
       setExternalModel(previous => ({
         key: modelOptionKey({binding: handoff.request.binding}),
         resourceId: handoff.request.resourceId, refresh: true, revision: (previous?.revision ?? 0) + 1
@@ -302,6 +311,7 @@ function WorkspaceChat({
   function applyConfiguration(value: ChatTestConfig, option: ChatModelOption) {
     if (!activate(value, option)) return;
     setExternalModel(undefined);
+    setAutomaticBudgetTarget(undefined);
     const pending = readModelChatHandoff(context).handoff;
     if (pending && option.resourceId === pending.request.resourceId
       && option.binding.id === pending.request.binding.id && option.binding.version === pending.request.binding.version
@@ -310,6 +320,7 @@ function WorkspaceChat({
 
   function cancel() {
     setExternalModel(undefined);
+    setAutomaticBudgetTarget(undefined);
     if (afterApply.current) {
       cancelSwitch.current?.();
       cancelSwitch.current = null;
@@ -327,6 +338,17 @@ function WorkspaceChat({
   function recheckAccess() {
     void conversations.refreshFirst();
     setDiscoveryRefresh(value => ({id: selectedId, revision: value.id === selectedId ? value.revision + 1 : 1}));
+  }
+
+  function refreshPreparedBudget() {
+    if (!automaticBudgetTarget) {
+      recheckAccess();
+      return;
+    }
+    setExternalModel(previous => ({
+      key: modelOptionKey(automaticBudgetTarget), resourceId: automaticBudgetTarget.resourceId,
+      revision: (previous?.revision ?? 0) + 1, refresh: true,
+    }));
   }
 
   function modelsUpdated(change: ModelChange) {
@@ -598,8 +620,11 @@ function WorkspaceChat({
           <div hidden={modelMode !== 'catalog'} className='scrollbar-none'>
             <Typography.Paragraph>当前可用目录；可在“我可管理”中维护个人／租户模型。</Typography.Paragraph>
             <WorkspaceAiUsagePanel context={context}
-                                   disabled={dirty || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
-                                   onUnsafeChange={setAiSettingsUnsafe} onPrepared={recheckAccess}
+                                   automaticTarget={automaticBudgetTarget}
+                                   onClearAutomaticTarget={() => setAutomaticBudgetTarget(undefined)}
+                                   disabled={(dirty && !automaticBudgetTarget) || (workspace.state !== 0 && workspace.state !== null)
+                                     || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
+                                   onUnsafeChange={setAiSettingsUnsafe} onPrepared={refreshPreparedBudget}
                                    onNavigate={proceed => guard(proceed)}/>
 
             {!options.length && (optionsState?.loading
@@ -624,10 +649,11 @@ function WorkspaceChat({
                   <Typography.Paragraph type="secondary" className="ainew-muted">
                     窗口 {item.contextWindowTokens} Token ·
                     输出上限 {item.limits.maxOutputTokens} ·
-                    兼容预算 {item.budgetRefs.length} 个
+                    {item.budgetRefs.length ? `兼容预算 ${item.budgetRefs.length} 个` : '预算待准备'}
                   </Typography.Paragraph>
 
-                  <Button size="small" onClick={() => chooseModel(modelOptionKey(item))}>
+                  <Button size="small" disabled={aiSettingsUnsafe || modelManagementUnsafe}
+                          onClick={() => chooseModel(modelOptionKey(item))}>
                     {config && item.binding.id === config.bindingId && item.binding.version === config.bindingVersion ? '已应用 · 调整参数' : '用于此会话'}
                   </Button>
                 </Flex>
@@ -641,6 +667,11 @@ function WorkspaceChat({
                 requireExplicitApply={!!preparedModel.handoff || !!preparedModel.warning}
                 draftValues={formDraft?.id === selectedId ? formDraft.values : undefined}
                 initialDirty={dirty} onDraftChange={values => setFormDraft({id: selectedId, values})}
+                modelSelectionDisabled={aiSettingsUnsafe || modelManagementUnsafe}
+                onModelSelect={option => {
+                  setExternalModel(undefined);
+                  prepareSelectedBudget(option);
+                }}
                 fixedScope={workspace.scope} restored={cache.value} applied={config}
                 invalidationRevision={editingId === selectedId ? invalidation : 0}
                 externalModel={editingId === selectedId ? externalModel : undefined}
@@ -656,6 +687,7 @@ function WorkspaceChat({
                 onDirty={() => setDirtyState({id: selectedId, dirty: true})} onApply={applyConfiguration}
                 onRestore={activate}
                 onCancel={cancel} onReset={() => {
+                setAutomaticBudgetTarget(undefined);
                 setFormDraft(null);
                 setConfigState(null);
                 setDirtyState({id: selectedId, dirty: false});

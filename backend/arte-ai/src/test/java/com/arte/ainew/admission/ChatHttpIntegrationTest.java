@@ -205,7 +205,8 @@ public class ChatHttpIntegrationTest {
         var http = new NewAiHttpContext(fixture.factory, fixture.properties.deployment());
         mvc = MockMvcBuilders.standaloneSetup(new com.arte.ainew.web.controller.NewAiChatCommandController(publicCommands,
                                 http, beans.getBeanProvider(com.arte.ainew.spi.auth.ToolManagementAccess.class), fixture.properties.deployment()),
-                        new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, fixture.properties.deployment())),
+                        new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, fixture.properties.deployment()),
+                                java.util.Optional.of(publicCommands)),
                         new NewAiChatController(fixture.chat, fixture.catalog, http, fixture.properties.deployment()))
                 .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
         return store;
@@ -236,6 +237,9 @@ public class ChatHttpIntegrationTest {
     public void publicPreviewAndOriginalReceiptAreReadAcrossRequests() throws Exception {
         configurePublicCommands();
         String id = create();
+        var detail = body(send(post("/ai-new/conversation/getConversation")
+                .content(json.writeValueAsString(Map.of("scope", SCOPE, "conversationId", id))), 200));
+        assertTrue(detail.path("data").path("publicChatCommands").asBoolean());
         var intent = publicIntent(id, "公共发送");
         var query = Map.of("scope", SCOPE, "conversationId", id, "operationKey", "send-once");
         var preview = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200);

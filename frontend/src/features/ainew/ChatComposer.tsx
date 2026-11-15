@@ -21,6 +21,7 @@ export interface ChatPanelOptions {
   workArea: string;
   publicSend: boolean;
   modelPlacement?: 'composer' | 'host';
+  configurationPendingMessage?: string;
   initialMaterials?: ComposerMaterial[];
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];
@@ -257,8 +258,6 @@ export function ChatCommandFeedback({
                                       command,
                                       writable,
                                       eligibleToContinue,
-                                      canConfirm,
-                                      model,
                                       directory,
                                       materials,
                                       correction
@@ -266,13 +265,11 @@ export function ChatCommandFeedback({
   command: ReturnType<typeof useChatCommands>;
   writable: boolean;
   eligibleToContinue: boolean;
-  canConfirm: boolean;
-  model: string;
   directory: ReturnType<typeof useChatSelectionDirectory>;
   materials: ComposerMaterial[];
   correction?: React.ReactNode;
 }) {
-  const {preview, effective, pending, unregistered, storageError, lastReceipt, problem} = command;
+  const {effective, pending, unregistered, storageError, lastReceipt, problem} = command;
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const fees = (plan: ChatPreview) => plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、') || '无';
   return <>
@@ -293,55 +290,35 @@ export function ChatCommandFeedback({
                                            {pending && <Button size="small" disabled={!writable || command.busy}
                                                                onClick={() => setConfirmWithdraw(true)}>撤回原发送</Button>}
                                          </Flex>}/>}
-    {effective && !preview && !(pending || unregistered) && <details>
+    {effective && !(pending || unregistered) && <details>
       <summary>上次预检 · 费用上限 {fees(effective)}</summary>
       <div>助手 {effective.effective.assistant ? directory.assistantName(effective.effective.assistant) : '无'}</div>
       <div>工具 {effective.effective.tools.map(directory.toolName).join('、') || '无'}</div>
       <div>账户 {effective.accountRefs.join('、')}</div>
+      <div>选入 {effective.historyTurnIds.length} 轮历史 ·
+        输入 {effective.inputTokens}/{effective.maxInputTokens} tokens ·
+        输出上限 {effective.maxOutputTokens} tokens
+      </div>
+      {!!effective.materials?.excludedHistory &&
+        <div>略过 {effective.materials.excludedHistory} 轮含受管资料的历史。</div>}
+      {effective.materials?.historyEvidenceIncomplete &&
+        <Alert type="warning" title="部分历史的资料证据不完整"/>}
+      {effective.materials?.coverage.map(item => <details key={JSON.stringify(item.reference)}>
+        <summary>{materials.find(material => material.selection.resourceId === item.reference.resourceId
+          && (material.selection.rangeRef ?? null) === (item.reference.rangeRef ?? null))?.label ?? item.reference.resourceId}
+          {' · '}{item.reference.version} · 选入 {item.includedCharacters} 字符
+          {item.omittedCharacters > 0 && ` · 省略 ${item.omittedCharacters} 字符`}</summary>
+        {item.previewText && <Typography.Paragraph>{item.previewText}</Typography.Paragraph>}
+      </details>)}
+      {!!effective.materials?.included.length && <details>
+        <summary>实际引用 · {effective.materials.included.length} 项</summary>
+        {effective.materials.included.map(source => <div key={source.citationId}>
+          {source.resource.resourceId} · {source.resource.version}{source.resource.rangeRef && ` · ${source.resource.rangeRef}`}
+        </div>)}
+      </details>}
+      {!!effective.materials?.truncations.length && <Alert type="warning" title="部分资料被裁剪"
+                                                           description={effective.materials.truncations.map(item => `${item.selectionId} · 省略 ${item.omittedCharacters} 字符`).join('、')}/>}
     </details>}
-    <Modal title="确认本轮发送" open={!!preview} onCancel={command.closePreview}
-           focusable={{trap: true, focusTriggerAfterClose: true}}
-           footer={<Flex wrap gap={8} justify="end">
-             <Button autoFocus onClick={command.closePreview}>返回编辑</Button>
-             {preview?.plan.canRemember && <Button disabled={!canConfirm || command.busy}
-                                                   onClick={() => command.confirm('REMEMBER')}>确认发送并在相同范围内沿用</Button>}
-             <Button type="primary" disabled={!canConfirm || command.busy}
-                     onClick={() => command.confirm('ONCE')}>仅本轮确认并发送</Button>
-           </Flex>}>
-      {preview && <>
-        <Typography.Paragraph>本轮使用 {model}，费用上限 {fees(preview.plan)}。</Typography.Paragraph>
-        {!!preview.plan.materials?.excludedHistory && <Typography.Paragraph>
-          将略过 {preview.plan.materials.excludedHistory} 轮含受管资料的历史。
-        </Typography.Paragraph>}
-        {preview.plan.materials?.historyEvidenceIncomplete &&
-          <Alert type="warning" title="部分历史的资料证据不完整，请检查本轮使用的历史范围。"/>}
-        <Typography.Paragraph>助手 {preview.plan.effective.assistant ? directory.assistantName(preview.plan.effective.assistant) : '无'}；
-          工具 {preview.plan.effective.tools.map(directory.toolName).join('、') || '无'}。</Typography.Paragraph>
-        {preview.intent.rewriteSource && <Typography.Paragraph>使用指定历史回答，只做改写。</Typography.Paragraph>}
-        <div>账户 {preview.plan.accountRefs.join('、')}</div>
-        <div>选入 {preview.plan.historyTurnIds.length} 轮历史 ·
-          输入 {preview.plan.inputTokens}/{preview.plan.maxInputTokens} tokens ·
-          输出上限 {preview.plan.maxOutputTokens} tokens
-        </div>
-        {preview.intent.toolLimits && preview.plan.kind === 'RUN' &&
-          <div>最多 {preview.intent.toolLimits.maxModelRounds} 轮模型、
-            {preview.intent.toolLimits.maxToolCalls} 次工具调用、{preview.intent.toolLimits.maxConcurrentTools} 路并发</div>}
-        {preview.plan.materials?.coverage.map(item => <details key={JSON.stringify(item.reference)}>
-          <summary>{materials.find(m => m.selection.resourceId === item.reference.resourceId && (m.selection.rangeRef ?? null) === (item.reference.rangeRef ?? null))?.label ?? item.reference.resourceId}
-            {' · '}{item.reference.version} ·
-            选入 {item.includedCharacters} 字符{item.omittedCharacters > 0 && ` · 省略 ${item.omittedCharacters} 字符`}</summary>
-          {item.previewText && <Typography.Paragraph>{item.previewText}</Typography.Paragraph>}
-        </details>)}
-        {!!preview.plan.materials?.included.length && <details>
-          <summary>实际引用 · {preview.plan.materials.included.length} 项</summary>
-          {preview.plan.materials.included.map(source => <div key={source.citationId}>
-            {source.resource.resourceId} · {source.resource.version}{source.resource.rangeRef && ` · ${source.resource.rangeRef}`}
-          </div>)}
-        </details>}
-        {!!preview.plan.materials?.truncations.length && <Alert type="warning" title="部分资料被裁剪"
-                                                                description={preview.plan.materials.truncations.map(item => `${item.selectionId} · 省略 ${item.omittedCharacters} 字符`).join('、')}/>}
-      </>}
-    </Modal>
     <Modal title="撤回待确认的发送？" open={confirmWithdraw && !!pending} okText="撤回原发送" cancelText="返回"
            onCancel={() => setConfirmWithdraw(false)} onOk={() => {
       setConfirmWithdraw(false);

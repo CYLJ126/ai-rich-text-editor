@@ -28,7 +28,7 @@ const article = {
 };
 const other = summary('article-r1-other', secondScope, '另一空间文章');
 
-export async function startArticleFixture({sharedChat = false} = {}) {
+export async function startArticleFixture() {
   const style = await compile(await readFile(resolve(frontend, 'tailwind.css'), 'utf8'), {
     base: frontend,
     onDependency() {
@@ -111,7 +111,6 @@ export async function startArticleFixture({sharedChat = false} = {}) {
     cacheDir: resolve(frontend, 'node_modules/.vite-article-ac8'),
     esbuild: {jsx: 'automatic'},
     define: {
-      'process.env.ARTE_PUBLIC_CHAT_SEND': JSON.stringify(String(sharedChat)),
       'process.env': JSON.stringify({NODE_ENV: 'development', UMI_ENV: 'dev'}),
     },
     resolve: {
@@ -272,7 +271,7 @@ export async function startArticleFixture({sharedChat = false} = {}) {
               if (body.conversationId !== conversation.conversationId || body.scope?.workspaceId !== scope.workspaceId)
                 return send(failure('会话不可读'), 404);
               state.articleConversationOpens.push(body.conversationId);
-              return send(envelope(conversation));
+              return send(envelope({...conversation, publicChatCommands: state.mode === 'shared-chat'}));
             case '/arte/ai-new/conversation/getConversationExecutionState':
               return send(envelope({
                 conversationId: conversation.conversationId,

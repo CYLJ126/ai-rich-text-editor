@@ -178,12 +178,16 @@ public class ConfigurationAssemblyTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
             flatten("arte.ai-new", AdmissionFixture.properties(), values);
+            values.put("arte.ai-new-chat-command.gate-enabled", true);
+            values.put("arte.ai-new-chat-command.send-enabled", false);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixed-config", values));
             context.registerBean("appDataSource", DataSource.class, () -> physical);
             context.registerBean("multipleDataSource", DataSource.class, () -> forbidden("routing datasource"), bd -> bd.setPrimary(true));
             context.register(NewAiAdmissionConfiguration.class);
             TestSources.install(context);
             context.refresh();
+            var chatCommands = context.getBean(com.arte.ainew.application.entry.ChatCommandService.class);
+            assertFalse(chatCommands.sendsEnabled());
             var execution = context.getBean(ExecutionContextFactory.class).create(
                     UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of()),
                     new ExecutionContextRequest("tenant", "workspace", Set.of("ai:budget:admin"), AdmissionFixture.TIMEOUT,

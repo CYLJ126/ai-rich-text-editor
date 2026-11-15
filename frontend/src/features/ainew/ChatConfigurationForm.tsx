@@ -54,6 +54,8 @@ export default function ChatConfigurationForm({
                                                 initialDirty = false,
                                                 requireExplicitApply = false,
                                                 onDraftChange,
+                                                onModelSelect,
+                                                modelSelectionDisabled = false,
                                               }: {
   restored: ChatTestConfig | null;
   sharedDiscovery?: ReturnType<typeof useConfigurationDiscovery>;
@@ -76,6 +78,8 @@ export default function ChatConfigurationForm({
   initialDirty?: boolean;
   requireExplicitApply?: boolean;
   onDraftChange?: (values: ConfigurationDraft) => void;
+  onModelSelect?: (model: ChatModelOption | undefined) => void;
+  modelSelectionDisabled?: boolean;
 }) {
   const [form] = Form.useForm<Values>();
   const localDiscovery = useConfigurationDiscovery();
@@ -373,19 +377,17 @@ export default function ChatConfigurationForm({
         <Select
           placeholder={t('selectModel')}
           loading={discovery.loading}
-          disabled={!discovery.options.length || discovery.loading}
+          disabled={!discovery.options.length || discovery.loading || modelSelectionDisabled}
           options={discovery.options.map((option) => ({
             value: modelOptionKey(option),
             label: `${option.displayName} · ${option.binding.id}@${option.binding.version}${option.toolCallsSupported ? ' · 支持工具调用' : ''}`,
           }))}
-          onChange={(key) => {
+          onSelect={(key) => {
+            const option = discovery.options.find(item => modelOptionKey(item) === key);
+            if (key === selectedKey && option?.budgetRefs.length) return;
+            selectModel(option, form.getFieldsValue(true));
             markDirty();
-            selectModel(
-              discovery.options.find(
-                (option) => modelOptionKey(option) === key,
-              ),
-              form.getFieldsValue(true),
-            );
+            onModelSelect?.(option);
           }}
         />
       </Form.Item>
@@ -401,14 +403,14 @@ export default function ChatConfigurationForm({
           <Input/>
         </Form.Item>
       ))}
-      <Form.Item name="budgetRef" label={t('field.budgetRef')} required>
-        <Select
-          placeholder={t('selectBudget')}
-          disabled={!selected || discovery.loading || requestedPending}
-          options={
-            selected?.budgetRefs.map((value) => ({value, label: value})) ?? []
-          }
-        />
+      <Form.Item name="budgetRef" label={t('field.budgetRef')} required hidden={!selected?.budgetRefs.length}>
+        {selected && selected.budgetRefs.length > 1 ? (
+          <Select
+            placeholder={t('selectBudget')}
+            disabled={discovery.loading || requestedPending}
+            options={selected.budgetRefs.map((value) => ({value, label: value}))}
+          />
+        ) : <Input readOnly/>}
       </Form.Item>
       {selected && (
         <Typography.Paragraph type="secondary" className="ai-management-muted">
@@ -515,7 +517,7 @@ export default function ChatConfigurationForm({
         <Button
           type="primary"
           htmlType="submit"
-          disabled={!selected || discovery.loading || requestedPending}
+          disabled={!selected?.budgetRefs.length || discovery.loading || requestedPending || modelSelectionDisabled}
         >
           {t('apply')}
         </Button>

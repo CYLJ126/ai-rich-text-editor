@@ -79,6 +79,7 @@ type Props = {
   context: BrowserContext;
   refreshRevision?: number;
   target: Omit<ModelUsageRequest, 'scope'> | null;
+  autoPrepare?: boolean;
   disabled?: boolean;
   navigationDisabled?: boolean;
   onUnsafeChange: (unsafe: boolean) => void;
@@ -93,6 +94,7 @@ type Props = {
 export default function ModelUsagePreparationPanel({
                                                      context, refreshRevision = 0,
                                                      target,
+                                                     autoPrepare = false,
                                                      disabled = false,
                                                      navigationDisabled = false,
                                                      onUnsafeChange,
@@ -122,6 +124,7 @@ export default function ModelUsagePreparationPanel({
   const requestKey = JSON.stringify(request);
   const currentRequest = useRef(requestKey);
   currentRequest.current = requestKey;
+  const automaticAttempt = useRef<string | null>(null);
   const checks = diagnostic?.key === requestKey && !closed ? diagnostic.value : null;
   useEffect(() => onChecks?.(checks), [checks, onChecks]);
   const state = preparation?.key === requestKey ? preparation.value : null;
@@ -208,6 +211,26 @@ export default function ModelUsagePreparationPanel({
     void refresh();
     return () => read.current?.abort();
   }, [requestKey, refreshRevision]);
+
+  useEffect(() => {
+    if (!autoPrepare) {
+      automaticAttempt.current = null;
+      return;
+    }
+    if (!request || !state || disabled || loading || closed || unsafe || automaticAttempt.current === requestKey
+      || (state.state !== 'READY' && !canPrepare)) return;
+    automaticAttempt.current = requestKey;
+    // 另一个入口可能已记录同一空间的待确认操作，选择模型不触发重放。
+    const stored = readModelUsageOperation(context);
+    if (stored.blocked || stored.operation) {
+      setBlocked(stored.blocked);
+      operationRef.current = stored.operation;
+      setOperation(stored.operation);
+      return;
+    }
+    if (state.state === 'READY') callbacks.current.onPrepared();
+    else void prepare();
+  }, [autoPrepare, requestKey, state, canPrepare, disabled, loading, closed, unsafe]);
 
   async function prepare() {
     if (!request || !live.current || closed || writingRef.current || disabled

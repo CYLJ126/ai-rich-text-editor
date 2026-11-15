@@ -70,7 +70,7 @@ for (const file of ['failure.json', 'browser.json', 'basicwriting-reader-390.png
   await rm(join(output, file), {force: true});
 }
 try {
-  const fixture = await startArticleFixture({sharedChat: true});
+  const fixture = await startArticleFixture();
   ({server} = fixture);
   const {state, url} = fixture;
   let startupError;
@@ -202,6 +202,8 @@ try {
   await tab('会话配置');
   await click('在ChatNew打开');
   await until('实际 ChatNew 显示来源', () => has('返回文章'));
+  await until('无前端开关时 ChatNew 按后端能力启用共享输入区', () => evaluate(
+    `['助手使用方式', '工具使用方式'].every(label => document.querySelector('[aria-label="' + label + '"]'))`));
   await click('返回文章·关联验收会话');
   await until('返回文章直接恢复原会话', () => has('本次不附正文'));
   assert.equal(state.aiSubmits, 0);

@@ -549,7 +549,7 @@ function EditorSession({
   const tagsSlot = useArticleTagsSlot();
   const propertiesSlot = useArticlePropertiesSlot();
   const aiSlot = useArticleAiSlot();
-  const sharedArticleAi = !!aiWriting && !!aiSharedChat && !!aiSlot && process.env.ARTE_PUBLIC_CHAT_SEND === 'true';
+  const sharedArticleAi = !!aiWriting && !!aiSharedChat && !!aiSlot;
   const registerAi = aiSlot?.register;
   useEffect(() => {
     registerAi?.(sharedArticleAi);

@@ -317,7 +317,10 @@ it('keeps Shift+Enter and composing Enter from sending, then allows ordinary Ent
   await waitFor(() => expect(api.turnsForChat).toHaveBeenCalledTimes(1));
 });
 
-it('uses the same public composer for a host model and sends only after explicit confirmation', async () => {
+it.each([
+  {workArea: 'article:a1', modelPlacement: 'host'},
+  {workArea: 'chat', modelPlacement: 'composer'},
+] as const)('sends on the first action without a dialog in $workArea', async ({workArea, modelPlacement}) => {
   const assistant = {type: 'chat-profile' as const, id: 'writer', version: '1'};
   const settings = {assistant, tools: []};
   vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
@@ -338,35 +341,39 @@ it('uses the same public composer for a host model and sends only after explicit
   const selection = {resourceType: 'article', resourceId: 'a1', version: 'v3'};
   render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
                             presentation={{
-                              workArea: 'article:a1', publicSend: true, modelPlacement: 'host',
+                              workArea, publicSend: true, modelPlacement,
                               initialMaterials: [{label: '正文', selection}]
                             }}
                             t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
-  expect(screen.queryByRole('combobox', {name: '当前发送模型'})).toBeNull();
+  expect(!!screen.queryByRole('combobox', {name: '当前发送模型'})).toBe(modelPlacement === 'composer');
   expect(screen.getByRole('combobox', {name: '助手使用方式'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '工具使用方式'})).toBeInTheDocument();
   const input = screen.getByLabelText('输入问题');
   fireEvent.change(input, {target: {value: '检查正文'}});
-  await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
-  fireEvent.compositionStart(input);
-  fireEvent.keyDown(input, {key: 'Enter'});
-  expect(publicChat.preflightChat).not.toHaveBeenCalled();
-  fireEvent.compositionEnd(input);
-  fireEvent.keyDown(input, {key: 'Enter'});
-  await waitFor(() => expect(publicChat.preflightChat).toHaveBeenCalledOnce());
-  const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByText('确认本轮发送')).toBeInTheDocument();
-  expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
+  const send = screen.getByRole('button', {name: '发送'});
+  await waitFor(() => expect(send).toBeEnabled());
+  if (modelPlacement === 'host') {
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, {key: 'Enter'});
+    expect(publicChat.preflightChat).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, {key: 'Enter'});
+  } else {
+    fireEvent.click(send);
+  }
+  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(api.turnsForChat).not.toHaveBeenCalled();
-  expect(vi.mocked(publicChat.preflightChat).mock.calls[0][0].intent).toMatchObject({
+  expect(publicChat.preflightChat).toHaveBeenCalledOnce();
+  const [{scope, intent}] = vi.mocked(publicChat.preflightChat).mock.calls[0];
+  expect(intent).toMatchObject({
     text: '检查正文', defaultsVersion: 7, resources: [selection], historyMode: 'DEFAULT',
     assistant: {mode: 'INHERIT', values: []}, tools: {mode: 'INHERIT', values: []},
   });
-  const confirmButton = within(dialog).getByRole('button', {name: '仅本轮确认并发送'});
-  await waitFor(() => expect(confirmButton).toBeEnabled());
-  fireEvent.click(confirmButton);
-  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(publicChat.sendChatCommand).toHaveBeenCalledWith({
+    scope, intent, confirmation: 'preview-token', mode: 'ONCE'
+  }, expect.any(String), expect.anything());
   expect(await screen.findByText('核对原发送')).toBeInTheDocument();
   expect(input).toHaveValue('检查正文');
 });

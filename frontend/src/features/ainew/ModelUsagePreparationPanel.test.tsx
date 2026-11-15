@@ -33,9 +33,10 @@ const done = {
 };
 const updated = vi.fn(), unsafe = vi.fn(), navigate = vi.fn();
 
-function panel(value = context) {
+function panel(value = context, autoPrepare = false) {
   return <ModelUsagePreparationPanel key={JSON.stringify(value)} context={value} target={target}
-                                     onUnsafeChange={unsafe} onPrepared={updated} onUseInChat={navigate}/>;
+                                     autoPrepare={autoPrepare} onUnsafeChange={unsafe} onPrepared={updated}
+                                     onUseInChat={navigate}/>;
 }
 
 beforeEach(() => {
@@ -75,7 +76,7 @@ it('restores an uncertain write without automatically resending and retries the 
   const saved = readModelUsageOperation(context).operation!;
   view.unmount();
   vi.mocked(api.getModelUsagePreparation).mockResolvedValue(ready);
-  render(panel());
+  render(panel(context, true));
   await waitFor(() => expect(screen.getByRole('button', {name: '重试确认原准备操作'})).toBeEnabled());
   expect(api.prepareModelUsage).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '重试确认原准备操作'}));

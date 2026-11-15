@@ -96,6 +96,9 @@ it('requires explicit application even for a single newly prepared model on fres
   vi.mocked(discoverChatOptions).mockResolvedValue(usageReply({modelOptions: [preparedModel]}));
   render(<ChatConfigurationForm {...props}/>);
   await waitFor(() => expect(screen.getByRole('button', {name: 'apply'})).toBeEnabled());
+  const budget = screen.getByRole('textbox', {name: 'field.budgetRef'});
+  expect(budget).toHaveValue('prepared-budget');
+  expect(budget).toHaveAttribute('readonly');
   expect(props.onRestore).not.toHaveBeenCalled();
   expect(props.onApply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', {name: 'apply'}));

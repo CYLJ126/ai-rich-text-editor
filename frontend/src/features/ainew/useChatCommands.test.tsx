@@ -78,15 +78,9 @@ beforeEach(() => {
 });
 
 describe('public chat commands', () => {
-  it('uses fresh defaults and requires explicit confirmation, with a durable original key before transport', async () => {
+  it('uses fresh defaults and sends with a durable original key on the same action', async () => {
     const panel = await mount('chat');
     vi.mocked(api.getChatDefaults).mockResolvedValue({version: 4, settings});
-    await start(panel);
-    expect(api.preflightChat).toHaveBeenCalledWith({
-      scope: context.scope,
-      intent: {...intent, defaultsVersion: 4}
-    }, expect.anything());
-    expect(api.sendChatCommand).not.toHaveBeenCalled();
     vi.mocked(api.sendChatCommand).mockImplementation(async (request, operationKey) => {
       expect(readValue<{ key: string; request: api.ChatSendRequest }>(key).value).toMatchObject({
         key: operationKey,
@@ -94,31 +88,43 @@ describe('public chat commands', () => {
       });
       return accepted(operationKey);
     });
-    act(() => panel.result.current.command.confirm('REMEMBER'));
+    await start(panel);
+    const versioned = {...intent, defaultsVersion: 4};
+    expect(api.preflightChat).toHaveBeenCalledWith({scope: context.scope, intent: versioned}, expect.anything());
+    expect(api.sendChatCommand).toHaveBeenCalledExactlyOnceWith({
+      scope: context.scope, intent: versioned, confirmation: preview.confirmation, mode: 'ONCE'
+    }, expect.any(String), expect.anything());
     await waitFor(() => expect(panel.onAccepted).toHaveBeenCalledOnce());
-    expect(vi.mocked(api.sendChatCommand).mock.calls[0][0].mode).toBe('REMEMBER');
     expect(panel.result.current.draft.draft.text).toBe('');
     expect(readValue(key).value).toBeNull();
   });
 
-  it('reuses a scope only when preflight authorizes reuse and discards a preview after model changes', async () => {
+  it('requires a new send when the applied model changes during preflight', async () => {
     const panel = await mount('chat');
-    await start(panel);
+    let resolvePlan!: (plan: api.ChatPreview) => void;
+    const preflight = new Promise<api.ChatPreview>(resolve => {
+      resolvePlan = resolve;
+    });
+    vi.mocked(api.preflightChat).mockReturnValueOnce(preflight);
+    act(() => {
+      void panel.result.current.command.start(intent, panel.result.current.draft.draft.revision);
+    });
+    await waitFor(() => expect(api.preflightChat).toHaveBeenCalledOnce());
     panel.rerender({identity: 'new applied model'});
-    act(() => panel.result.current.command.confirm('ONCE'));
-    await waitFor(() => expect(panel.result.current.command.problem).toContain('重新预检'));
+    await act(async () => resolvePlan(preview));
+    expect(panel.result.current.command.problem).toContain('请重新发送');
+    expect(panel.result.current.draft.draft.text).toBe('first');
     expect(api.sendChatCommand).not.toHaveBeenCalled();
     vi.mocked(api.preflightChat).mockResolvedValue({...preview, canReuse: true});
     vi.mocked(api.sendChatCommand).mockImplementation(async (_, operationKey) => accepted(operationKey));
     await start(panel);
-    expect(vi.mocked(api.sendChatCommand).mock.calls[0][0].mode).toBe('REUSE');
+    expect(vi.mocked(api.sendChatCommand).mock.calls[0][0].mode).toBe('ONCE');
   });
 
   it('recovers a lost response in the other entry and never clears subsequent edits or its draft', async () => {
     const chat = await mount('chat');
     vi.mocked(api.sendChatCommand).mockRejectedValueOnce(new Error('connection lost'));
     await start(chat);
-    act(() => chat.result.current.command.confirm('ONCE'));
     await waitFor(() => expect(chat.result.current.command.problem).toContain('核对'));
     const [original, operationKey] = vi.mocked(api.sendChatCommand).mock.calls[0];
     act(() => chat.result.current.draft.patch({text: 'next chat draft'}));
@@ -142,9 +148,8 @@ describe('public chat commands', () => {
 
   it('clears only the original work area when another entry observes a matching accepted receipt', async () => {
     const chat = await mount('chat');
-    await start(chat);
     vi.mocked(api.sendChatCommand).mockRejectedValueOnce(new Error('response lost'));
-    act(() => chat.result.current.command.confirm('ONCE'));
+    await start(chat);
     await waitFor(() => expect(chat.result.current.command.problem).toContain('核对'));
     const [, operationKey] = vi.mocked(api.sendChatCommand).mock.calls[0];
     chat.unmount();
@@ -218,7 +223,6 @@ describe('public chat commands', () => {
     const panel = await mount('chat');
     vi.mocked(api.sendChatCommand).mockRejectedValue(new AiApiError(409, {code: '205030'}));
     await start(panel);
-    act(() => panel.result.current.command.confirm('ONCE'));
     await waitFor(() => expect(panel.result.current.command.problem).toContain('再发起预检'));
     expect(panel.result.current.command.unregistered).toBe(false);
     expect(panel.result.current.draft.draft.text).toBe('first');

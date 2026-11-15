@@ -77,11 +77,12 @@ class ArticleAiConfiguration {
                                                       WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
                                                       IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
                                                       ObjectProvider<com.arte.ainew.api.entry.ChatResultEvidenceService> chatResults,
+                                                      ObjectProvider<ChatCommandService> chatCommands,
                                                       @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
         PublicTransactionRunner tx = persistence.transactions();
         DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         var adoption = new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts);
-        return publicChat ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
+        return publicChat && chatCommands.getIfAvailable() != null ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
     }
 
     @Bean
@@ -90,9 +91,11 @@ class ArticleAiConfiguration {
                                             ArticlePersistenceContext persistence, NewAiProperties properties, ListableBeanFactory beans,
                                             @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean enabled) {
         if (!enabled) return new ArticleAiController(service, adoption, actors);
+        var chatCommands = commands.getIfAvailable();
+        if (chatCommands == null) return new ArticleAiController(service, adoption, actors);
         if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class))
             throw new IllegalStateException("Article AI directory and conversation initialization require a shared DataSource");
-        return new ArticleAiController(service, adoption, actors, commands.getObject(), tools.getIfAvailable());
+        return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable());
     }
 
     @Bean

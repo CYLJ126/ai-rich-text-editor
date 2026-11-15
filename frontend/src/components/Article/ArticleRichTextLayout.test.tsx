@@ -1,6 +1,7 @@
 import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import type {Editor} from '@tiptap/core';
+import {request} from '@umijs/max';
 import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
@@ -21,6 +22,12 @@ import {
   setArticleTagBindings
 } from '@/services/platform/resourceTags';
 import {getTags, organizationWrite} from '@/services/arte-article/organization';
+import {
+  getModelUsageChecks,
+  getModelUsagePreparation,
+  type ModelUsagePreparation,
+  prepareModelUsage
+} from '@/services/platform/modelUsage';
 import {
   type ArticleDetail,
   type ArticleDraft,
@@ -100,6 +107,10 @@ vi.mock('@/services/platform/resourceTags', async original => ({
   ...await original<typeof import('@/services/platform/resourceTags')>(),
   getArticleTagBindings: vi.fn(), setArticleTagBindings: vi.fn(), listTagChildren: vi.fn(), getTagNode: vi.fn(),
 }));
+vi.mock('@/services/platform/modelUsage', async original => ({
+  ...await original<typeof import('@/services/platform/modelUsage')>(),
+  getModelUsageChecks: vi.fn(), getModelUsagePreparation: vi.fn(), prepareModelUsage: vi.fn(),
+}));
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   collaborationWrite: vi.fn(),
@@ -134,13 +145,14 @@ const detail: ArticleDetail = {
 };
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
-                     organization = false, publicTags = false, queryClient = new QueryClient()) {
+                     organization = false, publicTags = false, queryClient = new QueryClient(), aiSharedChat = false) {
   return <QueryClientProvider client={queryClient}><LayoutMenuContextProvider>
     <ArticleSidebarLayout viewingArticle navigation={navigation}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
                           publicTags={publicTags}
                           collaboration={collaboration}
-                          governance aiWriting automation keywordSearch={false} esProjection={false}
+                          governance aiWriting aiSharedChat={aiSharedChat} automation keywordSearch={false}
+                          esProjection={false}
                           router={{
                             params: new URLSearchParams({articleId, workspaceId: 'from-list'}),
                             hash: '',
@@ -910,7 +922,7 @@ describe('原版文章内容页', () => {
     expect(properties.getByRole('button', {name: '保存摘要'})).toBeDisabled();
   });
 
-  it('属性将未准备预算的所选模型带入摘要任务，AI 页签仍禁用', async () => {
+  it('共享 AI 未开放时显示提示，属性仍将未准备预算的模型带入摘要任务', async () => {
     const model: ChatModelOption = {
       displayName: '空间写作模型',
       binding: {type: 'binding' as const, id: 'writer', version: 'v1'},
@@ -933,7 +945,8 @@ describe('原版文章内容页', () => {
       openArticle();
       await screen.findByRole('textbox', {name: '文章标题'});
       const sidebar = within(screen.getByRole('complementary'));
-      expect(sidebar.getByRole('button', {name: 'AI'})).toBeDisabled();
+      fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      expect(sidebar.getByText('当前文章工作台未开放共享 AI 会话。')).toBeVisible();
       fireEvent.click(sidebar.getByRole('button', {name: '属性'}));
       const select = await screen.findByRole('combobox', {name: '文章 AI 模型'});
       await waitFor(() => expect(select).toBeEnabled());
@@ -952,6 +965,180 @@ describe('原版文章内容页', () => {
       vi.mocked(discoverChatOptions).mockImplementation(async () => ({
         httpStatus: 200, body: {success: true, code: 'OK', desc: '', data: {modelOptions: []}},
       }));
+    }
+  });
+
+  it('文章侧栏切换模型时直接生效，首次使用等待兼容预算准备完成', async () => {
+    const model: ChatModelOption = {
+      displayName: 'deepseek-flash', resourceId: 'flash',
+      binding: {type: 'binding', id: 'flash', version: 'v1'},
+      capability: {type: 'capability', id: 'text', version: 'v1'}, contextWindowTokens: 4096,
+      defaults: {maxInputTokens: 2048, maxOutputTokens: 128, timeoutSeconds: 30},
+      limits: {
+        maxInputTokens: 2048,
+        maxOutputTokens: 512,
+        maxInputBytes: 4096,
+        maxOutputBytes: 4096,
+        maxTimeoutSeconds: 60
+      },
+      budgetRefs: [],
+    };
+    const pro: ChatModelOption = {
+      ...model, displayName: 'deepseek-v4-pro', resourceId: 'pro',
+      binding: {...model.binding, id: 'pro'}, budgetRefs: ['pro-budget']
+    };
+    const scope = detail.article.scope;
+    const preparable: ModelUsagePreparation = {
+      scope, resource: {tenantId: scope.tenantId, type: 'model', resourceId: 'flash'}, binding: model.binding,
+      rate: {type: 'rate', id: 'flash-rate', version: 'v1'}, state: 'PREPARABLE', reason: 'BUDGET_NOT_PREPARED',
+      budgetRefs: [], approvedLimit: {amount: '10', currency: 'CNY'}, allowedActions: ['PREPARE_OWN_BUDGET'],
+    };
+    const ready: ModelUsagePreparation = {...preparable, state: 'READY', reason: 'READY', budgetRefs: ['flash-budget']};
+    let prepared = false;
+    vi.mocked(discoverChatOptions).mockImplementation(async () => ({
+      httpStatus: 200, body: {
+        success: true, code: 'OK', desc: '', data: {
+          modelOptions: [prepared ? {...model, budgetRefs: ready.budgetRefs} : model, pro],
+        }
+      },
+    }));
+    vi.mocked(getModelUsageChecks).mockRejectedValue(new Error('无使用条件检查数据'));
+    vi.mocked(getModelUsagePreparation).mockImplementation(async () => prepared ? ready : preparable);
+    vi.mocked(prepareModelUsage).mockImplementation(async () => {
+      prepared = true;
+      return {
+        operationId: 'prepare', status: 1, delivery: 0, value: ready, resultVersion: 0,
+        acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt
+      };
+    });
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(request).mockImplementation(async url => url === '/arte/workspace/getWorkspace'
+      ? {
+        status: 200,
+        data: {
+          success: true,
+          code: '200',
+          desc: '',
+          data: {scope, name: '写作空间', state: 0, currentRole: 0, version: 1}
+        }
+      }
+      : {status: 404, data: {success: false, code: '404', desc: '夹具未提供此接口'}});
+    try {
+      render(articlePage('doc', false, undefined, undefined, false, false, undefined, true));
+      await screen.findByRole('textbox', {name: '文章标题'});
+      const sidebar = within(screen.getByRole('complementary'));
+      fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      const select = await sidebar.findByRole('combobox', {name: '文章 AI 可用模型'});
+      const choose = async (name: string) => {
+        await waitFor(() => expect(select).toBeEnabled());
+        fireEvent.mouseDown(select);
+        fireEvent.click(await screen.findByText(name, {selector: '.ant-select-item-option-content'}));
+      };
+      await choose('deepseek-v4-pro · v1');
+      expect(sidebar.queryByText('已应用 deepseek-v4-pro · pro-budget')).not.toBeInTheDocument();
+      fireEvent.click(sidebar.getByRole('tab', {name: '会话配置'}));
+      const settings = within(sidebar.getByRole('tabpanel', {name: '会话配置'}));
+      expect(await settings.findByText('已应用 deepseek-v4-pro · pro-budget')).toBeVisible();
+      expect(prepareModelUsage).not.toHaveBeenCalled();
+      await choose('deepseek-flash · v1 · 预算待准备');
+      expect(await settings.findByText('已应用 deepseek-flash · flash-budget')).toBeVisible();
+      expect(prepareModelUsage).toHaveBeenCalledExactlyOnceWith({
+        scope,
+        resourceId: 'flash',
+        binding: model.binding
+      }, expect.any(String));
+      expect(sidebar.queryByRole('combobox', {name: '文章 AI 兼容预算'})).not.toBeInTheDocument();
+      expect(sidebar.queryByRole('button', {name: /应用发送偏好|取消修改/})).not.toBeInTheDocument();
+      await choose('deepseek-v4-pro · v1');
+      expect(await settings.findByText('已应用 deepseek-v4-pro · pro-budget')).toBeVisible();
+      await choose('deepseek-flash · v1');
+      expect(await settings.findByText('已应用 deepseek-flash · flash-budget')).toBeVisible();
+      expect(prepareModelUsage).toHaveBeenCalledTimes(1);
+      fireEvent.click(sidebar.getByRole('tab', {name: '写作任务'}));
+      expect(settings.getByText('已应用 deepseek-flash · flash-budget')).not.toBeVisible();
+    } finally {
+      vi.mocked(request).mockReset();
+      vi.mocked(discoverChatOptions).mockResolvedValue({
+        httpStatus: 200, body: {success: true, code: 'OK', desc: '', data: {modelOptions: []}},
+      });
+    }
+  });
+
+  it('在会话配置中创建并按原请求核对，之后可再次进入同一会话的消息列表', async () => {
+    const {scope, articleId, updatedAt} = detail.article;
+    const target = {scope, articleId};
+    const conversation = {
+      conversationId: 'new-article-chat', title: '自定义会话名称', version: 0, chatProfile: null,
+      resources: [], state: 'ACTIVE', createdAt: updatedAt, updatedAt, publicChatCommands: true,
+    };
+    const link = {target, conversationId: conversation.conversationId, title: conversation.title, chatProfile: null};
+    const emptyPage = {records: [], hasMore: false, nextCursor: null, total: 0};
+    const ok = (data: unknown) => ({status: 200, data: {success: true, code: '200', desc: '', data}});
+    const writes: Array<{ key: unknown; data: unknown }> = [];
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(request).mockImplementation(async (url: string, options?: {
+      headers?: Record<string, string>;
+      data?: unknown
+    }) => {
+      switch (url) {
+        case '/arte/workspace/getWorkspace':
+          return ok({scope, name: '写作空间', version: 1, state: 0, currentRole: 0});
+        case '/arte/article/ai/conversations/window':
+          return ok({pinned: emptyPage, normal: emptyPage, anchorConversationId: null, anchorFallback: false});
+        case '/arte/article/ai/conversations/public-create':
+          writes.push({key: options?.headers?.['Idempotency-Key'], data: options?.data});
+          if (writes.length === 1) throw new Error('创建响应丢失');
+          return ok(link);
+        case '/arte/article/ai/conversations/origin':
+          return ok({link});
+        case '/arte/ai-new/conversation/getConversation':
+          return ok(conversation);
+        default:
+          return {status: 404, data: {success: false, code: '404', desc: '夹具未提供此接口'}};
+      }
+    });
+    vi.setSystemTime(new Date('2026-11-16T06:07:00Z'));
+    try {
+      render(articlePage(articleId, false, undefined, undefined, false, false, undefined, true));
+      await screen.findByRole('textbox', {name: '文章标题'});
+      const sidebar = within(screen.getByRole('complementary'));
+      fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      fireEvent.click(await sidebar.findByRole('tab', {name: '会话列表'}));
+      const create = await sidebar.findByRole('button', {name: '新建会话'});
+      await waitFor(() => expect(create).toBeEnabled());
+      fireEvent.click(create);
+      const settingsTab = sidebar.getByRole('tab', {name: '会话配置'});
+      expect(settingsTab).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const name = sidebar.getByRole('textbox', {name: '会话名称'});
+      expect(name).toHaveValue(`${detail.article.title}202611161407`);
+      expect(writes).toHaveLength(0);
+      fireEvent.change(name, {target: {value: conversation.title}});
+      fireEvent.click(sidebar.getByRole('button', {name: '进入聊天'}));
+      await sidebar.findByText('创建响应丢失');
+      expect(name).toHaveAttribute('readonly');
+      expect(name).toHaveValue(conversation.title);
+      fireEvent.click(await sidebar.findByRole('button', {name: /核对原创建/}));
+      const messagesTab = sidebar.getByRole('tab', {name: '消息列表'});
+      await waitFor(() => expect(messagesTab).toHaveAttribute('aria-selected', 'true'));
+      expect(writes).toEqual([writes[0], writes[0]]);
+      expect(writes[0]).toEqual({
+        key: expect.any(String),
+        data: {target, title: conversation.title, settings: {assistant: null, tools: []}}
+      });
+
+      fireEvent.click(settingsTab);
+      expect(sidebar.getByRole('textbox', {name: '会话名称'})).toHaveValue(conversation.title);
+      const enter = sidebar.getByRole('button', {name: '进入聊天'});
+      const chatNew = sidebar.getByRole('button', {name: '在 ChatNew 打开'});
+      expect(enter).toHaveClass('ant-btn-primary');
+      expect(enter.compareDocumentPosition(chatNew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.click(enter);
+      expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+      expect(writes).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(request).mockReset();
     }
   });
 
@@ -1421,7 +1608,7 @@ describe('原版文章内容页', () => {
 
       const aiTab = sidebar.getByRole('button', {name: 'AI'});
       const propertiesTab = sidebar.getByRole('button', {name: '属性'});
-      expect(aiTab).toBeDisabled();
+      expect(aiTab).toBeEnabled();
       expect(propertiesTab.nextElementSibling).toBe(aiTab);
       for (const name of ['目录', '属性', '批注', '标签', '版本']) {
         const tab = sidebar.getByRole('button', {name});

@@ -137,6 +137,8 @@ arte.article.search.enabled=false
 arte.article.ai-context.enabled=false
 # 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
 arte.article.ai-writing.enabled=false
+# AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
+arte.article.ai-chat-proposal.enabled=true
 # 新文章受权 MCP 查询和编辑预检
 arte.article.mcp.enabled=false
 arte.article.local-edit-tool.enabled=false
@@ -164,6 +166,9 @@ arte.article.attachments.qiniu.domain=
 #    空目录可直接发布第一条连接。随后在「模型管理」按审核方案创建、验证和发布实际模型。
 #    出口安装与授权详情见 ../arte-app/docs/PLATFORM_AI_CONTROL.md 的「平台模型出口策略」。
 arte.ai-new.enabled=true
+# 新库使用 ainew 全量 DDL，已有库先执行 arte-ai-chat-command-migration.sql。
+arte.ai-new-chat-command.gate-enabled=true
+arte.ai-new-chat-command.send-enabled=true
 # 试用、发布和助手会话需要开启
 arte.ai-new-assistant.enabled=true
 # TOOL 显式登记与手动发现；开启前须部署目录表并提供 StaticToolRegistry Bean。

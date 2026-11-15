@@ -15,10 +15,10 @@ import java.util.List;
  */
 public record ConversationResponse(String conversationId, String title, long version, DefinitionRef chatProfile,
                                    List<ResourceVersionRef> resources, Conversation.State state,
-                                   Instant createdAt, Instant updatedAt) {
-    public static ConversationResponse from(Conversation conversation) {
+                                   Instant createdAt, Instant updatedAt, boolean publicChatCommands) {
+    public static ConversationResponse from(Conversation conversation, boolean publicChatCommands) {
         return new ConversationResponse(conversation.conversationId(), conversation.title(), conversation.version(),
                 conversation.chatProfile(), conversation.resources(), conversation.state(),
-                conversation.createdAt(), conversation.updatedAt());
+                conversation.createdAt(), conversation.updatedAt(), publicChatCommands);
     }
 }

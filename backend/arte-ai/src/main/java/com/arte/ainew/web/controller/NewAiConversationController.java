@@ -1,6 +1,8 @@
 package com.arte.ainew.web.controller;
 
 import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.application.entry.ChatCommandService;
+import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationPage;
@@ -14,6 +16,7 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -21,6 +24,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -37,10 +41,19 @@ public class NewAiConversationController {
 
     private final ConversationService conversationService;
     private final ConversationHttpContext conversationHttpContext;
+    private final boolean publicChatCommands;
 
     public NewAiConversationController(ConversationService conversationService, ConversationHttpContext conversationHttpContext) {
+        this(conversationService, conversationHttpContext, Optional.empty());
+    }
+
+    @Autowired
+    public NewAiConversationController(ConversationService conversationService, ConversationHttpContext conversationHttpContext,
+                                       Optional<ChatCommandService> chatCommands) {
         this.conversationService = conversationService;
         this.conversationHttpContext = conversationHttpContext;
+        // 回退时仍有原发送可核对。新发送资格由命令服务独立判定。
+        this.publicChatCommands = chatCommands.isPresent();
     }
 
     @PostMapping("/createDefaultConversation")
@@ -48,7 +61,7 @@ public class NewAiConversationController {
                                                                                @RequestHeader("Idempotency-Key") String key, Locale locale) {
         return conversationHttpContext.create(request.scope(), key)
                 .flatMap(context -> conversationService.createDefault(request.localDate(), context))
-                .map(value -> ResultContext.success(ConversationResponse.from(value), ResultCodeEnum.SUCCESS, locale));
+                .map(value -> ResultContext.success(response(value), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConversationMetadata")
@@ -101,7 +114,7 @@ public class NewAiConversationController {
                         () -> conversationHttpContext.create(request.scope(), idempotencyKey))
                 .flatMap(context -> conversationService.create(request.title(), request.chatProfile(),
                         request.resources() == null ? List.of() : request.resources(), context))
-                .map(conversation -> ResultContext.success(ConversationResponse.from(conversation), ResultCodeEnum.SUCCESS, locale));
+                .map(conversation -> ResultContext.success(response(conversation), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listConversations")
@@ -110,7 +123,7 @@ public class NewAiConversationController {
         return conversationHttpContext.read(request.getScope(), context ->
                         ConversationRequestDiagnostics.capture(http, "listConversations", request.getScope(), null, request.getPage(), null,
                                 () -> Mono.just(context)).flatMap(current -> conversationService.list(request.getPage(), current)))
-                .map(page -> pageView(page, ConversationResponse::from, locale));
+                .map(page -> pageView(page, this::response, locale));
     }
 
     @PostMapping("/getConversation")
@@ -119,7 +132,7 @@ public class NewAiConversationController {
         return conversationHttpContext.read(request.scope(), context ->
                         ConversationRequestDiagnostics.capture(http, "getConversation", request.scope(), request.conversationId(), null, null,
                                 () -> Mono.just(context)).flatMap(current -> conversationService.find(request.conversationId(), current)))
-                .map(conversation -> ResultContext.success(ConversationResponse.from(conversation), ResultCodeEnum.SUCCESS, locale));
+                .map(conversation -> ResultContext.success(response(conversation), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConversationExecutionState")
@@ -137,6 +150,10 @@ public class NewAiConversationController {
                         ConversationRequestDiagnostics.capture(http, "queryTurnsOfConversation", request.getScope(), request.getConversationId(), request.getPage(), request.getExpectedVersion(),
                                 () -> Mono.just(context)).flatMap(current -> conversationService.turns(request.getConversationId(), request.getExpectedVersion(), request.getPage(), current)))
                 .map(page -> pageView(page, ConversationTurnResponse::from, locale));
+    }
+
+    private ConversationResponse response(Conversation conversation) {
+        return ConversationResponse.from(conversation, publicChatCommands);
     }
 
     private static <T, R> PageView<R> pageView(ConversationPage<T> page, Function<T, R> mapping, Locale locale) {

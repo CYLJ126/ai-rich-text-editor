@@ -130,6 +130,8 @@ export interface ConversationResponse {
   conversationId: string;
   title: string;
   version: number;
+  /** 后端已接入共享命令，可按原键查询和恢复。新发送资格由后端另行校验。 */
+  publicChatCommands?: boolean;
   chatProfile: DefinitionRef | null;
   resources: ResourceRef[];
   state: 'ACTIVE' | 'DELETED';
