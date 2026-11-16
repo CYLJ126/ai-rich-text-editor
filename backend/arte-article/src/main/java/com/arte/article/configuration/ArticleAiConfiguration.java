@@ -4,6 +4,7 @@ import com.arte.ainew.api.context.ContextService;
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.SkillRegistry;
 import com.arte.ainew.api.conversation.ConversationService;
+import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
@@ -25,6 +26,7 @@ import com.arte.article.transport.ArticleKnowledgeController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
@@ -37,9 +39,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import javax.sql.DataSource;
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+
+import static com.arte.ainew.api.entry.ActionPresetDefinition.Kind.*;
 
 /**
  * 装配文章 AI 上下文、提案采纳和写作自动化。
@@ -51,6 +58,20 @@ import java.time.Clock;
 @ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
         "arte.ai-new-execution.enabled"}, havingValue = "true")
 class ArticleAiConfiguration {
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    ActionPresetDefinition articleContinuationPreset() {
+        var nodes = JsonNodeFactory.instance;
+        return new ActionPresetDefinition(new DefinitionRef("action", "continue", "2"), "续写", Map.of(
+                "minCharacters", new ActionPresetDefinition.Field("目标最少字数", INTEGER, nodes.numberNode(300), 1, 800),
+                "maxCharacters", new ActionPresetDefinition.Field("目标最多字数", INTEGER, nodes.numberNode(500), 1, 800),
+                "includeBefore", new ActionPresetDefinition.Field("附前文", BOOLEAN, nodes.booleanNode(false), 0, 0),
+                "includeAfter", new ActionPresetDefinition.Field("附后文", BOOLEAN, nodes.booleanNode(false), 0, 0),
+                "beforePercent", new ActionPresetDefinition.Field("前文占相邻资料预算的比例（%）", INTEGER, nodes.numberNode(75), 0, 100),
+                "instruction", new ActionPresetDefinition.Field("个人写作要求", TEXT, nodes.stringNode(""), 0, 4096)),
+                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")));
+    }
 
     @Bean
     ArticleAiStore articleAiStore(ArticlePersistenceContext persistence) {

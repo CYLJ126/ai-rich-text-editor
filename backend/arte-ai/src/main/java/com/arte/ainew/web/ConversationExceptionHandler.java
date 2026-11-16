@@ -35,7 +35,7 @@ import java.util.Locale;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 15:38 ✾
  */
-@RestControllerAdvice(assignableTypes = {NewAiConversationController.class, NewAiChatController.class,
+@RestControllerAdvice(assignableTypes = {NewAiConversationController.class, NewAiChatController.class, NewAiActionConfigurationController.class,
         com.arte.ainew.web.controller.NewAiChatCommandController.class, NewAiInvocationController.class, NewAiToolInvocationController.class, NewAiToolChatController.class, com.arte.ainew.web.controller.NewAiToolChatCommandController.class, NewAiConversationSearchController.class, NewAiBudgetController.class, NewAiReconciliationController.class, NewAiConfigurationController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
@@ -100,7 +100,8 @@ public class ConversationExceptionHandler {
         } else if (exception instanceof AdmissionException admission) {
             code = admission.getResultCode();
             status = switch (code) {
-                case AI_CONVERSATION_NOT_FOUND, AI_TURN_NOT_FOUND, AI_NOT_FOUND, AI_BUDGET_NOT_AVAILABLE ->
+                case AI_CONVERSATION_NOT_FOUND, AI_TURN_NOT_FOUND, AI_NOT_FOUND, AI_BUDGET_NOT_AVAILABLE,
+                     AI_ACTION_NOT_FOUND ->
                         HttpStatus.NOT_FOUND;
                 case AI_PIN_LIMIT_REACHED, AI_VERSION_CONFLICT, AI_IDEMPOTENCY_CONFLICT, AI_CONVERSATION_BUSY,
                      AI_RESULT_NOT_AVAILABLE -> HttpStatus.CONFLICT;

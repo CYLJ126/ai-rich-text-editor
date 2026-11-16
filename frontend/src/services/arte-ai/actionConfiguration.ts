@@ -1,0 +1,79 @@
+import {type AiRequestOptions, postResult, requireIdempotencyKey} from './request';
+import type {AiScope, DefinitionRef} from './types';
+
+export type ActionOverride = number | boolean | string;
+
+export interface ActionField {
+  title: string;
+  kind: 'INTEGER' | 'BOOLEAN' | 'TEXT';
+  defaultValue: ActionOverride;
+  min: number;
+  max: number;
+}
+
+export interface ActionRevisionRef {
+  presetId: string;
+  presetRevision: string;
+}
+
+export interface ActionRevision {
+  ref: ActionRevisionRef;
+  definitionRef: DefinitionRef;
+  overrides: Record<string, ActionOverride>;
+}
+
+export type ActionSelection = 'SYSTEM_DEFAULT' | 'PERSONAL';
+
+export interface ActionActive {
+  selection: ActionSelection;
+  definitionRef: DefinitionRef;
+  ref: ActionRevisionRef | null;
+  available: boolean;
+}
+
+interface ActionPage<T> {
+  records: T[];
+  nextCursor: string | null;
+}
+
+export interface ActionSummary {
+  entryId: string;
+  title: string;
+  active: ActionActive;
+}
+
+export interface ActionConfiguration {
+  definition: {
+    definitionRef: DefinitionRef;
+    title: string;
+    fields: Record<string, ActionField>;
+    ranges: { lower: string; upper: string }[];
+  };
+  configurationVersion: string;
+  active: ActionActive;
+  history: ActionPage<ActionRevision>;
+}
+
+export interface ActionConfigurationReceipt {
+  operationKey: string;
+  configurationVersion: string;
+  active: ActionActive;
+  savedRevision: ActionRevision | null;
+}
+
+export function listActionConfigurations(scope: AiScope, cursor: string | null, options?: AiRequestOptions) {
+  return postResult<ActionPage<ActionSummary>>('action/listConfigurations', {scope, cursor}, options);
+}
+
+export function getActionConfiguration(scope: AiScope, entryId: string, cursor: string | null, options?: AiRequestOptions) {
+  return postResult<ActionConfiguration>('action/getConfiguration', {scope, entryId, cursor}, options);
+}
+
+export function actionConfigurationReceipt(scope: AiScope, entryId: string, operationKey: string, options?: AiRequestOptions) {
+  return postResult<ActionConfigurationReceipt>('action/configurationReceipt', {scope, entryId, operationKey}, options);
+}
+
+export function writeActionConfiguration(path: 'saveRevision' | 'setActiveRevision', input: object,
+                                         key: string, options?: AiRequestOptions) {
+  return postResult<ActionConfigurationReceipt>(`action/${path}`, input, options, requireIdempotencyKey(key));
+}

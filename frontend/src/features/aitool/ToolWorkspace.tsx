@@ -35,6 +35,7 @@ import {useToolCommand} from './useToolCommand';
 import ToolDetailPanel, {releaseName} from './ToolDetailPanel';
 import BindingEditor from './BindingEditor';
 import ToolRunPanel from './ToolRunPanel';
+import ActionConfigurationPanel from './ActionConfigurationPanel';
 import './tools.css';
 
 export default function ToolWorkspace({
@@ -60,6 +61,7 @@ export default function ToolWorkspace({
   );
   const [bindingDirty, setDirty] = useState(false);
   const [runDirty, setRunDirty] = useState(false);
+  const [actionDirty, setActionDirty] = useState(false);
   const [runBinding, setRunBinding] = useState<string>();
   const dirty = bindingDirty || runDirty;
   const [bindingRevision, setBindingRevision] = useState(0);
@@ -85,8 +87,8 @@ export default function ToolWorkspace({
     setBindingRevision((value) => value + 1);
   });
   const protect = useCallback(
-    (next: () => void) => {
-      if (!dirty) {
+    (next: () => void, leavingWorkspace = false) => {
+      if (!dirty && !(leavingWorkspace && actionDirty)) {
         next();
         return;
       }
@@ -98,20 +100,21 @@ export default function ToolWorkspace({
         onOk: () => {
           setDirty(false);
           setRunDirty(false);
+          if (leavingWorkspace) setActionDirty(false);
           next();
         },
       });
     },
-    [dirty, modal],
+    [dirty, actionDirty, modal],
   );
   useEffect(
     () =>
-      registerWorkspaceGuard(userId, (_nextScope, proceed) => protect(proceed)),
+      registerWorkspaceGuard(userId, (_nextScope, proceed) => protect(proceed, true)),
     [userId, protect],
   );
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (dirty) {
+      if (dirty || actionDirty) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -126,7 +129,7 @@ export default function ToolWorkspace({
       window.removeEventListener('beforeunload', beforeUnload);
       window.removeEventListener('arte-account-session-cleared', clear);
     };
-  }, [dirty, userId]);
+  }, [dirty, actionDirty, userId]);
   const disabled = command.busy || !!command.pending || command.blocked;
   if (sessionCleared)
     return <Alert type="info" title="账号会话已变化，请重新登录或刷新页面。"/>;
@@ -161,6 +164,11 @@ export default function ToolWorkspace({
         onChange={setTab}
         tabBarExtraContent={{right: tabBarExtraContent}}
         items={[
+          {
+            key: 'actions',
+            label: 'AI 任务配置',
+            children: <ActionConfigurationPanel userId={userId} scope={scope} onDirty={setActionDirty}/>
+          },
           {key: 'observation', label: '执行记录与统计', children: <ToolObservationPanel context={{userId, scope}}/>},
           {key: 'reconciliations', label: '结果核对', children: <ToolReconciliationInbox context={{userId, scope}}/>},
           {key: 'approvals', label: '确认与审批', children: <ToolApprovalInbox context={{userId, scope}}/>},
