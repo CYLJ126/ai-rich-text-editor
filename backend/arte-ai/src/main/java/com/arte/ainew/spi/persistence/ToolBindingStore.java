@@ -8,6 +8,8 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 
 import java.util.function.Consumer;
+import java.util.Set;
+import java.util.List;
 
 /**
  * 私有 TOOL 绑定底层事务端口；owner 必须来自可信入口，外层仍须复核当前管理／使用资格。
@@ -76,6 +78,23 @@ public interface ToolBindingStore {
      * 读取已保存的固定结果并复核当前启用／生命周期／服务器上限，不重新选择版本。
      */
     Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref);
+
+    /** 返回本空间本人已选的版本。 */
+    default Mono<List<ActiveToolBinding>> active(ExecutionOwner owner, List<String> toolIds) {
+        return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
+    }
+
+    /** 以独立的生效版本计数更新指向，并保留原操作回执。 */
+    default Mono<StoreOutcome<ActiveToolBinding>> activate(ExecutionOwner owner, String toolId, DefinitionRef revision,
+                                                          long expectedVersion, String operationKey, Runnable authorization,
+                                                          Consumer<Set<String>> scopes) {
+        return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
+    }
+
+    /** 只核验当前生效的固定解析，通知调用方版本在准备期间已变化。 */
+    default Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef binding) {
+        return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
+    }
 
     /**
      * owner 范围的原始管理回执；afterKey 为不透明游标，limit 为 1～100。

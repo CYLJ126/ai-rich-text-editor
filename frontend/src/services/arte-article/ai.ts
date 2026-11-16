@@ -133,6 +133,7 @@ export interface ArticleAiProposal {
   invalidReason?: 'INCOMPLETE' | 'INVALID_JSON' | 'SCHEMA_MISMATCH' | 'LIMIT_EXCEEDED';
   rawResult?: string;
   titles?: string[];
+  sections?: { title: string; points: string[] }[];
   originalText: string | null;
   selection: ArticleAiSelection;
   task: ArticleAiTask | null;

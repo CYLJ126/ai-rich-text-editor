@@ -23,6 +23,7 @@ import com.arte.ainew.spi.persistence.ToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.core.diagnostics.OperationObservation;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -108,7 +109,13 @@ public final class ToolAdmissionService {
     }
 
     public Mono<Budgets> availableBudgets(String bindingId, ExecutionContext current) {
-        return bindings.inspect(ExecutionOwners.from(current), bindingId).flatMap(result -> {
+        return availableBudgets(bindingId, null, current);
+    }
+
+    public Mono<Budgets> availableBudgets(String bindingId, DefinitionRef activeBinding, ExecutionContext current) {
+        require(activeBinding == null || activeBinding.id().equals(bindingId), ResultCodeEnum.AI_TOOL_NOT_AVAILABLE);
+        var owner = ExecutionOwners.from(current);
+        return (activeBinding == null ? bindings.inspect(owner, bindingId) : bindings.inspectActive(owner, activeBinding)).flatMap(result -> {
             require(result.successful(), ResultCodeEnum.AI_TOOL_NOT_AVAILABLE);
             var price = result.value().tool().tool().price();
             if (price == null) return Mono.just(new Budgets(null, java.util.List.of()));
@@ -181,7 +188,7 @@ public final class ToolAdmissionService {
             var work = Mono.defer(() -> ToolObservation.mono(REPLAY_LOOKUP, context,
                                     () -> store.findAccepted(owner, input.bindingId(), context.idempotencyKey()))
                             .flatMap(previous -> replay(input, context, previous, expectedPlanDigest))
-                            .switchIfEmpty(Mono.defer(() -> ToolObservation.mono(BINDING_RESOLUTION, context, () -> bindings.inspect(owner, input.bindingId(), artifacts::set))
+                            .switchIfEmpty(Mono.defer(() -> ToolObservation.mono(BINDING_RESOLUTION, context, () -> inspect(owner, input, artifacts::set))
                                     .flatMap(result -> {
                                         require(result.successful(), ResultCodeEnum.AI_TOOL_NOT_AVAILABLE);
                                         return prepare(input, context, result.value(), received, deadline, artifacts.get(), (snapshot, permit) -> {
@@ -237,12 +244,21 @@ public final class ToolAdmissionService {
             // 临时键只满足内部材料的一致性约束，不写入幂等空间，也不绑定后续提交身份。
             var provisional = new ExecutionContext(context.executionId(), context.traceId(), context.authorization(), context.deadline(),
                     null, null, context.releaseRef(), "preview");
-            return bindings.inspect(ExecutionOwners.from(context), input.bindingId(), artifacts::set).flatMap(result -> {
+            return inspect(ExecutionOwners.from(context), input, artifacts::set).flatMap(result -> {
                         require(result.successful(), ResultCodeEnum.AI_TOOL_NOT_AVAILABLE);
                         return prepare(input, provisional, result.value(), received, context.deadline(), artifacts.get(), (snapshot, permit) -> Mono.just(new Preview(snapshot, permit.approval().plan())));
                     }).switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_TOOL_NOT_AVAILABLE)))
                     .subscribeOn(scheduler).timeout(remaining(context.deadline()));
         }).onErrorMap(TimeoutException.class, expired -> new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
+    }
+
+    private Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, ToolAdmissionInput input,
+                                                                    java.util.function.Consumer<ToolCatalogStore.Batch> artifacts) {
+        if (input.activeBinding() == null) return bindings.inspect(owner, input.bindingId(), artifacts);
+        return bindings.inspectActive(owner, input.activeBinding()).map(result -> {
+            require(result.rejection() != ToolBindingResult.Rejection.VERSION_CONFLICT, ResultCodeEnum.AI_TOOL_PLAN_CHANGED);
+            return result;
+        });
     }
 
     private <T> Mono<T> prepare(ToolAdmissionInput input, ExecutionContext original, ToolBindingResolution binding,

@@ -485,9 +485,10 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false"})
+    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false", "POLISH,false", "OUTLINE,false", "SUMMARIZE,false"})
     void preparedArticleTaskBindsExactRequestAndAppliesTheConfirmedResult(ArticleAi.Task task, boolean manual) {
         boolean title = task == ArticleAi.Task.TITLE;
+        boolean full = !task.editsRange();
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -514,12 +515,13 @@ class ArticleAiContextIntegrationTest {
             return Mono.just(new PreparedActionService.ActiveTask(activeTask, Map.of("includeBefore", include, "includeAfter", include)));
         });
         var available = ai.tasks(actor, auth, ARTICLE).block(WAIT);
-        assertEquals(List.of(ArticleAi.Task.CONTINUE, ArticleAi.Task.TITLE), available.stream().map(ArticleAi.TaskAvailability::task).toList());
+        assertEquals(11, available.size());
+        assertTrue(available.stream().anyMatch(item -> item.task() == task));
         assertTrue(available.stream().allMatch(ArticleAi.TaskAvailability::available));
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
-        var selection = title ? new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null)
+        var selection = full ? new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null)
                 : new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
         var cap = new DefinitionRef("capability", "text", "1");
         var binding = new DefinitionRef("binding", "text", "1");
@@ -528,7 +530,7 @@ class ArticleAiContextIntegrationTest {
         var options = new GenerationOptions(128, null, null, List.of());
         var request = new ArticleAi.Submit(ARTICLE, null, null, task, "", selection, List.of(),
                 cap, binding, "budget", 2048, options, 30);
-        if (!title && !manual) {
+        if (task == ArticleAi.Task.CONTINUE && !manual) {
             var pinned = ai.templateTrialSource(actor, auth, new ArticleAiService.TemplateSourceRequest(
                     "continue", ARTICLE, selection, List.of())).block(WAIT);
             assertEquals(SCOPE, pinned.scope());
@@ -560,7 +562,7 @@ class ArticleAiContextIntegrationTest {
             PreparedActionService.Intent input = call.getArgument(0);
             targetRef.set(input.target());
             assertEquals(task.action().id(), input.entryId());
-            if (title) {
+            if (full) {
                 assertNull(input.target().rangeRef());
                 assertNull(input.before());
                 assertNull(input.after());
@@ -605,7 +607,7 @@ class ArticleAiContextIntegrationTest {
         assertEquals(1, submissionCalls.get());
         verifyNoInteractions(oldActions);
 
-        String excerpt = title ? document.json() : "🙂";
+        String excerpt = full ? document.json() : "🙂";
         var ref = new SourceRef("citation", targetRef.get(), ContentDigests.sha256(excerpt));
         var user = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
         var gen = new GenerationRequest(List.of(user), options, List.of(), new GenerationRequest.TextOutput(), List.of(ref), action);
@@ -643,6 +645,31 @@ class ArticleAiContextIntegrationTest {
             assertEquals(acceptedTitle.operationId(), adoption.adopt(actor, auth, pick, meta).block(WAIT).operationId());
             assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
                     () -> adoption.adopt(actor, auth, pick, new CommandMeta("stale-title", "trace-title")).block(WAIT)).code());
+            return;
+        }
+        if (task != ArticleAi.Task.CONTINUE) {
+            boolean outline = task == ArticleAi.Task.OUTLINE;
+            PreparedActionService.Output output = outline
+                    ? new PreparedActionService.WritingOutline(List.of(new PreparedActionService.OutlineSection("提纲标题", List.of("要点"))))
+                    : new PreparedActionService.WritingText("正式结果");
+            var schema = outline ? WritingActionDefinition.Schema.OUTLINE.reference() : WritingActionDefinition.OUTPUT_SCHEMA;
+            when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",
+                    action, schema, resultDigest, List.of(ref), PreparedActionService.Status.VALID, output, null)));
+            var proposal = ai.proposal(actor, auth, ARTICLE, "invocation-a").block(WAIT);
+            assertEquals(outline ? "## 提纲标题\n- 要点" : "正式结果", proposal.text());
+            var apply = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                    null, null, "editor-a", null, null);
+            adoption.adopt(actor, auth, apply, new CommandMeta("adopt-writing-v2", "trace-writing")).block(WAIT);
+            var savedWriting = articles.revision(ARTICLE, 2).orElseThrow();
+            switch (task) {
+                case OUTLINE -> assertTrue(savedWriting.view().document().canonicalJson().contains("\"type\":\"bulletList\""));
+                case SUMMARIZE -> {
+                    assertEquals("正式结果", savedWriting.view().metadata().summary());
+                    assertEquals(document.digest(), savedWriting.digest());
+                }
+                case POLISH -> assertEquals("开始正式结果结束", savedWriting.plainText());
+                default -> fail("Unexpected task " + task);
+            }
             return;
         }
         when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",

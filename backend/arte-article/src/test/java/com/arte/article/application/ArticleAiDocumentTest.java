@@ -1,6 +1,9 @@
 package com.arte.article.application;
 
 import com.arte.article.contract.ArticleAi.Range;
+import com.arte.article.contract.ArticleAi.Base;
+import com.arte.article.contract.ArticleAi.Material;
+import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
@@ -66,6 +69,17 @@ class ArticleAiDocumentTest {
         assertEquals("前🙂目标\n续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
         ArticleDocumentCodec.Document withBreak = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "\r\n续写"));
         assertEquals(changed.json(), withBreak.json());
+    }
+
+    @Test
+    void outlinePlacesValidatedBlocksAfterTheFixedChapter() {
+        var target = new Selection(Material.CHAPTER, new Base(1, 1, null, null), null, false, false, "first");
+        String outline = "## 主题\n- 要点";
+        var changed = codec.validate(ArticleAiDocument.insertOutline(DOCUMENT, target, outline));
+        var blocks = json.readTree(changed.json()).path("content");
+        assertEquals("主题", blocks.get(4).path("content").get(0).path("text").asString());
+        assertEquals("bulletList", blocks.get(5).path("type").asString());
+        assertEquals("other", blocks.get(6).path("attrs").path("nodeId").asString());
     }
 
     @Test

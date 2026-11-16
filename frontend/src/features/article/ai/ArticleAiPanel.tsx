@@ -114,6 +114,10 @@ const rangeTasks = new Set<ArticleAiTask>([
   'CONDENSE',
 ]);
 
+const configurableTasks = new Set<ArticleAiTask>([
+  ...rangeTasks, 'TITLE', 'SUMMARIZE', 'SECTION_SUMMARY', 'OUTLINE',
+]);
+
 export interface CapturedRange {
   range: ArticleAiRange;
   text: string;
@@ -350,30 +354,31 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     ? [language.trim() && `目标语言：${language.trim()}`, instruction.trim()].filter(Boolean).join('\n')
     : summaryChoice && summaryMode === 'general'
       ? ['总结所选资料的要点。', instruction.trim()].filter(Boolean).join('\n') : instruction.trim();
-  const isConfigurableTask = taskKind === 'CONTINUE' || taskKind === 'TITLE';
+  const isConfigurableTask = configurableTasks.has(taskKind);
   const configuredTask = taskAvailability.find(item => item.task === taskKind);
   const isPreparedTask = !!configuredTask?.available;
   const isPreparedContinuation = isPreparedTask && taskKind === 'CONTINUE';
   const isPreparedTitle = isPreparedTask && taskKind === 'TITLE';
-  const preparedLabel = taskKind === 'TITLE' ? '标题建议' : '续写';
+  const preparedLabel = tasks[taskKind];
+  const canIncludeAdjacent = !isPreparedTask || rangeTasks.has(taskKind);
   const taskSelection: ArticleAiSelection =
     taskKind === 'SECTION_SUMMARY'
       ? {material: 'CHAPTER', base, headingId: heading}
       : (rangeTasks.has(task) || material === 'RANGE') && currentRange
         ? {material: 'RANGE', base, range: currentRange.range,
-          before: !isPreparedTitle && before, after: !isPreparedTitle && after}
+          before: canIncludeAdjacent && before, after: canIncludeAdjacent && after}
         : rangeTasks.has(task) || material === 'RANGE'
           ? {material: 'RANGE', base}
           : material === 'CHAPTER'
             ? {material, base, headingId: heading}
             : {material: 'FULL', base};
   const beforeText = currentRange?.before.trim() ? currentRange.before
-    : isPreparedContinuation ? currentRange?.adjacentBefore ?? '' : '';
+    : isPreparedTask && canIncludeAdjacent ? currentRange?.adjacentBefore ?? '' : '';
   const afterText = currentRange?.after.trim() ? currentRange.after
-    : isPreparedContinuation ? currentRange?.adjacentAfter ?? '' : '';
+    : isPreparedTask && canIncludeAdjacent ? currentRange?.adjacentAfter ?? '' : '';
   const taskReady =
     props.clean &&
-    (!(summaryAction || props.inlineTasks && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
+    (!(summaryAction || (props.inlineTasks || isPreparedTask) && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
     !!config &&
     (taskSelection.material !== 'RANGE' || !!currentRange || isPreparedContinuation) &&
     (!isConfigurableTask || taskDiscovery === 'ready' && (!configuredTask || configuredTask.available)) &&
@@ -389,7 +394,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       : {}),
     ...(material === 'CHAPTER' ? {headingId: heading} : {}),
   };
-  const formalSummary = !!summaryAction || !!props.inlineTasks && (preview ? preview.task === 'SUMMARIZE' : taskKind === 'SUMMARIZE');
+  const formalSummary = !!summaryAction || (props.inlineTasks || (preview ? !!preview.resultStatus : isPreparedTask))
+    && (preview ? preview.task === 'SUMMARIZE' : taskKind === 'SUMMARIZE');
   const finalSummary = formalSummary && preview ? (edited ?? preview.text ?? '').replace(/\r\n?/g, '\n') : undefined;
   const titleProposal = preview?.task === 'TITLE' && preview.resultStatus !== undefined;
   const titleReady = !!titleProposal && preview.resultStatus === 'VALID' && titleCandidate !== undefined &&
@@ -564,7 +570,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   }, [open, target.articleId, target.scope.tenantId, target.scope.workspaceId, subjectId]);
 
   useEffect(() => {
-    if (taskKind !== 'CONTINUE' || !configuredTask) return;
+    if (!configuredTask || !rangeTasks.has(taskKind)) return;
     setBefore(configuredTask.includeBefore);
     setAfter(configuredTask.includeAfter);
     setPreparation(undefined);
@@ -669,8 +675,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     try {
       setRange(props.capture(wholeBlock));
       setMaterial('RANGE');
-      setBefore(isPreparedContinuation && !!configuredTask?.includeBefore);
-      setAfter(isPreparedContinuation && !!configuredTask?.includeAfter);
+      setBefore(isPreparedTask && canIncludeAdjacent && !!configuredTask?.includeBefore);
+      setAfter(isPreparedTask && canIncludeAdjacent && !!configuredTask?.includeAfter);
       setPreparation(undefined);
       setError('');
     } catch (failure) {
@@ -719,7 +725,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       }
       const input: ArticleAiSubmit = {
         target,
-        selection: isPreparedContinuation && chosen ? {
+        selection: isPreparedTask && canIncludeAdjacent && chosen ? {
           material: 'RANGE', base, range: chosen.range,
           before: before && !!(chosen.before.trim() || chosen.adjacentBefore?.trim()),
           after: after && !!(chosen.after.trim() || chosen.adjacentAfter?.trim())
@@ -1295,7 +1301,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
                         {currentRange.text}
                       </blockquote>
-                      {!isPreparedTitle && <Space wrap>
+                      {canIncludeAdjacent && <Space wrap>
                         <label>
                           <input
                             type="checkbox"
@@ -1317,12 +1323,12 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                           附后文
                         </label>
                       </Space>}
-                      {!isPreparedTitle && before && beforeText.trim() && (
+                      {canIncludeAdjacent && before && beforeText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
                           前文 {beforeText}
                         </div>
                       )}
-                      {!isPreparedTitle && after && afterText.trim() && (
+                      {canIncludeAdjacent && after && afterText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
                           后文 {afterText}
                         </div>
@@ -1422,7 +1428,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                   {configuredTask && <div className="flex items-center justify-between gap-2 text-xs">
                     <span>{configuredTask.action && preparedSelectionLabel(configuredTask.action)}</span>
                     <Button type="link" size="small" onClick={() => {
-                      const params = new URLSearchParams({...target.scope, task: taskKind === 'TITLE' ? 'title' : 'continue'});
+                      const params = new URLSearchParams({...target.scope, task: taskKind.toLowerCase().replaceAll('_', '-')});
                       const navigate = () => history.push(`/AI/Tools?${params}`);
                       if (props.onNavigate) props.onNavigate(navigate, '打开任务配置');
                       else navigate();
@@ -1590,10 +1596,25 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                     : '最终确认片段'}
                 </Typography.Text>
                 <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
-                  {edited ?? preview.text}
+                  {edited === undefined && preview.sections?.length ? (
+                    <ol className="list-decimal pl-5" aria-label="提纲候选">
+                      {preview.sections.map(section => <li key={section.title}>
+                        <strong>{section.title}</strong>
+                        {section.points.length > 0 && <ul className="list-disc pl-5">
+                          {section.points.map((point, index) => <li key={index}>{point}</li>)}
+                        </ul>}
+                      </li>)}
+                    </ol>
+                  ) : edited ?? preview.text}
                 </div>
               </div>}
             </div>
+            {preview.task === 'OUTLINE' && preview.resultStatus && (
+              <Typography.Text type="secondary">
+                {preview.selection.material === 'CHAPTER' ? '插入到所选章节之后'
+                  : preview.selection.material === 'RANGE' ? '插入到选区所在块之后' : '插入到文章末尾'}
+              </Typography.Text>
+            )}
             {preview.selection.range && (
               <div>
                 目标节点 {preview.selection.range.nodeId} ·{' '}

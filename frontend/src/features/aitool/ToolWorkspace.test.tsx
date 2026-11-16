@@ -4,12 +4,14 @@ import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import ToolWorkspace from './ToolWorkspace';
 import {detail, scope, tool, toolDetail} from './fixtures.testdata';
-import {getTool, getToolBinding, listToolBindings, listTools, writeToolBinding,} from '@/services/arte-ai/tool';
+import {activateToolBinding, getTool, getToolBinding, listActiveToolBindings, listToolBindings, listTools, writeToolBinding,} from '@/services/arte-ai/tool';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/tool', async (original) => ({
   ...(await original<typeof import('@/services/arte-ai/tool')>()),
   getTool: vi.fn(),
+  activateToolBinding: vi.fn(),
+  listActiveToolBindings: vi.fn(),
   getToolBinding: vi.fn(),
   listToolBindings: vi.fn(),
   listTools: vi.fn(),
@@ -35,11 +37,33 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listTools).mockResolvedValue(page([tool]));
   vi.mocked(listToolBindings).mockResolvedValue(page([detail.binding]));
+  vi.mocked(listActiveToolBindings).mockResolvedValue(response([]));
   vi.mocked(getTool).mockResolvedValue(response(toolDetail));
   vi.mocked(getToolBinding).mockResolvedValue(response(detail));
 });
 afterEach(cleanup);
 describe('工具工作区接线', () => {
+  it('配置中启用一个修订，调用入口只选择工具', async () => {
+    const revision = {type: 'binding', id: detail.binding.bindingId, version: `r${detail.binding.version}`};
+    vi.mocked(activateToolBinding).mockResolvedValue(response({
+      tool: tool.tool,
+      revision,
+      binding: {type: 'binding', id: detail.binding.bindingId, version: `p1-${'a'.repeat(64)}`},
+      name: '文本统计',
+      version: '1',
+    }));
+    render(<ToolWorkspace userId="user" workspace={workspace}/>);
+    fireEvent.click(screen.getByRole('tab', {name: '我的工具配置'}));
+    const activate = await screen.findByRole('button', {name: '设为使用版本'});
+    await waitFor(() => expect(activate).toBeEnabled());
+    fireEvent.click(activate);
+    expect(activateToolBinding).toHaveBeenCalledWith(scope, detail.binding.toolId,
+      revision, '0', expect.any(String));
+    fireEvent.click(await screen.findByRole('button', {name: '调用工具'}));
+    expect(screen.getByLabelText('选择调用工具')).toBeInTheDocument();
+    expect(screen.queryByLabelText('调用工具配置')).not.toBeInTheDocument();
+  });
+
   it('从目录准备默认配置后读取本人当前修订，不需要执行接口', async () => {
     vi.mocked(writeToolBinding).mockResolvedValue(
       response({

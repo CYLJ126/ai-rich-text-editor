@@ -24,16 +24,20 @@ import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import {
   defaultBindingRequest,
+  activateToolBinding,
+  listActiveToolBindings,
   listToolBindings,
   listTools,
   type ToolBinding,
+  type ActiveToolBinding,
   type ToolFilters,
   toolRefKey,
   type ToolSummary,
 } from '@/services/arte-ai/tool';
+import type {DefinitionRef} from '@/services/arte-ai';
 import {registerWorkspaceGuard} from '@/features/workspace/useWorkspace';
 import {useToolPage} from './useToolPage';
-import {useToolCommand} from './useToolCommand';
+import {toolFailure, useToolCommand} from './useToolCommand';
 import ToolDetailPanel, {releaseName} from './ToolDetailPanel';
 import BindingEditor from './BindingEditor';
 import ToolRunPanel from './ToolRunPanel';
@@ -68,7 +72,12 @@ export default function ToolWorkspace({
   const [bindingDirty, setDirty] = useState(false);
   const [runDirty, setRunDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
-  const [runBinding, setRunBinding] = useState<string>();
+  const [runTool, setRunTool] = useState<string>();
+  const [activeBindings, setActiveBindings] = useState<ActiveToolBinding[]>([]);
+  const [activeError, setActiveError] = useState('');
+  const [activeRefresh, setActiveRefresh] = useState(0);
+  const [activating, setActivating] = useState(false);
+  const [activeLoading, setActiveLoading] = useState(true);
   const dirty = bindingDirty || runDirty;
   const [bindingRevision, setBindingRevision] = useState(0);
   const [sessionCleared, setSessionCleared] = useState(false);
@@ -85,6 +94,42 @@ export default function ToolWorkspace({
   );
   const catalog = useToolPage(catalogLoad);
   const bindings = useToolPage(bindingsLoad);
+  useEffect(() => {
+    if (bindings.loading) return;
+    const toolIds = [...new Set(bindings.records.map(item => item.toolId))];
+    const controller = new AbortController();
+    setActiveLoading(true);
+    const pages = Array.from({length: Math.ceil(toolIds.length / 100)}, (_, index) =>
+      listActiveToolBindings(scope, toolIds.slice(index * 100, (index + 1) * 100), {signal: controller.signal}));
+    void Promise.all(pages).then(results => {
+      if (controller.signal.aborted) return;
+      setActiveBindings(results.flatMap(response => response.body.data));
+      setActiveError('');
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setActiveBindings([]);
+      setActiveError(toolFailure(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) setActiveLoading(false);
+    });
+    return () => controller.abort();
+  }, [scope, bindings.records, bindings.loading, activeRefresh]);
+
+  const activate = async (binding: ToolBinding, revision: DefinitionRef) => {
+    if (activating || activeLoading) return;
+    setActivating(true);
+    setActiveError('');
+    const version = activeBindings.find(item => item.tool.id === binding.toolId)?.version ?? '0';
+    try {
+      const {body} = await activateToolBinding(scope, binding.toolId, revision, version, crypto.randomUUID());
+      setActiveBindings(previous => [...previous.filter(item => item.tool.id !== binding.toolId), body.data]);
+    } catch (error) {
+      setActiveError(toolFailure(error));
+      setActiveRefresh(value => value + 1);
+    } finally {
+      setActivating(false);
+    }
+  };
   useEffect(() => {
     const firstTool = catalog.records[0];
     if (tab === 'catalog' && firstTool) setSelectedTool(current => current ?? firstTool);
@@ -193,8 +238,14 @@ export default function ToolWorkspace({
           {key: 'approvals', label: '确认与审批', children: <ToolApprovalInbox context={{userId, scope}}/>},
           {
             key: 'run', label: '工具调用', forceRender: true,
-            children: <ToolRunPanel context={{userId, scope}} bindings={bindings.records} selectedBindingId={runBinding}
-                                    onDirty={setRunDirty}/>,
+            children: <>
+              {activeError && <Alert type="warning" title={activeError}
+              />}
+              <Button size="small" loading={activeLoading} onClick={() => setActiveRefresh(value => value + 1)}>更新使用版本</Button>
+              <ToolRunPanel context={{userId, scope}} bindings={bindings.records} activeBindings={activeBindings}
+                            selectedToolId={runTool} onDirty={setRunDirty}/>
+              {!bindings.exhausted && <Button loading={bindings.loading} onClick={bindings.more}>加载更多工具</Button>}
+            </>,
           },
           {
             key: 'catalog',
@@ -301,7 +352,7 @@ export default function ToolWorkspace({
                 <Flex justify="space-between" wrap gap={8}>
                   <Typography.Text type="secondary">
                     仅显示本人在 {workspace.name}{' '}
-                    的配置；默认配置重复准备不会覆盖已有选择。
+                    的配置。设为使用版本后，在工具调用中只需选择工具。
                   </Typography.Text>
                   <Button loading={bindings.loading} onClick={bindings.refresh}>
                     刷新配置
@@ -321,6 +372,7 @@ export default function ToolWorkspace({
                   !bindings.error && (
                     <Empty description="尚未准备工具配置，请从工具目录开始"/>
                   )}
+                {activeError && <Alert type="warning" title={activeError}/>}
                 {bindings.records.map((binding) => (
                   <Card size="small" key={binding.bindingId}>
                     <Flex justify="space-between" align="center" gap={12} wrap>
@@ -331,16 +383,22 @@ export default function ToolWorkspace({
                         </Typography.Text>
                         <Flex gap={4}>
                           <Tag>{binding.enabled ? '已启用' : '已停用'}</Tag>
+                          {activeBindings.find(item => item.binding.id === binding.bindingId) && (
+                            <Tag color="green">使用版本 {activeBindings.find(item => item.binding.id === binding.bindingId)?.revision.version}</Tag>
+                          )}
                           {binding.bindingId.startsWith('default-tool-') && (
                             <Tag color="blue">默认配置</Tag>
                           )}
                         </Flex>
                       </Flex>
                       <Space wrap>
-                        <Button type="primary" disabled={!binding.enabled} onClick={() => protect(() => {
-                          setRunBinding(binding.bindingId);
-                          setTab('run');
-                        })}>调用工具</Button>
+                        {binding.enabled && activeBindings.some(item => item.binding.id === binding.bindingId)
+                          ? <Button type="primary" onClick={() => protect(() => {
+                            setRunTool(binding.toolId);
+                            setTab('run');
+                          })}>调用工具</Button>
+                          : <Button disabled={!binding.enabled || activating || activeLoading} onClick={() => void activate(binding,
+                            {type: 'binding', id: binding.bindingId, version: `r${binding.version}`})}>设为使用版本</Button>}
                       <Button
                         onClick={() =>
                           protect(() => {
@@ -387,6 +445,7 @@ export default function ToolWorkspace({
             className="tool-drawer-alert"
           />
         )}
+        {activeError && <Alert type="warning" title={activeError}/>}
         {command.pending && (
           <Alert type="info" title="原配置操作尚待确认；请勿新建另一条操作。"/>
         )}
@@ -396,9 +455,12 @@ export default function ToolWorkspace({
             scope={scope}
             binding={selectedBinding}
             tools={catalog.records}
-            disabled={disabled}
+            disabled={disabled || activeLoading}
             onDirty={setDirty}
             onWrite={command.start}
+            onActivate={revision => void activate(selectedBinding, revision)}
+            activating={activating}
+            activeRevision={activeBindings.find(item => item.binding.id === selectedBinding.bindingId)?.revision.version}
           />
         )}
       </Drawer>

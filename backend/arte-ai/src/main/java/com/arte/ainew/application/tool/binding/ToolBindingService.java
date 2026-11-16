@@ -81,6 +81,10 @@ public final class ToolBindingService {
         return store.fixed(owner, ref).flatMap(this::check);
     }
 
+    public Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef ref) {
+        return store.inspectActive(owner, ref).flatMap(this::check);
+    }
+
     private Mono<ToolBindingResult<ToolBindingResolution>> check(ToolBindingResult<ToolBindingResolution> result) {
         if (!result.successful()) return Mono.just(result);
         return Mono.fromCallable(() -> available(result.value()) ? result : unavailable(result))

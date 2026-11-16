@@ -308,6 +308,7 @@ it('侧栏写作提交后持续禁用按钮，直到结果可读再允许提交'
   expect(screen.queryByRole('tab', {name: '对话'})).toBeNull();
   expect(mocks.submit).not.toHaveBeenCalled();
   const submit = screen.getByRole('button', {name: '确认资料并执行'});
+  await waitFor(() => expect(submit).toBeEnabled());
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
   try {
     fireEvent.click(submit);

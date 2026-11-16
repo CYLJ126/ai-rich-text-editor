@@ -1,5 +1,7 @@
 package com.arte.ainew.persistence.mybatis;
 
+import com.arte.ainew.pojo.tool.ToolBindingResult;
+
 import com.arte.ainew.application.support.ToolObservation;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
@@ -213,10 +215,15 @@ public final class MybatisToolAdmissionStore implements ToolAdmissionStore {
                     }
                     // 新受理重新按当前绑定／审核兼容链解析，拒绝预检后发生的配置或选版变化；重放不走此分支。
                     var loaded = new AtomicReference<ToolCatalogStore.Batch>();
-                    var current = ToolObservation.call(COMMIT_GOVERNANCE, context,
-                            () -> context.parentExecutionId() == null
-                                    ? bindings.resolveInCurrentTransaction(owner, candidate.input().bindingId(), loaded::set)
-                                    : bindings.fixedInCurrentTransaction(owner, candidate.binding().definition()));
+                    var current = ToolObservation.call(COMMIT_GOVERNANCE, context, () -> {
+                        if (context.parentExecutionId() != null)
+                            return bindings.fixedInCurrentTransaction(owner, candidate.binding().definition());
+                        if (candidate.input().activeBinding() != null)
+                            return bindings.activeInCurrentTransaction(owner, candidate.input().activeBinding(), loaded::set);
+                        return bindings.resolveInCurrentTransaction(owner, candidate.input().bindingId(), loaded::set);
+                    });
+                    if (current.rejection() == ToolBindingResult.Rejection.VERSION_CONFLICT)
+                        throw new MybatisExecutionPersistence.Rejected(VERSION_CONFLICT);
                     if (!current.successful()) throw new MybatisExecutionPersistence.Rejected(INVALID_STATE);
                     if (!current.value().equals(candidate.binding()))
                         throw new MybatisExecutionPersistence.Rejected(VERSION_CONFLICT);

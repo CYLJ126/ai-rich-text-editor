@@ -80,7 +80,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 public final class ArticleAiService {
 
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(12);
-    private static final List<Task> PREPARED_TASKS = List.of(Task.CONTINUE, Task.TITLE);
+    private static final List<Task> PREPARED_TASKS = Arrays.stream(Task.values()).filter(Task::supportsPreparation).toList();
 
     private final ArticleAiStore operations;
     private final ArticleJdbcStore articles;
@@ -122,8 +122,8 @@ public final class ArticleAiService {
                 sameActor(actor, current);
                 return Flux.fromIterable(PREPARED_TASKS).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
                         .map(value -> new TaskAvailability(task, true, null, value.action(),
-                                task == Task.CONTINUE && value.values().get("includeBefore").asBoolean(),
-                                task == Task.CONTINUE && value.values().get("includeAfter").asBoolean(),
+                                task.editsRange() && value.values().getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
+                                task.editsRange() && value.values().getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
                                 task == Task.CONTINUE && templateSources != null))
                         .onErrorResume(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_VERSION_CONFLICT
                                 ? Mono.just(new TaskAvailability(task, false, "生效版本需重新配置", null, false, false))
@@ -136,8 +136,9 @@ public final class ArticleAiService {
         return Mono.defer(() -> {
             requireNewPreparation(request.task());
             if (request.prepareId() != null
-                    || request.task() == Task.TITLE && (request.selection().base().draftId() != null
-                    || request.selection().before() || request.selection().after())
+                    || (request.task() == Task.TITLE || request.task() == Task.SUMMARIZE) && request.selection().base().draftId() != null
+                    || !request.task().editsRange() && (request.selection().before() || request.selection().after())
+                    || (request.task() == Task.REWRITE || request.task() == Task.TRANSLATE) && request.text().isBlank()
                     || request.generation().temperature() != null || request.generation().topP() != null
                     || !request.generation().stopSequences().isEmpty()
                     || Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
@@ -151,7 +152,7 @@ public final class ArticleAiService {
                 var nodes = JsonNodeFactory.instance;
                 String instruction = guidance == null || guidance.isBlank() ? request.text()
                         : String.join("\n", guidance, request.text()).strip();
-                var overrides = request.task() == Task.CONTINUE ? Map.<String, tools.jackson.databind.JsonNode>of(
+                var overrides = request.task().editsRange() ? Map.<String, tools.jackson.databind.JsonNode>of(
                         "includeBefore", nodes.booleanNode(request.selection().before()), "includeAfter", nodes.booleanNode(request.selection().after())) : Map.<String, tools.jackson.databind.JsonNode>of();
                 var intent = new PreparedActionService.Intent(request.task().action().id(), fixed.target(), fixed.before(), fixed.after(), fixed.references(),
                         overrides, instruction, request.capability(), request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens());
@@ -281,7 +282,7 @@ public final class ArticleAiService {
 
     private void requireNewPreparation(Task task) {
         requirePreparedActions();
-        if (task == null || !PREPARED_TASKS.contains(task)) throw new ArticleFailure(CAPABILITY_NOT_READY);
+        if (task == null || !task.supportsPreparation()) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     private void requireBase(TrustedActor actor, Plan plan, boolean current) {
@@ -770,12 +771,13 @@ public final class ArticleAiService {
                            @JsonInclude(JsonInclude.Include.NON_NULL) PreparedActionService.Status resultStatus,
                            @JsonInclude(JsonInclude.Include.NON_NULL) PreparedActionService.InvalidReason invalidReason,
                            @JsonInclude(JsonInclude.Include.NON_NULL) String rawResult,
-                           @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> titles) {
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> titles,
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) List<PreparedActionService.OutlineSection> sections) {
         public Proposal(String invocationId, long resultVersion, String resultDigest, String text, String originalText,
                         Selection selection, Task task, List<SourceRef> sources, List<ContextSnapshot.Truncation> truncations,
                         CollectionCoverage collectionCoverage) {
             this(invocationId, resultVersion, resultDigest, text, originalText, selection, task, sources, truncations,
-                    collectionCoverage, null, null, null, List.of());
+                    collectionCoverage, null, null, null, List.of(), List.of());
         }
     }
 
@@ -851,15 +853,20 @@ public final class ArticleAiService {
                     .map(value -> generationText(value.value())).filter(text -> !text.isBlank() && text.length() <= 128_000)
                     : Mono.<String>empty();
             var request = row.plan().request();
-            var text = result.value() instanceof PreparedActionService.WritingText writing ? writing.text() : null;
+            var text = switch (result.value()) {
+                case PreparedActionService.WritingText writing when request.task() != Task.OUTLINE -> writing.text();
+                case PreparedActionService.WritingOutline outline when request.task() == Task.OUTLINE -> ArticleAiDocument.outlineText(outline);
+                case null, default -> null;
+            };
             var titles = result.value() instanceof PreparedActionService.WritingTitles candidates ? candidates.titles() : List.<String>of();
+            var sections = result.value() instanceof PreparedActionService.WritingOutline outline ? outline.sections() : List.<PreparedActionService.OutlineSection>of();
             if (result.status() == PreparedActionService.Status.VALID && (request.task() == Task.TITLE ? titles.isEmpty() : text == null))
                 return Mono.error(new ArticleFailure(SOURCE_CHANGED));
             return raw.map(Optional::of).defaultIfEmpty(Optional.empty()).map(output ->
                     new Evidence(new Proposal(id, invocation.version(), result.resultDigest(), text,
                             request.selection().material() == Material.RANGE ? original.text() : null, request.selection(),
                             request.task(), result.sources(), snapshot.truncations(), null,
-                            result.status(), result.reason(), output.orElse(null), titles), row, current));
+                            result.status(), result.reason(), output.orElse(null), titles, sections), row, current));
         });
     }
 

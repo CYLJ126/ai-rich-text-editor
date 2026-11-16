@@ -21,6 +21,8 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -55,7 +57,9 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
      * 与目录、发布材料一致的单条编码字节上限。
      */
     private static final int MAX_RECORD_BYTES = 1_000_000;
+    private static final tools.jackson.databind.json.JsonMapper ACTIVE_JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final DataSource dataSource;
+    private final JdbcTemplate jdbc;
     private final ToolBindingMapper mapper;
     private final ToolCatalogMapper catalogMapper;
     private final SystemMapper locks;
@@ -72,6 +76,7 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
     public MybatisToolBindingStore(DataSource source, ExecutionRecordCodec codec, Scheduler scheduler, Clock clock,
                                    ToolExecutionPolicy serverLimits, MybatisToolCatalogStore catalog, MybatisToolReleaseStore releases) {
         this.dataSource = Objects.requireNonNull(source);
+        jdbc = new JdbcTemplate(source);
         ContractChecks.require(catalog.uses(source) && releases.uses(source), "Binding dependencies must use the same physical DataSource");
         var sessions = new SqlSessionTemplate(ExecutionSqlSessionFactory.create(source));
         mapper = sessions.getMapper(ToolBindingMapper.class);
@@ -369,6 +374,121 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
         ref.requireType("binding");
         ContractChecks.require(ref.version().matches("p1-[0-9a-f]{64}"), "Expected a fixed binding plan reference");
         return io(() -> transaction.execute(status -> fixedLocked(owner, ref)));
+    }
+
+    @Override
+    public Mono<List<ActiveToolBinding>> active(ExecutionOwner owner, List<String> toolIds) {
+        var ids = ContractChecks.list(toolIds, "tool IDs", 0, 100);
+        ContractChecks.unique(ids, "tool IDs");
+        ids.forEach(tool -> ContractChecks.id(tool, "toolId"));
+        if (ids.isEmpty()) return Mono.just(List.of());
+        var slots = ids.stream().map(tool -> activeSlot(owner, tool)).toList();
+        return io(() -> new NamedParameterJdbcTemplate(jdbc).query("""
+                SELECT r.snapshot FROM arte_ai_tool_active_binding r
+                JOIN (SELECT slot_key, MAX(row_version) AS latest_version
+                      FROM arte_ai_tool_active_binding WHERE slot_key IN (:slots) GROUP BY slot_key) latest
+                  ON r.slot_key = latest.slot_key AND r.row_version = latest.latest_version
+                """, Map.of("slots", slots), (rs, row) -> readActive(rs.getString("snapshot"))));
+    }
+
+    @Override
+    public Mono<StoreOutcome<ActiveToolBinding>> activate(ExecutionOwner owner, String toolId, DefinitionRef revision,
+                                                         long expectedVersion, String operationKey, Runnable authorization,
+                                                         Consumer<Set<String>> scopes) {
+        ContractChecks.id(toolId, "toolId");
+        ContractChecks.id(operationKey, "operationKey");
+        ContractChecks.range(expectedVersion, "expectedVersion", 0, Long.MAX_VALUE - 1);
+        require(owner, revision.id());
+        revision.requireType("binding");
+        ContractChecks.require(revision.version().matches("r[1-9][0-9]*"), "Expected an immutable binding revision");
+        var slot = activeSlot(owner, toolId);
+        var command = key("activate-tool-binding", ownerKey(owner), operationKey);
+        var digest = CanonicalJson.digest(CanonicalJson.fields("slot", slot, "revision", revision, "expected", expectedVersion));
+        return io(() -> transaction.execute(status -> {
+            authorization.run();
+            for (var key : new TreeSet<>(Set.of(command, slot))) lock(key);
+            var previous = jdbc.query("SELECT request_digest, snapshot FROM arte_ai_tool_active_binding WHERE operation_key = ? FOR UPDATE",
+                    (rs, index) -> Map.entry(rs.getString("request_digest"), readActive(rs.getString("snapshot"))), command);
+            if (!previous.isEmpty()) {
+                return digest.equals(previous.getFirst().getKey()) ? StoreOutcome.replayed(previous.getFirst().getValue())
+                        : StoreOutcome.rejected(StoreOutcome.Code.IDEMPOTENCY_CONFLICT);
+            }
+            var active = activeSelection(slot);
+            if (expectedVersion != (active == null ? 0 : Long.parseLong(active.version())))
+                return StoreOutcome.rejected(StoreOutcome.Code.VERSION_CONFLICT);
+            lock(bindingKey(revision.id()));
+            var header = header(revision.id());
+            if (header == null || !header.owner().equals(owner) || !header.toolId().equals(toolId))
+                return StoreOutcome.rejected(StoreOutcome.Code.NOT_FOUND);
+            var selected = readRevision(revision, header);
+            if (selected == null) return StoreOutcome.rejected(StoreOutcome.Code.NOT_FOUND);
+            if (!header.enabled() || !selected.settings().enabled())
+                return StoreOutcome.rejected(StoreOutcome.Code.INVALID_STATE);
+            lock(key("tool-release-identity", toolId));
+            try {
+                var plan = plan(owner, revision, selected.settings(), false, PlatformTimes.businessNow(clock));
+                scopes.accept(plan.tool().tool().risk().requiredScopes());
+                recordPlan(plan);
+                long version = expectedVersion + 1;
+                var result = new ActiveToolBinding(plan.tool().tool().definition(), revision, plan.definition(),
+                        plan.tool().tool().title(), Long.toString(version));
+                jdbc.update("INSERT INTO arte_ai_tool_active_binding (slot_key, row_version, operation_key, request_digest, snapshot) VALUES (?, ?, ?, ?, ?)",
+                        slot, version, command, digest, CanonicalJson.encode(result));
+                return StoreOutcome.applied(result);
+            } catch (Rejected exception) {
+                return StoreOutcome.rejected(StoreOutcome.Code.INVALID_STATE);
+            }
+        }));
+    }
+
+    @Override
+    public Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef binding) {
+        return io(() -> transaction.execute(status -> activeInCurrentTransaction(owner, binding, ignored -> {})));
+    }
+
+    ToolBindingResult<ToolBindingResolution> activeInCurrentTransaction(ExecutionOwner owner, DefinitionRef binding,
+                                                                       Consumer<ToolCatalogStore.Batch> artifacts) {
+        requireTransaction();
+        var header = header(binding.id(), false);
+        if (header == null || !header.owner().equals(owner)) return ToolBindingResult.rejected(NOT_FOUND, null);
+        var slot = activeSlot(owner, header.toolId());
+        lock(slot);
+        var active = activeSelection(slot);
+        if (active == null || !active.binding().equals(binding))
+            return ToolBindingResult.rejected(VERSION_CONFLICT, header.version());
+        var result = fixedLocked(owner, binding);
+        if (result.successful()) {
+            var batch = catalog.releaseArtifacts(active.tool());
+            if (batch == null || !ToolReleaseDigests.contract(batch.tools().getFirst(), batch.providers().getFirst(), batch.schemas())
+                    .equals(result.value().contractDigest()))
+                throw new IllegalStateException("Active tool contract integrity failure");
+            artifacts.accept(batch);
+        }
+        return result;
+    }
+
+    private static String activeSlot(ExecutionOwner owner, String toolId) {
+        return key("active-tool-binding", ownerKey(owner), toolId);
+    }
+
+    private ActiveToolBinding activeSelection(String slot) {
+        var rows = jdbc.query("SELECT snapshot FROM arte_ai_tool_active_binding WHERE slot_key = ? ORDER BY row_version DESC LIMIT 1 FOR UPDATE",
+                (rs, index) -> readActive(rs.getString("snapshot")), slot);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    private static ActiveToolBinding readActive(String value) {
+        return ACTIVE_JSON.readValue(value, ActiveToolBinding.class);
+    }
+
+    private void recordPlan(ToolBindingResolution plan) {
+        var row = mapper.toolBindingResolution(id(plan.definition()));
+        if (row == null) {
+            if (mapper.insertToolBindingResolution(artifact(plan)) != 1)
+                throw new IllegalStateException("Tool binding resolution was not recorded");
+        } else if (!decodeResolution(row).equals(plan)) {
+            throw new IllegalStateException("Tool binding plan identity collision");
+        }
     }
 
     /**

@@ -188,6 +188,17 @@ public final class ToolManagementService {
         });
     }
 
+    public Mono<List<ActiveToolBinding>> activeBindings(Session session, Scope scope, List<String> toolIds) {
+        return session.authorize(scope, Operation.LIST).flatMap(permit -> bindings.active(permit.owner(), toolIds));
+    }
+
+    public Mono<StoreOutcome<ActiveToolBinding>> activateBinding(Session session, Scope scope, String toolId,
+                                                                DefinitionRef revision, long expectedVersion, String key) {
+        return session.authorize(scope, Operation.BINDING_WRITE).flatMap(permit ->
+                bindings.activate(permit.owner(), toolId, revision, expectedVersion, key,
+                        () -> permit.requireInCurrentTransaction(Set.of()), permit::requireInCurrentTransaction));
+    }
+
     public Mono<BindingView> binding(Session session, Scope scope, String id) {
         return session.authorize(scope, Operation.LIST).flatMap(permit -> bindings.find(permit.owner(), id).switchIfEmpty(notFound())
                 .flatMap(header -> bindings.revision(permit.owner(), header.revision()).switchIfEmpty(Mono.error(new IllegalStateException("Missing binding revision")))

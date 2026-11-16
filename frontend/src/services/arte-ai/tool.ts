@@ -67,6 +67,21 @@ export interface ToolBinding {
   updatedAt: string
 }
 
+export interface ActiveToolBinding {
+  tool: DefinitionRef;
+  revision: DefinitionRef;
+  binding: DefinitionRef;
+  name: string;
+  version: string;
+}
+
+export const listActiveToolBindings = (scope: AiScope, toolIds: string[], options?: AiRequestOptions) =>
+  postResult<ActiveToolBinding[]>('tool/listActiveBindings', {scope, toolIds}, options);
+
+export const activateToolBinding = (scope: AiScope, toolId: string, revision: DefinitionRef, expectedVersion: string,
+                                    key: string, options?: AiRequestOptions) =>
+  postResult<ActiveToolBinding>('tool/activateBinding', {scope, toolId, revision, expectedVersion}, options, requireIdempotencyKey(key));
+
 export interface ToolSettings {
   tool: DefinitionRef;
   versionPolicy: 'PINNED' | 'FOLLOW_COMPATIBLE';

@@ -46,6 +46,7 @@ public record ToolExecutionSnapshot(ToolAdmissionInput input, InvocationRequest<
                         && policy.maxOutputBytes() <= original.maxOutputBytes() && policy.approvalMode().satisfies(original.approvalMode()),
                 "Tool admission policy must only tighten fixed binding");
         ContractChecks.require(request.kind() == CapabilityDescriptor.Kind.TOOL && input.bindingId().equals(binding.definition().id())
+                && (input.activeBinding() == null || input.activeBinding().equals(binding.definition()))
                 && request.binding().equals(binding.definition()) && request.capability().equals(tool.capability())
                 && request.input().tool().equals(tool.definition()) && request.input().arguments().equals(input.arguments())
                 && binding.owner().equals(ExecutionOwners.from(request.context())), "Tool snapshot identity mismatch");

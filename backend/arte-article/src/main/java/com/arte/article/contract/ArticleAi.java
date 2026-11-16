@@ -86,6 +86,10 @@ public final class ArticleAi {
             return action;
         }
 
+        public boolean supportsPreparation() {
+            return editsRange() || this == TITLE || this == SUMMARIZE || this == SECTION_SUMMARY || this == OUTLINE;
+        }
+
         public boolean editsRange() {
             return switch (this) {
                 case POLISH, PROOFREAD, TRANSLATE, REWRITE, CONTINUE, EXPAND, CONDENSE -> true;
@@ -255,7 +259,7 @@ public final class ArticleAi {
             Objects.requireNonNull(target);
             Objects.requireNonNull(selection);
             ContractChecks.optionalId(prepareId, "prepareId");
-            if (prepareId != null && task != Task.CONTINUE && task != Task.TITLE) {
+            if (prepareId != null && (task == null || !task.supportsPreparation())) {
                 throw new IllegalArgumentException("Invalid prepared task");
             }
             references = references == null ? List.of() : ContractChecks.list(references, "references", 0, 4);

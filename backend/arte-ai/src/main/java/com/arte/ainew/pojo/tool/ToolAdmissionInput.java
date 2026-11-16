@@ -2,6 +2,7 @@ package com.arte.ainew.pojo.tool;
 
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.core.pojo.value.StructuredValue;
+import com.arte.core.pojo.reference.DefinitionRef;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -19,14 +20,25 @@ import java.util.Objects;
  */
 public record ToolAdmissionInput(String bindingId, StructuredValue.ObjectValue arguments, Duration requestedTimeout,
                                  Integer maxAttempts, Long maxOutputBytes,
-                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String budgetRef) {
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String budgetRef,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) DefinitionRef activeBinding) {
     public ToolAdmissionInput(String bindingId, StructuredValue.ObjectValue arguments, Duration requestedTimeout, Integer maxAttempts, Long maxOutputBytes) {
         this(bindingId, arguments, requestedTimeout, maxAttempts, maxOutputBytes, null);
+    }
+
+    public ToolAdmissionInput(String bindingId, StructuredValue.ObjectValue arguments, Duration requestedTimeout, Integer maxAttempts,
+                              Long maxOutputBytes, String budgetRef) {
+        this(bindingId, arguments, requestedTimeout, maxAttempts, maxOutputBytes, budgetRef, null);
     }
 
     public ToolAdmissionInput {
         ContractChecks.id(bindingId, "bindingId");
         ContractChecks.optionalId(budgetRef, "tool budgetRef");
+        if (activeBinding != null) {
+            activeBinding.requireType("binding");
+            ContractChecks.require(activeBinding.id().equals(bindingId) && activeBinding.version().matches("p1-[0-9a-f]{64}"),
+                    "Expected the active binding plan");
+        }
         Objects.requireNonNull(arguments);
         if (requestedTimeout != null) ContractChecks.require(requestedTimeout.compareTo(Duration.ofSeconds(1)) >= 0
                 && requestedTimeout.compareTo(Duration.ofHours(1)) <= 0, "Invalid tool requested timeout");

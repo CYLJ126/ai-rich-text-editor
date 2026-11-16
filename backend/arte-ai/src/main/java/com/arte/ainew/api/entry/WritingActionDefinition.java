@@ -22,7 +22,8 @@ public record WritingActionDefinition(DefinitionRef action, String systemTemplat
     public static final DefinitionRef OUTPUT_SCHEMA = new DefinitionRef("schema", "writing-text", "1");
 
     public enum Schema {
-        TEXT(OUTPUT_SCHEMA), TITLES(new DefinitionRef("schema", "writing-titles", "1"));
+        TEXT(OUTPUT_SCHEMA), TITLES(new DefinitionRef("schema", "writing-titles", "1")),
+        OUTLINE(new DefinitionRef("schema", "writing-outline", "1"));
 
         private final DefinitionRef reference;
 
@@ -45,7 +46,7 @@ public record WritingActionDefinition(DefinitionRef action, String systemTemplat
         ContractChecks.range(maximumCharacters, "maximumCharacters", 1, 4096);
         ContractChecks.range(adjacentTokenLimit, "adjacentTokenLimit", 0, 100_000);
         Objects.requireNonNull(schema);
-        ContractChecks.require(!systemTemplate.replace(LENGTH, "").replace(schema == Schema.TITLES ? COUNT : LENGTH, "").contains("{{@"),
+        ContractChecks.require(!systemTemplate.replace(LENGTH, "").replace(schema != Schema.TEXT ? COUNT : LENGTH, "").contains("{{@"),
                 "Unregistered system template placeholder");
     }
 

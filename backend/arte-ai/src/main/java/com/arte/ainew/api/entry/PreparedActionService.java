@@ -90,7 +90,7 @@ public interface PreparedActionService {
 
     enum InvalidReason {INCOMPLETE, INVALID_JSON, SCHEMA_MISMATCH, LIMIT_EXCEEDED}
 
-    sealed interface Output permits WritingText, WritingTitles {
+    sealed interface Output permits WritingText, WritingTitles, WritingOutline {
     }
 
     record WritingText(String text) implements Output {
@@ -99,6 +99,18 @@ public interface PreparedActionService {
     record WritingTitles(List<String> titles) implements Output {
         public WritingTitles {
             titles = List.copyOf(titles);
+        }
+    }
+
+    record OutlineSection(String title, List<String> points) {
+        public OutlineSection {
+            points = List.copyOf(points);
+        }
+    }
+
+    record WritingOutline(List<OutlineSection> sections) implements Output {
+        public WritingOutline {
+            sections = List.copyOf(sections);
         }
     }
 

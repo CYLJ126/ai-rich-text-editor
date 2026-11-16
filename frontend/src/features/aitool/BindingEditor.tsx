@@ -15,6 +15,7 @@ import {
   Typography,
 } from 'antd';
 import type {AiScope} from '@/services/arte-ai';
+import type {DefinitionRef} from '@/services/arte-ai/types';
 import {
   bindingRequest,
   getTool,
@@ -35,7 +36,13 @@ import ConfigurationEditor from './ConfigurationEditor';
 import {toolFailure} from './useToolCommand';
 import {useToolPage} from './useToolPage';
 
-function BindingHistory({scope, id}: { scope: AiScope; id: string }) {
+function BindingHistory({scope, id, onActivate, activeRevision, disabled}: {
+  scope: AiScope;
+  id: string;
+  onActivate?: (revision: DefinitionRef) => void;
+  activeRevision?: string;
+  disabled?: boolean;
+}) {
   const load = useCallback(
     (cursor: string | null, signal: AbortSignal) =>
       getToolBindingHistory(scope, id, cursor, {signal}),
@@ -61,6 +68,11 @@ function BindingHistory({scope, id}: { scope: AiScope; id: string }) {
           </Typography.Text>
           <br/>
           <Typography.Text type="secondary">{item.reason}</Typography.Text>
+          {onActivate && item.receipt.rejection === 'NONE' && item.receipt.binding?.enabled &&
+            <Button type="link" size="small" disabled={disabled || activeRevision === `r${item.receipt.binding.version}`}
+                    onClick={() => onActivate({type: 'binding', id, version: `r${item.receipt.binding.version}`})}>
+              {activeRevision === `r${item.receipt.binding.version}` ? '使用中' : `使用 r${item.receipt.binding.version}`}
+            </Button>}
         </div>
       ))}
       <Button
@@ -81,6 +93,9 @@ export default function BindingEditor({
                                         disabled,
                                         onWrite,
                                         onDirty,
+                                        onActivate,
+                                        activating,
+                                        activeRevision,
                                       }: {
   scope: AiScope;
   binding: ToolBinding;
@@ -88,6 +103,9 @@ export default function BindingEditor({
   disabled: boolean;
   onWrite: (path: ToolWritePath, requestJson: string) => void;
   onDirty: (dirty: boolean) => void;
+  onActivate?: (revision: DefinitionRef) => void;
+  activating?: boolean;
+  activeRevision?: string;
 }) {
   const [detail, setDetail] = useState<ToolBindingDetail | null>(null);
   const [settings, setSettings] = useState<ToolSettings | null>(null);
@@ -451,6 +469,11 @@ export default function BindingEditor({
             >
               {detail.binding.enabled ? '停用配置' : '启用配置'}
             </Button>
+            {onActivate && <Button loading={activating}
+                  disabled={disabled || dirty || !detail.binding.enabled || activeRevision === detail.revision.revision.version}
+                  onClick={() => onActivate(detail.revision.revision)}>
+              {activeRevision === detail.revision.revision.version ? '使用中' : '设为使用版本'}
+            </Button>}
           </Flex>
           {preview && (
             <Alert
@@ -493,7 +516,9 @@ export default function BindingEditor({
           <Button type="link" onClick={() => setHistory((value) => !value)}>
             {history ? '收起变更历史' : '查看变更历史'}
           </Button>
-          {history && <BindingHistory scope={scope} id={binding.bindingId}/>}
+          {history && <BindingHistory scope={scope} id={binding.bindingId}
+                                      onActivate={detail.binding.enabled ? onActivate : undefined}
+                                      disabled={disabled || dirty || activating} activeRevision={activeRevision}/>}
         </>
       )}
     </Flex>

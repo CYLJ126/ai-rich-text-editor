@@ -17,7 +17,7 @@ import {
   Typography,
 } from 'antd';
 import type {BrowserContext} from '@/features/ainew/storage';
-import {getTool, getToolBinding, type ToolBinding, type ToolSchema,} from '@/services/arte-ai/tool';
+import {getTool, getToolBinding, type ActiveToolBinding, type ToolBinding, type ToolSchema,} from '@/services/arte-ai/tool';
 import {
   confirmedToolRequest,
   previewToolInvocation,
@@ -48,18 +48,25 @@ export default function ToolRunPanel({
                                        context,
                                        bindings,
                                        selectedBindingId,
+                                       activeBindings,
+                                       selectedToolId,
                                        onDirty,
                                      }: {
   context: BrowserContext;
   bindings: ToolBinding[];
   selectedBindingId?: string;
+  activeBindings?: ActiveToolBinding[];
+  selectedToolId?: string;
   onDirty: (dirty: boolean) => void;
 }) {
   const execution = useToolInvocation(context);
   const [modal, modalContext] = Modal.useModal();
   const [budgetRef, setBudgetRef] = useState<string>();
   const [paid, setPaid] = useState(false);
-  const [bindingId, setBindingId] = useState(selectedBindingId ?? '');
+  const [legacyBindingId, setBindingId] = useState(selectedBindingId ?? '');
+  const [toolId, setToolId] = useState(selectedToolId ?? '');
+  const activeBinding = activeBindings?.find(binding => binding.tool.id === toolId);
+  const bindingId = activeBindings ? activeBinding?.binding.id ?? '' : legacyBindingId;
   const [argumentsJson, setArgumentsJson] = useState('{}');
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [schema, setSchema] = useState<ToolSchema | null>(null);
@@ -87,6 +94,9 @@ export default function ToolRunPanel({
     if (selectedBindingId) setBindingId(selectedBindingId);
   }, [selectedBindingId]);
   useEffect(() => {
+    if (selectedToolId) setToolId(selectedToolId);
+  }, [selectedToolId]);
+  useEffect(() => {
     const controller = new AbortController();
     draftVersion.current++;
     active.current?.abort();
@@ -98,14 +108,12 @@ export default function ToolRunPanel({
     setError(null);
     if (bindingId) {
       const credential = currentAiCredential();
-      void getToolBinding(context.scope, bindingId, {
+      const options = {signal: controller.signal};
+      const detail = activeBinding ? getTool(context.scope, activeBinding.tool, options) : getToolBinding(context.scope, bindingId, {
         signal: controller.signal,
       })
-        .then(({body}) =>
-          getTool(context.scope, body.data.revision.settings.tool, {
-            signal: controller.signal,
-          }),
-        )
+        .then(({body}) => getTool(context.scope, body.data.revision.settings.tool, options));
+      void detail
         .then(({body}) => {
           if (
             !controller.signal.aborted &&
@@ -124,7 +132,7 @@ export default function ToolRunPanel({
         });
     }
     return () => controller.abort();
-  }, [bindingId, currentBindingVersion, context.scope]);
+  }, [bindingId, currentBindingVersion, context.scope, activeBinding?.binding.version]);
   useEffect(
     () => () => {
       active.current?.abort();
@@ -155,6 +163,7 @@ export default function ToolRunPanel({
         argumentsJson,
         timeoutSeconds,
         budgetRef,
+        activeBinding?.binding,
       );
       const {body} = await previewToolInvocation(requestJson, {
         signal: controller.signal,
@@ -400,6 +409,7 @@ export default function ToolRunPanel({
             <ToolBudgetPicker
               scope={context.scope}
               bindingId={bindingId}
+              activeBinding={activeBinding?.binding}
               value={budgetRef}
               onChange={(ref) => {
                 setBudgetRef(ref);
@@ -410,13 +420,14 @@ export default function ToolRunPanel({
           )}
           {error && <Alert type="warning" showIcon title={error}/>}
           <Form layout="vertical">
-            <Form.Item label="工具配置">
+            <Form.Item label={activeBindings ? '工具' : '工具配置'}>
               <Select
-                aria-label="调用工具配置"
-                value={bindingId || undefined}
-                placeholder="选择本人已启用的配置"
+                aria-label={activeBindings ? '选择调用工具' : '调用工具配置'}
+                value={(activeBindings ? toolId : bindingId) || undefined}
+                placeholder={activeBindings ? '选择工具' : '选择本人已启用的配置'}
+                notFoundContent={activeBindings ? '请先在「我的工具配置」设为使用版本' : undefined}
                 disabled={locked}
-                options={bindings
+                options={activeBindings ? activeBindings.map(binding => ({value: binding.tool.id, label: binding.name})) : bindings
                   .filter((binding) => binding.enabled)
                   .map((binding) => ({
                     value: binding.bindingId,
@@ -424,7 +435,8 @@ export default function ToolRunPanel({
                   }))}
                 onChange={(value) => {
                   invalid();
-                  setBindingId(value);
+                  if (activeBindings) setToolId(value);
+                  else setBindingId(value);
                   setArgumentsJson('{}');
                 }}
               />

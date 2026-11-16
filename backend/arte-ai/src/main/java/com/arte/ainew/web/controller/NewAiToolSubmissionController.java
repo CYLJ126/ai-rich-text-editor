@@ -54,7 +54,7 @@ public class NewAiToolSubmissionController {
     public Mono<ResultContext<ToolBudgets>> available(@Valid @RequestBody ToolInvocationRequests.Budgets request, Locale locale) {
         return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), timeout, true,
-                        current -> service().availableBudgets(request.bindingId(), current))
+                        current -> service().availableBudgets(request.bindingId(), request.activeBinding(), current))
                 .map(value -> ResultContext.success(new ToolBudgets(value.price(), value.accounts().stream().map(com.arte.ainew.web.response.BudgetAccountResponse::from).toList()), ResultCodeEnum.SUCCESS, locale));
     }
 

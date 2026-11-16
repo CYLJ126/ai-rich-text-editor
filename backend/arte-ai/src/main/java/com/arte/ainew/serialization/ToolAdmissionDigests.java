@@ -27,6 +27,7 @@ public final class ToolAdmissionDigests {
                 "bindingId", input.bindingId(), "arguments", ToolCatalogDigests.configuration(input.arguments()),
                 "requestedTimeout", input.requestedTimeout(), "maxAttempts", input.maxAttempts(), "maxOutputBytes", input.maxOutputBytes());
         if (input.budgetRef() != null) fields.put("budgetRef", input.budgetRef());
+        if (input.activeBinding() != null) fields.put("activeBinding", input.activeBinding());
         return CanonicalJson.digest(fields);
     }
 

@@ -2,18 +2,20 @@ import React, {useEffect, useState} from 'react';
 import {Alert, Button, Select, Typography} from 'antd';
 import {availableToolBudgets, type ToolBudgetOptions, type ToolPrice,} from '@/services/arte-ai/toolInvocation';
 import {currentAiCredential} from '@/services/arte-ai/request';
-import type {AiScope} from '@/services/arte-ai/types';
+import type {AiScope, DefinitionRef} from '@/services/arte-ai/types';
 
 /** 只读取当前可用账户；用户明确选择，服务端预览和派发仍重新授权。 */
 export default function ToolBudgetPicker({
                                            scope,
                                            bindingId,
+                                           activeBinding,
                                            value,
                                            onChange,
                                            disabled,
                                          }: {
   scope: AiScope;
   bindingId: string;
+  activeBinding?: DefinitionRef;
   value?: string;
   onChange: (budgetRef: string | undefined, price: ToolPrice | null) => void;
   disabled?: boolean;
@@ -26,7 +28,10 @@ export default function ToolBudgetPicker({
       credential = currentAiCredential();
     setOptions(null);
     setError('');
-    void availableToolBudgets(scope, bindingId, {signal: controller.signal})
+    const response = activeBinding
+      ? availableToolBudgets(scope, bindingId, {signal: controller.signal}, activeBinding)
+      : availableToolBudgets(scope, bindingId, {signal: controller.signal});
+    void response
       .then(({body}) => {
         if (!controller.signal.aborted && currentAiCredential() === credential)
           setOptions(body.data);
@@ -36,7 +41,7 @@ export default function ToolBudgetPicker({
           setError('暂时无法读取工具报价与账户，请重新打开设置后重试。');
       });
     return () => controller.abort();
-  }, [scope.tenantId, scope.workspaceId, bindingId, revision]);
+  }, [scope.tenantId, scope.workspaceId, bindingId, revision, activeBinding?.version]);
   if (error)
     return (
       <Alert

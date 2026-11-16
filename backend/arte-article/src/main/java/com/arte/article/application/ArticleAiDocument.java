@@ -93,6 +93,46 @@ final class ArticleAiDocument {
         return appendWithNodeIds(canonical, fragment, ArticleAiDocument::nodeId);
     }
 
+    static String outlineText(com.arte.ainew.api.entry.PreparedActionService.WritingOutline outline) {
+        var text = new StringBuilder();
+        for (var section : outline.sections()) {
+            if (!text.isEmpty()) text.append('\n').append('\n');
+            text.append("## ").append(section.title());
+            for (String point : section.points()) text.append('\n').append("- ").append(point);
+        }
+        return text.toString();
+    }
+
+    static DocumentInput insertOutline(String canonical, com.arte.article.contract.ArticleAi.Selection selection, String fragment) {
+        ObjectNode document = (ObjectNode) JSON.readTree(canonical);
+        ArrayNode blocks = (ArrayNode) document.path("content");
+        int position = switch (selection.material()) {
+            case RANGE -> {
+                int index = 0;
+                String nodeId = selection.range().nodeId();
+                while (index < blocks.size() && !containsNode(blocks.get(index), nodeId)) index++;
+                if (index == blocks.size()) throw new ArticleFailure(STALE_ANCHOR);
+                yield index + 1;
+            }
+            case CHAPTER -> ArticleSections.end(blocks, selection.headingId());
+            case FULL -> blocks.size();
+            default -> throw new ArticleFailure(STALE_ANCHOR);
+        };
+        if (position < 0) throw new ArticleFailure(STALE_ANCHOR);
+        var outline = JSON.createArrayNode();
+        addBlocks(outline, fragment, ArticleAiDocument::nodeId);
+        for (var block : outline) blocks.insert(position++, block);
+        return input(document);
+    }
+
+    private static boolean containsNode(JsonNode node, String id) {
+        if (id.equals(node.path("attrs").path("nodeId").asString(null))) return true;
+        for (var child : node.path("content")) {
+            if (containsNode(child, id)) return true;
+        }
+        return false;
+    }
+
     static DocumentInput appendWithNodeIds(String canonical, String fragment, Supplier<String> ids) {
         ObjectNode document = (ObjectNode) JSON.readTree(canonical);
         ArrayNode blocks = (ArrayNode) document.path("content");

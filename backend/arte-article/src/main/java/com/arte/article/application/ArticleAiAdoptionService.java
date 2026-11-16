@@ -507,7 +507,9 @@ public final class ArticleAiAdoptionService {
             return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
         }
         Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;
-        DocumentInput document = validated(range == null ? ArticleAiDocument.append(canonical, text)
+        DocumentInput document = validated(proposal.task() == Task.OUTLINE && proposal.resultStatus() != null
+                ? ArticleAiDocument.insertOutline(canonical, proposal.selection(), text)
+                : range == null ? ArticleAiDocument.append(canonical, text)
                 : ArticleAiDocument.replace(canonical, range, proposal.task() == Task.CONTINUE, text));
         if (input.destination() == Destination.PRIVATE_DRAFT) {
             ArticleWriting.DraftReceipt receipt = writing.createDraft(actor, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document).value();

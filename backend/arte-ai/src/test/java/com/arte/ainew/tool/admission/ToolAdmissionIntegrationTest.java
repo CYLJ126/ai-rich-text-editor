@@ -112,6 +112,37 @@ public class ToolAdmissionIntegrationTest {
     }
 
     @Test
+    public void activeVersionPinsHistoricalConfigurationAndRejectsSwitchAfterPreview() throws Exception {
+        try (var f = new ToolAdmissionFixture()) {
+            var toolId = f.binding.toolId();
+            var original = f.binding.revision();
+            f.changeConfiguration();
+            var edited = f.binding.revision();
+            var selected = f.bindings.activate(f.owner, toolId, original, 0, "activate-old", () -> {}, ignored -> {}).block(WAIT);
+            assertEquals(original, selected.value().revision());
+            var old = new ToolAdmissionInput(original.id(), object(), null, null, null, null, selected.value().binding());
+            var preview = f.service.preview(old, f.context("preview-old", "preview")).block(WAIT);
+            assertEquals(object(), preview.binding().effectiveConfiguration());
+            var receipt = f.service.submit(old, f.context("first-old", "stable-old")).block(WAIT);
+            f.authorizationHook = ignored -> {
+                var activated = f.bindings.activate(f.owner, toolId, edited, 1, "activate-new", () -> {}, scopes -> {}).block(WAIT);
+                assertEquals(edited, activated.value().revision());
+            };
+            expectCode(ResultCodeEnum.AI_TOOL_PLAN_CHANGED,
+                    () -> f.service.submit(old, f.context("stale", "stale")).block(WAIT));
+            f.authorizationHook = ignored -> {};
+            assertEquals(receipt, f.service.submit(old, f.context("recover-old", "stable-old")).block(WAIT));
+            assertEquals(selected.value(),
+                    f.bindings.activate(f.owner, toolId, original, 0, "activate-old", () -> {}, ignored -> {}).block(WAIT).value());
+            var active = f.bindings.active(f.owner, java.util.List.of(toolId)).block(WAIT).getFirst();
+            var updated = new ToolAdmissionInput(edited.id(), object(), null, null, null, null, active.binding());
+            assertEquals(object("text", text("updated-config")),
+                    f.service.preview(updated, f.context("preview-new", "preview")).block(WAIT).binding().effectiveConfiguration());
+            assertCounts(f, 1);
+        }
+    }
+
+    @Test
     public void currentBindingDisableDeniesNewAndReplay() throws Exception {
         try (var f = new ToolAdmissionFixture()) {
             var input = f.input();

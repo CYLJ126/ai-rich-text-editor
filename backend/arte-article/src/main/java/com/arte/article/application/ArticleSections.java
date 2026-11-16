@@ -46,4 +46,17 @@ final class ArticleSections {
         }
         return level == null ? null : JSON.writeValueAsString(section);
     }
+
+    /** 所选章节后第一个顶级块的位置，章节不存在时返回 -1。 */
+    static int end(ArrayNode blocks, String headingId) {
+        Integer level = null;
+        for (int i = 0; i < blocks.size(); i++) {
+            var node = blocks.get(i);
+            if (!"heading".equals(node.path("type").asString())) continue;
+            int depth = node.path("attrs").path("level").asInt(1);
+            if (level == null && headingId.equals(node.path("attrs").path("nodeId").asString(null))) level = depth;
+            else if (level != null && depth <= level) return i;
+        }
+        return level == null ? -1 : blocks.size();
+    }
 }

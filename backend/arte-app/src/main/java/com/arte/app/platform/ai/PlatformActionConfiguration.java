@@ -4,6 +4,7 @@ import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.api.entry.WritingActionDefinition;
+import com.arte.ainew.api.entry.WritingActionRegistration;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.InvocationCoordinator;
@@ -67,18 +68,22 @@ public class PlatformActionConfiguration {
 
     @Bean
     ActionConfigurationService actionConfigurationService(ObjectProvider<ActionPresetDefinition> definitions,
+                                                          ObjectProvider<WritingActionRegistration> registrations,
                                                           @Qualifier("appDataSource") DataSource source,
                                                           @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                           NewAiProperties properties) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Action configuration requires appDataSource");
-        return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler);
+        var presets = java.util.stream.Stream.concat(definitions.orderedStream(),
+                registrations.orderedStream().map(WritingActionRegistration::preset)).toList();
+        return new ActionConfigurationService(presets, new JdbcActionConfigurationStore(source), transactions, scheduler);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
-    PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions, ActionConfigurationService configurations,
+    PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
+                                                ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
                                                 @Qualifier("appDataSource") DataSource source, AdmissionAuthorization authorization,
                                                 BindingManager bindings, AiExecutionPolicyProvider policies, NewAiProperties properties,
                                                 PublishedAiCatalog catalog, @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
@@ -88,7 +93,9 @@ public class PlatformActionConfiguration {
                                                 ContextSnapshotStore snapshots,
                                                 @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
                                                 @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
-        return new DefaultPreparedActionService(definitions.orderedStream().toList(), configurations, new JdbcPreparedActionStore(source, codec),
+        var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
+                registrations.orderedStream().map(WritingActionRegistration::action)).toList();
+        return new DefaultPreparedActionService(actions, configurations, new JdbcPreparedActionStore(source, codec),
                 authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
                 guard, coordinator,
                 control, executions, results, snapshots, transactions, scheduler, clock);

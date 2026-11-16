@@ -1,6 +1,9 @@
 package com.arte.ainew.web.controller;
 
 import com.arte.ainew.application.tool.management.ToolManagementService;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.pojo.tool.ActiveToolBinding;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.tool.ToolBindingCommand;
 import com.arte.ainew.pojo.tool.ToolReleaseCommand;
@@ -19,6 +22,10 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
+import java.util.List;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
 
 import static com.arte.ainew.web.ToolManagementValues.*;
 
@@ -100,6 +107,34 @@ public class NewAiToolController {
     @PostMapping("/listBindings")
     public Mono<ResultContext<ToolManagementResponses.Page<ToolManagementResponses.Binding>>> listBindings(Authentication auth, @Valid @RequestBody ToolManagementRequests.Page request, Locale locale) {
         return service.bindings(access.capture(auth), request.scope().value(), request.cursor(), size(request.size())).map(page -> success(ToolManagementResponses.page(page, ToolManagementResponses::binding), locale));
+    }
+
+    public record ActiveBindings(@NotNull @Valid ToolManagementRequests.ToolScope scope,
+                                 @NotNull @Size(max = 100) List<@NotBlank @Size(max = 256) String> toolIds)
+            implements ToolManagementRequests.Strict {
+    }
+
+    public record ActivateBinding(@NotNull @Valid ToolManagementRequests.ToolScope scope,
+                                  @NotBlank @Size(max = 256) String toolId, @NotNull DefinitionRef revision,
+                                  @NotBlank @Size(max = 19) String expectedVersion)
+            implements ToolManagementRequests.Strict {
+    }
+
+    @PostMapping("/listActiveBindings")
+    public Mono<ResultContext<List<ActiveToolBinding>>> activeBindings(Authentication auth, @Valid @RequestBody ActiveBindings request, Locale locale) {
+        return service.activeBindings(access.capture(auth), request.scope().value(), request.toolIds())
+                .map(value -> success(value, locale));
+    }
+
+    @PostMapping("/activateBinding")
+    public Mono<ResultContext<ActiveToolBinding>> activateBinding(Authentication auth, @Valid @RequestBody ActivateBinding request,
+                                                                 @RequestHeader("Idempotency-Key") String key, Locale locale) {
+        return service.activateBinding(access.capture(auth), request.scope().value(), request.toolId(), request.revision(),
+                        version(request.expectedVersion()), key)
+                .map(result -> {
+                    if (!result.successful()) throw AdmissionException.fromStoreRejection(result.code());
+                    return success(result.value(), locale);
+                });
     }
 
     @PostMapping("/getBinding")

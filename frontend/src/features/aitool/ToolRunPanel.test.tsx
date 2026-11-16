@@ -91,6 +91,25 @@ const show = () =>
     />,
   );
 describe('工具调用预览和结果页面', () => {
+  it('在调用和确认中使用固定生效方案而非绑定头的当前修订', async () => {
+    const binding = {type: 'binding', id: detail.binding.bindingId, version: `p1-${'b'.repeat(64)}`};
+    render(<ToolRunPanel context={{userId: 'user', scope}} bindings={[detail.binding]}
+                        selectedToolId={toolDetail.tool.tool.id}
+                        activeBindings={[{tool: toolDetail.tool.tool, revision: detail.revision.revision, binding, name: '验收工具', version: '1'}]}
+                        onDirty={vi.fn()}/>);
+    const preview = await screen.findByRole('button', {name: '预览调用'});
+    await waitFor(() => expect(preview).toBeEnabled());
+    fireEvent.click(preview);
+    await waitFor(() => expect(previewToolInvocation).toHaveBeenCalled());
+    expect(JSON.parse(vi.mocked(previewToolInvocation).mock.calls[0][0]).input.activeBinding).toEqual(binding);
+    expect(getToolBinding).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', {name: '确认并执行工具'}));
+    await waitFor(() => expect(invokeTool).toHaveBeenCalled());
+    const submitted = JSON.parse(vi.mocked(invokeTool).mock.calls[0][0]);
+    expect(submitted.input.activeBinding).toEqual(binding);
+    expect(submitted.expectedPlanDigest).toBe(plan.planDigest);
+  });
+
   it('写入版本冲突说明未修改资源，刷新不重发写操作', async () => {
     const context = {userId: 'user', scope};
     writeValue(storageKey(context, 'tool-invocation'), {
