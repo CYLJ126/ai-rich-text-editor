@@ -200,8 +200,16 @@ export async function readAttachment(target: ArticleTarget, id: string, revision
   return response.blob();
 }
 
-export async function readIndependentAttachment(scope: ArticleScope, id: string): Promise<Blob> {
-  const response = await authenticated('attachments/read', scope, {id});
+export type PastedAttachments = Record<string, Pick<Attachment, 'id' | 'mediaType'>>;
+
+export async function copyAttachmentsForPaste(source: ArticleScope, target: ArticleTarget, attachmentIds: string[]) {
+  return (await articlePost<{ attachments: PastedAttachments }>('attachments/copyForPaste', {
+    source, target, attachmentIds,
+  }, undefined, crypto.randomUUID())).attachments;
+}
+
+export async function readIndependentAttachment(scope: ArticleScope, id: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await authenticated('attachments/read', scope, {id}, signal);
   return response.blob();
 }
 

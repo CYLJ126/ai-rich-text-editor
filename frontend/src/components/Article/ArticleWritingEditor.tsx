@@ -1,5 +1,8 @@
 import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
+import type {Slice} from '@tiptap/pm/model';
+import {Selection} from '@tiptap/pm/state';
+import type {EditorView} from '@tiptap/pm/view';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
@@ -17,6 +20,7 @@ import {createPortal} from 'react-dom';
 import {
   type Attachment,
   collaborationWrite,
+  copyAttachmentsForPaste,
   type Discussion,
   independentAttachmentAddress,
   readAttachment,
@@ -41,6 +45,12 @@ import {
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
 import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
+import {
+  ArticleAttachmentClipboard,
+  hasArticleAttachmentClipboard,
+  readArticleAttachmentClipboard,
+} from './extension/articleAttachmentClipboard';
+import {articleMarkdownProjection, removedAttachmentReferences} from './extension/articleEditorMarkdown';
 import {
   canLocateDiscussion,
   type CommentSelection,
@@ -233,7 +243,7 @@ function EditorSession({
       } else {
         replaceEditingBranch(instance, json);
       }
-      setMarkdown(instance.getMarkdown());
+      setMarkdown(articleMarkdownProjection(instance).source);
     }
   }, loginName, recoveryConflict);
   const {model, status} = writing;
@@ -267,13 +277,15 @@ function EditorSession({
   const saveRef = useRef(writing.save);
   saveRef.current = writing.save;
   const pasteFiles = useRef<(files: File[]) => void>(() => undefined);
+  const pasteReferences = useRef<(view: EditorView, slice: Slice, selection: Selection) => boolean>(() => false);
   const openImageAt = useRef<(range?: Range) => void>(() => undefined);
   const extensions = useMemo(() => {
     const base = articleV1Extensions(!!classicLayout);
+    if (collaboration) base.push(ArticleAttachmentClipboard.configure({source: target.scope}));
     return classicLayout ? [...base, SlashCommand.configure({
       suggestion: getSuggestions(false, range => openImageAt.current(range)),
     })] : base;
-  }, [classicLayout]);
+  }, [classicLayout, !!collaboration, target.scope.tenantId, target.scope.workspaceId]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
     target.scope.workspaceId, target.articleId])}`;
   const scrollKey = `${positionKey}:scroll`;
@@ -286,7 +298,7 @@ function EditorSession({
     onUpdate({editor}) {
       if (!editable || !editing) return;
       writing.edit(editor.getJSON());
-      if (!markdownDirty && format !== 'rich') setMarkdown(editor.getMarkdown());
+      if (!markdownDirty && format !== 'rich') setMarkdown(articleMarkdownProjection(editor).source);
     },
     onSelectionUpdate({editor}) {
       try {
@@ -295,13 +307,18 @@ function EditorSession({
       }
     },
     editorProps: {
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event, slice) => {
+        if (hasArticleAttachmentClipboard(event.clipboardData) && pasteReferences.current(view, slice, view.state.selection)) return true;
         const files = Array.from(event.clipboardData?.files ?? []);
         if (!collaboration || !editable || !editing || markdownDirty || !files.length) return false;
         pasteFiles.current(files);
         return true;
       },
-      handleDrop: (view, event, _slice, moved) => {
+      handleDrop: (view, event, slice, moved) => {
+        if (!moved && hasArticleAttachmentClipboard(event.dataTransfer)) {
+          const point = view.posAtCoords({left: event.clientX, top: event.clientY});
+          if (!point || pasteReferences.current(view, slice, Selection.near(view.state.doc.resolve(point.pos)))) return true;
+        }
         const files = Array.from(event.dataTransfer?.files ?? []);
         if (!collaboration || !editable || !editing || markdownDirty || moved || !files.length) return false;
         const drop = view.posAtCoords({left: event.clientX, top: event.clientY});
@@ -379,7 +396,7 @@ function EditorSession({
       return;
     }
     if (value !== 'rich' && !markdownDirty) {
-      setMarkdown(editor.getMarkdown());
+      setMarkdown(articleMarkdownProjection(editor).source);
     }
     setFormat(value);
     setUiError('');
@@ -392,26 +409,30 @@ function EditorSession({
       return;
     }
     try {
-      const parsed = editor.markdown.parse(markdown);
+      const projection = articleMarkdownProjection(editor);
+      const parsed = projection.parse(markdown);
       if (!parsed.content?.length) parsed.content = [{type: 'paragraph'}];
       const current = editor.getJSON();
-      const before = editor.markdown.parse(editor.getMarkdown());
+      const before = projection.parse(projection.source);
       const next = withStableIds(current, editor.schema.nodeFromJSON(parsed).toJSON(), extensions);
       editor.schema.nodeFromJSON(next).check();
       const apply = () => {
         editor.commands.setContent(next, {emitUpdate: true, errorOnInvalidContent: true});
         writing.setMarkdownRecovery(undefined);
-        setMarkdown(editor.getMarkdown());
+        setMarkdown(articleMarkdownProjection(editor).source);
         setUiError('');
       };
       const baseline = removeIds(current);
       const roundTrip = removeIds(editor.schema.nodeFromJSON(before.content?.length ? before
         : {type: 'doc', content: [{type: 'paragraph'}]}).toJSON());
-      if (JSON.stringify(baseline) !== JSON.stringify(roundTrip))
+      const lossy = JSON.stringify(baseline) !== JSON.stringify(roundTrip);
+      const removed = removedAttachmentReferences(current, next);
+      if (removed || lossy)
         confirm.confirm({
           title: '确认使用 Markdown 修改',
           content: <div className="space-y-2">
-            <p>原文含 Markdown 无法完整保留的节点或样式。旧修订仍可在历史中查看。</p>
+            {removed > 0 && <p>应用后将从正文移除 {removed} 个私有附件引用。</p>}
+            {lossy && <p>原文含 Markdown 无法完整保留的节点或样式。旧修订仍可在历史中查看。</p>}
             <p>转换后的正文预览：</p>
             <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words">{text(next)}</pre>
           </div>,
@@ -485,7 +506,7 @@ function EditorSession({
         setUiError('草稿使用更新的正文格式，请升级编辑器后打开。');
       } else if (writing.openDraft(draft)) {
         setDrafts(undefined);
-        if (editor) setMarkdown(editor.getMarkdown());
+        if (editor) setMarkdown(articleMarkdownProjection(editor).source);
       } else {
         setUiError('请先处理当前修改，或重新打开文章恢复此草稿的本地记录。');
       }
@@ -752,10 +773,17 @@ function EditorSession({
   const articleId = target.articleId;
   const readRevision = model.draft?.draftRevision ?? model.revisionNo;
   const draftId = model.draft?.draftId;
-  const attachmentLoader = useCallback((id: string, signal: AbortSignal) => {
+  const attachmentLoader = useCallback(async (id: string, signal: AbortSignal) => {
     const local = localFiles.current.get(id);
-    if (local && local.revision === readRevision && local.draftId === draftId) return Promise.resolve(local.file);
-    return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
+    if (local && local.revision === readRevision && local.draftId === draftId) return local.file;
+    const scope = {tenantId, workspaceId};
+    try {
+      return await readAttachment({scope, articleId}, id, readRevision, draftId, signal);
+    } catch (failure) {
+      if (signal.aborted) throw failure;
+      // 粘贴的附件在下一次保存前尚无正文引用，仍可用独立读取权限预览。
+      return readIndependentAttachment(scope, id, signal);
+    }
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
   const attachmentAddress = useCallback((id: string) =>
       new URL(independentAttachmentAddress({tenantId, workspaceId}, id), window.location.origin).href,
@@ -1152,6 +1180,33 @@ function EditorSession({
     }
   };
   pasteFiles.current = files => void upload(files);
+  pasteReferences.current = (view, slice, selection) => {
+    try {
+      const clip = readArticleAttachmentClipboard(slice);
+      if (!clip) return false;
+      if (!collaboration || !canWrite || !editor?.isEditable) return true;
+      const original = view.state.doc;
+      void copyAttachmentsForPaste(clip.source, target, clip.ids).then(mapping => {
+        if (view.isDestroyed || editor.isDestroyed || !editor.isEditable) return;
+        if (view.state.doc !== original) throw new Error('正文已变化，请在目标位置重新粘贴。');
+        const transaction = view.state.tr.setSelection(selection).replaceSelection(clip.restore(mapping));
+        transaction.doc.check();
+        if (!transaction.docChanged) throw new Error('无法在当前位置粘贴文章附件。');
+        let references = 0;
+        transaction.doc.descendants(node => {
+          if (node.attrs.attachmentId) references++;
+        });
+        if (references > 32) throw new Error('每篇文章最多引用 32 个附件。');
+        view.dispatch(transaction.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
+        setUiError('');
+      }).catch(failure => {
+        if (!view.isDestroyed) setUiError(`无法粘贴文章附件。${errorText(failure)}`);
+      });
+    } catch (failure) {
+      setUiError(errorText(failure));
+    }
+    return true;
+  };
   const pasteMarkdownFiles = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!collaboration || !canWrite || !event.clipboardData.files.length) return;
     event.preventDefault();
@@ -1256,7 +1311,7 @@ function EditorSession({
   };
   const resetMarkdown = () => {
     if (!editor) return;
-    setMarkdown(editor.getMarkdown());
+    setMarkdown(articleMarkdownProjection(editor).source);
     writing.setMarkdownRecovery(undefined);
     setUiError('');
   };

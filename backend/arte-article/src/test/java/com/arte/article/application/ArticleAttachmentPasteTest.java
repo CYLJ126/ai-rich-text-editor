@@ -1,0 +1,174 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleCollaboration.Attachment;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAttachmentStore;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.pojo.ArticleContentLimits;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.access.ResourceRegistrationService;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.ResourceDescriptor;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
+import com.arte.core.spi.platform.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.*;
+import java.util.function.Supplier;
+
+import static com.arte.article.application.ArticleOrganizationCommands.request;
+import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
+import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
+import static com.arte.core.enums.platform.PrincipalKindEnum.USER;
+import static com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ArticleAttachmentPasteTest {
+
+    @Test
+    void validatesBothScopesAndCopiesAllFourTypesWithRetryProtection() throws Exception {
+        try (var db = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
+            for (String stage : List.of("ac0", "ac3")) {
+                String ddl = Files.readString(Path.of("scripts/arte-article-" + stage + "-ddl-mysql.sql"))
+                        .replace(" character set ascii collate ascii_bin", "")
+                        .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json");
+                ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+            }
+            var source = new Scope("tenant", "source-space");
+            var destination = new Scope("tenant", "destination-space");
+            var target = new Target(destination, "destination-article");
+            var actor = new TrustedActor(new Principal("editor", USER, ACTIVE), Instant.parse("2026-11-16T00:00:00Z"));
+            var tx = mock(PublicTransactionRunner.class);
+            var transaction = new TransactionTemplate(new DataSourceTransactionManager(db));
+            when(tx.isTransactionActive()).thenReturn(true);
+            when(tx.required(any())).thenAnswer(call -> transaction.execute(status -> call.<Supplier<?>>getArgument(0).get()));
+            var context = new ArticlePersistenceContext(db, tx);
+            var store = new ArticleAttachmentStore(context);
+            var articles = new ArticleJdbcStore(context);
+            articles.create(target, "目标文章", "editor", null, actor.authenticatedAt());
+            var authorization = mock(AuthorizationService.class);
+            var denied = new HashSet<Action>();
+            doAnswer(call -> {
+                AccessRequest check = call.getArgument(1);
+                if (denied.contains(check.action())) throw new ArticleFailure(ACCESS_DENIED);
+                return null;
+            }).when(authorization).requireInCurrentTransaction(eq(actor), any());
+            var guard = mock(WorkspaceWriteGuard.class);
+            when(guard.inCurrentTransaction(eq(actor), anyList(), any())).thenAnswer(call -> {
+                for (AccessRequest check : call.<List<AccessRequest>>getArgument(1)) {
+                    authorization.requireInCurrentTransaction(actor, check);
+                }
+                return call.<Supplier<?>>getArgument(2).get();
+            });
+            var identities = mock(IdentityProvider.class);
+            when(identities.findBySubjectId("editor")).thenReturn(Optional.of(actor.principal()));
+            when(identities.findCurrentBySubjectId("editor")).thenReturn(Optional.of(actor.principal()));
+            var receipts = mock(CommandReceiptStore.class);
+            var saved = new HashMap<CommandIdentity, StoredCommandReceipt>();
+            when(receipts.findCurrent(any())).thenAnswer(call -> Optional.ofNullable(saved.get(call.getArgument(0))));
+            when(receipts.insertIfAbsent(any())).thenAnswer(call -> {
+                StoredCommandReceipt receipt = call.getArgument(0);
+                return saved.putIfAbsent(receipt.identity(), receipt) == null;
+            });
+            var commands = new ArticleOrganizationCommands(authorization, guard, tx, identities, receipts,
+                    mock(PublicOutboxStore.class), mock(AuditSink.class), () -> UUID.randomUUID().toString(),
+                    Clock.fixed(actor.authenticatedAt(), ZoneOffset.UTC));
+            var descriptors = mock(ArticleResourceAccess.class);
+            when(descriptors.findCurrent(any())).thenReturn(Optional.of(mock(ResourceDescriptor.class)));
+            var service = new ArticleAttachmentService(store, articles, commands, descriptors, mock(ResourceRegistrationService.class), tx);
+
+            var files = List.of(
+                    new SourceFile("image", "图片.png", "image/png", Base64.getDecoder().decode(
+                            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDQ0AAAAASUVORK5CYII=")),
+                    new SourceFile("audio", "音频.wav", "audio/wav", "RIFF....WAVE".getBytes(StandardCharsets.US_ASCII)),
+                    new SourceFile("video", "视频.mp4", "video/mp4", "....ftyp....".getBytes(StandardCharsets.US_ASCII)),
+                    new SourceFile("file", "附件.pdf", "application/octet-stream", "document".getBytes(StandardCharsets.US_ASCII)));
+            for (var file : files) {
+                Instant now = actor.authenticatedAt();
+                store.create(new Attachment(source, file.id(), file.name(), file.media(), file.bytes().length,
+                        ArticleAnchors.digest(file.bytes()), "UPLOADING", 0, now.plusSeconds(60)), "author", now);
+                assertTrue(store.ready(source, file.id(), file.bytes(), now.plusSeconds(3600), false));
+            }
+            var ids = files.stream().map(SourceFile::id).toList();
+            var meta = new CommandMeta("paste-all", "test-paste");
+            var jdbc = new JdbcTemplate(db);
+            for (Action action : List.of(ARTICLE_ATTACHMENT_READ, ARTICLE_ATTACHMENT_CREATE, ARTICLE_EDIT, ARTICLE_ATTACHMENT_ATTACH)) {
+                denied.add(action);
+                var rejected = new CommandMeta("denied-" + action.value().replace(':', '-'), "test-paste");
+                assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
+                        () -> service.copyForPaste(actor, source, target, rejected, ids)).code());
+                assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_article_attachment WHERE workspace_id=?",
+                        Integer.class, destination.workspaceId()));
+                denied.clear();
+            }
+            var copied = service.copyForPaste(actor, source, target, meta, ids);
+            verify(authorization, atLeastOnce()).requireInCurrentTransaction(actor,
+                    request(destination, ArticleCollaborationService.ref(target), ARTICLE_EDIT));
+            verify(authorization, atLeastOnce()).requireInCurrentTransaction(actor,
+                    request(destination, new ResourceRef(destination.tenantId(), WORKSPACE, destination.workspaceId()), ARTICLE_ATTACHMENT_CREATE));
+            var document = JsonMapper.builder().build().createObjectNode().put("type", "doc");
+            var content = document.putArray("content");
+            for (var file : files) {
+                var ref = copied.attachments().get(file.id());
+                verify(authorization, atLeastOnce()).requireInCurrentTransaction(actor,
+                        request(source, new ResourceRef(source.tenantId(), ARTICLE_ATTACHMENT, file.id()), ARTICLE_ATTACHMENT_READ));
+                assertNotEquals(file.id(), ref.id());
+                assertEquals(file.media(), ref.mediaType());
+                var stored = store.bytes(destination, ref.id()).orElseThrow();
+                assertEquals(file.name(), stored.name());
+                assertArrayEquals(file.bytes(), stored.payload());
+                String nodeType = file.id().equals("file") ? "fileAttachment" : file.id();
+                var attrs = content.addObject().put("type", nodeType).putObject("attrs")
+                        .put("nodeId", "block-" + file.id()).put("attachmentId", ref.id());
+                if (nodeType.equals("fileAttachment")) attrs.put("name", file.name());
+            }
+            var canonical = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true)
+                    .validate(new DocumentInput(SCHEMA_VERSION, document.toString()));
+            tx.required(() -> {
+                service.bind(actor, target, canonical, null, 1, 0, null, null);
+                return null;
+            });
+            for (var ref : copied.attachments().values()) {
+                assertTrue(store.contains(target, "REVISION", target.articleId(), 1, ref.id(), false));
+                assertFalse(store.contains(target, "REVISION", target.articleId(), 1, ids.getFirst(), false));
+            }
+            assertEquals(copied, service.copyForPaste(actor, source, target, meta, ids.reversed()));
+            assertEquals(NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> service.copyForPaste(actor, destination, target, meta, ids)).code());
+            var existing = service.copyForPaste(actor, source, new Target(source, "within-space"), meta, ids);
+            assertEquals(Set.copyOf(ids), new HashSet<>(existing.attachments().values().stream()
+                    .map(ArticleAttachmentService.ClipboardAttachment::id).toList()));
+            denied.add(ARTICLE_ATTACHMENT_READ);
+            assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
+                    () -> service.copyForPaste(actor, source, target, meta, ids)).code());
+        }
+    }
+
+    private record SourceFile(String id, String name, String media, byte[] bytes) {
+    }
+}

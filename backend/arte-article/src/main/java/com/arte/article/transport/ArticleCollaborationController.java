@@ -146,6 +146,12 @@ public class ArticleCollaborationController {
     }
 
     /**
+     * 粘贴正文所需的源附件及目标文章。
+     */
+    public record PasteAttachments(Scope source, Target target, List<String> attachmentIds) {
+    }
+
+    /**
      * 在指定空间内定位记录的请求。
      *
      * @param scope 所属租户和工作空间
@@ -297,6 +303,14 @@ public class ArticleCollaborationController {
         CommandMeta command = meta(key);
         Image image = remote.fetch(actors.currentActor(), body.scope(), body.url());
         return mutate(actor -> remote.accept(actor, body.scope(), command, body.url(), image));
+    }
+
+    /**
+     * 校验附件引用权限，并将跨工作空间的附件复制到目标空间。
+     */
+    @PostMapping("/attachments/copyForPaste")
+    public ResultContext<?> copyForPaste(@RequestHeader("Idempotency-Key") String key, @RequestBody PasteAttachments body) {
+        return mutate(actor -> attachments.copyForPaste(actor, body.source(), body.target(), meta(key), body.attachmentIds()));
     }
 
     /** 停用指定文章附件。 */

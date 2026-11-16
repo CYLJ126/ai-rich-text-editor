@@ -1,4 +1,4 @@
-import {createAtomBlockMarkdownSpec, Extension, Node} from '@tiptap/core';
+import {createAtomBlockMarkdownSpec, Extension, getExtensionField, Node, type NodeConfig} from '@tiptap/core';
 import UniqueID from '@tiptap/extension-unique-id';
 import {ReactNodeViewRenderer} from '@tiptap/react';
 import {ArticleAttachmentView} from './ArticleAttachmentView';
@@ -11,6 +11,8 @@ import {TiptapAudio} from './audio/audio';
 import {defaultExtensions} from './defaultExtensions';
 import {TiptapVideo} from './video/video';
 import {TiptapYoutube} from './youtube';
+import {attachmentPresentation, isAttachmentId, isAttachmentNode} from './articleAttachmentReference';
+import {ArticleRetainedBlockMarkdown} from './articleEditorMarkdown';
 
 const ArticleAttachmentRef = Extension.create({
   name: 'articleAttachmentRef',
@@ -58,9 +60,54 @@ const ArticleFile = Node.create({
   addNodeView: mediaView,
 });
 
-const ArticleImage = TiptapImage.extend({addNodeView: mediaView});
-const ArticleAudio = TiptapAudio.extend({addNodeView: mediaView});
-const ArticleVideo = TiptapVideo.extend({addNodeView: mediaView});
+const privateMediaMarkdown = createAtomBlockMarkdownSpec({
+  nodeName: 'articlePrivateMedia',
+  name: 'article-media',
+  requiredAttributes: ['type', 'attachmentId'],
+  parseAttributes: source => {
+    const fields = /^type="(image|audio|video)" id="([A-Za-z0-9_-]{1,64})" attrs="([^"]*)"$/.exec(source);
+    if (!fields) return {};
+    try {
+      return {type: fields[1], attachmentId: fields[2], presentation: JSON.parse(decodeURIComponent(fields[3]))};
+    } catch {
+      return {};
+    }
+  },
+  serializeAttributes: ({type, attachmentId, presentation}) =>
+    `type="${type}" id="${attachmentId}" attrs="${encodeURIComponent(JSON.stringify(presentation))}"`,
+});
+
+const ArticlePrivateMediaMarkdown = Extension.create({
+  name: 'articlePrivateMedia',
+  markdownTokenizer: privateMediaMarkdown.markdownTokenizer,
+  parseMarkdown(token, helpers) {
+    const {type, attachmentId, presentation} = token.attributes ?? {};
+    if (!isAttachmentNode(type) || type === 'fileAttachment' || !isAttachmentId(attachmentId)) return [];
+    return helpers.createNode(type, {...attachmentPresentation(type, presentation), attachmentId});
+  },
+});
+
+function withArticleMedia(extension: Node) {
+  const renderExternal = getExtensionField<NonNullable<NodeConfig['renderMarkdown']>>(extension, 'renderMarkdown');
+  return extension.extend({
+    addNodeView: mediaView,
+    renderMarkdown(node, helpers, context) {
+      const {type, attrs} = node;
+      if (!isAttachmentNode(type) || !isAttachmentId(attrs?.attachmentId)) {
+        return renderExternal?.(node, helpers, context) ?? '';
+      }
+      return privateMediaMarkdown.renderMarkdown({
+        attrs: {
+          type, attachmentId: attrs.attachmentId, presentation: attachmentPresentation(type, attrs),
+        }
+      });
+    },
+  });
+}
+
+const ArticleImage = withArticleMedia(TiptapImage);
+const ArticleAudio = withArticleMedia(TiptapAudio);
+const ArticleVideo = withArticleMedia(TiptapVideo);
 
 /** 新文章编辑器使用的共享节点配置。 */
 export function articleV1Extensions(interactiveCanvas = false) {
@@ -76,6 +123,8 @@ export function articleV1Extensions(interactiveCanvas = false) {
     ArticleAudio,
     ArticleVideo,
     ArticleFile,
+    ArticlePrivateMediaMarkdown,
+    ArticleRetainedBlockMarkdown,
     ArticleCommentAnchors,
     UniqueID.configure({types: ARTICLE_SCHEMA.nodeIdTypes, attributeName: 'nodeId'}),
     ArticleAttachmentRef,

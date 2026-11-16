@@ -14,6 +14,7 @@ import com.arte.article.infrastructure.ArticleAttachmentStore.Stored;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.ResourceRegistrationService;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -139,6 +140,60 @@ public final class ArticleAttachmentService {
     static int packagedLimit(String media) {
         // 一张公开派生 PNG 可能比原始图片大。恢复其包或创建副本时保留交付字节。
         return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : MAX_BYTES;
+    }
+
+    public record ClipboardAttachment(String id, String mediaType) {
+    }
+
+    public record ClipboardAttachments(Map<String, ClipboardAttachment> attachments) {
+    }
+
+    public ClipboardAttachments copyForPaste(TrustedActor actor, Scope source, Target target,
+                                             CommandMeta meta, List<String> attachmentIds) {
+        Objects.requireNonNull(source);
+        if (attachmentIds == null || attachmentIds.isEmpty() || attachmentIds.size() > 32) {
+            throw new IllegalArgumentException("invalid clipboard attachments");
+        }
+        attachmentIds.forEach(ArticleContracts::resourceId);
+        var ids = attachmentIds.stream().distinct().sorted().toList();
+        Scope destination = target.scope();
+        boolean crossWorkspace = !source.equals(destination);
+        var checks = new ArrayList<>(List.of(request(destination, ArticleCollaborationService.ref(target), ARTICLE_EDIT)));
+        if (crossWorkspace) {
+            checks.add(request(destination, workspace(destination), ARTICLE_ATTACHMENT_CREATE));
+        }
+        for (String id : ids) {
+            checks.add(request(source, ref(source, id), ARTICLE_ATTACHMENT_READ));
+            if (!crossWorkspace) {
+                checks.add(request(destination, ref(destination, id), ARTICLE_ATTACHMENT_ATTACH));
+            }
+        }
+        return commands.guarded(actor, checks, () -> {
+            Map<String, ClipboardAttachment> mapping = new LinkedHashMap<>();
+            for (String id : ids) {
+                Attachment original = requireReady(source, id);
+                String targetId = id;
+                if (crossWorkspace) {
+                    Binary file = bytes(source, id);
+                    String key = DefaultCommandExecutor.digest(List.of("article:attachment:paste", meta.operationKey(),
+                            source.tenantId(), source.workspaceId(), target.articleId(), id));
+                    targetId = storePackaged(actor, destination, new CommandMeta(key, meta.traceId()),
+                            file.name(), file.mediaType(), file.bytes());
+                    commands.requireCurrent(actor, destination, ref(destination, targetId), ARTICLE_ATTACHMENT_ATTACH);
+                    requireReady(destination, targetId);
+                }
+                mapping.put(id, new ClipboardAttachment(targetId, original.mediaType()));
+            }
+            return new ClipboardAttachments(mapping);
+        });
+    }
+
+    private Attachment requireReady(Scope scope, String id) {
+        Attachment attachment = get(scope, id, true).view();
+        if (!attachment.state().equals("READY")) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return attachment;
     }
 
     private CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id,

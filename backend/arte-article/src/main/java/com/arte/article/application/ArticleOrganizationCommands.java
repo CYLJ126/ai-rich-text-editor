@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 
@@ -55,10 +56,13 @@ public final class ArticleOrganizationCommands {
     <T> CommandReceipt<T> execute(TrustedActor actor, Scope scope, CommandMeta meta, String type, String schema,
                                   Class<T> resultClass, List<String> fields, List<AccessRequest> checks,
                                   Consumer<T> replay, Function<String, DefaultCommandExecutor.Result<T>> work) {
-        return transactions.required(() -> guard.inCurrentTransaction(actor, checks,
-                () -> executor.execute(actor, meta, commandScope(scope), type, schema, resultClass, fields,
-                        () -> {
-                        }, replay, work)));
+        return guarded(actor, checks, () -> executor.execute(actor, meta, commandScope(scope), type, schema, resultClass, fields,
+                () -> {
+                }, replay, work));
+    }
+
+    <T> T guarded(TrustedActor actor, List<AccessRequest> checks, Supplier<T> work) {
+        return transactions.required(() -> guard.inCurrentTransaction(actor, checks, work));
     }
 
     void changed(TrustedActor actor, Scope scope, String type, String operation, String resourceId, long version) {

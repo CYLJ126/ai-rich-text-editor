@@ -1,6 +1,6 @@
 import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import type {Editor} from '@tiptap/core';
+import {Editor} from '@tiptap/core';
 import {request} from '@umijs/max';
 import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -12,6 +12,7 @@ import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {
   type Anchor,
   collaborationWrite,
+  copyAttachmentsForPaste,
   deliveryRequest,
   digest,
   type Discussion,
@@ -53,6 +54,8 @@ import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
 import {ArticleWritingEditor} from './ArticleWritingEditor';
+import {ArticleAttachmentClipboard} from './extension/articleAttachmentClipboard';
+import {articleV1Extensions} from './extension/articleV1Extensions';
 import {toggleLink} from './extension/MyLink';
 import {articleRecoveryEntries} from './useArticleWritingSession';
 
@@ -120,6 +123,7 @@ vi.mock('@/services/platform/modelUsage', async original => ({
 vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   collaborationWrite: vi.fn(),
+  copyAttachmentsForPaste: vi.fn(),
   deliveryRequest: vi.fn(),
   readAttachment: vi.fn(),
   readIndependentAttachment: vi.fn(),
@@ -151,6 +155,24 @@ const detail: ArticleDetail = {
     })
   },
   characterCount: 5, editable: true, commentable: false, shareable: false, exportable: false,
+};
+
+const privateMedia = [
+  {type: 'image', attrs: {nodeId: 'image-block', attachmentId: 'private-img', src: '', alt: '原始图像', width: 300}},
+  {type: 'audio', attrs: {nodeId: 'audio-block', attachmentId: 'private-audio', controls: false}},
+  {type: 'video', attrs: {nodeId: 'video-block', attachmentId: 'private-video', title: '测试视频', widthPercent: 65}},
+  {type: 'fileAttachment', attrs: {nodeId: 'file-block', attachmentId: 'private-doc', name: '资料 {甲}.pdf'}},
+];
+
+const attachmentTable = {
+  type: 'table', attrs: {nodeId: 'attached-table'}, content: [{
+    type: 'tableRow', attrs: {nodeId: 'attached-row'}, content: [{
+      type: 'tableCell', attrs: {nodeId: 'attached-cell'}, content: [
+        {type: 'paragraph', attrs: {nodeId: 'attached-text'}, content: [{type: 'text', text: '图像说明'}]},
+        {type: 'image', attrs: {nodeId: 'attached-image', attachmentId: 'private-img', alt: '表格内图片'}},
+      ],
+    }],
+  }],
 };
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
@@ -223,6 +245,7 @@ describe('原版文章内容页', () => {
     vi.mocked(submitArticleWrite).mockReset();
     vi.mocked(deliveryRequest).mockReset();
     vi.mocked(collaborationWrite).mockReset();
+    vi.mocked(copyAttachmentsForPaste).mockReset();
     vi.mocked(readAttachment).mockReset();
     vi.mocked(readIndependentAttachment).mockReset();
     vi.mocked(uploadAttachment).mockReset();
@@ -1020,6 +1043,112 @@ describe('原版文章内容页', () => {
     } finally {
       dropPosition.mockRestore();
     }
+  });
+
+  it.each(['同工作空间', '跨工作空间', '跨工作空间被拒绝'] as const)('%s时复制粘贴私有媒体和附件', async outcome => {
+    const source = {tenantId: 'team', workspaceId: outcome === '同工作空间' ? 'writing' : 'source-space'};
+    const from = new Editor({
+      extensions: [...articleV1Extensions(true), ArticleAttachmentClipboard.configure({source})],
+      content: {
+        type: 'doc', content: [
+          {type: 'paragraph', content: [{type: 'text', text: '随附件复制的文字', marks: [{type: 'bold'}]}]},
+          ...privateMedia,
+          attachmentTable,
+        ]
+      },
+    });
+    from.commands.selectAll();
+    const {dom, text} = from.view.serializeForClipboard(from.state.selection.content());
+    from.destroy();
+    const ids = privateMedia.map(node => node.attrs.attachmentId);
+    const targets = ids.map(id => outcome === '同工作空间' ? id : `copied-${id}`);
+    const media = ['image/png', 'audio/wav', 'video/mp4', 'application/octet-stream'];
+    if (outcome === '跨工作空间被拒绝') {
+      vi.mocked(copyAttachmentsForPaste).mockRejectedValue(new Error('权限不足'));
+    } else {
+      vi.mocked(copyAttachmentsForPaste).mockResolvedValue(Object.fromEntries(ids.map((id, i) => [id, {
+        id: targets[i], mediaType: media[i],
+      }])));
+    }
+    vi.mocked(readAttachment).mockRejectedValue(new Error('正文引用尚未保存'));
+    vi.mocked(readIndependentAttachment).mockResolvedValue(new Blob(['pasted attachment']));
+    openArticle({}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    fireEvent.paste(area, {
+      clipboardData: {
+        files: [],
+        getData: (format: string) => format === 'text/html' ? dom.innerHTML : text
+      }
+    });
+    expect(copyAttachmentsForPaste).toHaveBeenCalledWith(source, {scope: detail.article.scope, articleId: 'doc'}, ids);
+    if (outcome === '跨工作空间被拒绝') {
+      await screen.findByText(/无法粘贴文章附件.*权限不足/);
+      expect(area.editor.getText()).toBe('原来的正文');
+      expect(readIndependentAttachment).not.toHaveBeenCalled();
+      return;
+    }
+    await screen.findByRole('button', {name: '下载 资料 {甲}.pdf'});
+    expect(area.querySelector('strong')).toHaveTextContent('随附件复制的文字');
+    const pasted = area.editor.getJSON().content!.filter(node => node.attrs?.attachmentId);
+    expect(pasted).toHaveLength(4);
+    for (const [i, node] of pasted.entries()) {
+      expect(node.type).toBe(privateMedia[i].type);
+      expect(node.attrs).toMatchObject({
+        ...privateMedia[i].attrs,
+        attachmentId: targets[i],
+        nodeId: expect.any(String)
+      });
+      expect(node.attrs?.nodeId).not.toBe(privateMedia[i].attrs.nodeId);
+    }
+    const table = area.editor.getJSON().content!.find(node => node.type === 'table');
+    expect(table).toMatchObject({
+      content: [{
+        content: [{
+          content: [{type: 'paragraph'}, {
+            type: 'image', attrs: {attachmentId: targets[0], alt: '表格内图片'},
+          }]
+        }]
+      }],
+    });
+    await waitFor(() => expect(readIndependentAttachment).toHaveBeenCalledWith(detail.article.scope, targets[0], expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({
+        document: expect.objectContaining({
+          json: expect.objectContaining({content: expect.arrayContaining([...pasted, table])}),
+        })
+      }),
+    })));
+  });
+
+  it('应用 Markdown 正文修改并保存时保留四种私有附件及媒体参数', async () => {
+    const raw = JSON.parse(detail.document.canonicalJson);
+    raw.content.push(...privateMedia, attachmentTable);
+    vi.mocked(readAttachment).mockResolvedValue(new Blob(['saved attachment']));
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(raw)}}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    fireEvent.click(screen.getByRole('button', {name: '转换为 Markdown 纯文本'}));
+    const source = screen.getByRole<HTMLTextAreaElement>('textbox', {name: 'Markdown 正文'});
+    expect(source.value).toContain(':::article-media {type="image" id="private-img"');
+    expect(source.value).toContain(':::attachment {id="private-doc"');
+    expect(source.value).toContain(':::article-block {index="6" type="table"}');
+    fireEvent.change(source, {target: {value: source.value.replace('原来的正文', 'Markdown 更新正文')}});
+    fireEvent.click(screen.getByRole('button', {name: '应用 Markdown'}));
+    await screen.findByText('Markdown 更新正文', {selector: '.tiptap p'});
+    expect(screen.queryByRole('dialog', {name: '确认使用 Markdown 修改'})).not.toBeInTheDocument();
+    const updated = area.editor.getJSON().content!.filter(node => node.attrs?.attachmentId);
+    expect(updated).toHaveLength(4);
+    for (const [i, node] of updated.entries()) expect(node).toMatchObject(privateMedia[i]);
+    const table = area.editor.getJSON().content!.find(node => node.type === 'table');
+    expect(table).toMatchObject(attachmentTable);
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({
+        document: expect.objectContaining({
+          json: expect.objectContaining({content: expect.arrayContaining([...updated, table])}),
+        })
+      }),
+    })));
   });
 
   it('粘贴和拖入图片后自动上传，附件图片可缩放和双击编辑', async () => {
