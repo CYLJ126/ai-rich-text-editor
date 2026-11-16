@@ -193,6 +193,8 @@
                     <include>arte-ai-tool-review-migration.sql</include>
                     <include>arte-ai-tool-chat-run-migration.sql</include>
                     <include>arte-ai-chat-command-migration.sql</include>
+                    <include>arte-ai-action-configuration-migration.sql</include>
+                    <include>arte-ai-action-preparation-migration.sql</include>
                     <include>arte-ai-tool-chat-history-migration.sql</include>
                     <include>arte-ai-tool-chat-budget-migration.sql</include>
                     <include>arte-ai-tool-billing-migration.sql</include>

@@ -1,9 +1,18 @@
 package com.arte.ainew.admission;
 
+import com.arte.ainew.api.entry.ActionConfigurations.Activate;
+import com.arte.ainew.api.entry.ActionConfigurations.Save;
+import com.arte.ainew.api.entry.ActionConfigurations.Selection;
+import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
+import com.arte.ainew.api.entry.PreparedActionService;
+import com.arte.ainew.api.entry.WritingActionDefinition;
 import com.arte.ainew.application.context.ResourceContexts;
+import com.arte.ainew.application.entry.ActionConfigurationService;
 import com.arte.ainew.application.entry.DefaultAiActionService;
 import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
+import com.arte.ainew.application.entry.DefaultPreparedActionService;
+import com.arte.ainew.application.execution.DefaultExecutionControl;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.execution.GenerationDispatcher;
 import com.arte.ainew.application.support.AdmissionException;
@@ -14,6 +23,8 @@ import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.context.ExecutionRuntimeContext;
+import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
+import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.context.ContextSnapshot;
@@ -31,22 +42,28 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -54,6 +71,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static org.junit.Assert.*;
 
@@ -63,6 +82,10 @@ public class ResourceContextIntegrationTest {
     private static final ResourceVersionRef TARGET = reference("target", "node:0:4");
     private static final ResourceVersionRef REFERENCE = reference("reference", "node:0:700");
     private static final ResourceVersionRef WHOLE = reference("reference", null);
+
+    private static final DefinitionRef CONTINUE = new DefinitionRef("action", "continue", "2");
+    private static final ResourceVersionRef BEFORE = reference("before", "node:0:708");
+    private static final ResourceVersionRef AFTER = reference("after", "node:0:708");
 
     private final MutableSource source = new MutableSource();
     private AdmissionFixture fixture;
@@ -299,6 +322,264 @@ public class ResourceContextIntegrationTest {
         assertEquals(0, without.materials().excludedHistory());
     }
 
+    @Test
+    public void preparedContinuationSendsPreviewedMaterialsAndOnlyExposesTypedText() {
+        var features = preparedActions();
+        var preparing = fixture.context("alice", null);
+        var preview = features.service().prepare(continuation(), preparing).block(WAIT);
+        assertEquals(CONTINUE, preview.action().definitionRef());
+        assertEquals(3, preview.materials().size());
+        assertEquals(2, preview.truncations().size());
+        var before = preview.materials().get(1);
+        var after = preview.materials().get(2);
+        assertTrue(source.text(BEFORE).endsWith(before.excerpt()));
+        assertTrue(source.text(AFTER).startsWith(after.excerpt()));
+        assertTrue(before.includedCharacters() > after.includedCharacters());
+        assertEquals(0, count("arte_ai_invocation"));
+        assertEquals(0, count("arte_ai_context_snapshot"));
+
+        var context = fixture.context("alice", "prepared");
+        assertNull(features.service().receipt(preview.prepareId(), context).block(WAIT));
+        source.deniedTransaction = ResourceContextAdapter.Purpose.ADMISSION;
+        assertThrows(AccessDeniedException.class, () -> features.service().submitPrepared(preview.prepareId(), context).block(WAIT));
+        assertEquals(0, count("arte_ai_invocation"));
+        assertNotNull(features.tickets().find(AdmissionFixture.owner("alice-id"), preview.prepareId()).orElseThrow().snapshot());
+        source.deniedTransaction = null;
+        var accepted = features.service().submitPrepared(preview.prepareId(), context).block(WAIT);
+        assertEquals(accepted, features.service().receipt(preview.prepareId(), context).block(WAIT));
+        assertNull(features.tickets().find(AdmissionFixture.owner("alice-id"), preview.prepareId()).orElseThrow().snapshot());
+        assertEquals(PreparedActionService.Status.PENDING, features.service().result(accepted.executionId(), context).block(WAIT).status());
+        var snapshot = fixture.payloads.find(AdmissionFixture.owner("alice-id"), preview.prepareId()).block(WAIT);
+        assertEquals(preview.contentDigest(), snapshot.contentDigest());
+
+        dispatch(accepted, call -> {
+            var generation = call.request().input();
+            assertEquals(CONTINUE, generation.action());
+            assertEquals(snapshot.messages(), generation.messages());
+            assertEquals(snapshot.sources(), generation.sources());
+            assertEquals(ChatMessage.Role.SYSTEM, generation.messages().getFirst().role());
+            assertTrue(((ChatMessage.Text) generation.messages().getFirst().content().getFirst()).text().contains("3–8"));
+            var user = ((ChatMessage.Text) generation.messages().getLast().content().getFirst()).text();
+            assertTrue(user.contains("{{@task.target_chars@}}"));
+            assertTrue(user.contains("目标🙂"));
+            return Flux.just(writingResult("  " + CanonicalJson.encode(Map.of("text", "新内容\n下一段"))));
+        });
+        assertEquals(Invocation.State.SUCCEEDED, invocation(accepted).state());
+        var result = features.service().result(accepted.executionId(), context).block(WAIT);
+        assertEquals(PreparedActionService.Status.VALID, result.status());
+        assertEquals(WritingActionDefinition.OUTPUT_SCHEMA, result.schemaRef());
+        assertEquals(snapshot.sources(), result.sources());
+        assertEquals(invocation(accepted).result().contentDigest(), result.resultDigest());
+        assertEquals("新内容\n下一段", result.value().text());
+    }
+
+    @Test
+    public void preparedActionReplaysAfterVersionSwitchAndExpiryButRejectsADifferentTicketOrKey() {
+        var features = preparedActions();
+        var runtime = fixture.context("alice", "same-key");
+        var first = features.service().prepare(continuation(), runtime).block(WAIT);
+        var second = features.service().prepare(continuation(), runtime).block(WAIT);
+        var unused = features.service().prepare(continuation(), runtime).block(WAIT);
+        var accepted = features.service().submitPrepared(first.prepareId(), runtime).block(WAIT);
+        assertRejected(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, features.service().submitPrepared(second.prepareId(), runtime));
+        assertRejected(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, features.service().submitPrepared(first.prepareId(), fixture.context("alice", "other-key")));
+        assertRejected(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID, features.service().submitPrepared(first.prepareId(), fixture.context("bob", "same-key")));
+
+        var scope = new Scope("tenant", "workspace");
+        var saved = features.configurations().save(ALICE_CONFIG, scope, "continue", "save",
+                new Save("0", CONTINUE, null, null, Map.of("maxCharacters", JsonNodeFactory.instance.numberNode(7)))).block(WAIT);
+        features.configurations().activate(ALICE_CONFIG, scope, "continue", "activate",
+                new Activate("1", Selection.PERSONAL, saved.savedRevision().ref())).block(WAIT);
+        assertRejected(ResultCodeEnum.AI_VERSION_CONFLICT, features.service().submitPrepared(unused.prepareId(), fixture.context("alice", "new-key")));
+        var replay = fixture.context("alice", "same-key");
+        assertEquals(accepted, features.service().submitPrepared(first.prepareId(), replay).block(WAIT));
+        jdbc.update("UPDATE arte_ai_action_preparation SET expires_ms = 0");
+        assertEquals(accepted, features.service().submitPrepared(first.prepareId(), replay).block(WAIT));
+        assertRejected(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID,
+                features.service().submitPrepared(unused.prepareId(), fixture.context("alice", "expired-key")));
+        var fresh = features.service().prepare(continuation(), fixture.context("alice", "fresh")).block(WAIT);
+        assertEquals(saved.savedRevision().ref(), fresh.action().ref());
+        assertEquals(2, count("arte_ai_action_preparation"));
+        assertEquals(1, count("arte_ai_invocation"));
+    }
+
+    @Test
+    public void concurrentPreparedSubmissionsReturnOneReceiptAndRejectAnotherTicketForTheSameKey() {
+        var features = preparedActions();
+        var first = fixture.context("alice", "concurrent");
+        var second = fixture.context("alice", "concurrent");
+        var preview = features.service().prepare(continuation(), first).block(WAIT);
+        var both = Mono.zip(features.service().submitPrepared(preview.prepareId(), first),
+                features.service().submitPrepared(preview.prepareId(), second)).block(WAIT);
+        assertEquals(both.getT1(), both.getT2());
+        assertEquals(1, count("arte_ai_invocation"));
+
+        var next = fixture.context("alice", "concurrent-different");
+        var a = features.service().prepare(continuation(), next).block(WAIT);
+        var b = features.service().prepare(continuation(), next).block(WAIT);
+        var different = Mono.zip(features.service().submitPrepared(a.prepareId(), next).materialize(),
+                features.service().submitPrepared(b.prepareId(), fixture.context("alice", "concurrent-different")).materialize()).block(WAIT);
+        assertNotEquals(different.getT1().isOnNext(), different.getT2().isOnNext());
+        var error = (AdmissionException) (different.getT1().isOnError() ? different.getT1() : different.getT2()).getThrowable();
+        assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, error.getResultCode());
+        var unconsumed = different.getT1().isOnError() ? a : b;
+        assertNotNull(features.tickets().find(AdmissionFixture.owner("alice-id"), unconsumed.prepareId()).orElseThrow().snapshot());
+        assertEquals(2, count("arte_ai_invocation"));
+    }
+
+    @Test
+    public void malformedModelOutputRemainsAResultWithoutWritableText() {
+        var features = preparedActions();
+        var cases = Map.of(
+                "示例说明", PreparedActionService.InvalidReason.INVALID_JSON,
+                "```json\n{\"text\":\"示例\"}\n```", PreparedActionService.InvalidReason.INVALID_JSON,
+                "{\"text\":\"a\",\"text\":\"b\"}", PreparedActionService.InvalidReason.INVALID_JSON,
+                "{\"text\":\"a\"} {}", PreparedActionService.InvalidReason.INVALID_JSON,
+                "{\"text\":\"a\",\"reason\":\"b\"}", PreparedActionService.InvalidReason.SCHEMA_MISMATCH,
+                "{\"text\":\" \"}", PreparedActionService.InvalidReason.SCHEMA_MISMATCH,
+                "{\"text\":\"🙂🙂🙂🙂🙂🙂🙂🙂🙂\"}", PreparedActionService.InvalidReason.LIMIT_EXCEEDED);
+        for (var example : cases.entrySet()) {
+            var runtime = fixture.context("alice", UUID.randomUUID().toString());
+            var preview = features.service().prepare(continuation(), runtime).block(WAIT);
+            var accepted = features.service().submitPrepared(preview.prepareId(), runtime).block(WAIT);
+            dispatch(accepted, call -> Flux.just(writingResult(example.getKey())));
+            var result = features.service().result(accepted.executionId(), runtime).block(WAIT);
+            assertEquals(result.toString(), PreparedActionService.Status.INVALID_OUTPUT, result.status());
+            assertEquals(result.toString(), example.getValue(), result.reason());
+            assertNull(result.value());
+            assertNotNull(result.resultDigest());
+        }
+    }
+
+    @Test
+    public void partialAndMissingOutputHaveDifferentResultStates() {
+        var features = preparedActions();
+        var context = fixture.context("alice", "partial");
+        var preview = features.service().prepare(continuation(), context).block(WAIT);
+        var accepted = features.service().submitPrepared(preview.prepareId(), context).block(WAIT);
+        dispatch(accepted, call -> Flux.just(writingResult("{\"text\":\"半段", false)));
+        var partial = features.service().result(accepted.executionId(), context).block(WAIT);
+        assertEquals(PreparedActionService.Status.INVALID_OUTPUT, partial.status());
+        assertEquals(PreparedActionService.InvalidReason.INCOMPLETE, partial.reason());
+        assertNull(partial.value());
+
+        var next = fixture.context("alice", "no-output");
+        var second = features.service().prepare(continuation(), next).block(WAIT);
+        var denied = features.service().submitPrepared(second.prepareId(), next).block(WAIT);
+        source.deniedTransaction = ResourceContextAdapter.Purpose.DISPATCH;
+        dispatch(denied, call -> {
+            fail("Revoked sources must not be sent");
+            return Flux.empty();
+        });
+        var none = features.service().result(denied.executionId(), next).block(WAIT);
+        assertEquals(PreparedActionService.Status.NO_RESULT, none.status());
+        assertNull(none.resultDigest());
+    }
+
+    private record PreparedFeatures(PreparedActionService service, ActionConfigurationService configurations,
+                                    JdbcPreparedActionStore tickets) {
+    }
+
+    private static final com.arte.ainew.spi.auth.ActionConfigurationAccess.Session ALICE_CONFIG =
+            new com.arte.ainew.spi.auth.ActionConfigurationAccess.Session() {
+                @Override
+                public <T> T inCurrentTransaction(Scope scope, Function<ExecutionOwner, T> operation) {
+                    return operation.apply(AdmissionFixture.owner("alice-id"));
+                }
+            };
+
+    private PreparedFeatures preparedActions() {
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-action-configuration-migration.sql"),
+                new ClassPathResource("arte-ai-action-preparation-migration.sql")).execute(db);
+        var nodes = JsonNodeFactory.instance;
+        var bool = ActionPresetDefinition.Kind.BOOLEAN;
+        var integer = ActionPresetDefinition.Kind.INTEGER;
+        var definition = new ActionPresetDefinition(CONTINUE, "续写", Map.of(
+                "minCharacters", new ActionPresetDefinition.Field("最少字数", integer, nodes.numberNode(3), 1, 800),
+                "maxCharacters", new ActionPresetDefinition.Field("最多字数", integer, nodes.numberNode(8), 1, 800),
+                "includeBefore", new ActionPresetDefinition.Field("附前文", bool, nodes.booleanNode(false), 0, 0),
+                "includeAfter", new ActionPresetDefinition.Field("附后文", bool, nodes.booleanNode(false), 0, 0),
+                "beforePercent", new ActionPresetDefinition.Field("前文比例", integer, nodes.numberNode(75), 0, 100),
+                "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096)),
+                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")));
+
+        var jdbcTransaction = new TransactionTemplate(new DataSourceTransactionManager(db));
+        var transactions = new PublicTransactionRunner() {
+            @Override
+            public <T> T required(Supplier<T> work) {
+                return jdbcTransaction.execute(status -> work.get());
+            }
+
+            @Override
+            public <T> T readOnly(Supplier<T> work) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean isReadOnly() {
+                return TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+            }
+
+            @Override
+            public boolean isTransactionActive() {
+                return TransactionSynchronizationManager.isActualTransactionActive() && TransactionSynchronizationManager.hasResource(db);
+            }
+
+            @Override
+            public <T> T resource(Object key, Supplier<T> factory) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void markRollbackOnly() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        var gateway = new ModelGateway() {
+            @Override
+            public boolean supportsTextChat(com.arte.ainew.pojo.control.ResolvedBinding binding,
+                                            com.arte.ainew.pojo.control.ConnectionDefinition connection) {
+                return true;
+            }
+
+            @Override
+            public Flux<GenerationSignal> generate(com.arte.ainew.pojo.execution.GatewayCall<GenerationRequest> call) {
+                throw new AssertionError("Preparing a writing action cannot dispatch");
+            }
+        };
+        var configs = new ActionConfigurationService(List.of(definition), new JdbcActionConfigurationStore(db), transactions, scheduler);
+        var tickets = new JdbcPreparedActionStore(db, fixture.codec);
+        var service = new DefaultPreparedActionService(List.of(new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512)),
+                configs, tickets, fixture.authorization, fixture.catalog, fixture.catalog.policyProvider(), fixture.properties.limits(),
+                fixture.catalog.readAdapter(), null, gateway, fixture.executions, fixture.catalog.admissionGuard(), fixture.coordinator,
+                new DefaultExecutionControl(fixture.authorization, fixture.executions, fixture.coordinator), fixture.executions,
+                fixture.payloads, transactions, scheduler, Clock.systemUTC());
+        return new PreparedFeatures(service, configs, tickets);
+    }
+
+    private static PreparedActionService.Intent continuation() {
+        return new PreparedActionService.Intent("continue", TARGET, BEFORE, AFTER, List.of(),
+                Map.of("includeBefore", JsonNodeFactory.instance.booleanNode(true),
+                        "includeAfter", JsonNodeFactory.instance.booleanNode(true)),
+                "原样 {{@task.target_chars@}}", AdmissionFixture.CAP, AdmissionFixture.BINDING, 768, 128);
+    }
+
+    private static GenerationSignal.Result writingResult(String output) {
+        return writingResult(output, true);
+    }
+
+    private static GenerationSignal.Result writingResult(String output, boolean complete) {
+        return new GenerationSignal.Result(new ModelResult("reply",
+                new ModelResult.ModelIdentity("test-provider", "test-model", null),
+                List.of(new ChatMessage("reply", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(output)), List.of(), null)),
+                complete ? ModelResult.FinishReason.STOP : ModelResult.FinishReason.LENGTH, complete, null,
+                new Usage(Usage.Basis.PROVIDER_REPORTED, 5L, 2L, 7L), List.of()));
+    }
+
+    private static void assertRejected(ResultCodeEnum code, Mono<?> operation) {
+        assertEquals(code, assertThrows(AdmissionException.class, () -> operation.block(WAIT)).getResultCode());
+    }
+
     private static com.arte.ainew.pojo.entry.ChatCommands.Intent intent(String conversation, long version, String text,
                                                                         List<com.arte.ainew.pojo.context.ResourceSelection> resources, ContextRequest.HistoryMode mode,
                                                                         com.arte.ainew.pojo.context.ResultSelection rewrite) {
@@ -356,7 +637,10 @@ public class ResourceContextIntegrationTest {
         }
 
         String text(ResourceVersionRef resource) {
-            return resource.equals(TARGET) ? "目标🙂" : "参考🙂".repeat(175);
+            if (resource.equals(TARGET)) return "目标🙂";
+            if (resource.equals(BEFORE)) return "远处" + "前文🙂".repeat(175) + "最近";
+            if (resource.equals(AFTER)) return "最近" + "后文🙂".repeat(175) + "远处";
+            return "参考🙂".repeat(175);
         }
 
         @Override

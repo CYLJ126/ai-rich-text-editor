@@ -67,14 +67,15 @@ public final class ResourceContexts {
     }
 
     /**
-     * 校验受理的实际摘录来自已授权的固定范围，包含可裁剪的前缀。
+     * 校验受理的实际摘录来自已授权的固定范围。准备动作的前文从靠近目标的末端保留，其余裁剪保留开头。
      */
     public Mono<Void> verifyForAdmission(ContextSnapshot snapshot, ExecutionContext context) {
         return authorize(snapshot.sources(), Purpose.ADMISSION, context)
                 .thenMany(Flux.fromIterable(snapshot.fragments()).concatMap(fragment ->
                         resolve(fragment.source().resource(), snapshot.budget(), context).doOnNext(resolved -> {
-                            if (fragment.originalCharacters() != resolved.text().length()
-                                    || !resolved.text().startsWith(fragment.text())) {
+                            boolean matches = snapshot.preparedAction() != null && fragment.origin() == ContextSnapshot.Origin.BEFORE
+                                    ? resolved.text().endsWith(fragment.text()) : resolved.text().startsWith(fragment.text());
+                            if (fragment.originalCharacters() != resolved.text().length() || !matches) {
                                 throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
                             }
                         }))).then();

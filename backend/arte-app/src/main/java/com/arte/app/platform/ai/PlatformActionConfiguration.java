@@ -1,10 +1,27 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
+import com.arte.ainew.api.entry.PreparedActionService;
+import com.arte.ainew.api.entry.WritingActionDefinition;
+import com.arte.ainew.api.execution.BudgetService;
+import com.arte.ainew.api.execution.ExecutionControl;
+import com.arte.ainew.api.execution.InvocationCoordinator;
+import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.entry.ActionConfigurationService;
+import com.arte.ainew.application.entry.DefaultPreparedActionService;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
+import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ainew.spi.auth.ActionConfigurationAccess;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
+import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.application.access.DefaultAuthorizationService;
@@ -24,6 +41,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import reactor.core.scheduler.Scheduler;
 
 import javax.sql.DataSource;
+import java.time.Clock;
 import java.util.List;
 import java.util.function.Function;
 
@@ -48,6 +66,23 @@ public class PlatformActionConfiguration {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Action configuration requires appDataSource");
         return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
+    PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions, ActionConfigurationService configurations,
+                                                @Qualifier("appDataSource") DataSource source, AdmissionAuthorization authorization,
+                                                BindingManager bindings, AiExecutionPolicyProvider policies, NewAiProperties properties,
+                                                PublishedAiCatalog catalog, @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
+                                                ObjectProvider<ModelGateway> gateway, BudgetService budgets,
+                                                AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
+                                                ExecutionStore executions, ExecutionRecordCodec codec, ExecutionResultStore results,
+                                                @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
+        return new DefaultPreparedActionService(definitions.orderedStream().toList(), configurations, new JdbcPreparedActionStore(source, codec),
+                authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
+                guard, coordinator,
+                control, executions, results, transactions, scheduler, clock);
     }
 
     @Bean

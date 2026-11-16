@@ -152,6 +152,36 @@ public final class ActionConfigurationService {
         });
     }
 
+    public record Effective(Active active, Map<String, JsonNode> values) {
+    }
+
+    public Mono<Effective> effective(ExecutionOwner owner, String entryId, Map<String, JsonNode> overrides) {
+        return Mono.fromCallable(() -> {
+            var definition = definition(entryId);
+            String id = id(owner, entryId);
+            var active = active(definition, store.state(id));
+            if (!active.available()) throw new AdmissionException(AI_VERSION_CONFLICT);
+            var values = new TreeMap<String, JsonNode>();
+            if (active.ref() != null) {
+                var revision = store.revision(id, entryId, active.ref());
+                if (revision == null || !revision.definitionRef().equals(active.definitionRef()))
+                    throw new AdmissionException(AI_VERSION_CONFLICT);
+                values.putAll(revision.overrides());
+            }
+            values.putAll(overrides);
+            validateOverrides(definition, values);
+            definition.fields().forEach((name, field) -> values.putIfAbsent(name, field.defaultValue()));
+            return new Effective(active, Map.copyOf(values));
+        }).subscribeOn(scheduler);
+    }
+
+    public void requireActiveInCurrentTransaction(ExecutionOwner owner, Active expected) {
+        transactions.requireWritable();
+        String entryId = expected.definitionRef().id();
+        if (!active(definition(entryId), store.lock(id(owner, entryId))).equals(expected))
+            throw new AdmissionException(AI_VERSION_CONFLICT);
+    }
+
     private Receipt write(String id, String key, String operation, Object intent, long expected,
                           java.util.function.BiFunction<String, State, Receipt> work) {
         ContractChecks.id(key, "operationKey");

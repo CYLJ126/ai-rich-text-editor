@@ -1,0 +1,74 @@
+package com.arte.ainew.api.entry;
+
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.reference.SourceRef;
+import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 可信业务入口使用固定资料准备并受理 Action。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/16 11:40 ✾
+ */
+public interface PreparedActionService {
+
+    Mono<Preview> prepare(Intent intent, ExecutionContext context);
+
+    Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context);
+
+    Mono<AcceptedExecution> receipt(String prepareId, ExecutionContext context);
+
+    Mono<Result> result(String invocationId, ExecutionContext context);
+
+    record Intent(String entryId, ResourceVersionRef target, ResourceVersionRef before, ResourceVersionRef after,
+                  List<ResourceVersionRef> references, Map<String, JsonNode> overrides, String instruction,
+                  DefinitionRef capability, DefinitionRef binding, long maxInputTokens, int maxOutputTokens) {
+        public Intent {
+            ContractChecks.id(entryId, "entryId");
+            Objects.requireNonNull(target);
+            references = ContractChecks.list(references, "references", 0, 8);
+            ContractChecks.unique(references, "references");
+            overrides = Map.copyOf(overrides);
+            ContractChecks.require(overrides.size() <= 16, "Too many overrides");
+            instruction = instruction == null ? "" : instruction;
+            ContractChecks.require(instruction.length() <= 4096, "Task instruction exceeds limit");
+            Objects.requireNonNull(capability).requireType("capability");
+            Objects.requireNonNull(binding).requireType("binding");
+            ContractChecks.range(maxInputTokens, "maxInputTokens", 1, 10_000_000);
+            ContractChecks.range(maxOutputTokens, "maxOutputTokens", 1, 1_000_000);
+            ContractChecks.require((before == null || before.rangeRef() != null)
+                    && (after == null || after.rangeRef() != null), "Adjacent material requires a fixed range");
+        }
+    }
+
+    record Material(ContextSnapshot.Origin role, SourceRef source, long includedCharacters, String excerpt) {
+    }
+
+    record Preview(String prepareId, Instant expiresAt, ActionConfigurations.Active action,
+                   String contentDigest, List<Material> materials, List<ContextSnapshot.Truncation> truncations,
+                   long estimatedInputTokens, Money maximumFee) {
+    }
+
+    enum Status {PENDING, VALID, INVALID_OUTPUT, NO_RESULT}
+
+    enum InvalidReason {INCOMPLETE, INVALID_JSON, SCHEMA_MISMATCH, LIMIT_EXCEEDED}
+
+    record WritingText(String text) {
+    }
+
+    record Result(String invocationId, DefinitionRef definitionRef, DefinitionRef schemaRef, String resultDigest,
+                  List<SourceRef> sources, Status status, WritingText value, InvalidReason reason) {
+    }
+}

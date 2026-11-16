@@ -29,6 +29,13 @@ public interface InvocationCoordinator {
     Mono<AcceptedExecution> submit(InvocationSubmission<?> submission);
 
     /**
+     * 在调用及派发消息的受理事务中消费服务端准备凭证。
+     */
+    default Mono<AcceptedExecution> submitPreparedAction(InvocationSubmission<?> submission, Runnable claim) {
+        return Mono.error(new UnsupportedOperationException("Prepared action admission unavailable"));
+    }
+
+    /**
      * 仅供内部 Worker 处理已领取的 DISPATCH Outbox 消息。
      * 检查消息仍属于当前 Worker，且领取有效期未过，再取得 Attempt 执行资格并预留预算。
      * 发送前将“可能已发送”的 dispatch 标记成功提交数据库；协调失败处理、安全重试、结果保存、最终状态及结算。

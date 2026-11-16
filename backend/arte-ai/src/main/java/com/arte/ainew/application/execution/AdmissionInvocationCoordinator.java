@@ -64,9 +64,25 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
 
     @Override
     public Mono<AcceptedExecution> submit(InvocationSubmission<?> submission) {
+        return submit(submission, null);
+    }
+
+    @Override
+    public Mono<AcceptedExecution> submitPreparedAction(InvocationSubmission<?> submission, Runnable claim) {
+        return submit(submission, java.util.Objects.requireNonNull(claim));
+    }
+
+    private Mono<AcceptedExecution> submit(InvocationSubmission<?> submission, Runnable claim) {
+        var action = submission.snapshot() == null ? null : submission.snapshot().preparedAction();
+        if ((action == null) != (claim == null) || action != null && (submission.conversation() != null
+                || submission.request().context().parentExecutionId() != null || submission.snapshot().sources().isEmpty()
+                || !(submission.request().input() instanceof GenerationRequest generation)
+                || !action.equals(generation.action()) || !generation.tools().isEmpty())) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT));
+        }
         Set<String> requiredAuthorizations = submission.conversation() == null
                 ? Set.of(AdmissionAuthorization.INVOKE) : Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION);
-        boolean needFresh = submission.request().context().parentExecutionId() != null;
+        boolean needFresh = claim != null || submission.request().context().parentExecutionId() != null;
         return admissionAuthorization.prepare(submission.request().context(), requiredAuthorizations, needFresh,
                         current -> {
                             // 普通受理复用本次可信预检，最终资格由 accept 的原写事务当前复核；模型子调用单独准备自己的范围。
@@ -80,11 +96,11 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             var refreshed = new InvocationSubmission<>(request, submission.snapshot(), submission.conversation(),
                                     submission.newTurn(), submission.replacesInvocationId());
                             var validation = capabilityCatalog.validate(request);
-                            if (submission.snapshot().assistant() != null) {
+                            if (submission.snapshot().hasSystemMessage()) {
                                 validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, submission.snapshot()));
                             }
                             return validation.then(bindingManager.resolve(request.binding(), request.capability(), current))
-                                    .flatMap(binding -> admit(refreshed, binding));
+                                    .flatMap(binding -> admit(refreshed, binding, claim));
                         })
                 .doOnError(error -> log.warn("AI admission failed, invocationId={}, traceId={}, capabilityId={}, code={}, type={}",
                         submission.request().context().executionId(), submission.request().context().traceId(), submission.request().capability().id(),
@@ -109,12 +125,12 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         this.definitions = definitions;
     }
 
-    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding) {
+    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, Runnable claim) {
         return policies.current(submission.request().context()).flatMap(policy -> admit(submission, binding,
-                policy.intersect(ExecutionPolicies.from(properties.limits()))));
+                policy.intersect(ExecutionPolicies.from(properties.limits())), claim));
     }
 
-    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, AiExecutionPolicy policy) {
+    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, AiExecutionPolicy policy, Runnable claim) {
         var request = submission.request();
         var snapshot = submission.snapshot();
         if (request.context().parentExecutionId() == null) {
@@ -194,6 +210,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                                                             snapshot.sources().stream().map(SourceRef::resource).toList(),
                                                             Purpose.ADMISSION, request.context());
                                                 }, () -> {
+                                                    if (claim != null) claim.run();
                                                     var stored = contextSnapshotStore.putInCurrentTransaction(owner, snapshot);
                                                     if (!stored.successful()) {
                                                         throw AdmissionException.fromStoreRejection(stored.code());

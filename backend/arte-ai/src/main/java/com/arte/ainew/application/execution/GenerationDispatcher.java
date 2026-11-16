@@ -211,7 +211,7 @@ public final class GenerationDispatcher {
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)))
                             .flatMap(snapshot -> {
                                 var validation = capabilities.validate(request);
-                                if (snapshot.assistant() != null) {
+                                if (snapshot.hasSystemMessage()) {
                                     validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, snapshot));
                                 }
                                 return validation.then(bindings.resolve(request.binding(), request.capability(), current))

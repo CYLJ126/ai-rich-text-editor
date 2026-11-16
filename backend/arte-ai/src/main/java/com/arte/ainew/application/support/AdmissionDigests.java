@@ -81,6 +81,7 @@ public final class AdmissionDigests {
                 "supersedesTurnId", turn == null ? null : turn.supersedesTurnId(),
                 "replacesInvocationId", submission.replacesInvocationId());
         if (submission.snapshot().lineage() != null) fields.put("chatLineage", submission.snapshot().lineage());
+        if (submission.snapshot().preparedAction() != null) fields.put("prepareId", submission.snapshot().snapshotId());
         if (options.spendLimit() != null) fields.put("spendLimit", options.spendLimit());
         if (generation.action() != null) {
             fields.put("action", generation.action());

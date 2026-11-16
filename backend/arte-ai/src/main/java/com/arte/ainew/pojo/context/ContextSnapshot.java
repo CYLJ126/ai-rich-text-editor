@@ -33,6 +33,7 @@ import java.util.stream.Stream;
  * @param contentDigest    最终规范化输入的 SHA-256 摘要，格式为 64 位小写十六进制，用于内容一致性核验，不等同于供应商协议请求正文的摘要。
  * @param createdAt        本快照的创建时间，不能为空，由服务端记录。
  * @param expiresAt        本快照作为新调用输入的有效期截止时间，不能为空且必须晚于 createdAt；过期禁止新调用；到期不代表自动删除持久化内容，也不代替当前授权检查。
+ * @param preparedAction  可信 Action 准备时固定的发布版本。旧版及普通会话保持为空。
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:08 ✾
  */
@@ -42,7 +43,21 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
                               List<Truncation> truncations, String contentDigest, Instant createdAt,
                               Instant expiresAt, AssistantSource assistant,
                               @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) ChatLineage lineage) implements Serializable {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) ChatLineage lineage,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef preparedAction) implements Serializable {
+
+    public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
+                           List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
+                           boolean estimatedTokens, String tokenizerVersion, List<Truncation> truncations,
+                           String contentDigest, Instant createdAt, Instant expiresAt, AssistantSource assistant,
+                           List<SourceRef> historySources, ChatLineage lineage) {
+        this(snapshotId, history, modelBinding, messages, fragments, budget, inputTokens, estimatedTokens,
+                tokenizerVersion, truncations, contentDigest, createdAt, expiresAt, assistant, historySources, lineage, null);
+    }
+
+    public boolean hasSystemMessage() {
+        return assistant != null || preparedAction != null;
+    }
 
     public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
                            List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
@@ -81,6 +96,8 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
      */
     public enum Origin {
         TARGET,
+        BEFORE,
+        AFTER,
         /**
          * 用户显式选入的资料。
          */
@@ -165,6 +182,11 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
         ContractChecks.id(snapshotId, "snapshotId");
         historySources = historySources == null ? List.of() : ContractChecks.list(historySources, "historySources", 0, ContractChecks.MAX_ITEMS);
         ContractChecks.unique(historySources, "historySources");
+        if (preparedAction != null) {
+            preparedAction.requireType("action");
+            ContractChecks.require(history == null && assistant == null && lineage == null && historySources.isEmpty(),
+                    "Prepared action requires a standalone snapshot");
+        }
         ContractChecks.require(history != null || historySources.isEmpty() || lineage != null && lineage.rewriteSource() != null, "History sources require selected turns");
         if (history != null) {
             ContractChecks.require(!history.turnIds().isEmpty(), "Snapshot history must list actual turns; use null for none");
