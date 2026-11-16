@@ -165,6 +165,11 @@ class ActionConfigurationIntegrationTest {
 
         MockMvc mvc = standaloneSetup(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
                 .setControllerAdvice(new ConversationExceptionHandler()).build();
+        var detail = mvc.perform(request("getConfiguration", "alice", """
+                {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue"}
+                """)).andReturn();
+        mvc.perform(asyncDispatch(detail)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.templateEditor.languageVersion").value("1"));
         String command = """
                 {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue","expectedVersion":"1",
                  "definitionRef":{"type":"action","id":"continue","version":"2"},"overrides":{},
@@ -197,7 +202,7 @@ class ActionConfigurationIntegrationTest {
                 "instruction", new ActionPresetDefinition.Field("个人写作要求", ActionPresetDefinition.Kind.TEXT, NODES.stringNode(""), 0, 4096)),
                 List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")), editor);
         return new ActionConfigurationService(List.of(definition), new JdbcActionConfigurationStore(source),
-                new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 10), scheduler, true);
+                new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 10), scheduler);
     }
 
     private static Session owner(String subject) {

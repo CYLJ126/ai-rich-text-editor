@@ -42,15 +42,9 @@ public final class ActionConfigurationService {
     private final JdbcActionConfigurationStore store;
     private final PublicTransactionRunner transactions;
     private final Scheduler scheduler;
-    private final boolean templatesEnabled;
 
     public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
                                       PublicTransactionRunner transactions, Scheduler scheduler) {
-        this(published, store, transactions, scheduler, false);
-    }
-
-    public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
-                                      PublicTransactionRunner transactions, Scheduler scheduler, boolean templatesEnabled) {
         for (var definition : published) {
             if (definitions.putIfAbsent(definition.definitionRef().id(), definition) != null)
                 throw new IllegalArgumentException("Duplicate configurable action");
@@ -58,7 +52,6 @@ public final class ActionConfigurationService {
         this.store = store;
         this.transactions = transactions;
         this.scheduler = scheduler;
-        this.templatesEnabled = templatesEnabled;
     }
 
     public Mono<Page<Summary>> list(Session session, Scope scope, String cursor, String keyword, VersionFilter versionFilter) {
@@ -102,7 +95,7 @@ public final class ActionConfigurationService {
                             .orElseGet(() -> store.revision(id, entryId, active.ref()))
                     : null;
             return new Detail(definition, Long.toString(state.version()), active, new Page<>(page, next), activeRevision,
-                    templatesEnabled ? definition.templateEditor() : null);
+                    definition.templateEditor());
         });
     }
 
@@ -115,13 +108,9 @@ public final class ActionConfigurationService {
         });
     }
 
-    public boolean templatesEnabled() {
-        return templatesEnabled;
-    }
-
     private ActionPresetDefinition templateDefinition(String entryId, DefinitionRef base) {
         var definition = definition(entryId);
-        if (!templatesEnabled || definition.templateEditor() == null)
+        if (definition.templateEditor() == null)
             throw new AdmissionException(AI_ACTION_NOT_FOUND);
         if (!definition.definitionRef().equals(base)) throw new AdmissionException(AI_VERSION_CONFLICT);
         return definition;

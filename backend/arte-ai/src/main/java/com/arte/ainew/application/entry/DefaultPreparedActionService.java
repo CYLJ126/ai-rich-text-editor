@@ -154,7 +154,6 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                                                      boolean compareWithDefault, Instant sourceExpiry,
                                                                      ExecutionContext context) {
         return Mono.defer(() -> {
-            if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
             if (context.parentExecutionId() != null || context.budgetRef() == null)
                 throw new AdmissionException(AI_INVALID_ACTION_INPUT);
             var preview = new ExecutionContext(context.executionId(), context.traceId(), context.authorization(), context.deadline(),
@@ -349,7 +348,6 @@ public final class DefaultPreparedActionService implements PreparedActionService
     public Mono<AcceptedExecution> submitTemplateTrial(String prepareId, ExecutionContext context) {
         return withTicket(prepareId, context, true, (current, ticket) -> accepted(prepareId, current, ticket)
                 .switchIfEmpty(Mono.defer(() -> {
-                    if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
                     var plan = ticket.plan();
                     var fixed = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), plan.options().deadline(),
                             null, plan.budgetRef(), current.releaseRef(), current.idempotencyKey());

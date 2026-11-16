@@ -167,9 +167,7 @@ class ArticleAiConfiguration {
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
                                       ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
                                       ObjectProvider<ArticleGovernanceService> governance, ObjectProvider<PreparedActionService> prepared,
-                                      ListableBeanFactory beans, ArticleAiContextAdapter sources,
-                                      @org.springframework.beans.factory.annotation.Value("${arte.ai-new-action-template.enabled:false}")
-                                      boolean templatesEnabled) {
+                                      ListableBeanFactory beans, ArticleAiContextAdapter sources) {
         var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
                 collections.getIfAvailable(), governance.getIfAvailable());
@@ -178,8 +176,7 @@ class ArticleAiConfiguration {
         if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
             throw new IllegalStateException("Prepared article actions require a shared DataSource");
         }
-        service.preparedActions(action);
-        return templatesEnabled ? service.templateTrials(sources) : service;
+        return service.preparedActions(action).templateTrials(sources);
     }
 
     @Bean

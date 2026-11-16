@@ -802,7 +802,7 @@ public class ResourceContextIntegrationTest {
                 "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096),
                 "style", new ActionPresetDefinition.Field("风格", ActionPresetDefinition.Kind.TEXT, nodes.stringNode("简洁"), 0, 120)), List.of());
         var definitions = Stream.concat(Stream.of(definition, list), Stream.of(additional)).toList();
-        var configs = new ActionConfigurationService(definitions, new JdbcActionConfigurationStore(db), transactions, scheduler, true);
+        var configs = new ActionConfigurationService(definitions, new JdbcActionConfigurationStore(db), transactions, scheduler);
         var tickets = new JdbcPreparedActionStore(db, fixture.codec);
         var service = new DefaultPreparedActionService(List.of(
                         new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512),

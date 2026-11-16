@@ -137,7 +137,7 @@ arte.article.search.enabled=false
 arte.article.ai-context.enabled=false
 # 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
 arte.article.ai-writing.enabled=false
-# 新版续写和标题建议共用此开关。启用前迁移 AI 任务配置、AI 执行准备凭证和文章准备记录，并升级生成 Worker。
+# 新版续写、标题建议及续写消息模板共用此开关。已有任务配置表先应用消息模板升级 SQL，启用前迁移准备凭证并升级生成 Worker。
 arte.ai-new-action.enabled=false
 # AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
 arte.article.ai-chat-proposal.enabled=true

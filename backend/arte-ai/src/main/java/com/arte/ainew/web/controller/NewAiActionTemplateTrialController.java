@@ -5,7 +5,6 @@ import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.entry.ActionConfigurationService;
 import com.arte.ainew.application.entry.ActionTemplateSamples;
-import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.spi.auth.ActionConfigurationAccess;
 import com.arte.ainew.web.NewAiHttpContext;
@@ -28,8 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-
-import static com.arte.core.enums.ResultCodeEnum.AI_ACTION_NOT_FOUND;
 
 /**
  * 配置页固定示例以及独立的试跑受理和恢复接口。
@@ -85,7 +82,6 @@ public class NewAiActionTemplateTrialController {
     @PostMapping("/templateSamples")
     public Mono<ResultContext<List<ActionTemplateSamples.SampleInfo>>> samples(Authentication authentication,
                                                                                @Valid @RequestBody SampleQuery body) {
-        if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
         return configurations.detail(access.capture(authentication), body.scope(), body.entryId(), null)
                 .map(detail -> ResultContext.success(samples.catalog(body.entryId())));
     }
@@ -94,7 +90,6 @@ public class NewAiActionTemplateTrialController {
     public Mono<ResultContext<ActionTemplateTrial.Comparison>> prepare(@Valid @RequestBody Prepare body,
                                                                        HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
         var sample = samples.get(body.entryId(), body.sampleId());
         var intent = new PreparedActionService.Intent(body.entryId(), samples.reference(sample, "target"),
                 samples.reference(sample, "before"), samples.reference(sample, "after"), List.of(), Map.of(), body.instruction(),

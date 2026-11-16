@@ -70,12 +70,10 @@ public class PlatformActionConfiguration {
                                                           @Qualifier("appDataSource") DataSource source,
                                                           @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                          NewAiProperties properties,
-                                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-new-action-template.enabled:false}")
-                                                          boolean templatesEnabled) {
+                                                          NewAiProperties properties) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Action configuration requires appDataSource");
-        return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler, templatesEnabled);
+        return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler);
     }
 
     @Bean
