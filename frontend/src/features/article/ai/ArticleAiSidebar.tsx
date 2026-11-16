@@ -34,7 +34,7 @@ import './articleAiSidebar.css';
 type Tab = 'tasks' | 'directory' | 'settings' | 'messages';
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
-  onNavigate: (open: () => void) => void;
+  onNavigate: (open: () => void, description?: string) => void;
 };
 
 const t = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;

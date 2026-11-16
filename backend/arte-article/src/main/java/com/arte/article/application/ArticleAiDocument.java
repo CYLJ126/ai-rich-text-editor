@@ -12,6 +12,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -123,6 +125,41 @@ final class ArticleAiDocument {
         return true;
     }
 
+    record Adjacent(Range before, Range after) {
+    }
+
+    static Adjacent adjacentRanges(String canonical, String nodeId) {
+        var ranges = new ArrayList<Range>();
+        collectTextRanges(JSON.readTree(canonical), ranges);
+        for (int i = 0; i < ranges.size(); i++) {
+            if (ranges.get(i).nodeId().equals(nodeId)) {
+                return new Adjacent(i > 0 ? ranges.get(i - 1) : null,
+                        i + 1 < ranges.size() ? ranges.get(i + 1) : null);
+            }
+        }
+        return new Adjacent(null, null);
+    }
+
+    private static void collectTextRanges(JsonNode node, List<Range> ranges) {
+        var children = node.path("content");
+        String id = node.path("attrs").path("nodeId").asString(null);
+        if (id != null && Set.of("paragraph", "heading").contains(node.path("type").asString())) {
+            var text = new StringBuilder();
+            for (var child : children) {
+                switch (child.path("type").asString()) {
+                    case "text" -> text.append(child.path("text").asString());
+                    case "hardBreak" -> text.append('\n');
+                    default -> {
+                        return;
+                    }
+                }
+            }
+            if (!text.toString().isBlank()) ranges.add(new Range(id, 0, text.length()));
+        } else {
+            for (var child : children) collectTextRanges(child, ranges);
+        }
+    }
+
     static DocumentInput replace(String canonical, Range range, boolean insert, String fragment) {
         ObjectNode document = (ObjectNode) JSON.readTree(canonical);
         ObjectNode node = textBlock(document, range.nodeId());
@@ -130,9 +167,7 @@ final class ArticleAiDocument {
         if (node == null || selected == null) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
-        if (insert && !selected.endsWith("\n") && !normalize(fragment).startsWith("\n")) {
-            fragment = "\n" + fragment;
-        }
+        if (insert) fragment = continuationInsertion(selected, fragment);
         int from = insert ? range.to() : range.from();
         int to = range.to();
         ArrayNode output = JSON.createArrayNode();
@@ -170,6 +205,36 @@ final class ArticleAiDocument {
         }
         node.set("content", output);
         return input(document);
+    }
+
+    static String continuationInsertion(String selected, String fragment) {
+        String text = normalize(fragment);
+        return selected.endsWith("\n") || text.startsWith("\n") ? text : "\n" + text;
+    }
+
+    static DocumentInput removeContinuation(String canonical, String nodeId, String inserted, String preceding) {
+        ObjectNode node = textBlock(JSON.readTree(canonical), nodeId);
+        String text = ArticleAnchors.nodeText(canonical, nodeId);
+        if (node == null || text == null || inserted.isBlank()) throw new ArticleFailure(STALE_ANCHOR);
+        int from = text.indexOf(inserted);
+        if (from < 0 || text.indexOf(inserted, from + 1) >= 0 || from < preceding.length()
+                || !text.regionMatches(from - preceding.length(), preceding, 0, preceding.length())) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        int to = from + inserted.length();
+        int offset = 0;
+        for (var child : node.path("content")) {
+            var type = child.path("type").asString();
+            int size = switch (type) {
+                case "text" -> child.path("text").asString().length();
+                case "hardBreak" -> 1;
+                default -> throw new ArticleFailure(STALE_ANCHOR);
+            };
+            if (offset < to && offset + size > from && !child.path("marks").isEmpty())
+                throw new ArticleFailure(STALE_ANCHOR);
+            offset += size;
+        }
+        return replace(canonical, new Range(nodeId, from, to), false, "");
     }
 
     private static ObjectNode textBlock(JsonNode parent, String nodeId) {

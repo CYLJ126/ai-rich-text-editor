@@ -45,16 +45,22 @@ import {
   type ArticleAiSelection,
   type ArticleAiSubmit,
   type ArticleAiTask,
+  type ArticleAiTaskAvailability,
+  type ArticleAiTaskPreview,
   type ArticleChatContext,
   type ArticleSectionSummary,
   createArticleConversation,
   getArticleSection,
   listArticleAi,
+  listArticleAiTasks,
   listArticleConversations,
+  prepareArticleAi,
+  prepareArticleAiRepeat,
   repeatArticleAi,
   resumeArticleAi,
   saveArticleSection,
   submitArticleAi,
+  undoArticleContinuation,
 } from '@/services/arte-article/ai';
 import {type Collection, listCollections,} from '@/services/arte-article/organization';
 import {type WritingSettings, writingSettings} from '@/services/arte-article/governance';
@@ -112,6 +118,8 @@ export interface CapturedRange {
   text: string;
   before: string;
   after: string;
+  adjacentBefore?: string;
+  adjacentAfter?: string;
   base: ArticleAiBase;
 }
 
@@ -151,10 +159,22 @@ export interface ArticleAiPanelProps {
   ): Promise<void>;
 
   onAdoptionPendingChange?(pending: boolean): void;
+
+  onNavigate?(open: () => void, description?: string): void;
 }
 
 type Pending<T> = { key: string; input: T; base?: ArticleAiBase; metadataOnly?: boolean };
 const adoptionSyncedNotice = '已采纳并同步';
+const resultProblems = {
+  INCOMPLETE: '模型只返回了部分内容。',
+  INVALID_JSON: '模型返回的内容无法解析为 JSON。',
+  SCHEMA_MISMATCH: '模型返回的字段不符合续写格式。',
+  LIMIT_EXCEEDED: '生成内容超过续写字数上限。',
+};
+const materialLabels = {TARGET: '目标正文', BEFORE: '附前文', AFTER: '附后文', USER_SELECTED: '参考资料'};
+const preparedSelectionLabel = (action: NonNullable<ArticleAiTaskAvailability['action']>) =>
+  action.ref ? `个人修订 ${action.ref.presetRevision}` : '系统默认';
+
 const description = (failure: unknown) =>
   failure instanceof Error ? failure.message : '操作暂不可用';
 const explicitRejection = (failure: unknown) =>
@@ -211,6 +231,19 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const [before, setBefore] = useState(false);
   const [after, setAfter] = useState(false);
   const [task, setTask] = useState<ArticleAiTask>(actionTask ?? 'POLISH');
+  const [taskAvailability, setTaskAvailability] = useState<ArticleAiTaskAvailability>();
+  const [taskDiscovery, setTaskDiscovery] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [preparation, setPreparation] = useState<{
+    value: ArticleAiTaskPreview;
+    input: ArticleAiSubmit;
+    key: string
+  }>();
+  const [repeatPreparation, setRepeatPreparation] = useState<{
+    value: ArticleAiTaskPreview;
+    input: ArticleAiSubmit;
+    invocationId: string
+  }>();
+  const [reversibleAdoption, setReversibleAdoption] = useState<string>();
   const [summaryMode, setSummaryMode] = useState<'formal' | 'section' | 'general'>('formal');
   const [language, setLanguage] = useState('');
   useEffect(() => {
@@ -325,11 +358,18 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           : material === 'CHAPTER'
             ? {material, base, headingId: heading}
             : {material: 'FULL', base};
+  const configuredContinuation = taskKind === 'CONTINUE' ? taskAvailability : undefined;
+  const isPreparedContinuation = !!configuredContinuation?.available;
+  const beforeText = currentRange?.before.trim() ? currentRange.before
+    : isPreparedContinuation ? currentRange?.adjacentBefore ?? '' : '';
+  const afterText = currentRange?.after.trim() ? currentRange.after
+    : isPreparedContinuation ? currentRange?.adjacentAfter ?? '' : '';
   const taskReady =
     props.clean &&
     (!(summaryAction || props.inlineTasks && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
     !!config &&
-    (taskSelection.material !== 'RANGE' || !!currentRange) &&
+    (taskSelection.material !== 'RANGE' || !!currentRange || isPreparedContinuation) &&
+    (taskKind !== 'CONTINUE' || taskDiscovery === 'ready' && (!configuredContinuation || configuredContinuation.available)) &&
     (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
     (taskKind !== 'SECTION_SUMMARY' || !base.draftId) &&
     (taskKind !== 'COMPARE' || references.length > 0) && taskInstruction.length <= 4096;
@@ -342,7 +382,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     ...(material === 'CHAPTER' ? {headingId: heading} : {}),
   };
   const formalSummary = !!summaryAction || !!props.inlineTasks && (preview ? preview.task === 'SUMMARIZE' : taskKind === 'SUMMARIZE');
-  const finalSummary = formalSummary && preview ? (edited ?? preview.text).replace(/\r\n?/g, '\n') : undefined;
+  const finalSummary = formalSummary && preview ? (edited ?? preview.text ?? '').replace(/\r\n?/g, '\n') : undefined;
   const invalidSummary = finalSummary !== undefined && (!finalSummary.trim() || finalSummary.length > 1000);
   const staleSummary = formalSummary && !!preview &&
     (preview.selection.base?.articleVersion !== base.articleVersion || preview.selection.base?.revisionNo !== base.revisionNo);
@@ -483,6 +523,42 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     sectionRevision,
   ]);
 
+  const preparationKey = (selected = currentRange) => JSON.stringify([
+    target, base, selected?.range, before, after, taskKind, taskInstruction, references, config, personalPreferences,
+  ]);
+  const preparedKey = preparationKey();
+  const confirmedPreparation = isPreparedContinuation && preparation?.key === preparedKey ? preparation : undefined;
+
+  useEffect(() => {
+    if (!open) {
+      setPreparation(undefined);
+      setRepeatPreparation(undefined);
+      activeRequest.current?.abort();
+      return;
+    }
+    const controller = new AbortController();
+    setTaskDiscovery('loading');
+    setTaskAvailability(undefined);
+    void listArticleAiTasks(target, {signal: controller.signal})
+      .then(({body}) => {
+        if (controller.signal.aborted) return;
+        setTaskAvailability(body.data.find(item => item.task === 'CONTINUE'));
+        setTaskDiscovery('ready');
+      })
+      .catch(failure => {
+        if (controller.signal.aborted) return;
+        setTaskDiscovery(failure instanceof AiApiError && failure.httpStatus === 404 ? 'ready' : 'error');
+      });
+    return () => controller.abort();
+  }, [open, target.articleId, target.scope.tenantId, target.scope.workspaceId, subjectId]);
+
+  useEffect(() => {
+    if (taskKind !== 'CONTINUE' || !taskAvailability) return;
+    setBefore(taskAvailability.includeBefore);
+    setAfter(taskAvailability.includeAfter);
+    setPreparation(undefined);
+  }, [taskKind, taskAvailability]);
+
   function applyConfig() {
     if (!selectedModel?.budgetRefs.includes(budget)) return;
     const next: ChatTestConfig = {
@@ -537,7 +613,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       if (!request.signal.aborted) setError(description(failure));
     } finally {
       activeRequest.current = undefined;
-      if (!request.signal.aborted) setWorking(false);
+      setWorking(false);
       if (adopting) props.onAdoptionPendingChange?.(false);
     }
   }
@@ -582,8 +658,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     try {
       setRange(props.capture(wholeBlock));
       setMaterial('RANGE');
-      setBefore(false);
-      setAfter(false);
+      setBefore(isPreparedContinuation && !!configuredContinuation?.includeBefore);
+      setAfter(isPreparedContinuation && !!configuredContinuation?.includeAfter);
+      setPreparation(undefined);
       setError('');
     } catch (failure) {
       setError(description(failure));
@@ -594,9 +671,31 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     if (waitingForTaskResult) return;
     if (!pendingTask) {
       if (!config || !taskReady) return;
+      if (confirmedPreparation) {
+        if (Date.parse(confirmedPreparation.value.preparation.expiresAt) > Date.now()) {
+          submitTask(confirmedPreparation.input);
+          return;
+        }
+        setPreparation(undefined);
+      }
+      let chosen = currentRange;
+      if (isPreparedContinuation && !chosen) {
+        try {
+          chosen = props.capture(true);
+          setRange(chosen);
+          setMaterial('RANGE');
+        } catch (failure) {
+          setError(description(failure));
+          return;
+        }
+      }
       const input: ArticleAiSubmit = {
         target,
-        selection: taskSelection,
+        selection: isPreparedContinuation && chosen ? {
+          material: 'RANGE', base, range: chosen.range,
+          before: before && !!(chosen.before.trim() || chosen.adjacentBefore?.trim()),
+          after: after && !!(chosen.after.trim() || chosen.adjacentAfter?.trim())
+        } : taskSelection,
         references,
         usePreferences: personalPreferences,
         task: taskKind,
@@ -608,7 +707,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         generation: {maxOutputTokens: Math.min(2048, config.maxOutputTokens), stopSequences: []},
         timeoutSeconds: config.timeoutSeconds,
       };
-      submitTask(input);
+      if (isPreparedContinuation) {
+        const key = preparationKey(chosen);
+        void run(async signal => {
+          const {body} = await prepareArticleAi(input, {signal});
+          signal.throwIfAborted();
+          setPreparation({value: body.data, input: {...input, prepareId: body.data.preparation.prepareId}, key});
+        });
+      } else submitTask(input);
       return;
     }
     submitTask();
@@ -635,6 +741,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         const operation = confirmed?.invocationId
           ? confirmed
           : (await submitArticleAi(next.input, next.key, {signal})).body.data;
+        signal.throwIfAborted();
+        setPreparation(undefined);
+        setRepeatPreparation(undefined);
         setSelectedOperation(operation);
         setRecent((items) => [
           operation,
@@ -647,6 +756,10 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         }
       } catch (failure) {
         if (explicitRejection(failure)) {
+          if (next.input.prepareId) {
+            setPreparation(undefined);
+            setRepeatPreparation(undefined);
+          }
           removeValue(key('task'));
           setPendingTask(null);
         }
@@ -672,12 +785,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   function propose(id: string) {
     void run(async (signal) => {
       const result = await articleAiProposal(target, id, {signal});
+      signal.throwIfAborted();
       if (summaryAction && result.body.data.task !== 'SUMMARIZE') {
         throw new Error('当前结果无法作为文章摘要采纳。');
       }
       setPreview(result.body.data);
       setEdited(undefined);
-      setDestination((summaryAction || props.inlineTasks && result.body.data.task === 'SUMMARIZE') ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
+      setDestination(result.body.data.resultStatus ? 'EDITOR'
+        : (summaryAction || props.inlineTasks && result.body.data.task === 'SUMMARIZE') ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
     });
   }
 
@@ -686,7 +801,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       let next = pendingAdoption;
       if (!next) {
         if (
-          !preview ||
+          !preview?.resultDigest ||
+          (preview.resultStatus !== undefined && preview.resultStatus !== 'VALID' && (!preview.rawResult || !edited?.trim())) ||
           (formalSummary && (invalidSummary || staleSummary || !!base.draftId)) ||
           (destination === 'EXISTING_ARTICLE' && !existingId) ||
           (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(destination) &&
@@ -750,6 +866,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       signal.throwIfAborted();
       if (props.inlineTasks || next.metadataOnly) await props.onAdopt(value, next.base, next.metadataOnly);
       else await props.onAdopt(value, next.base);
+      if (value.continuation) setReversibleAdoption(next.key);
       removeValue(key('adopt'));
       setPendingAdoption(null);
       setPreview(undefined);
@@ -762,6 +879,40 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
             : adoptionSyncedNotice,
       );
     }, true);
+  }
+
+  function prepareRepeat(id: string) {
+    void run(async signal => {
+      const {body} = await prepareArticleAiRepeat(target, id, {signal});
+      signal.throwIfAborted();
+      const input = body.data.request;
+      if (!input?.prepareId) throw new Error('服务端未返回原任务的准备凭证。');
+      setRepeatPreparation({value: body.data, input, invocationId: id});
+    });
+  }
+
+  function undoContinuation() {
+    if (!reversibleAdoption || !props.clean || !props.editable) return;
+    void run(async signal => {
+      const {body} = await undoArticleContinuation(target, reversibleAdoption, props.instance, {signal});
+      signal.throwIfAborted();
+      await props.onAdopt(body.data.value, base);
+      setReversibleAdoption(undefined);
+      setNotice('已撤销本次续写');
+    }, true);
+  }
+
+  function preparationMaterials(value: ArticleAiTaskPreview, title: string) {
+    const {action, materials, truncations, maximumFee} = value.preparation;
+    return <section aria-label={title} className="space-y-2 rounded border p-2 text-xs">
+      <Typography.Text strong>{title} · {preparedSelectionLabel(action)}</Typography.Text>
+      {materials.map(material => <div key={material.source.citationId}>
+        <div>{materialLabels[material.role]} · {material.includedCharacters} 字符</div>
+        <div className="max-h-24 overflow-auto whitespace-pre-wrap">{material.excerpt}</div>
+      </div>)}
+      {truncations.length > 0 && <div>已按输入额度裁剪相邻资料。</div>}
+      <div>费用上限 {maximumFee.amount} {maximumFee.currency}</div>
+    </section>;
   }
 
   const scopeLabel = base.draftId
@@ -1119,7 +1270,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                           <input
                             type="checkbox"
                             checked={before}
-                            disabled={!currentRange.before.trim()}
+                            disabled={!beforeText.trim()}
                             onChange={(event) =>
                               setBefore(event.target.checked)
                             }
@@ -1130,27 +1281,27 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                           <input
                             type="checkbox"
                             checked={after}
-                            disabled={!currentRange.after.trim()}
+                            disabled={!afterText.trim()}
                             onChange={(event) => setAfter(event.target.checked)}
                           />{' '}
                           附后文
                         </label>
                       </Space>
-                      {before && (
+                      {before && beforeText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
-                          前文 {currentRange.before}
+                          前文 {beforeText}
                         </div>
                       )}
-                      {after && (
+                      {after && afterText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
-                          后文 {currentRange.after}
+                          后文 {afterText}
                         </div>
                       )}
                     </div>
                   ) : (
                     <div className="text-xs opacity-75">
                       {task === 'CONTINUE'
-                        ? '将续写插入选区末尾或当前光标位置。'
+                        ? isPreparedContinuation ? '未选中文字时，预览当前段落，续写接在段落末尾。' : '将续写插入选区末尾或当前光标位置。'
                         : rangeTasks.has(task)
                           ? '请在正文中选择要处理的文字。'
                         : taskSelection.material === 'CHAPTER'
@@ -1234,6 +1385,19 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       writeValue(key('instruction'), event.target.value);
                     }}
                   />
+                  {taskKind === 'CONTINUE' && (taskDiscovery === 'error' || configuredContinuation && !configuredContinuation.available) && (
+                    <Alert type="warning" title={configuredContinuation?.reason ?? '无法读取续写配置，请重新打开面板。'}/>
+                  )}
+                  {configuredContinuation && <div className="flex items-center justify-between gap-2 text-xs">
+                    <span>{configuredContinuation.action && preparedSelectionLabel(configuredContinuation.action)}</span>
+                    <Button type="link" size="small" onClick={() => {
+                      const params = new URLSearchParams({...target.scope, task: 'continue'});
+                      const navigate = () => history.push(`/AI/Tools?${params}`);
+                      if (props.onNavigate) props.onNavigate(navigate, '打开任务配置');
+                      else navigate();
+                    }}>管理任务配置</Button>
+                  </div>}
+                  {confirmedPreparation && preparationMaterials(confirmedPreparation.value, '续写资料预览')}
                   {taskRow('article-ai-task-row', <>
                     <Button
                       type="primary"
@@ -1244,9 +1408,13 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                           (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
                             ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
                       }
+                      onMouseDown={event => {
+                        if (isPreparedContinuation && !currentRange) event.preventDefault();
+                      }}
                       onClick={runTask}
                     >
-                      {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要' : '确认资料并执行'}
+                      {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要'
+                        : isPreparedContinuation ? confirmedPreparation ? '执行续写' : '预览续写资料' : '确认资料并执行'}
                     </Button>
                     <Select
                       aria-label="最近写作任务"
@@ -1296,6 +1464,15 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       核对并恢复已登记的原任务
                     </Button>
                   )}
+                  {repeatPreparation?.invocationId === selectedOperation?.invocationId && repeatPreparation &&
+                    sameArticleBase(repeatPreparation.input.selection.base, base) && <div className="space-y-2">
+                      {preparationMaterials(repeatPreparation.value, '原任务重新执行预览')}
+                      <Button size="small" type="primary"
+                              disabled={working || waitingForTaskResult || !props.clean || !!pendingTask}
+                              onClick={() => submitTask(repeatPreparation.input)}>确认重新执行</Button>
+                      <Button size="small" disabled={working}
+                              onClick={() => setRepeatPreparation(undefined)}>取消</Button>
+                    </div>}
                   {selectedOperation?.invocationId && (
                     <ArticleExecution
                       key={selectedOperation.invocationId}
@@ -1304,7 +1481,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       execution={selectedOperation.invocationId === submittedInvocationId ? submittedExecution : undefined}
                       open={open}
                       onProposal={propose}
-                      onRepeat={(id) =>
+                      prepared={!!selectedOperation.action}
+                      onRepeat={(id) => selectedOperation.action ? prepareRepeat(id) :
                         void run(async (signal) => {
                           const storage = key(`repeat-${id}`);
                           const operationKey =
@@ -1334,6 +1512,10 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
               ),
             },
         ])}
+      {reversibleAdoption && (
+        <Button size="small" loading={working} disabled={!props.clean || !props.editable}
+                onClick={undoContinuation}>撤销本次续写</Button>
+      )}
         {pendingAdoption && !preview && (
           <Button loading={working} onClick={accept}>
             核对原采纳操作
@@ -1385,9 +1567,20 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 title={`参考资料省略 ${preview.truncations.reduce((sum, value) => sum + value.omittedCharacters, 0)} 个 UTF-16 单元`}
               />
             )}
+            {preview.resultStatus === 'INVALID_OUTPUT' && (
+              <Alert type="warning"
+                     title={preview.invalidReason ? resultProblems[preview.invalidReason] : '生成结果无法采纳。'}/>
+            )}
+            {preview.resultStatus === 'PENDING' && <Alert type="info" title="续写仍在执行。"/>}
+            {preview.resultStatus === 'NO_RESULT' && <Alert type="warning" title="这次调用没有生成正文。"/>}
+            {preview.rawResult && <details>
+              <summary>查看原始输出</summary>
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap">{preview.rawResult}</pre>
+            </details>}
             {edited === undefined ? (
-              <Button size="small" onClick={() => setEdited(preview.text)}>
-                编辑建议
+              (preview.text != null || preview.rawResult) &&
+              <Button size="small" onClick={() => setEdited(preview.text ?? '')}>
+                {preview.rawResult ? '手动提取正文' : '编辑建议'}
               </Button>
             ) : (
               <Input.TextArea
@@ -1426,7 +1619,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                   label: '追加到同空间已有文章',
                   disabled: preview.sources.length > 0,
                 },
-              ].filter(option => !actionTask || option.value === 'EDITOR')}
+              ].filter(option => !(actionTask || preview.resultStatus) || option.value === 'EDITOR')}
             />}
             {destination === 'EXISTING_ARTICLE' && (
               <Select
@@ -1455,7 +1648,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 loading={working}
                 disabled={
                   !pendingAdoption &&
-                  (invalidSummary || staleSummary || (formalSummary && !!base.draftId) ||
+                  (!preview.resultDigest || invalidSummary || staleSummary || (formalSummary && !!base.draftId) ||
+                    (preview.resultStatus !== undefined && preview.resultStatus !== 'VALID' && (!preview.rawResult || !edited?.trim())) ||
                     (edited !== undefined && !edited.trim()) ||
                     (destination === 'EXISTING_ARTICLE' && !existingId) ||
                     (!['NEW_ARTICLE', 'EXISTING_ARTICLE'].includes(
@@ -1988,11 +2182,12 @@ function useArticleExecution(context: BrowserContext, invocationId: string | und
   };
 }
 
-function ArticleExecution({context, invocationId, open, execution, onProposal, onRepeat}: {
+function ArticleExecution({context, invocationId, open, execution, onProposal, onRepeat, prepared}: {
   context: BrowserContext;
   invocationId: string;
   open: boolean;
   execution?: ReturnType<typeof useArticleExecution>;
+  prepared?: boolean;
   onProposal(id: string): void;
   onRepeat(id: string): void;
 }) {
@@ -2046,10 +2241,10 @@ function ArticleExecution({context, invocationId, open, execution, onProposal, o
         )}
         {status && !isActive(status) && status.state !== 'UNKNOWN' && (
           <Button size="small" onClick={() => onRepeat(invocationId)}>
-            按原输入重新执行（新调用）
+            {prepared ? '预览原任务重新执行' : '按原输入重新执行（新调用）'}
           </Button>
         )}
-        {status?.state === 'SUCCEEDED' && result?.complete && (
+        {status && (prepared ? !isActive(status) : status.state === 'SUCCEEDED' && result?.complete) && (
           <Button
             size="small"
             type="primary"
@@ -2059,7 +2254,7 @@ function ArticleExecution({context, invocationId, open, execution, onProposal, o
           </Button>
         )}
       </Space>
-      {text && <MarkdownText text={text} invocationId={invocationId}/>}
+      {!prepared && text && <MarkdownText text={text} invocationId={invocationId}/>}
     </div>
   );
 }

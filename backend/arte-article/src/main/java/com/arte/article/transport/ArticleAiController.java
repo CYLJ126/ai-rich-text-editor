@@ -106,6 +106,16 @@ public class ArticleAiController {
     }
 
     /** 提交文章 AI 调用并返回受理状态。 */
+    @PostMapping("/tasks")
+    public Mono<ResultContext<java.util.List<TaskAvailability>>> tasks(Authentication auth, @RequestBody Target target) {
+        return service.tasks(actors.currentActor(), auth, target).map(ResultContext::success);
+    }
+
+    @PostMapping("/prepare")
+    public Mono<ResultContext<TaskPreview>> prepare(Authentication auth, @RequestBody Submit body) {
+        return service.prepareContinuation(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> submit(Authentication auth, @RequestBody Submit body,
@@ -133,6 +143,11 @@ public class ArticleAiController {
     }
 
     /** 基于一次已有调用发起新的生成。 */
+    @PostMapping("/repeatPrepare")
+    public Mono<ResultContext<TaskPreview>> prepareRepeat(Authentication auth, @RequestBody ProposalQuery body) {
+        return service.prepareRepeat(actors.currentActor(), auth, body.target(), body.invocationId()).map(ResultContext::success);
+    }
+
     @PostMapping("/repeat")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> repeat(Authentication auth, @RequestBody ProposalQuery body,
@@ -151,6 +166,11 @@ public class ArticleAiController {
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adopt(Authentication auth, @RequestBody Apply body,
                                                                                           @RequestHeader("Idempotency-Key") String key) {
         return adoption.adopt(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
+    }
+
+    @PostMapping("/undoContinuation")
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> undo(@RequestBody Undo body) {
+        return adoption.undo(actors.currentActor(), body).map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/availability")

@@ -19,6 +19,7 @@ import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
@@ -77,12 +78,13 @@ public class PlatformActionConfiguration {
                                                 ObjectProvider<ModelGateway> gateway, BudgetService budgets,
                                                 AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
                                                 ExecutionStore executions, ExecutionRecordCodec codec, ExecutionResultStore results,
+                                                ContextSnapshotStore snapshots,
                                                 @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
                                                 @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
         return new DefaultPreparedActionService(definitions.orderedStream().toList(), configurations, new JdbcPreparedActionStore(source, codec),
                 authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
                 guard, coordinator,
-                control, executions, results, transactions, scheduler, clock);
+                control, executions, results, snapshots, transactions, scheduler, clock);
     }
 
     @Bean

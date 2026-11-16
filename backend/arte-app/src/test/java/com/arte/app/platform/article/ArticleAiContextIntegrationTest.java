@@ -3,9 +3,7 @@ package com.arte.app.platform.article;
 import com.arte.ainew.api.context.ContextService;
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.AiActionService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.entry.ExecutionReceiptService;
+import com.arte.ainew.api.entry.*;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.common.execution.AcceptedExecution;
@@ -66,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -92,8 +91,7 @@ import java.util.function.Supplier;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class ArticleAiContextIntegrationTest {
     private static final Duration WAIT = Duration.ofSeconds(5);
@@ -126,7 +124,8 @@ class ArticleAiContextIntegrationTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         String schema = (Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql")) + "\n"
                 + Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql")) + "\n"
-                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac12-chat-proposal-migration.sql")))
+                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac12-chat-proposal-migration.sql")) + "\n"
+                + Files.readString(Path.of("../arte-article/scripts/arte-article-ai-preparation-migration-mysql.sql")))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
                 .replace("json_valid(canonical_json)", "canonical_json is json");
@@ -483,6 +482,133 @@ class ArticleAiContextIntegrationTest {
         assertEquals(selection, regenerated.selection());
         assertEquals(List.of(source), regenerated.sources());
         assertEquals(1, calls.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preparedContinuationBindsExactRequestRecoversAndReversesOnlyItsInsertion(boolean manual) {
+        var clock = Clock.systemUTC();
+        var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+        var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
+        var commandReceipts = commandReceipts(new AtomicBoolean(false));
+        var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
+                new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
+        var prepared = mock(PreparedActionService.class);
+        var oldActions = mock(AiActionService.class);
+        var status = mock(ExecutionControl.class);
+        var events = mock(ExecutionEventService.class);
+        var snapshots = mock(ContextService.class);
+        var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
+                new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), oldActions,
+                mock(BindingManager.class), mock(ExecutionReceiptService.class), status, events, snapshots,
+                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
+                .preparedActions(prepared, true);
+        var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
+                transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
+        var selection = new ArticleAi.Selection(ArticleAi.Material.RANGE, new ArticleAi.Base(1, 1, null, null),
+                new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
+        var cap = new DefinitionRef("capability", "text", "1");
+        var binding = new DefinitionRef("binding", "text", "1");
+        var action = new DefinitionRef("action", "continue", "2");
+        var active = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
+        var options = new GenerationOptions(128, null, null, List.of());
+        var request = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.CONTINUE, "", selection, List.of(),
+                cap, binding, "budget", 2048, options, 30);
+        String prepareDigest = "a".repeat(64);
+        var targetRef = new AtomicReference<ResourceVersionRef>();
+        when(prepared.prepare(any(), any())).thenAnswer(call -> {
+            PreparedActionService.Intent input = call.getArgument(0);
+            targetRef.set(input.target());
+            assertEquals("paragraph-a:2:4", input.target().rangeRef());
+            assertEquals("paragraph-a:0:2", input.before().rangeRef());
+            assertEquals("paragraph-a:4:6", input.after().rangeRef());
+            assertTrue(input.references().isEmpty());
+            ExecutionContext current = call.getArgument(1);
+            return Mono.just(new PreparedActionService.Preview("prepare-a", current.deadline(), active, prepareDigest,
+                    List.of(), List.of(), 95, new com.arte.ainew.pojo.budget.Money(new java.math.BigDecimal("0.2"), java.util.Currency.getInstance("CNY"))));
+        });
+        var saved = new AtomicReference<AcceptedExecution>();
+        var submissionCalls = new AtomicInteger();
+        when(prepared.receipt(eq("prepare-a"), any())).thenAnswer(call -> Mono.justOrEmpty(saved.get()));
+        when(prepared.submitPrepared(eq("prepare-a"), any(), any())).thenAnswer(call -> {
+            Runnable check = call.getArgument(2);
+            return Mono.defer(() -> {
+                var accepted = transactions.required(() -> {
+                    check.run();
+                    submissionCalls.incrementAndGet();
+                    return new AcceptedExecution("invocation-a", AcceptedExecution.Kind.INVOCATION, clock.instant());
+                });
+                saved.set(accepted);
+                return Mono.error(new java.io.IOException("lost accepted response"));
+            });
+        });
+
+        var preview = ai.prepareContinuation(actor, auth, request).block(WAIT);
+        assertEquals("prepare-a", preview.preparation().prepareId());
+        var changed = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.CONTINUE, "改变资料", selection,
+                List.of(), cap, binding, "budget", 2048, options, 30).withPrepareId("prepare-a");
+        assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT, assertThrows(ArticleFailure.class,
+                () -> ai.submit(actor, auth, changed, "submit").block(WAIT)).code());
+        var submitted = request.withPrepareId("prepare-a");
+        assertThrows(RuntimeException.class, () -> ai.submit(actor, auth, submitted, "submit").block(WAIT));
+        jdbc.update("UPDATE arte_article_ai_preparation SET expires_ms=0");
+        assertEquals("invocation-a", ai.lookup(actor, auth, ARTICLE, "submit").block(WAIT).invocationId());
+        assertEquals("invocation-a", ai.resume(actor, auth, ARTICLE, "submit").block(WAIT).invocationId());
+        assertEquals(1, submissionCalls.get());
+        verifyNoInteractions(oldActions);
+
+        var ref = new SourceRef("citation", targetRef.get(), ContentDigests.sha256("🙂"));
+        var user = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
+        var gen = new GenerationRequest(List.of(user), options, List.of(), new GenerationRequest.TextOutput(), List.of(ref), action);
+        ExecutionContext current = context("alice", SCOPE);
+        String resultDigest = "b".repeat(64);
+        var invocation = new Invocation(new InvocationRequest<>(cap, binding, CapabilityDescriptor.Kind.GENERATION, gen,
+                new ExecutionOptions(current.deadline(), 1, 4096, 0, 0), current), "c".repeat(64), null, "prepare-a", null,
+                Invocation.State.SUCCEEDED, 3, "attempt", new ResultRef("result", "model-result", 1, resultDigest, false),
+                null, clock.instant(), clock.instant());
+        when(status.status(eq("invocation-a"), any())).thenReturn(Mono.just(invocation));
+        when(snapshots.find(any(), any())).thenReturn(Mono.just(new ContextSnapshot("prepare-a", null, binding, List.of(user),
+                List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, ref, "🙂", 2)), BUDGET, 80, true, "fixture",
+                List.of(), prepareDigest, clock.instant(), clock.instant().plusSeconds(60))));
+        when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",
+                action, WritingActionDefinition.OUTPUT_SCHEMA, resultDigest, List.of(ref),
+                PreparedActionService.Status.INVALID_OUTPUT, null, PreparedActionService.InvalidReason.INVALID_JSON)));
+        var output = new ChatMessage("output", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("说明\n原始输出")), List.of(), null);
+        when(events.result(eq("invocation-a"), any())).thenReturn(Mono.just(new InvocationResult.Generation(new ModelResult(
+                "result", new ModelResult.ModelIdentity("fixture", "fixture", null), List.of(output), ModelResult.FinishReason.STOP, true,
+                null, Usage.unknown(), List.of(ref)))));
+        var invalid = ai.proposal(actor, auth, ARTICLE, "invocation-a").block(WAIT);
+        assertNull(invalid.text());
+        assertEquals("说明\n原始输出", invalid.rawResult());
+        var apply = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                null, null, "editor-a", null, null);
+        var meta = new CommandMeta("adopt-v2", "trace-adopt");
+        assertEquals(ArticleErrorCode.AI_PROPOSAL_NOT_READY, assertThrows(ArticleFailure.class,
+                () -> adoption.adopt(actor, auth, apply, meta).block(WAIT)).code());
+
+        if (!manual) {
+            when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",
+                    action, WritingActionDefinition.OUTPUT_SCHEMA, resultDigest, List.of(ref),
+                    PreparedActionService.Status.VALID, new PreparedActionService.WritingText("正式续写"), null)));
+        }
+        var confirmed = manual ? new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                "正式续写", null, "editor-a", null, null) : apply;
+        var accepted = adoption.adopt(actor, auth, confirmed, meta).block(WAIT);
+        assertEquals(manual ? "MANUAL_EXTRACTION" : "COPY_APPROVED", accepted.value().policy());
+        assertEquals("开始🙂\n正式续写结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
+        assertNotNull(accepted.value().continuation());
+        var changedJson = articles.revision(ARTICLE, 2).orElseThrow().view().document().canonicalJson()
+                .replace("结束", "结束和后续补充");
+        writing.save(actor, new com.arte.article.contract.ArticleContracts.Save(new CommandMeta("manual-v2", "trace-save"), SCOPE,
+                ARTICLE.articleId(), accepted.value().articleVersion(), com.arte.article.contract.ArticleContracts.SaveReason.MANUAL_SAVE,
+                "文章", new DocumentInput("article-tiptap-v1", changedJson)));
+        var undo = new ArticleAi.Undo(ARTICLE, meta.operationKey(), "editor-a");
+        var reversed = adoption.undo(actor, undo).block(WAIT);
+        assertEquals("开始🙂结束和后续补充", articles.revision(ARTICLE, 4).orElseThrow().plainText());
+        assertEquals(reversed.operationId(), adoption.undo(actor, undo).block(WAIT).operationId());
     }
 
     @Test

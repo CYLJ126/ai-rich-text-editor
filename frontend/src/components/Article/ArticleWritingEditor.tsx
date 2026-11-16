@@ -636,9 +636,28 @@ function EditorSession({
     if (from >= to || !text.slice(from, to).trim()) {
       throw new Error(atInsertPoint ? '请将光标放在有前文的段落中，或选中需要续写的文字' : '请先在正文中选中文字');
     }
+    const before = text.slice(0, from);
+    const after = text.slice(to);
+    let adjacentBefore: string | undefined;
+    let adjacentAfter: string | undefined;
+    if (!before.trim() || !after.trim()) {
+      const start = $from.before();
+      editor.state.doc.descendants((block, position) => {
+        if (!['paragraph', 'heading'].includes(block.type.name) || typeof block.attrs.nodeId !== 'string') return true;
+        if (position === start || (position > start && adjacentAfter) ||
+          Array.from({length: block.childCount}, (_, index) => block.child(index))
+            .some(child => !child.isText && child.type.name !== 'hardBreak')) return false;
+        const body = block.textBetween(0, block.content.size, '', leaf);
+        if (body.trim()) {
+          if (position < start) adjacentBefore = body;
+          else adjacentAfter = body;
+        }
+        return false;
+      });
+    }
     return {
       range: {nodeId: node.attrs.nodeId, from, to}, base: aiBase,
-      text: text.slice(from, to), before: text.slice(0, from), after: text.slice(to)
+      text: text.slice(from, to), before, after, adjacentBefore, adjacentAfter
     };
   };
   const [summaryRefresh, setSummaryRefresh] = useState<{ value: ArticleAiAdopted; base?: ArticleAiBase }>();
@@ -1746,7 +1765,7 @@ function EditorSession({
                         chapters={aiChapters}
                         governance={governance} automation={automation} automationAgent={automationAgent}
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                        onNavigate={proceed => leave(proceed, '打开 ChatNew')}
+                        onNavigate={(proceed, description) => leave(proceed, description ?? '打开 ChatNew')}
                         onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}

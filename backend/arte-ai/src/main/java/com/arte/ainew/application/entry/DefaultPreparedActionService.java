@@ -32,6 +32,7 @@ import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -78,6 +79,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final ExecutionControl control;
     private final ExecutionStore executions;
     private final ExecutionResultStore results;
+    private final ContextSnapshotStore snapshots;
     private final PublicTransactionRunner transactions;
     private final Scheduler scheduler;
     private final Clock clock;
@@ -87,7 +89,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         AiExecutionPolicyProvider policies, NewAiProperties.Limits ceiling, PublishedAiCatalog catalog,
                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
-                                        ExecutionResultStore results, PublicTransactionRunner transactions, Scheduler scheduler, Clock clock) {
+                                        ExecutionResultStore results, ContextSnapshotStore snapshots, PublicTransactionRunner transactions, Scheduler scheduler, Clock clock) {
         this.definitions = definitions.stream().collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, Function.identity()));
         this.configurations = configurations;
         this.tickets = tickets;
@@ -105,9 +107,20 @@ public final class DefaultPreparedActionService implements PreparedActionService
         this.control = control;
         this.executions = executions;
         this.results = results;
+        this.snapshots = snapshots;
         this.transactions = transactions;
         this.scheduler = scheduler;
         this.clock = clock;
+    }
+
+    @Override
+    public Mono<ActiveTask> activeTask(String entryId, ExecutionContext context) {
+        return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
+                configurations.effective(ExecutionOwners.from(current), entryId, Map.of()).map(effective -> {
+                    if (!definitions.containsKey(effective.active().definitionRef()))
+                        throw new AdmissionException(AI_ACTION_NOT_FOUND);
+                    return new ActiveTask(effective.active(), effective.values());
+                }));
     }
 
     @Override
@@ -147,12 +160,60 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 .flatMap(snapshot -> {
                     var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
                     var plan = new Plan(effective.active(), intent.capability(), binding.definition(), current.budgetRef(),
-                            current.releaseRef(), options, snapshot.contentDigest(), WritingActionDefinition.OUTPUT_SCHEMA, maxCharacters);
+                            current.releaseRef(), options, snapshot.contentDigest(), WritingActionDefinition.OUTPUT_SCHEMA, maxCharacters, false);
                     var request = submission(plan, snapshot, current).request();
                     return guard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
                                     AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
                             .then(savePreview(current, expiry, snapshot, plan));
                 }));
+    }
+
+    @Override
+    public Mono<Preview> prepareRepeat(String invocationId, ExecutionContext context) {
+        ContractChecks.id(invocationId, "invocationId");
+        var previewContext = context.idempotencyKey() != null ? context
+                : new ExecutionContext(context.executionId(), context.traceId(), context.authorization(), context.deadline(),
+                null, context.budgetRef(), context.releaseRef(), UUID.randomUUID().toString());
+        return authorization.prepare(previewContext, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), true, current -> {
+            var owner = ExecutionOwners.from(current);
+            return executions.find(owner, invocationId).flatMap(value -> authorization.readInvocation(value, current))
+                    .filter(value -> value.state().terminal() && value.state() != Invocation.State.UNKNOWN)
+                    .switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)))
+                    .flatMap(value -> ticket(owner, value.contextSnapshotId()).zipWith(snapshots.find(owner, value.contextSnapshotId()))
+                            .switchIfEmpty(Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND)))
+                            .flatMap(pair -> {
+                                TextInputs.requireActualSnapshot(value, pair.getT2());
+                                var plan = pair.getT1().plan();
+                                if (pair.getT1().operationHash() == null || !Objects.equals(plan.budgetRef(), current.budgetRef())
+                                        || !plan.action().definitionRef().equals(pair.getT2().preparedAction())) {
+                                    throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+                                }
+                                return policies.current(current).map(policy -> policy.intersect(ceiling)).flatMap(policy ->
+                                        bindings.resolve(plan.binding(), plan.capability(), current).flatMap(binding ->
+                                                prepareRepeat(plan, pair.getT2(), current, policy, binding)));
+                            }));
+        });
+    }
+
+    private Mono<Preview> prepareRepeat(Plan source, ContextSnapshot previous, ExecutionContext current,
+                                        AiExecutionPolicy policy, ResolvedBinding binding) {
+        var now = clock.instant();
+        var deadline = current.deadline().truncatedTo(ChronoUnit.MILLIS);
+        var expiry = earlier(deadline, now.plus(PREVIEW_TTL)).truncatedTo(ChronoUnit.MILLIS);
+        var snapshot = new ContextSnapshot(UUID.randomUUID().toString(), null, previous.modelBinding(), previous.messages(),
+                previous.fragments(), previous.budget(), previous.inputTokens(), previous.estimatedTokens(), previous.tokenizerVersion(),
+                previous.truncations(), previous.contentDigest(), now, now.plus(policy.snapshotRetention()), null, List.of(), null,
+                previous.preparedAction());
+        return authorization.resourceContexts().verifyForAdmission(snapshot, current)
+                .then(quote(binding, current, policy, snapshot.budget())).flatMap(spend ->
+                        requireBudget(current, spend).then(Mono.defer(() -> {
+                            var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
+                            var prepared = new Plan(source.action(), source.capability(), source.binding(), current.budgetRef(),
+                                    current.releaseRef(), options, snapshot.contentDigest(), source.schema(), source.maxCharacters(), true);
+                            return guard.authorize(new AiAdmissionAuthorizationGuard.Check(submission(prepared, snapshot, current).request(),
+                                            binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
+                                    .then(savePreview(current, expiry, snapshot, prepared));
+                        })));
     }
 
     private Mono<ExecutionOptions.SpendLimit> quote(ResolvedBinding binding, ExecutionContext current,
@@ -198,9 +259,9 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     @Override
-    public Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context) {
+    public Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget) {
         return withTicket(prepareId, context, (current, ticket) -> accepted(prepareId, current, ticket)
-                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket))
+                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, Objects.requireNonNull(requireCurrentTarget)))
                         .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)))));
     }
 
@@ -240,7 +301,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
         });
     }
 
-    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket) {
+    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket, Runnable requireCurrentTarget) {
         var plan = ticket.plan();
         if (ticket.operationHash() != null || !ticket.expiry().isAfter(clock.instant()))
             return Mono.error(new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID));
@@ -256,7 +317,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         return coordinator.submitPreparedAction(submission(plan, snapshot, fixed), () -> {
-            configurations.requireActiveInCurrentTransaction(owner, plan.action());
+            requireCurrentTarget.run();
+            if (!plan.repeat()) configurations.requireActiveInCurrentTransaction(owner, plan.action());
             tickets.claim(owner, prepareId, fixed.idempotencyKey(), clock.instant());
         });
     }

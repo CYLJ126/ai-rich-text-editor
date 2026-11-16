@@ -69,6 +69,21 @@ class ArticleAiDocumentTest {
     }
 
     @Test
+    void selectsAdjacentBlocksInDocumentOrderAndRejectsAnEditedUndoAnchor() {
+        var adjacent = ArticleAiDocument.adjacentRanges(DOCUMENT, "paragraph");
+        assertEquals(new Range("first", 0, 3), adjacent.before());
+        assertEquals(new Range("nested", 0, 2), adjacent.after());
+
+        var changed = ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写").canonicalJson();
+        assertThrows(ArticleFailure.class,
+                () -> ArticleAiDocument.removeContinuation(changed.replace("标", "改"), "paragraph", "\n续写", "目标"));
+        assertThrows(ArticleFailure.class,
+                () -> ArticleAiDocument.removeContinuation(changed.replace("续写", "手改"), "paragraph", "\n续写", "目标"));
+        var reversed = ArticleAiDocument.removeContinuation(changed, "paragraph", "\n续写", "目标");
+        assertEquals("前🙂目标后", ArticleAnchors.nodeText(reversed.canonicalJson(), "paragraph"));
+    }
+
+    @Test
     void extractsAnExplicitFinalBodyWithoutFlatteningItsParagraphs() {
         assertEquals("第一段\n\n第二段", ArticleAiDocument.finalWritingText("写作思路\n\n### **改写后的正文**：\n\n> 第一段\n>\n> 第二段"));
         assertEquals("> 引自原文\n然后继续论述。", ArticleAiDocument.finalWritingText("> 引自原文\n然后继续论述。"));

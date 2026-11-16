@@ -70,6 +70,40 @@ export interface ArticleAiSubmit extends ArticleChatContext {
   maxInputTokens: number;
   generation: GenerationOptions;
   timeoutSeconds: number;
+  prepareId?: string;
+}
+
+export interface ArticleAiActiveAction {
+  selection: 'SYSTEM_DEFAULT' | 'PERSONAL';
+  definitionRef: DefinitionRef<'action'>;
+  ref?: { presetId: string; presetRevision: string } | null;
+}
+
+export interface ArticleAiTaskAvailability {
+  task: ArticleAiTask;
+  available: boolean;
+  reason: string | null;
+  action: ArticleAiActiveAction | null;
+  includeBefore: boolean;
+  includeAfter: boolean;
+}
+
+export interface ArticleAiTaskPreview {
+  selection: ArticleAiSelection;
+  request?: ArticleAiSubmit;
+  preparation: {
+    prepareId: string;
+    expiresAt: string;
+    action: ArticleAiActiveAction;
+    contentDigest: string;
+    materials: Array<{
+      role: 'TARGET' | 'BEFORE' | 'AFTER' | 'USER_SELECTED';
+      source: ArticleAiProposal['sources'][number]; includedCharacters: number; excerpt: string
+    }>;
+    truncations: ArticleAiProposal['truncations'];
+    estimatedInputTokens: number;
+    maximumFee: { amount: number | string; currency: string };
+  };
 }
 
 export interface ArticleAiOperation {
@@ -79,6 +113,7 @@ export interface ArticleAiOperation {
   conversationId: string | null;
   task: ArticleAiTask | null;
   selection: ArticleAiSelection;
+  action?: ArticleAiActiveAction;
 }
 
 export interface ArticleAiLink {
@@ -91,8 +126,11 @@ export interface ArticleAiLink {
 export interface ArticleAiProposal {
   invocationId: string;
   resultVersion: number;
-  resultDigest: string;
-  text: string;
+  resultDigest: string | null;
+  text: string | null;
+  resultStatus?: 'PENDING' | 'VALID' | 'INVALID_OUTPUT' | 'NO_RESULT';
+  invalidReason?: 'INCOMPLETE' | 'INVALID_JSON' | 'SCHEMA_MISMATCH' | 'LIMIT_EXCEEDED';
+  rawResult?: string;
   originalText: string | null;
   selection: ArticleAiSelection;
   task: ArticleAiTask | null;
@@ -122,6 +160,7 @@ export interface ArticleAiAdopted {
   revisionNo: number;
   draftId: string | null;
   draftRevision: number | null;
+  continuation?: { nodeId: string; insertedText: string };
 }
 
 function call<T>(path: string, data: unknown, options?: AiRequestOptions, key?: string) {
@@ -147,27 +186,40 @@ export const listArticleConversations = (target: ArticleTarget, options?: AiRequ
   call<ArticleAiLink[]>('conversations/list', target, options);
 export const articleConversationOrigin = (scope: AiScope, conversationId: string, options?: AiRequestOptions) =>
   call<{ link: ArticleAiLink | null }>('conversations/origin', {scope, conversationId}, options);
-export const submitArticleAi = (data: ArticleAiSubmit, key: string, options?: AiRequestOptions) =>
-  call<ArticleAiOperation>('submit', {
+
+function writingInput(data: ArticleAiSubmit) {
+  return {
     ...data,
     selection: {
       ...data.selection,
       before: data.selection.before ?? false,
       after: data.selection.after ?? false,
     },
-  }, options, key);
+  };
+}
+
+export const listArticleAiTasks = (target: ArticleTarget, options?: AiRequestOptions) =>
+  call<ArticleAiTaskAvailability[]>('tasks', target, options);
+export const prepareArticleAi = (data: ArticleAiSubmit, options?: AiRequestOptions) =>
+  call<ArticleAiTaskPreview>('prepare', writingInput(data), options);
+export const submitArticleAi = (data: ArticleAiSubmit, key: string, options?: AiRequestOptions) =>
+  call<ArticleAiOperation>('submit', writingInput(data), options, key);
 export const listArticleAi = (target: ArticleTarget, options?: AiRequestOptions) =>
   call<ArticleAiOperation[]>('operations', target, options);
 export const articleAiReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
   call<ArticleAiOperation>('receipt', {target, key}, options);
 export const resumeArticleAi = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
   call<ArticleAiOperation>('resume', {target, key}, options);
+export const prepareArticleAiRepeat = (target: ArticleTarget, invocationId: string, options?: AiRequestOptions) =>
+  call<ArticleAiTaskPreview>('repeatPrepare', {target, invocationId}, options);
 export const repeatArticleAi = (target: ArticleTarget, invocationId: string, key: string, options?: AiRequestOptions) =>
   call<ArticleAiOperation>('repeat', {target, invocationId}, options, key);
 export const articleAiProposal = (target: ArticleTarget, invocationId: string, options?: AiRequestOptions) =>
   call<ArticleAiProposal>('proposal', {target, invocationId}, options);
 export const adoptArticleAi = (data: ArticleAiApply, key: string, options?: AiRequestOptions) =>
   call<CommandReceipt<ArticleAiAdopted>>('adopt', data, options, key);
+export const undoArticleContinuation = (target: ArticleTarget, adoptionKey: string, editorInstance: string, options?: AiRequestOptions) =>
+  call<CommandReceipt<ArticleAiAdopted>>('undoContinuation', {target, adoptionKey, editorInstance}, options);
 export const articleAdoptionReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
   call<CommandReceipt<ArticleAiAdopted>>('adoptionReceipt', {target, key}, options);
 

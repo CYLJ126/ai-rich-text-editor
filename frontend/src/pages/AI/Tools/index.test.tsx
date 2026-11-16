@@ -2,28 +2,37 @@ import React from 'react';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import ToolsPage from './index';
-import type {WorkspaceView} from '@/services/platform/workspace';
+import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {getWorkspaceAi} from '@/services/platform/ai';
 
 const state = vi.hoisted(() => ({
+  search: '',
   workspace: {
     scope: {tenantId: 'tenant', workspaceId: 'space'}, name: '空间', state: 0, currentRole: 0, version: 0,
   } as WorkspaceView | null
 }));
 vi.mock('@umijs/max', () => ({
   history: {push: vi.fn()},
+  useLocation: () => ({search: state.search}),
   useModel: () => ({initialState: {currentUser: {id: 'user'}}})
 }));
-vi.mock('@/features/workspace/useWorkspace', () => ({useCurrentWorkspace: () => state.workspace}));
+vi.mock('@/features/workspace/useWorkspace', () => ({
+  useCurrentWorkspace: () => state.workspace,
+  protectWorkspaceChange: vi.fn(),
+}));
 vi.mock('@/features/workspace/WorkspaceQuickSelect', () => ({default: () => <p>空间切换</p>}));
 vi.mock('@/features/aitool/ToolWorkspace', () => ({
-  default: ({tabBarExtraContent}: { tabBarExtraContent?: React.ReactNode }) =>
-    <>{tabBarExtraContent}<p>工具消费者</p></>
+  default: ({tabBarExtraContent, initialAction}: { tabBarExtraContent?: React.ReactNode; initialAction?: string }) =>
+    <>{tabBarExtraContent}<p>工具消费者</p>{initialAction && <p>任务 {initialAction}</p>}</>
+}));
+vi.mock('@/services/platform/workspace', async original => ({
+  ...await original<typeof import('@/services/platform/workspace')>(), getWorkspace: vi.fn(),
 }));
 vi.mock('@/services/platform/ai', () => ({getWorkspaceAi: vi.fn()}));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  state.search = '';
   state.workspace = {
     scope: {tenantId: 'tenant', workspaceId: 'space'},
     name: '空间',
@@ -75,4 +84,15 @@ it('only offers space selection when no space is selected and never renders a ma
   expect(screen.queryByText('空间管理')).not.toBeInTheDocument();
   expect(screen.queryByText('新建工作空间')).not.toBeInTheDocument();
   expect(getWorkspaceAi).not.toHaveBeenCalled();
+});
+
+it('opens the continuation settings for the article workspace without changing the current workspace', async () => {
+  state.search = '?task=continue&tenantId=tenant&workspaceId=article-space';
+  const articleScope = {tenantId: 'tenant', workspaceId: 'article-space'};
+  vi.mocked(getWorkspace).mockResolvedValue({body: {data: {...state.workspace!, scope: articleScope}}} as never);
+  vi.mocked(getWorkspaceAi).mockResolvedValue({body: {data: {needsImport: false}}} as never);
+  render(<ToolsPage/>);
+  expect(await screen.findByText('任务 continue')).toBeVisible();
+  expect(getWorkspaceAi).toHaveBeenCalledWith(articleScope, expect.any(Object));
+  expect(state.workspace?.scope.workspaceId).toBe('space');
 });

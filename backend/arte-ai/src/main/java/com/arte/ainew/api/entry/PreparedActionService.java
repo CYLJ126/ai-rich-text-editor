@@ -24,13 +24,28 @@ import java.util.Objects;
  */
 public interface PreparedActionService {
 
+    Mono<ActiveTask> activeTask(String entryId, ExecutionContext context);
+
     Mono<Preview> prepare(Intent intent, ExecutionContext context);
 
-    Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context);
+    Mono<Preview> prepareRepeat(String invocationId, ExecutionContext context);
+
+    default Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context) {
+        return submitPrepared(prepareId, context, () -> {
+        });
+    }
+
+    /**
+     * 业务门控在首次受理的同一个物理事务内复核固定目标。
+     */
+    Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget);
 
     Mono<AcceptedExecution> receipt(String prepareId, ExecutionContext context);
 
     Mono<Result> result(String invocationId, ExecutionContext context);
+
+    record ActiveTask(ActionConfigurations.Active action, Map<String, JsonNode> values) {
+    }
 
     record Intent(String entryId, ResourceVersionRef target, ResourceVersionRef before, ResourceVersionRef after,
                   List<ResourceVersionRef> references, Map<String, JsonNode> overrides, String instruction,

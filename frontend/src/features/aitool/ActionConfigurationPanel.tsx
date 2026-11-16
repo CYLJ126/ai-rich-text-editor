@@ -35,9 +35,10 @@ function failure(error: unknown) {
   return error.desc || '暂时无法处理 AI 任务配置。';
 }
 
-export default function ActionConfigurationPanel({userId, scope, onDirty}: {
+export default function ActionConfigurationPanel({userId, scope, initialEntry, onDirty}: {
   userId: string;
   scope: AiScope;
+  initialEntry?: string;
   onDirty(dirty: boolean): void;
 }) {
   const storage = storageKey({userId, scope}, 'action-configuration-command');
@@ -53,7 +54,7 @@ export default function ActionConfigurationPanel({userId, scope, onDirty}: {
   const run = useRef<AbortController | null>(null);
   const [catalog, setCatalog] = useState<ActionSummary[]>();
   const [catalogCursor, setCatalogCursor] = useState<string | null>(null);
-  const [entry, setEntry] = useState(initial.pending?.entryId ?? '');
+  const [entry, setEntry] = useState(initial.pending?.entryId ?? initialEntry ?? '');
   const [detail, setDetail] = useState<ActionConfiguration>();
   const [base, setBase] = useState<ActionRevision | null>(null);
   const [draft, setDraft] = useState<Draft>({});

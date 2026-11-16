@@ -1,6 +1,7 @@
 package com.arte.article.application;
 
 import com.arte.ainew.api.entry.ChatResultEvidenceService;
+import com.arte.ainew.api.entry.PreparedActionService.Status;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi.*;
@@ -48,6 +49,7 @@ public final class ArticleAiAdoptionService {
     public static final String COMMAND = "article:ai:adopt";
     public static final String SECTION_SCHEMA = "article:section-summary:v1";
     public static final String SCHEMA = "article:ai-adopt:v1";
+    public static final String UNDO_COMMAND = "article:ai:undo-continuation";
     public static final String CHAT_COMMAND = "article:chat:adopt";
     private ChatResultEvidenceService chatResults;
     private Clock proposalClock;
@@ -98,6 +100,55 @@ public final class ArticleAiAdoptionService {
             return ai.evidence(actor, auth, input.target(), input.invocationId())
                     .flatMap(evidence -> database(() -> apply(actor, input, meta, evidence)));
         });
+    }
+
+    public Mono<CommandReceipt<Adopted>> undo(TrustedActor actor, Undo input) {
+        Target target = input.target();
+        String key = ContentDigests.key("article-ai-undo", input.adoptionKey());
+        var meta = new CommandMeta(key, java.util.UUID.randomUUID().toString());
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target), edit(target)), () ->
+                commands.execute(actor, meta, scope(target), UNDO_COMMAND, SCHEMA, Adopted.class,
+                        List.of(target.articleId(), input.adoptionKey()), () -> {
+                        },
+                        existing -> requireReceiptTarget(actor, target, existing, true), operation -> {
+                            var original = visibleReceipt(actor, target, previous(actor, target, input.adoptionKey())
+                                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND))).value();
+                            if (original.continuation() == null || !target.equals(original.target()))
+                                throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+                            var written = reverseContinuation(actor, input, original,
+                                    new CommandMeta(ContentDigests.key("article-ai-undo-write", operation), meta.traceId()));
+                            var result = new Adopted(original.invocationId(), original.resultVersion(), original.resultDigest(),
+                                    original.fragmentDigest(), documentDigest(actor, written), false, Destination.EDITOR, target, target,
+                                    written.articleVersion(), written.revision(), written.draftId(), written.draftRevision(),
+                                    List.of(), "CONTINUATION_REVERSED");
+                            return new DefaultCommandExecutor.Result<>(result,
+                                    written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
+                        }))));
+    }
+
+    private Applied reverseContinuation(TrustedActor actor, Undo input, Adopted original, CommandMeta meta) {
+        Target target = input.target();
+        var head = articles.head(target.scope().tenantId(), target.articleId(), true)
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        Base base = new Base(head.articleVersion(), head.revisionNo(), null, null);
+        if (original.draftId() != null) {
+            var draft = articles.draft(target, original.draftId(), subject(actor), true)
+                    .filter(value -> "EDITING".equals(value.draft().state())
+                            && input.editorInstance() != null && input.editorInstance().equals(value.editorInstance()))
+                    .orElseThrow(() -> new ArticleFailure(DRAFT_CONFLICT)).draft();
+            base = new Base(draft.baseArticleVersion(), draft.baseRevision(), draft.draftId(), draft.draftRevision());
+        }
+        var change = original.continuation();
+        String canonical = ai.base(actor, target, base, true);
+        DocumentInput document = validated(ArticleAiDocument.removeContinuation(canonical, change.nodeId(), change.insertedText(), change.preceding()));
+        if (base.draftId() != null) {
+            var result = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(),
+                    input.editorInstance(), base.draftRevision(), base.articleVersion(), base.revisionNo(), document)).value();
+            return new Applied(target, result.baseArticleVersion(), result.baseRevision(), result.draftId(), result.draftRevision());
+        }
+        var result = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(),
+                SaveReason.MANUAL_SAVE, head.title(), document)).value();
+        return new Applied(target, result.articleVersion(), result.revisionNo(), null, null);
     }
 
     public Mono<CommandReceipt<Adopted>> receipt(TrustedActor actor, Target target, String key) {
@@ -328,7 +379,12 @@ public final class ArticleAiAdoptionService {
 
     private CommandReceipt<Adopted> apply(TrustedActor actor, Apply input, CommandMeta meta, ArticleAiService.Evidence evidence) {
         ArticleAiService.Proposal proposal = evidence.proposal();
-        if (!proposal.resultDigest().equals(input.resultDigest())) {
+        if (proposal.resultStatus() != null
+                && (proposal.resultStatus() != Status.VALID
+                && (proposal.rawResult() == null || input.edited() == null))) {
+            throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+        }
+        if (proposal.resultDigest() == null || !proposal.resultDigest().equals(input.resultDigest())) {
             throw new ArticleFailure(SOURCE_CHANGED);
         }
         String text = ArticleAiDocument.normalize(input.edited() == null ? proposal.text() : input.edited());
@@ -367,13 +423,24 @@ public final class ArticleAiAdoptionService {
                     }
                     Applied written = write(actor, input, proposal, evidence.row().plan().target(), text,
                             new CommandMeta(ContentDigests.key("article-ai-adoption-write", operation), meta.traceId()));
+                    var continuation = evidence.row().plan().prepared() != null && input.destination() == Destination.EDITOR
+                            ? continuationChange(proposal, text) : null;
                     Adopted result = new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(),
                             ContentDigests.sha256(text), documentDigest(actor, written), input.edited() != null, input.destination(), target, written.target(),
                             written.articleVersion(), written.revision(), written.draftId(), written.draftRevision(),
-                            proposal.sources(), "COPY_APPROVED");
+                            proposal.sources(), proposal.resultStatus() == Status.INVALID_OUTPUT ? "MANUAL_EXTRACTION" : "COPY_APPROVED",
+                            continuation);
                     return new DefaultCommandExecutor.Result<>(result,
                             written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
                 })));
+    }
+
+    private static ContinuationChange continuationChange(ArticleAiService.Proposal proposal, String text) {
+        String original = proposal.originalText();
+        String anchor = original.substring(original.offsetByCodePoints(original.length(),
+                -Math.min(24, original.codePointCount(0, original.length()))));
+        return new ContinuationChange(proposal.selection().range().nodeId(),
+                ArticleAiDocument.continuationInsertion(original, text), anchor);
     }
 
     /**

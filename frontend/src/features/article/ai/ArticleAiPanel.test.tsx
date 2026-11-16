@@ -5,6 +5,9 @@ import ArticleAiPanel from './ArticleAiPanel';
 
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
+  tasks: vi.fn(),
+  prepare: vi.fn(),
+  undo: vi.fn(),
   proposal: vi.fn(),
   adopt: vi.fn(),
   snapshot: vi.fn(),
@@ -31,6 +34,9 @@ vi.mock('@/services/arte-article/governance', () => ({writingSettings: mocks.set
 vi.mock('@/services/arte-article/ai', () => ({
   listArticleConversations: async () => ({body: {data: []}}),
   listArticleAi: async () => ({body: {data: []}}),
+  listArticleAiTasks: mocks.tasks,
+  prepareArticleAi: mocks.prepare,
+  undoArticleContinuation: mocks.undo,
   submitArticleAi: mocks.submit,
   articleAiProposal: mocks.proposal,
   adoptArticleAi: mocks.adopt,
@@ -84,6 +90,7 @@ beforeEach(() => {
       topP: null,
     },
   );
+  mocks.tasks.mockResolvedValue({body: {data: []}});
   mocks.discover.mockResolvedValue({
     body: {data: {modelOptions: [model]}},
   });
@@ -329,4 +336,93 @@ it('侧栏写作提交后持续禁用按钮，直到结果可读再允许提交'
   expect(await screen.findByText('当前正式摘要')).toBeVisible();
   fireEvent.click(screen.getByRole('button', {name: '采纳为文章摘要'}));
   await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 3}), base, true));
+});
+
+it('预览段落后才提交新版续写，格式失败需要手动提取，并且采纳和撤销原地同步', async () => {
+  const action = {
+    selection: 'PERSONAL', definitionRef: {type: 'action', id: 'continue', version: '2'},
+    ref: {presetId: 'personal', presetRevision: '3'}
+  };
+  mocks.tasks.mockResolvedValue({
+    body: {
+      data: [
+        {task: 'CONTINUE', available: true, reason: null, action, includeBefore: false, includeAfter: false},
+      ]
+    }
+  });
+  const paragraph = {base, range: {nodeId: 'paragraph', from: 0, to: 4}, text: '完整段落', before: '', after: ''};
+  const capture = vi.fn(() => paragraph);
+  const preparedSelection = {material: 'RANGE', base, range: paragraph.range, before: false, after: false};
+  mocks.prepare.mockResolvedValue({
+    body: {
+      data: {
+        selection: preparedSelection, preparation: {
+          prepareId: 'prepare-1', expiresAt: '2099-01-01T00:00:00Z', action,
+          materials: [{role: 'TARGET', source: {citationId: 'target'}, includedCharacters: 4, excerpt: '完整段落'}],
+          truncations: [], maximumFee: {amount: 0.001, currency: 'CNY'},
+        }
+      }
+    }
+  });
+  mocks.submit.mockImplementationOnce(async (_input, key: string) => ({
+    body: {
+      data: {
+        key, invocationId: 'invoke', task: 'CONTINUE', selection: preparedSelection, action,
+      }
+    }
+  }));
+  mocks.proposal.mockResolvedValue({
+    body: {
+      data: {
+        invocationId: 'invoke',
+        resultVersion: 1,
+        resultDigest: 'a'.repeat(64),
+        text: null,
+        resultStatus: 'INVALID_OUTPUT',
+        invalidReason: 'INVALID_JSON',
+        rawResult: '分析内容\n新增正文',
+        originalText: '完整段落',
+        task: 'CONTINUE',
+        selection: preparedSelection,
+        sources: [],
+        truncations: [],
+      }
+    }
+  });
+  mocks.adopt.mockResolvedValueOnce({
+    body: {
+      data: {
+        value: {
+          target, destination: 'EDITOR', revisionNo: 3, continuation: {nodeId: 'paragraph', insertedText: '新增正文'},
+        }
+      }
+    }
+  });
+  mocks.undo.mockResolvedValueOnce({body: {data: {value: {target, destination: 'EDITOR', revisionNo: 4}}}});
+  render(<ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                         taskPreset={{task: 'CONTINUE', revision: 1}} sharedConfig={{
+    ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
+    budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+  }} base={base} instance="editor" editable clean documentBytes={64} chapters={[]} capture={capture}
+                         onAdopt={onAdopt}/>);
+  fireEvent.click(await screen.findByRole('button', {name: '预览续写资料'}));
+  expect(capture).toHaveBeenCalledWith(true);
+  expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({task: 'CONTINUE', selection: preparedSelection}),
+    expect.objectContaining({signal: expect.any(AbortSignal)}));
+  expect(await screen.findByRole('region', {name: '续写资料预览'})).toHaveTextContent('个人修订 3');
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '执行续写'}));
+  expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({prepareId: 'prepare-1'}), expect.any(String), expect.any(Object));
+  fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));
+  const proposal = within(await screen.findByRole('region', {name: '提案预览'}));
+  expect(proposal.getByRole('button', {name: '直接采纳'})).toBeDisabled();
+  fireEvent.click(proposal.getByRole('button', {name: '手动提取正文'}));
+  const editor = proposal.getByRole('textbox', {name: '最终确认片段'});
+  expect(editor).toHaveValue('');
+  fireEvent.change(editor, {target: {value: '新增正文'}});
+  fireEvent.click(proposal.getByRole('button', {name: '确认采纳编辑后的内容'}));
+  await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 3}), base, false));
+  fireEvent.click(await screen.findByRole('button', {name: '撤销本次续写'}));
+  await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 4}), base));
+  expect(mocks.undo.mock.calls[0][1]).toBe(mocks.adopt.mock.calls[0][1]);
 });

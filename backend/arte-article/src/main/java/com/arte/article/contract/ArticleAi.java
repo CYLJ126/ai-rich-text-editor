@@ -1,5 +1,7 @@
 package com.arte.article.contract;
 
+import com.arte.ainew.api.entry.ActionConfigurations;
+import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.generation.GenerationOptions;
@@ -220,7 +222,21 @@ public final class ArticleAi {
                          DefinitionRef binding, String budgetRef,
                          long maxInputTokens, GenerationOptions generation, long timeoutSeconds,
                          @JsonInclude(JsonInclude.Include.NON_NULL) CollectionInput collection,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean usePreferences) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean usePreferences,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String prepareId) {
+        public Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
+                      Selection selection, List<Reference> references, DefinitionRef capability, DefinitionRef binding,
+                      String budgetRef, long maxInputTokens, GenerationOptions generation, long timeoutSeconds,
+                      CollectionInput collection, Boolean usePreferences) {
+            this(target, conversationId, expectedVersion, task, text, selection, references, capability, binding,
+                    budgetRef, maxInputTokens, generation, timeoutSeconds, collection, usePreferences, null);
+        }
+
+        public Submit withPrepareId(String id) {
+            return new Submit(target, conversationId, expectedVersion, task, text, selection, references, capability, binding,
+                    budgetRef, maxInputTokens, generation, timeoutSeconds, collection, usePreferences, id);
+        }
+
         public Submit(Target target, String conversationId, Long expectedVersion, Task task, String text,
                       Selection selection, List<Reference> references, DefinitionRef capability, DefinitionRef binding,
                       String budgetRef, long maxInputTokens, GenerationOptions generation, long timeoutSeconds) {
@@ -238,6 +254,10 @@ public final class ArticleAi {
         public Submit {
             Objects.requireNonNull(target);
             Objects.requireNonNull(selection);
+            ContractChecks.optionalId(prepareId, "prepareId");
+            if (prepareId != null && task != Task.CONTINUE) {
+                throw new IllegalArgumentException("Invalid prepared task");
+            }
             references = references == null ? List.of() : ContractChecks.list(references, "references", 0, 4);
             ContractChecks.unique(references, "references");
             ContractChecks.optionalId(conversationId, "conversationId");
@@ -302,7 +322,22 @@ public final class ArticleAi {
      * @param selection 本次固定的文章、范围或资料选择
      */
     public record Operation(String key, String invocationId, Instant acceptedAt, String conversationId, Task task,
-                            Selection selection) {
+                            Selection selection,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) ActionConfigurations.Active action) {
+        public Operation(String key, String invocationId, Instant acceptedAt, String conversationId, Task task, Selection selection) {
+            this(key, invocationId, acceptedAt, conversationId, task, selection, null);
+        }
+    }
+
+    public record TaskAvailability(Task task, boolean available, String reason, ActionConfigurations.Active action,
+                                   boolean includeBefore, boolean includeAfter) {
+    }
+
+    public record TaskPreview(Selection selection, PreparedActionService.Preview preparation,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Submit request) {
+        public TaskPreview(Selection selection, PreparedActionService.Preview preparation) {
+            this(selection, preparation, null);
+        }
     }
 
     /**
@@ -396,6 +431,24 @@ public final class ArticleAi {
                           boolean edited, Destination destination, Target originalTarget, Target target,
                           Long articleVersion,
                           Long revisionNo, String draftId, Long draftRevision, List<SourceRef> sources,
-                          String policy) {
+                          String policy, @JsonInclude(JsonInclude.Include.NON_NULL) ContinuationChange continuation) {
+        public Adopted(String invocationId, long resultVersion, String resultDigest, String fragmentDigest,
+                       String appliedDocumentDigest, boolean edited, Destination destination, Target originalTarget,
+                       Target target, Long articleVersion, Long revisionNo, String draftId, Long draftRevision,
+                       List<SourceRef> sources, String policy) {
+            this(invocationId, resultVersion, resultDigest, fragmentDigest, appliedDocumentDigest, edited, destination,
+                    originalTarget, target, articleVersion, revisionNo, draftId, draftRevision, sources, policy, null);
+        }
+    }
+
+    public record ContinuationChange(String nodeId, String insertedText, String preceding) {
+    }
+
+    public record Undo(Target target, String adoptionKey, String editorInstance) {
+        public Undo {
+            Objects.requireNonNull(target);
+            ContractChecks.id(adoptionKey, "adoptionKey");
+            ContractChecks.optionalId(editorInstance, "editorInstance");
+        }
     }
 }

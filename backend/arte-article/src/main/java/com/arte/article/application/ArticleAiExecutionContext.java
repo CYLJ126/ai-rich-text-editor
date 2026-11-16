@@ -33,6 +33,8 @@ public final class ArticleAiExecutionContext {
         CHAT(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ)),
         // 查询单次写作动作的原回执
         ACTION_RECEIPT(Set.of(AdmissionAuthorization.READ)),
+        // 核对已准备的原操作，AI 受理回执按当前执行资格读取
+        PREPARED_ACTION_RECEIPT(Set.of(AdmissionAuthorization.INVOKE)),
         // 查询文章对话的原回执
         CHAT_RECEIPT(Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ));
 
@@ -64,7 +66,8 @@ public final class ArticleAiExecutionContext {
                 operation.scopes, timeout, null, budgetRef, releaseRef, operationKey);
         return switch (operation) {
             case ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
-            case ACTION_RECEIPT, CHAT_RECEIPT -> factory.read(authentication, request, false, work);
+            case ACTION_RECEIPT, CHAT_RECEIPT, PREPARED_ACTION_RECEIPT ->
+                    factory.read(authentication, request, false, work);
         };
     }
 }

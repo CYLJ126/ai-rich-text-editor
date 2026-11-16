@@ -1,5 +1,6 @@
 package com.arte.article.infrastructure;
 
+import com.arte.ainew.api.entry.ActionConfigurations;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.article.contract.ArticleAi.Operation;
@@ -9,8 +10,10 @@ import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.ContentDigests;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -44,11 +47,25 @@ public final class ArticleAiStore {
      * @param writingGuidance     原调用固定的写作约定
      */
     public record Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
-                       String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance) {
+                       String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Prepared prepared) {
+        public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
+                    String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance) {
+            this(request, target, references, requestDigest, preparedExecutionId, deadline, writingGuidance, null);
+        }
+
+        public DefinitionRef action() {
+            return prepared != null ? prepared.action().definitionRef() : request.task() == null ? null : request.task().action();
+        }
+
         public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
                     String requestDigest, String preparedExecutionId, Instant deadline) {
             this(request, target, references, requestDigest, preparedExecutionId, deadline, null);
         }
+    }
+
+    public record Prepared(String prepareId, Instant expiresAt, ActionConfigurations.Active action,
+                           String contentDigest) {
     }
 
     /**
@@ -62,7 +79,8 @@ public final class ArticleAiStore {
      */
     public record Row(String key, String digest, Plan plan, String invocationId, Instant acceptedAt) {
         public Operation view() {
-            return new Operation(key, invocationId, acceptedAt, plan.request().conversationId(), plan.request().task(), plan.request().selection());
+            return new Operation(key, invocationId, acceptedAt, plan.request().conversationId(), plan.request().task(), plan.request().selection(),
+                    plan.prepared() == null ? null : plan.prepared().action());
         }
     }
 
@@ -71,6 +89,34 @@ public final class ArticleAiStore {
         jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
         jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
         jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
+    }
+
+    public void verifyActionPreparationSchema() {
+        jdbc.queryForList("SELECT plan_json FROM arte_article_ai_preparation WHERE 1=0");
+    }
+
+    public void savePreparation(String subject, Plan plan, Instant now) {
+        Target target = plan.request().target();
+        var expired = jdbc.queryForList("""
+                SELECT id FROM arte_article_ai_preparation WHERE expires_ms <= ? ORDER BY expires_ms, id LIMIT 32
+                """, String.class, now.toEpochMilli());
+        if (!expired.isEmpty()) {
+            jdbc.batchUpdate("DELETE FROM arte_article_ai_preparation WHERE id = ? AND expires_ms <= ?",
+                    expired.stream().map(id -> new Object[]{id, now.toEpochMilli()}).toList());
+        }
+        jdbc.update("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (?,?,?)",
+                preparationKey(subject, target, plan.prepared().prepareId()), plan.prepared().expiresAt().toEpochMilli(),
+                json.writeValueAsString(plan));
+    }
+
+    public Optional<Plan> preparation(String subject, Target target, String prepareId) {
+        return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ?",
+                (r, n) -> json.readValue(r.getString(1), Plan.class), preparationKey(subject, target, prepareId)).stream().findFirst();
+    }
+
+    private static String preparationKey(String subject, Target target, String prepareId) {
+        return ContentDigests.key("article-ai-preparation", subject, target.scope().tenantId(), target.scope().workspaceId(),
+                target.articleId(), prepareId);
     }
 
     public void verifyChatProposalSchema() {

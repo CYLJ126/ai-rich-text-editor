@@ -401,6 +401,15 @@ public class ResourceContextIntegrationTest {
         assertEquals(saved.savedRevision().ref(), fresh.action().ref());
         assertEquals(2, count("arte_ai_action_preparation"));
         assertEquals(1, count("arte_ai_invocation"));
+
+        dispatch(accepted, call -> Flux.just(writingResult("{\"text\":\"原始结果\"}")));
+        var rerun = fixture.context("alice", "rerun-exact");
+        var repeated = features.service().prepareRepeat(accepted.executionId(), rerun).block(WAIT);
+        assertEquals(first.contentDigest(), repeated.contentDigest());
+        assertEquals(first.action(), repeated.action()); // 显式按原输入复跑，个人生效版本已切换。
+        assertNotEquals(first.prepareId(), repeated.prepareId());
+        var repeatedReceipt = features.service().submitPrepared(repeated.prepareId(), rerun).block(WAIT);
+        assertNotEquals(accepted.executionId(), repeatedReceipt.executionId());
     }
 
     @Test
@@ -553,7 +562,7 @@ public class ResourceContextIntegrationTest {
                 configs, tickets, fixture.authorization, fixture.catalog, fixture.catalog.policyProvider(), fixture.properties.limits(),
                 fixture.catalog.readAdapter(), null, gateway, fixture.executions, fixture.catalog.admissionGuard(), fixture.coordinator,
                 new DefaultExecutionControl(fixture.authorization, fixture.executions, fixture.coordinator), fixture.executions,
-                fixture.payloads, transactions, scheduler, Clock.systemUTC());
+                fixture.payloads, fixture.payloads, transactions, scheduler, Clock.systemUTC());
         return new PreparedFeatures(service, configs, tickets);
     }
 
