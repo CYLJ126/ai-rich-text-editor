@@ -7,6 +7,7 @@ import {
   type DraftReceipt,
   getArticleWriteReceipt,
   getWritingArticle,
+  getWritingDraft,
   type SaveReceipt,
   submitArticleWrite
 } from '@/services/arte-article/writing';
@@ -16,6 +17,7 @@ vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-article/writing', () => ({
   getArticleWriteReceipt: vi.fn(),
   getWritingArticle: vi.fn(),
+  getWritingDraft: vi.fn(),
   submitArticleWrite: vi.fn(),
 }));
 
@@ -71,6 +73,81 @@ describe('AC1 save and recovery', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('refreshes the formal document and metadata in the current editor session', async () => {
+    const latest = doc('新版本正文');
+    const fresh = {
+      ...detail, article: {...detail.article, articleVersion: 4, revisionNo: 3, title: '新标题'},
+      document: {...detail.document, canonicalJson: JSON.stringify(latest)},
+      metadata: {...detail.metadata, summary: '新摘要'},
+    };
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(fresh);
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    const instance = result.current.model.instance;
+    const {signal} = new AbortController();
+
+    await act(async () => result.current.refreshArticle(signal));
+
+    expect(getWritingArticle).toHaveBeenCalledWith(target, signal);
+    expect(loadDocument).toHaveBeenCalledWith(latest);
+    expect(result.current.model).toMatchObject({
+      instance,
+      articleVersion: 4,
+      revisionNo: 3,
+      title: '新标题',
+      dirty: false
+    });
+    expect(result.current.remoteDetail.current).toEqual(fresh);
+    expect(result.current.status).toBe('saved');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps edits made while an article refresh is in flight', async () => {
+    let finishRead!: (fresh: ArticleDetail) => void;
+    vi.mocked(getWritingArticle).mockReturnValueOnce(new Promise(resolve => {
+      finishRead = resolve;
+    }));
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    const refreshing = result.current.refreshArticle(new AbortController().signal);
+    const edited = doc('刷新期间输入的正文');
+    act(() => result.current.edit(edited));
+
+    finishRead({...detail, article: {...detail.article, articleVersion: 2, revisionNo: 2}});
+    await expect(refreshing).rejects.toThrow('当前有未同步的修改或操作');
+    expect(loadDocument).not.toHaveBeenCalled();
+    expect(result.current.model).toMatchObject({articleVersion: 1, revisionNo: 1, json: edited, dirty: true});
+  });
+
+  it.each([true, false])('refreshes the draft if its formal base is still current (%s)', async currentBase => {
+    const draft: DraftReceipt = {
+      articleId: target.articleId, draftId: 'draft', draftRevision: 1,
+      baseArticleVersion: 1, baseRevision: 1, state: 'EDITING',
+    };
+    const editorInstance = 'draft-editor';
+    const latestDraft = doc('新版草稿');
+    const latestFormal = doc('新版正式正文');
+    const fresh = currentBase ? detail : {
+      ...detail, article: {...detail.article, articleVersion: 2, revisionNo: 2},
+      document: {...detail.document, canonicalJson: JSON.stringify(latestFormal)},
+    };
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(fresh);
+    vi.mocked(getWritingDraft).mockResolvedValueOnce({
+      draft: {...draft, draftRevision: 2}, editorInstance,
+      document: {...detail.document, canonicalJson: JSON.stringify(latestDraft)},
+    });
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    act(() => {
+      result.current.openDraft({draft, editorInstance, document: detail.document});
+    });
+    const {signal} = new AbortController();
+    await act(async () => result.current.refreshArticle(signal));
+
+    expect(getWritingDraft).toHaveBeenCalledWith(target, draft.draftId, signal);
+    expect(loadDocument).toHaveBeenLastCalledWith(currentBase ? latestDraft : latestFormal);
+    expect(result.current.model.draft?.draftRevision).toBe(currentBase ? 2 : undefined);
+    expect(result.current.model.revisionNo).toBe(currentBase ? 1 : 2);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it.each([2, 3])('loads the adopted or newer formal revision %i without remounting the editor', async version => {

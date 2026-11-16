@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, expect, it, vi} from 'vitest';
 import {storageKey, writeValue} from '@/features/ainew/storage';
+import {AiApiError} from '@/services/arte-ai/request';
 import ArticleAiPanel from './ArticleAiPanel';
 
 const mocks = vi.hoisted(() => ({
@@ -72,6 +73,7 @@ const model = {
 beforeEach(() => {
   sessionStorage.clear();
   vi.clearAllMocks();
+  mocks.prepare.mockReset();
   writeValue(
     storageKey(
       {userId: 'owner', scope},
@@ -142,12 +144,12 @@ beforeEach(() => {
   });
 });
 
-it('固定选区和前文，编辑预览期间不采纳，确认后提交最终片段', async () => {
+it('同步期间禁用正文相关操作，恢复后可提交固定选区并采纳编辑过的提案', async () => {
   let synchronized!: () => void;
   onAdopt.mockImplementationOnce(() => new Promise<void>(resolve => {
     synchronized = resolve;
   }));
-  render(
+  const panel = (clean: boolean) => (
     <ArticleAiPanel
       open
       close={() => {
@@ -158,7 +160,7 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
       base={base}
       instance="editor"
       editable
-      clean
+      clean={clean}
       documentBytes={64}
       chapters={[]}
       capture={() => ({
@@ -169,10 +171,20 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
         after: '后文',
       })}
       onAdopt={onAdopt}
-    />,
+    />
   );
+  const {rerender} = render(panel(false));
   fireEvent.click(screen.getByRole('tab', {name: '写作任务'}));
-  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  const capture = screen.getByRole('button', {name: '使用当前选区'});
+  const captureParagraph = screen.getByRole('button', {name: '使用当前段落'});
+  expect(capture).toBeDisabled();
+  expect(captureParagraph).toBeDisabled();
+  expect(screen.getByRole('button', {name: '确认资料并执行'})).toBeDisabled();
+  expect(screen.queryByText('请先同步编辑内容，再选取资料或应用提案。')).not.toBeInTheDocument();
+  rerender(panel(true));
+  expect(capture).toBeEnabled();
+  expect(captureParagraph).toBeEnabled();
+  fireEvent.click(capture);
   fireEvent.click(screen.getByRole('checkbox', {name: '附前文'}));
   await waitFor(() =>
     expect(
@@ -192,7 +204,14 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
   });
   expect(mocks.adopt).not.toHaveBeenCalled();
   expect(onAdopt).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', {name: '确认采纳编辑后的内容'}));
+  const adopt = screen.getByRole('button', {name: '确认采纳编辑后的内容'});
+  rerender(panel(false));
+  expect(screen.getByRole('checkbox', {name: '附前文'})).toBeDisabled();
+  expect(screen.getByRole('checkbox', {name: '附后文'})).toBeDisabled();
+  expect(adopt).toBeDisabled();
+  rerender(panel(true));
+  expect(adopt).toBeEnabled();
+  fireEvent.click(adopt);
   await waitFor(() =>
     expect(onAdopt).toHaveBeenCalledWith(
       expect.objectContaining({revisionNo: 3}),
@@ -426,6 +445,125 @@ it('预览段落后才提交新版续写，格式失败需要手动提取，并�
   fireEvent.click(await screen.findByRole('button', {name: '撤销本次续写'}));
   await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 4}), base));
   expect(mocks.undo.mock.calls[0][1]).toBe(mocks.adopt.mock.calls[0][1]);
+});
+
+it('润色资料预览后编辑正文，在新版本同步完成时提示重新选择', async () => {
+  const action = {selection: 'SYSTEM_DEFAULT', definitionRef: {type: 'action', id: 'polish', version: '2'}};
+  mocks.tasks.mockResolvedValue({
+    body: {
+      data: [
+        {task: 'POLISH', available: true, action, includeBefore: false, includeAfter: false},
+      ]
+    }
+  });
+  mocks.prepare.mockResolvedValueOnce({
+    body: {
+      data: {
+        selection, preparation: {
+          prepareId: 'old-preparation', expiresAt: '2099-01-01T00:00:00Z', action,
+          materials: [], truncations: [], maximumFee: {amount: 0, currency: 'CNY'},
+        }
+      }
+    }
+  });
+  const config = {
+    ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
+    budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+  };
+  const updatedBase = {articleVersion: 5, revisionNo: 3};
+  const panel = (clean: boolean, currentBase = base) =>
+    <ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                    sharedConfig={config} base={currentBase} instance="editor" editable clean={clean}
+                    documentBytes={64} chapters={[]} onAdopt={onAdopt}
+                    capture={() => ({
+                      base: currentBase,
+                      range: selection.range,
+                      text: '待润色片段',
+                      before: '',
+                      after: ''
+                    })}/>;
+  const {rerender} = render(panel(true));
+  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  fireEvent.click(await screen.findByRole('button', {name: '预览润色资料'}));
+  expect(await screen.findByRole('region', {name: '润色资料预览'})).toBeVisible();
+
+  rerender(panel(false));
+  expect(screen.getByRole('button', {name: '执行润色'})).toBeDisabled();
+  rerender(panel(false, updatedBase));
+  expect(screen.queryByText('文章内容有变化，请重新选择')).not.toBeInTheDocument();
+  rerender(panel(true, updatedBase));
+  await waitFor(() => expect(screen.getByText('文章内容有变化，请重新选择')).toBeVisible());
+  expect(screen.queryByRole('region', {name: '润色资料预览'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '预览润色资料'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  expect(screen.getByRole('button', {name: '预览润色资料'})).toBeEnabled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it('版本冲突可重试刷新，刷新后按新版本重新选取并预览翻译资料', async () => {
+  const action = {selection: 'SYSTEM_DEFAULT', definitionRef: {type: 'action', id: 'translate', version: '2'}};
+  mocks.tasks.mockResolvedValue({
+    body: {
+      data: [
+        {task: 'TRANSLATE', available: true, action, includeBefore: false, includeAfter: false},
+      ]
+    }
+  });
+  const newerBase = {articleVersion: 5, revisionNo: 3};
+  const newSelection = {...selection, base: newerBase, range: {...selection.range, nodeId: 'new-paragraph'}};
+  mocks.prepare.mockRejectedValueOnce(new AiApiError(409, {code: 'VERSION_CONFLICT', desc: '文章版本冲突'}))
+    .mockResolvedValueOnce({
+      body: {
+        data: {
+          selection: newSelection, preparation: {
+            prepareId: 'new-preparation', expiresAt: '2099-01-01T00:00:00Z', action,
+            materials: [], truncations: [], maximumFee: {amount: 0, currency: 'CNY'},
+          }
+        }
+      }
+    });
+  const taskPreset = {task: 'TRANSLATE' as const, revision: 1};
+  const config = {
+    ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
+    budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+  };
+  const refresh = vi.fn<(signal: AbortSignal) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('暂未读到最新文章版本，请重试。'))
+    .mockImplementationOnce(async () => view.rerender(panel(newerBase, newSelection.range, '新版本选区')));
+  const panel = (currentBase: typeof base, range: typeof selection.range, text: string) =>
+    <ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="测试文章"
+                    taskPreset={taskPreset} sharedConfig={config} base={currentBase} instance="editor"
+                    editable clean documentBytes={64} chapters={[]}
+                    capture={() => ({base: currentBase, range, text, before: '', after: ''})}
+                    onAdopt={onAdopt} onRefreshArticle={refresh}/>;
+  const view = render(panel(base, selection.range, '旧版本选区'));
+  fireEvent.change(screen.getByPlaceholderText('例如英语、日语'), {target: {value: '日语'}});
+  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  const preview = await screen.findByRole('button', {name: '预览翻译资料'});
+  await waitFor(() => expect(preview).toBeEnabled());
+  fireEvent.click(preview);
+  const conflict = within(await screen.findByRole('alert'));
+  expect(conflict.getByText('文章版本冲突')).toBeVisible();
+  const refreshButton = conflict.getByRole('button', {name: '刷新文章'});
+  fireEvent.click(refreshButton);
+  expect(refreshButton).toBeDisabled();
+  expect(screen.getByRole('button', {name: '使用当前选区'})).toBeDisabled();
+  expect(await conflict.findByText('暂未读到最新文章版本，请重试。')).toBeVisible();
+  expect(screen.queryByText('文章内容有变化，请重新选择')).not.toBeInTheDocument();
+  fireEvent.click(refreshButton);
+  await waitFor(() => expect(screen.getByText('文章内容有变化，请重新选择')).toBeVisible());
+  await waitFor(() => expect(screen.queryByText('文章版本冲突')).not.toBeInTheDocument());
+  expect(screen.queryByText('旧版本选区')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '预览翻译资料'})).toBeDisabled();
+  expect(screen.getByPlaceholderText('例如英语、日语')).toHaveValue('日语');
+  fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
+  expect(screen.getByText('新版本选区')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '预览翻译资料'}));
+  expect(await screen.findByRole('region', {name: '翻译资料预览'})).toBeVisible();
+  expect(mocks.prepare).toHaveBeenLastCalledWith(expect.objectContaining({
+    selection: expect.objectContaining({base: newerBase, range: newSelection.range}),
+  }), expect.any(Object));
+  expect(mocks.submit).not.toHaveBeenCalled();
 });
 
 it('预览标题资料后列出候选，确认只提交所选标题的序号', async () => {

@@ -746,6 +746,13 @@ function EditorSession({
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
+  const refreshAiArticle = async (signal: AbortSignal) => {
+    await writing.refreshArticle(signal);
+    setUiError('');
+    setShowAiRangeSyncHint(false);
+    const refreshedRevision = writing.remoteDetail.current.article.revisionNo;
+    setRemoteRevision(previous => previous !== undefined && previous > refreshedRevision ? previous : undefined);
+  };
   const knownRevision = Math.max(currentDetail.article.revisionNo, remoteRevision ?? 0);
   const versionHistory = useArticleVersionHistory(target, subjectId, knownRevision,
     !!classicLayout && (!!versionsSlot?.active || versionOpen));
@@ -1539,7 +1546,8 @@ function EditorSession({
                         documentBytes={0} chapters={aiChapters} clean={clean && status !== 'conflict'}
                         editable={editorAction.task === 'SUMMARIZE' ? editable : canWrite}
                         governance={editorAction.task === 'SUMMARIZE' ? governance : undefined} capture={captureAiRange}
-                        onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>}
+                        onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                        onAdopt={applyAiAdoption}/>}
     </> : <>
     <Space wrap>
       <Button onClick={backHome}>返回主页</Button>
@@ -1647,7 +1655,8 @@ function EditorSession({
                                                clean={clean} editable={editable} capture={captureAiRange}
                       chapters={aiChapters}
                                                documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                      onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>}
+                      onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                      onAdopt={applyAiAdoption}/>}
       {feedback}
     <Space wrap>
       <Segmented value={format} options={[{value: 'rich', label: '富文本'},
@@ -1766,7 +1775,8 @@ function EditorSession({
                         governance={governance} automation={automation} automationAgent={automationAgent}
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
                         onNavigate={(proceed, description) => leave(proceed, description ?? '打开 ChatNew')}
-                        onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>, aiSlot.target)}
+                        onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                        onAdopt={applyAiAdoption}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {

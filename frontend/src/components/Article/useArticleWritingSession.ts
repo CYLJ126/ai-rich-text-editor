@@ -193,12 +193,15 @@ export function useArticleWritingSession(
     publish();
   };
 
-  function loadFormal(fresh: ArticleDetail) {
+  function isCurrentArticle(fresh: ArticleDetail) {
     const article = fresh.article;
-    if (article.articleId !== target.articleId || article.scope.tenantId !== target.scope.tenantId
-      || article.scope.workspaceId !== target.scope.workspaceId || !supportsArticleSchema(fresh.document.schemaVersion)) {
-      throw new Error('无法打开当前正式正文');
-    }
+    return article.articleId === target.articleId && article.scope.tenantId === target.scope.tenantId
+      && article.scope.workspaceId === target.scope.workspaceId && supportsArticleSchema(fresh.document.schemaVersion);
+  }
+
+  function loadFormal(fresh: ArticleDetail) {
+    if (!isCurrentArticle(fresh)) throw new Error('无法打开当前正式正文');
+    const article = fresh.article;
     const json = JSON.parse(fresh.document.canonicalJson) as JSONContent;
     loadDocument(json);
     remoteDetail.current = fresh;
@@ -483,11 +486,64 @@ export function useArticleWritingSession(
     return resume.current();
   };
 
+  const canReplaceDocument = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current
+    && !state.dirty && !state.markdown && !composition.current;
+
+  const refreshArticle = async (signal: AbortSignal) => {
+    const unavailable = '当前有未同步的修改或操作，请先处理后再刷新。';
+    if (!canReplaceDocument()) throw new Error(unavailable);
+    const {generation, articleVersion, revisionNo, draft: currentDraft, instance} = state;
+    const [fresh, draft] = await Promise.all([
+      getWritingArticle(target, signal),
+      currentDraft && getWritingDraft(target, currentDraft.draftId, signal).catch(failure => {
+        if (failure instanceof AiApiError && failure.code === 'NOT_FOUND') return undefined;
+        throw failure;
+      }),
+    ]);
+    signal.throwIfAborted();
+    if (!canReplaceDocument() || state.generation !== generation || state.instance !== instance
+      || state.draft !== currentDraft || state.articleVersion !== articleVersion || state.revisionNo !== revisionNo) {
+      throw new Error(unavailable);
+    }
+    if (fresh.article.articleVersion < remoteDetail.current.article.articleVersion ||
+      fresh.article.revisionNo < remoteDetail.current.article.revisionNo) {
+      throw new Error('暂未读到最新文章版本，请重试。');
+    }
+    if (currentDraft && draft?.draft.state === 'EDITING' &&
+      draft.draft.baseArticleVersion === fresh.article.articleVersion && draft.draft.baseRevision === fresh.article.revisionNo) {
+      const head = draft.draft;
+      if (!isCurrentArticle(fresh) || head.articleId !== target.articleId || head.draftId !== currentDraft.draftId ||
+        head.draftRevision < currentDraft.draftRevision || !supportsArticleSchema(draft.document.schemaVersion)) {
+        throw new Error('无法打开当前草稿正文');
+      }
+      const json = JSON.parse(draft.document.canonicalJson) as JSONContent;
+      loadDocument(json);
+      remoteDetail.current = fresh;
+      Object.assign(state, {
+        json, draft: head, title: fresh.article.title, instance: draft.editorInstance,
+        articleVersion: head.baseArticleVersion, revisionNo: head.baseRevision
+      });
+      setDraftReceipt({draft: head, updatedAt: null});
+    } else {
+      loadFormal(fresh);
+      if (currentDraft) {
+        // 草稿已结束或已落后于正式版本，回到正式正文继续选取资料。
+        state.instance = crypto.randomUUID();
+        setDraftReceipt(undefined);
+      }
+    }
+    state.generation++;
+    setRestoreConflictKey(undefined);
+    setDraftCommitConflict(undefined);
+    setError('');
+    setStatus('saved');
+    publish();
+  };
+
   const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase, metadataOnly = false) => {
     if (value.target.articleId !== target.articleId || value.target.scope.tenantId !== target.scope.tenantId ||
       value.target.scope.workspaceId !== target.scope.workspaceId) return false;
-    const unchanged = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current
-      && !state.dirty && !state.markdown && !composition.current && (!metadataOnly || !state.draft)
+    const unchanged = () => canReplaceDocument() && (!metadataOnly || !state.draft)
       && (!base || sameArticleBase(base, {
         articleVersion: state.articleVersion, revisionNo: state.revisionNo,
         draftId: state.draft?.draftId, draftRevision: state.draft?.draftRevision,
@@ -500,9 +556,7 @@ export function useArticleWritingSession(
     const [fresh, draft] = await Promise.all([
       getWritingArticle(target), value.draftId ? getWritingDraft(target, value.draftId) : Promise.resolve(undefined),
     ]);
-    if (!isCurrent() || !supportsArticleSchema(fresh.document.schemaVersion) ||
-      fresh.article.articleId !== target.articleId || fresh.article.scope.tenantId !== target.scope.tenantId ||
-      fresh.article.scope.workspaceId !== target.scope.workspaceId) return false;
+    if (!isCurrent() || !isCurrentArticle(fresh)) return false;
     if (fresh.article.articleVersion < value.articleVersion || fresh.article.revisionNo < value.revisionNo ||
       fresh.article.articleVersion < remoteDetail.current.article.articleVersion) return alreadyApplied();
     if (value.draftId && (!draft || draft.draft.articleId !== target.articleId || draft.draft.draftId !== value.draftId ||
@@ -602,6 +656,7 @@ export function useArticleWritingSession(
     acceptOrganizationVersion,
     acceptTagVersion,
     acquireTagWrite,
+    refreshArticle,
     acceptAiAdoption,
   };
 }
