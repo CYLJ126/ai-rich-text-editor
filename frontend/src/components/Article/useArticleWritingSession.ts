@@ -39,6 +39,14 @@ type WriteResult = SaveReceipt | DraftReceipt | CheckpointReceipt;
 type VersionReceipt = { kind: 'restore'; value: SaveReceipt } | { kind: 'checkpoint'; value: CheckpointReceipt };
 type Status = 'saved' | 'dirty' | 'saving' | 'offline' | 'uncertain' | 'conflict' | 'failed';
 
+function documentIssuePath(failure: unknown): number[] | undefined {
+  if (!(failure instanceof AiApiError) || failure.code !== 'INVALID_DOCUMENT') return;
+  const path = (failure.body as { data?: { path?: unknown } } | null)?.data?.path;
+  if (Array.isArray(path) && path.length > 0 && path.length <= 64
+    && path.every(index => Number.isSafeInteger(index) && index > 0)) return path;
+  return undefined;
+}
+
 interface Journal {
   instance: string;
   json: JSONContent;
@@ -143,6 +151,7 @@ export function useArticleWritingSession(
   const [draftCommitResult, setDraftCommitResult] = useState<SaveReceipt>();
   const [draftCommitConflict, setDraftCommitConflict] = useState<string>();
   const [error, setError] = useState(() => draftRecoveryConflict && !state.pending ? i18nText('app.article.drafts.localConflict') : '');
+  const [documentIssue, setDocumentIssue] = useState<{ generation: number; path: number[] }>();
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
   const inFlight = useRef(false);
@@ -270,6 +279,7 @@ export function useArticleWritingSession(
     lastAttempt.current = Date.now();
     setStatus('saving');
     setError('');
+    setDocumentIssue(undefined);
     publish();
     let accepted = false;
     try {
@@ -296,6 +306,10 @@ export function useArticleWritingSession(
       if (pending.kind === 'draftCommit' && conflict) setDraftCommitConflict(pending.key);
       setStatus(conflict ? 'conflict' : business ? 'failed' : navigator.onLine ? 'uncertain' : 'offline');
       setError(failure instanceof Error ? failure.message : '保存请求未完成');
+      if (pending.kind === 'save' || pending.kind === 'draftSave' || pending.kind === 'draftCreate') {
+        const path = documentIssuePath(failure);
+        if (path && pending.generation === state.generation) setDocumentIssue({generation: state.generation, path});
+      }
       publish();
       return false;
     } finally {
@@ -635,6 +649,7 @@ export function useArticleWritingSession(
 
   return {
     model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
+    documentIssuePath: status === 'failed' && documentIssue?.generation === model.generation ? documentIssue.path : undefined,
     retry,
     createDraft,
     openDraft,

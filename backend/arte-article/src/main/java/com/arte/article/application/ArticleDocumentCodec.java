@@ -19,10 +19,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 /**
  * 校验并规范化文章正文结构。
@@ -85,10 +87,10 @@ public final class ArticleDocumentCodec {
         try {
             root = json.readTree(input.canonicalJson());
         } catch (tools.jackson.core.JacksonException e) {
-            throw invalid();
+            throw ArticleFailure.invalidDocument(List.of(), "正文数据格式不正确，请重新复制有问题的内容后再保存。");
         }
         if (root == null || !"doc".equals(root.path("type").asString())) {
-            throw invalid();
+            throw ArticleFailure.invalidDocument(List.of(), "正文缺少有效的文档结构。");
         }
         Validation validation = new Validation();
         validation.node(root, 1, false);
@@ -136,6 +138,7 @@ public final class ArticleDocumentCodec {
      */
     private final class Validation {
         final Set<String> ids = new HashSet<>();
+        final List<Integer> path = new ArrayList<>();
         final StringBuilder plain = new StringBuilder();
         int count;
 
@@ -143,82 +146,94 @@ public final class ArticleDocumentCodec {
             if (++count > limits.maxNodes() || depth > limits.maxDepth()) {
                 throw new ArticleFailure(LIMIT_EXCEEDED);
             }
-            fields(input, NODE_KEYS);
+            fields(input, NODE_KEYS, () -> issue("此处包含不支持的内容结构，请重新粘贴这一块。"));
             ObjectNode node = (ObjectNode) input;
-            String type = string(node.path("type"));
+            String type = string(node.path("type"), () -> issue("此处缺少内容类型，请重新粘贴这一块。"));
             JsonNode spec = schema.path("nodes").path(type);
             if (spec.isMissingNode() || ("doc".equals(type) && depth != 1)) {
-                throw invalid();
+                throw issue("此处的内容类型不受支持，请重新插入这一块。");
             }
-            attrs(node, spec);
+            String label = nodeLabel(type);
+            attrs(node, spec, label);
             if ("fileAttachment".equals(type)) {
                 JsonNode file = node.path("attrs");
-                String name = string(file.path("name"));
+                String name = string(file.path("name"), () -> issue("附件名称无效，请重新插入附件。"));
                 if (!file.hasNonNull("attachmentId") || name.isBlank() || name.length() > 200
                         || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                         || name.chars().anyMatch(Character::isISOControl)) {
-                    throw invalid();
+                    throw issue("附件名称或引用无效，请重新插入附件。");
                 }
                 plain.append(name);
             }
             if ("text".equals(type)) {
-                String text = string(node.path("text"));
+                String text = string(node.path("text"), () -> issue("文字内容格式无效，请重新粘贴这段文字。"));
                 if (text.isEmpty()) {
-                    throw invalid();
+                    throw issue("此处包含空的文字节点，请删除后重新粘贴。");
                 }
                 plain.append(text);
             } else if (node.has("text")) {
-                throw invalid();
+                throw issue(label + "包含不支持的文字内容，请重新粘贴这一块。");
             }
             if (node.has("marks")) {
                 if (!node.path("marks").isArray()) {
-                    throw invalid();
+                    throw issue(label + "的文字格式无效，请清除该处格式后重试。");
                 }
                 HashSet<String> names = new HashSet<String>();
                 for (JsonNode mark : node.path("marks")) {
-                    fields(mark, MARK_KEYS);
-                    String name = string(mark.path("type"));
+                    Supplier<ArticleFailure> invalidMark = () -> issue("此处的文字格式不受支持，请清除格式后重试。");
+                    fields(mark, MARK_KEYS, invalidMark);
+                    String name = string(mark.path("type"), invalidMark);
                     JsonNode markSpec = schema.path("marks").path(name);
                     if (!allowMarks || !spec.path("inline").asBoolean(false)
                             || markSpec.isMissingNode() || !names.add(name)) {
-                        throw invalid();
+                        throw invalidMark.get();
                     }
-                    attrs((ObjectNode) mark, markSpec);
+                    attrs((ObjectNode) mark, markSpec, "link".equals(name) ? "超链接" : "文字格式");
                 }
                 if (names.contains("code") && names.size() > 1) {
-                    throw invalid();
+                    throw issue("行内代码叠加了其他文字格式，请清除该处格式后重试。");
                 }
                 if (names.isEmpty()) {
                     node.remove("marks");
                 }
             }
             if (node.has("content") && !node.path("content").isArray()) {
-                throw invalid();
+                throw issue(label + "的内部结构无效，请重新插入这一块。");
             }
             ArrayNode children = node.has("content") ? (ArrayNode) node.path("content") : json.createArrayNode();
-            checkChildren(children, spec.path("content").asString(""));
+            int mismatch = firstChildMismatch(children, spec.path("content").asString(""));
+            if (mismatch >= 0) {
+                if (mismatch < children.size()) path.add(mismatch + 1);
+                throw issue(label + "中存在不支持的内容或排列顺序，请调整这一块的结构。");
+            }
             if (children.isEmpty()) {
                 node.remove("content");
             }
             boolean childMarks = !"".equals(spec.path("marks").asString(null))
                     && spec.path("content").asString("").equals("inline*");
-            for (JsonNode child : children) {
-                node(child, depth + 1, childMarks);
+            for (int i = 0; i < children.size(); i++) {
+                path.add(i + 1);
+                node(children.get(i), depth + 1, childMarks);
+                path.removeLast();
             }
             if ("hardBreak".equals(type) || Arrays.asList(spec.path("group").asString("").split(" ")).contains("block")) {
                 plain.append('\n');
             }
         }
 
-        void attrs(ObjectNode item, JsonNode spec) {
+        ArticleFailure issue(String reason) {
+            return ArticleFailure.invalidDocument(path, reason);
+        }
+
+        void attrs(ObjectNode item, JsonNode spec, String label) {
             JsonNode definitions = spec.path("attrs");
             if (item.has("attrs") && !item.path("attrs").isObject()) {
-                throw invalid();
+                throw issue(label + "的属性格式无效，请重新插入这一块。");
             }
             ObjectNode attrs = item.has("attrs") ? (ObjectNode) item.path("attrs") : json.createObjectNode();
             for (String key : attrs.propertyNames()) {
                 if (!definitions.has(key)) {
-                    throw invalid();
+                    throw issue(label + "带有不支持的属性，请清除格式或重新插入。");
                 }
             }
             for (Map.Entry<String, JsonNode> entry : definitions.properties()) {
@@ -231,21 +246,23 @@ public final class ArticleDocumentCodec {
                     attrs.set(name, rule.get("default"));
                 }
                 JsonNode value = attrs.get(name);
+                String valueType = rule.path("valueType").asString();
+                Supplier<ArticleFailure> invalidValue = () -> issue(attributeIssue(label, name, valueType));
                 if ("nodeId".equals(name)) {
                     if (value.isNull()) {
-                        throw invalid();
+                        throw invalidValue.get();
                     }
-                    if (!ids.add(string(value))) {
-                        throw invalid();
+                    if (!ids.add(string(value, invalidValue))) {
+                        throw issue(label + "的块标识与前面的内容重复，请剪切该块后重新粘贴。");
                     }
                 }
                 if (value.isNull() && rule.path("nullable").asBoolean(false)) {
                     continue;
                 }
                 if (rule.path("defaultOnly").asBoolean(false) && !value.equals(rule.get("default"))) {
-                    throw invalid();
+                    throw invalidValue.get();
                 }
-                validateAttribute(name, value, rule.path("valueType").asString());
+                validateAttribute(name, value, valueType, invalidValue);
             }
             if (attrs.isEmpty()) {
                 item.remove("attrs");
@@ -255,7 +272,7 @@ public final class ArticleDocumentCodec {
         }
     }
 
-    private void checkChildren(ArrayNode children, String expression) {
+    private int firstChildMismatch(ArrayNode children, String expression) {
         Matcher terms = CONTENT_TERM.matcher(expression);
         int offset = 0;
         while (terms.find()) {
@@ -269,12 +286,10 @@ public final class ArticleDocumentCodec {
                 }
             }
             if (offset == start && !repeat.equals("*")) {
-                throw invalid();
+                return offset;
             }
         }
-        if (offset != children.size()) {
-            throw invalid();
-        }
+        return offset == children.size() ? -1 : offset;
     }
 
     private boolean matches(String type, String[] choices) {
@@ -283,94 +298,93 @@ public final class ArticleDocumentCodec {
                 || Arrays.asList(groups.split(" ")).contains(choice));
     }
 
-    private void validateAttribute(String name, JsonNode value, String type) {
+    private void validateAttribute(String name, JsonNode value, String type, Supplier<ArticleFailure> invalid) {
         switch (type) {
             case "boolean" -> {
                 if (!value.isBoolean()) {
-                    throw invalid();
+                    throw invalid.get();
                 }
             }
             case "integer", "positiveInteger", "nonnegativeInteger" -> {
                 if (!value.isIntegralNumber() || !value.canConvertToInt()) {
-                    throw invalid();
+                    throw invalid.get();
                 }
                 int number = value.asInt();
                 if ((type.equals("positiveInteger") && number <= 0) || (type.equals("nonnegativeInteger") && number < 0)
                         || (name.equals("level") && (number < 1 || number > 6))
                         || ((name.equals("colspan") || name.equals("rowspan")) && (number < 1 || number > 1000))) {
-                    throw invalid();
+                    throw invalid.get();
                 }
             }
             case "positiveInteger[]" -> {
                 if (!value.isArray() || value.size() > 1000) {
-                    throw invalid();
+                    throw invalid.get();
                 }
                 for (JsonNode cell : value) {
-                    validateAttribute(name, cell, "positiveInteger");
+                    validateAttribute(name, cell, "positiveInteger", invalid);
                 }
             }
             case "decimal" -> {
                 if (!value.isNumber() || value.asDouble() < 0 || value.asDouble() > 100
                         || Math.abs((long) value.decimalValue().scale()) > 128) {
-                    throw invalid();
+                    throw invalid.get();
                 }
             }
             case "stableId" -> {
-                if (!STABLE_ID.matcher(string(value)).matches()) {
-                    throw invalid();
+                if (!STABLE_ID.matcher(string(value, invalid)).matches()) {
+                    throw invalid.get();
                 }
                 if (name.equals("attachmentId") && !attachmentEnabled) {
                     throw new ArticleFailure(CAPABILITY_NOT_READY);
                 }
             }
-            case "linkUrl", "mediaUrl" -> checkUrl(string(value), type.equals("linkUrl"));
+            case "linkUrl", "mediaUrl" -> {
+                if (!validUrl(string(value, invalid), type.equals("linkUrl"))) throw invalid.get();
+            }
             case "canvasData", "canvasPreview" -> {
-                String data = string(value);
+                String data = string(value, invalid);
                 // Canvas data may be saved before rendering. Active markup and embedded URLs are excluded.
                 if (data.indexOf('<') >= 0 || data.indexOf('>') >= 0 || type.equals("canvasPreview") && !data.isEmpty()) {
-                    throw invalid();
+                    throw invalid.get();
                 }
             }
             case "string" -> {
-                String text = string(value);
+                String text = string(value, invalid);
                 if (Set.of("fontFamily", "fontSize", "color", "backgroundColor", "lineHeight", "textAlign",
                         "align", "verticalAlign", "aspectRatio").contains(name)
                         && !text.matches("[\\p{L}\\p{N} _.,#%()/'\"+-]{0,160}")) {
-                    throw invalid();
+                    throw invalid.get();
                 }
                 if (name.equals("target") && !Set.of("_blank", "_self").contains(text)) {
-                    throw invalid();
+                    throw invalid.get();
                 }
                 if (name.equals("rel") && !text.equals("noopener noreferrer nofollow")) {
-                    throw invalid();
+                    throw invalid.get();
                 }
             }
             default -> throw new IllegalStateException("Unknown article attribute type");
         }
     }
 
-    private static void checkUrl(String value, boolean link) {
+    private static boolean validUrl(String value, boolean link) {
         if (value.isEmpty()) {
-            return;
+            return true;
         }
         if (!value.equals(value.strip()) || value.indexOf('\\') >= 0
                 || value.chars().anyMatch(Character::isISOControl)) {
-            throw invalid();
+            return false;
         }
         try {
             URI uri = URI.create(value);
             if (link && !uri.isAbsolute() && !value.startsWith("//")
                     && (value.startsWith("#") || value.startsWith("/") && !value.startsWith("/arte/"))) {
-                return;
+                return true;
             }
-            if (uri.getHost() != null && uri.getUserInfo() == null
-                    && ("https".equalsIgnoreCase(uri.getScheme()) || link && "http".equalsIgnoreCase(uri.getScheme()))) {
-                return;
-            }
+            return uri.getHost() != null && uri.getUserInfo() == null
+                    && ("https".equalsIgnoreCase(uri.getScheme()) || link && "http".equalsIgnoreCase(uri.getScheme()));
         } catch (IllegalArgumentException e) {
-            throw invalid();
+            return false;
         }
-        throw invalid();
     }
 
     private void canonical(JsonNode value, StringBuilder out) {
@@ -406,29 +420,58 @@ public final class ArticleDocumentCodec {
         }
     }
 
-    private static void fields(JsonNode value, Set<String> allowed) {
+    private static void fields(JsonNode value, Set<String> allowed, Supplier<ArticleFailure> invalid) {
         if (!value.isObject()) {
-            throw invalid();
+            throw invalid.get();
         }
         for (String key : value.propertyNames()) {
             if (!allowed.contains(key)) {
-                throw invalid();
+                throw invalid.get();
             }
         }
     }
 
-    private static String string(JsonNode value) {
+    private static String string(JsonNode value, Supplier<ArticleFailure> invalid) {
         if (!value.isString()) {
-            throw invalid();
+            throw invalid.get();
         }
         String text = value.asString();
         if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) {
-            throw invalid();
+            throw invalid.get();
         }
         return text;
     }
 
-    private static ArticleFailure invalid() {
-        return new ArticleFailure(INVALID_DOCUMENT);
+    private static String nodeLabel(String type) {
+        return switch (type) {
+            case "doc" -> "正文";
+            case "heading" -> "标题";
+            case "paragraph" -> "段落";
+            case "text" -> "文字";
+            case "image" -> "图片";
+            case "audio" -> "音频";
+            case "video", "youtube" -> "视频";
+            case "fileAttachment" -> "附件";
+            case "table", "tableRow", "tableCell", "tableHeader" -> "表格";
+            case "orderedList", "bulletList", "taskList", "listItem", "taskItem" -> "列表";
+            case "codeBlock" -> "代码块";
+            case "canvasBlock" -> "画布";
+            default -> "内容块";
+        };
+    }
+
+    private static String attributeIssue(String label, String name, String valueType) {
+        if ("mediaUrl".equals(valueType)) return label + "地址无效，请使用 HTTPS 地址或重新插入附件。";
+        if ("linkUrl".equals(valueType)) return "超链接地址无效，请修改或移除该链接。";
+        return switch (name) {
+            case "nodeId" -> label + "缺少有效的块标识，请剪切后重新粘贴。";
+            case "attachmentId" -> label + "的附件引用无效，请重新上传或插入附件。";
+            case "width", "height", "widthPercent" -> label + "的显示尺寸无效，请修改尺寸或重新插入。";
+            case "colspan", "rowspan", "colwidth" -> "表格的合并范围或列宽无效，请调整表格。";
+            case "level" -> "标题级别无效，请调整标题格式。";
+            case "fontFamily", "fontSize", "color", "backgroundColor", "lineHeight", "textAlign", "align",
+                 "verticalAlign" -> label + "含有不支持的字体、颜色或排版设置，请清除该处格式后重试。";
+            default -> label + "含有无效的设置，请重新插入或清除格式后重试。";
+        };
     }
 }

@@ -966,6 +966,41 @@ describe('原版文章内容页', () => {
     }));
   });
 
+  it('保存未通过正文校验时显示原因并定位到出错的图片', async () => {
+    const reason = '图片地址无效，请使用 HTTPS 地址或重新插入附件。';
+    const desc = `文章正文无效：第 2 个正文块，${reason}`;
+    vi.mocked(submitArticleWrite).mockRejectedValue(new AiApiError(422, {
+      code: 'INVALID_DOCUMENT', desc, data: {path: [2], reason},
+    }));
+    openArticle({}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    const position = editor.state.doc.content.size;
+    act(() => {
+      editor.commands.insertContentAt(position, {
+        type: 'image', attrs: {
+          src: 'http://pasted.example/image.png', alt: '待修正图片',
+        }
+      });
+    });
+    await screen.findByRole('img', {name: '待修正图片'});
+    const imageNode = editor.view.nodeDOM(position) as HTMLElement;
+    const scroll = vi.spyOn(imageNode, 'scrollIntoView').mockImplementation(() => undefined);
+    try {
+      fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+      expect(await screen.findByText(desc)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', {name: '定位问题内容'}));
+      expect(scroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'center'});
+      expect(screen.getByRole('img', {name: '待修正图片'})).toBeInTheDocument();
+      act(() => {
+        editor.commands.insertContentAt(1, '继续编辑。');
+      });
+      expect(screen.queryByRole('button', {name: '定位问题内容'})).not.toBeInTheDocument();
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it('拖入本地文件后上传并插入附件，工具栏不再提供上传按钮', async () => {
     const file = new File(['local document'], '资料.pdf', {type: 'application/pdf'});
     vi.mocked(uploadAttachment).mockResolvedValue({

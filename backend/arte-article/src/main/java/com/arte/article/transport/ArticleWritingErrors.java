@@ -31,6 +31,10 @@ public class ArticleWritingErrors {
 
     @ExceptionHandler(ArticleFailure.class)
     public ResponseEntity<?> failure(ArticleFailure error) {
+        if (error.documentIssue() != null) {
+            return ResponseEntity.status(error.code().httpStatus())
+                    .body(ResultContext.fail(error.getMessage()).setCode(error.code().getValue()).setData(error.documentIssue()));
+        }
         return response(error.code());
     }
 

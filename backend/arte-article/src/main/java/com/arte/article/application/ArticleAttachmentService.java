@@ -231,12 +231,17 @@ public final class ArticleAttachmentService {
 
     void bind(TrustedActor actor, Target target, ArticleDocumentCodec.Document content, String draftId, long version,
               long inheritedRevision, String inheritedDraft, Long inheritedDraftVersion) {
-        List<Reference> references = references(content.json());
-        for (Reference reference : references.stream().sorted(Comparator.comparing(Reference::attachmentId)).toList()) {
+        var references = locatedReferences(content.json()).stream()
+                .sorted(Comparator.comparing(item -> item.reference().attachmentId())).toList();
+        for (LocatedReference located : references) {
+            Reference reference = located.reference();
             Row row = get(target.scope(), reference.attachmentId(), true);
             Attachment attachment = row.view();
-            if (!attachment.state().equals("READY") || !compatible(reference.nodeType(), attachment.mediaType())) {
-                throw new ArticleFailure(INVALID_DOCUMENT);
+            if (!attachment.state().equals("READY")) {
+                throw ArticleFailure.invalidDocument(located.path(), "此处引用的附件不可用，请重新上传或插入附件。");
+            }
+            if (!compatible(reference.nodeType(), attachment.mediaType())) {
+                throw ArticleFailure.invalidDocument(located.path(), "此处引用的附件类型与内容块不匹配，请重新插入附件。");
             }
             boolean inherited = inheritedRevision > 0 && store.contains(target, "REVISION", target.articleId(),
                     inheritedRevision, attachment.id(), true);
@@ -252,26 +257,39 @@ public final class ArticleAttachmentService {
     }
 
     static List<Reference> references(String canonical) {
-        List<Reference> found = new ArrayList<>();
-        references(JSON.readTree(canonical), found);
+        return locatedReferences(canonical).stream().map(LocatedReference::reference).toList();
+    }
+
+    private record LocatedReference(Reference reference, List<Integer> path) {
+    }
+
+    private static List<LocatedReference> locatedReferences(String canonical) {
+        List<LocatedReference> found = new ArrayList<>();
+        collectReferences(JSON.readTree(canonical), new ArrayList<>(), found);
         if (found.size() > 32) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
         }
         return List.copyOf(found);
     }
 
-    private static void references(JsonNode node, List<Reference> found) {
+    private static void collectReferences(JsonNode node, List<Integer> path, List<LocatedReference> found) {
         JsonNode attrs = node.path("attrs");
         String id = attrs.path("attachmentId").asString(null);
         if (id != null) {
             String nodeId = attrs.path("nodeId").asString(null);
-            if (nodeId == null || !attrs.path("src").asString("").isEmpty()) {
-                throw new ArticleFailure(INVALID_DOCUMENT);
+            if (nodeId == null) {
+                throw ArticleFailure.invalidDocument(path, "此处的附件缺少有效的块标识，请重新插入附件。");
             }
-            found.add(new Reference(nodeId, id, node.path("type").asString()));
+            if (!attrs.path("src").asString("").isEmpty()) {
+                throw ArticleFailure.invalidDocument(path, "此处同时包含附件和外部地址，请重新选择一种来源后插入。");
+            }
+            found.add(new LocatedReference(new Reference(nodeId, id, node.path("type").asString()), List.copyOf(path)));
         }
-        for (JsonNode child : node.path("content")) {
-            references(child, found);
+        JsonNode children = node.path("content");
+        for (int i = 0; i < children.size(); i++) {
+            path.add(i + 1);
+            collectReferences(children.get(i), path, found);
+            path.removeLast();
         }
     }
 

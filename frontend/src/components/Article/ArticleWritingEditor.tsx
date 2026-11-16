@@ -1336,6 +1336,22 @@ function EditorSession({
     </div>
   </div>;
   const warning = uiError || writing.error || (showAiRangeSyncHint && !canCaptureAiRange ? aiRangeSyncHint : '');
+  const canLocateIssue = !uiError && !!writing.documentIssuePath && !!editor && format !== 'markdown' && !versionOpen;
+  const locateDocumentIssue = () => {
+    if (!editor || editor.isDestroyed || !writing.documentIssuePath) return;
+    let node = editor.state.doc;
+    let position = -1;
+    for (const index of writing.documentIssuePath) {
+      if (index > node.childCount) return;
+      position += 1;
+      for (let sibling = 0; sibling < index - 1; sibling++) position += node.child(sibling).nodeSize;
+      node = node.child(index - 1);
+    }
+    const dom = editor.view.nodeDOM(position);
+    const element = dom instanceof HTMLElement ? dom : dom?.parentElement;
+    element?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
+  };
   const feedback = <>
     {classicLayout && model.draft && <Alert type="info" showIcon
                                             title={draftMessage('branch', {revision: model.draft.baseRevision})}
@@ -1348,7 +1364,8 @@ function EditorSession({
     {!pendingAiAdoptions && !summaryRefreshing && remoteRevision !== undefined && remoteRevision > model.revisionNo &&
       <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
              action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
-    {warning && <Alert type="warning" title={warning} showIcon/>}
+    {warning && <Alert type="warning" title={warning} showIcon action={canLocateIssue &&
+      <Button size="small" onClick={locateDocumentIssue}>定位问题内容</Button>}/>}
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>
       {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}

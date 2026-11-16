@@ -2,11 +2,14 @@ package com.arte.article.contract;
 
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.pojo.ArticleContentLimits;
+import com.arte.article.transport.ArticleWritingErrors;
+import com.arte.core.pojo.ResultContext;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 验证正文校验、规范化和节点标识。
@@ -48,6 +51,26 @@ class ArticleDocumentCodecTest {
                 {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p"},"content":[
                 {"type":"heading","attrs":{"nodeId":"heading","level":2}}]}]}
                 """);
+    }
+
+    @Test
+    void pointsToTheInvalidImageInsidePastedContentWithoutReturningItsAddress() {
+        var failure = assertThrows(ArticleFailure.class, () -> validate("""
+                {"type":"doc","content":[
+                  {"type":"paragraph","attrs":{"nodeId":"before"}},
+                  {"type":"blockquote","attrs":{"nodeId":"quote"},"content":[
+                    {"type":"image","attrs":{"nodeId":"photo","src":"http://pasted.example/private.png"}}
+                  ]}
+                ]}
+                """));
+        var response = new ArticleWritingErrors().failure(failure);
+        var result = (ResultContext<?>) response.getBody();
+        assertEquals(422, response.getStatusCode().value());
+        assertEquals("INVALID_DOCUMENT", result.getCode());
+        assertEquals(List.of(2, 1), ((ArticleFailure.DocumentIssue) result.getData()).path());
+        assertTrue(result.getDesc().contains("第 2 个正文块（内部位置 1）"));
+        assertTrue(result.getDesc().contains("图片地址无效"));
+        assertFalse(result.getDesc().contains("pasted.example"));
     }
 
     private void rejects(String json) {
