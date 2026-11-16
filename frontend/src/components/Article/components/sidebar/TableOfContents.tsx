@@ -122,7 +122,7 @@ const useStyles = createStyles(({ token, css }) => ({
     align-items: center;
     gap: 6px;
     padding: 10px 14px 8px;
-    border-bottom: 1px solid ${token.colorBorderSecondary};
+    border-bottom: 1px solid ${token.colorBorder};
     flex-shrink: 0;
     font-weight: bold;
     color: ${token.colorTextSecondary};

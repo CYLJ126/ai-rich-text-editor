@@ -1,0 +1,19 @@
+.article-sidebar {
+  --article-sidebar-border: var(--ant-color-border, #d9d9d9);
+  --ant-color-border-secondary: var(--article-sidebar-border);
+  scrollbar-width: none;
+}
+
+.article-sidebar :where(:not(.tiny-scrollbar, .tiny-scrollbar > .ant-select-dropdown-list-holder)) {
+  scrollbar-width: none;
+}
+
+.article-sidebar::-webkit-scrollbar,
+.article-sidebar :where(:not(.tiny-scrollbar, .tiny-scrollbar > .ant-select-dropdown-list-holder))::-webkit-scrollbar {
+  display: none;
+}
+
+.article-sidebar :is(.border, .border-t, .border-b, .border-l, .border-l-2, .border-r, .ant-alert),
+.article-sidebar .article-ai-tabs > .ant-tabs-nav::before {
+  border-color: var(--article-sidebar-border);
+}

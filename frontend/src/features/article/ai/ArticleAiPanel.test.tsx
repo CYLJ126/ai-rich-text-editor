@@ -46,7 +46,7 @@ const selection = {
   before: true,
   after: false,
 };
-const onAdopt = vi.fn(async () => undefined);
+const onAdopt = vi.fn(async (): Promise<void> => undefined);
 const model = {
   displayName: '测试模型',
   binding: {type: 'binding', id: 'model', version: '1'},
@@ -136,6 +136,10 @@ beforeEach(() => {
 });
 
 it('固定选区和前文，编辑预览期间不采纳，确认后提交最终片段', async () => {
+  let synchronized!: () => void;
+  onAdopt.mockImplementationOnce(() => new Promise<void>(resolve => {
+    synchronized = resolve;
+  }));
   render(
     <ArticleAiPanel
       open
@@ -188,6 +192,9 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
       base,
     ),
   );
+  expect(screen.queryByText('已采纳并同步')).not.toBeInTheDocument();
+  synchronized();
+  expect(await screen.findByText('已采纳并同步')).toBeInTheDocument();
   expect(mocks.adopt).toHaveBeenCalledWith(
     expect.objectContaining({
       invocationId: 'invoke',
@@ -265,7 +272,7 @@ it('摘要任务使用属性选择的模型，确认候选后才采纳为正式�
   }), expect.any(String), expect.any(Object));
 });
 
-it('预填侧栏的正式摘要，在独立确认后执行并把摘要回执交还编辑器', async () => {
+it('预填侧栏的正式摘要，点击一次直接执行并把摘要回执交还编辑器', async () => {
   const full = {material: 'FULL', base};
   mocks.proposal.mockResolvedValue({
     body: {
@@ -284,13 +291,13 @@ it('预填侧栏的正式摘要，在独立确认后执行并把摘要回执交�
                            throw new Error('没有选区');
                          }} onAdopt={onAdopt}/>);
   expect(screen.queryByRole('tab', {name: '对话'})).toBeNull();
-  fireEvent.click(screen.getByRole('button', {name: '确认资料并执行'}));
-  const button = await screen.findByRole('button', {name: '确认并执行'});
   expect(mocks.submit).not.toHaveBeenCalled();
-  fireEvent.click(button);
+  fireEvent.click(screen.getByRole('button', {name: '确认资料并执行'}));
   await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith(
     expect.objectContaining({task: 'SUMMARIZE', selection: full}), expect.any(String), expect.any(Object),
   ));
+  expect(mocks.submit).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog', {name: '确认本次写作任务'})).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));
   expect(await screen.findByText('当前正式摘要')).toBeVisible();
   fireEvent.click(screen.getByRole('button', {name: '采纳为文章摘要'}));

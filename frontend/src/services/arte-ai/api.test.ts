@@ -1,6 +1,6 @@
 import {request} from '@umijs/max';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {readArticleSource} from '@/services/arte-article/ai';
+import {type ArticleAiSubmit, readArticleSource, submitArticleAi} from '@/services/arte-article/ai';
 import {
   AiApiError,
   cancelInvocation,
@@ -103,8 +103,31 @@ describe('新 AI 接口封装', () => {
     requestMock.mockResolvedValue({status: 202, data: {...metadata, data: accepted}});
     await turnsForChat({...submit, article}, 'collection-send');
     expect(requestMock).toHaveBeenLastCalledWith('/arte/article/ai/submit', expect.objectContaining({
-      data: expect.objectContaining(article),
+      data: expect.objectContaining({
+        ...article,
+        selection: {...article.selection, before: false, after: false},
+      }),
       headers: expect.objectContaining({'Idempotency-Key': 'collection-send'}),
+    }));
+  });
+
+  it('整篇标题建议允许留空补充要求并显式提交选区前后文开关', async () => {
+    const input: ArticleAiSubmit = {
+      target: {scope, articleId: 'article-1'},
+      task: 'TITLE',
+      text: '',
+      selection: {material: 'FULL', base: {articleVersion: 6, revisionNo: 6}},
+      capability: submit.capability,
+      binding: submit.binding,
+      budgetRef: submit.budgetRef,
+      maxInputTokens: submit.maxInputTokens,
+      generation: submit.generationOptions,
+      timeoutSeconds: submit.timeoutSeconds,
+    };
+    await submitArticleAi(input, 'article-title');
+    expect(requestMock).toHaveBeenCalledExactlyOnceWith('/arte/article/ai/submit', expect.objectContaining({
+      data: {...input, selection: {...input.selection, before: false, after: false}},
+      headers: expect.objectContaining({'Idempotency-Key': 'article-title'}),
     }));
   });
 
@@ -580,6 +603,7 @@ describe('文章会话的发送与恢复', () => {
     expect(requestMock).toHaveBeenLastCalledWith('/arte/article/ai/submit', expect.objectContaining({
       data: expect.objectContaining({
         ...article,
+        selection: {...article.selection, before: false, after: false},
         expectedVersion: 3,
         conversationId: 'conversation-1',
         generation: submit.generationOptions,

@@ -1,4 +1,5 @@
 import type {JSONContent} from '@tiptap/core';
+import type {ArticleAiBase} from './ai';
 import schema from './article-schema-v1.json';
 
 export const ARTICLE_API = '/arte/article';
@@ -19,6 +20,12 @@ export interface ArticleDocumentEnvelope {
 /** 未知版本保留原信封，调用方必须只读或提示升级，不能交给旧编辑器后再保存。 */
 export function supportsArticleSchema(schemaVersion: string): boolean {
   return schemaVersion === ARTICLE_SCHEMA.schemaVersion;
+}
+
+export function sameArticleBase(left: ArticleAiBase | undefined, right: ArticleAiBase): boolean {
+  return left?.articleVersion === right.articleVersion && left.revisionNo === right.revisionNo
+    && (left.draftId ?? null) === (right.draftId ?? null)
+    && (left.draftRevision ?? null) === (right.draftRevision ?? null);
 }
 
 export interface ArticleHomeQuery {

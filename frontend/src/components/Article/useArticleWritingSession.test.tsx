@@ -39,6 +39,12 @@ const detail: ArticleDetail = {
   document: {schemaVersion: 'article-tiptap-v1', canonicalJson: JSON.stringify(doc())},
   metadata: {summary: '', cover: null, articleType: 'generic'}, editable: true, characterCount: 0,
 };
+const target = {articleId: detail.article.articleId, scope: detail.article.scope};
+const adoptBase = {articleVersion: 1, revisionNo: 1, draftId: null, draftRevision: null};
+const adoption = {
+  target, originalTarget: target, invocationId: 'answer', destination: 'EDITOR' as const,
+  articleVersion: 2, revisionNo: 2, draftId: null, draftRevision: null,
+};
 const receipt = (version: number): CommandReceipt<SaveReceipt> => ({
   operationId: `operation-${version}`, status: 1, delivery: 0, resultVersion: version,
   acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
@@ -67,9 +73,47 @@ describe('AC1 save and recovery', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([2, 3])('loads the adopted or newer formal revision %i without remounting the editor', async version => {
+    const latest = doc('已采纳的正文');
+    vi.mocked(getWritingArticle).mockResolvedValueOnce({
+      ...detail, article: {...detail.article, articleVersion: version, revisionNo: version},
+      document: {...detail.document, canonicalJson: JSON.stringify(latest)},
+    });
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    const instance = result.current.model.instance;
+
+    await act(async () => expect(await result.current.acceptAiAdoption(adoption, adoptBase)).toBe(true));
+
+    expect(loadDocument).toHaveBeenCalledWith(latest, true);
+    expect(result.current.model).toMatchObject({
+      instance,
+      articleVersion: version,
+      revisionNo: version,
+      json: latest,
+      dirty: false
+    });
+    expect(result.current.status).toBe('saved');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite typing while reading the adopted revision', async () => {
+    let resolve!: (fresh: ArticleDetail) => void;
+    vi.mocked(getWritingArticle).mockReturnValueOnce(new Promise(done => {
+      resolve = done;
+    }));
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    const syncing = result.current.acceptAiAdoption(adoption, adoptBase);
+    act(() => result.current.edit(doc('同步期间输入的正文')));
+    await act(async () => {
+      resolve({...detail, article: {...detail.article, articleVersion: 2, revisionNo: 2}});
+      expect(await syncing).toBe(false);
+    });
+
+    expect(loadDocument).not.toHaveBeenCalled();
+    expect(result.current.model).toMatchObject({articleVersion: 1, json: doc('同步期间输入的正文'), dirty: true});
+  });
+
   it('updates the official summary after adoption and keeps local editor input and its base', async () => {
-    const base = {articleVersion: 1, revisionNo: 1};
-    const target = {articleId: detail.article.articleId, scope: detail.article.scope};
     vi.mocked(getWritingArticle).mockResolvedValueOnce({
       ...detail, article: {...detail.article, articleVersion: 2, revisionNo: 2},
       metadata: {...detail.metadata, summary: 'AI 正式摘要'},
@@ -77,10 +121,7 @@ describe('AC1 save and recovery', () => {
     const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
     act(() => result.current.edit(doc('后来输入的正文')));
     await act(async () => {
-      expect(await result.current.acceptAiAdoption({
-        target, originalTarget: target, invocationId: 'answer', destination: 'EDITOR',
-        articleVersion: 2, revisionNo: 2, draftId: null, draftRevision: null,
-      }, base, true)).toBe(false);
+      expect(await result.current.acceptAiAdoption(adoption, adoptBase, true)).toBe(false);
     });
     expect(result.current.remoteDetail.current.metadata.summary).toBe('AI 正式摘要');
     expect(result.current.model.json).toEqual(doc('后来输入的正文'));

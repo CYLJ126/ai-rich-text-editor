@@ -1,5 +1,5 @@
 import {history} from '@umijs/max';
-import {Alert, Button, ConfigProvider, Drawer, Flex, Input, Modal, Select, Space, Tabs, Tag, Typography,} from 'antd';
+import {Alert, Button, ConfigProvider, Drawer, Input, Select, Space, Tabs, Tag, Typography,} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   type ChatTestConfig,
@@ -27,6 +27,7 @@ import {
   type InvocationSnapshotResponse,
 } from '@/services/arte-ai';
 import {type AssistantSummary, getConversationAssistant, listUsableAssistants,} from '@/services/arte-ai/assistant';
+import {sameArticleBase} from '@/services/arte-article/contract';
 import type {ToolChatChoice} from '@/services/arte-ai/toolChat';
 import {
   adoptArticleAi,
@@ -148,12 +149,11 @@ export interface ArticleAiPanelProps {
     original: ArticleAiBase | undefined,
     metadataOnly?: boolean,
   ): Promise<void>;
+
+  onAdoptionPendingChange?(pending: boolean): void;
 }
 
 type Pending<T> = { key: string; input: T; base?: ArticleAiBase; metadataOnly?: boolean };
-const sameTaskBase = (value: ArticleAiBase | undefined, current: ArticleAiBase) =>
-  value?.articleVersion === current.articleVersion && value.revisionNo === current.revisionNo &&
-  value.draftId === current.draftId && value.draftRevision === current.draftRevision;
 const description = (failure: unknown) =>
   failure instanceof Error ? failure.message : '操作暂不可用';
 const explicitRejection = (failure: unknown) =>
@@ -212,7 +212,6 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const [task, setTask] = useState<ArticleAiTask>(actionTask ?? 'POLISH');
   const [summaryMode, setSummaryMode] = useState<'formal' | 'section' | 'general'>('formal');
   const [language, setLanguage] = useState('');
-  const [taskConfirmed, setTaskConfirmed] = useState<ArticleAiSubmit>();
   useEffect(() => {
     if (!props.taskPreset) return;
     setTask(props.taskPreset.task);
@@ -293,7 +292,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       ? applied
       : null;
   const currentRange =
-    range && sameTaskBase(range.base, base)
+    range && sameArticleBase(range.base, base)
       ? range
       : undefined;
   const chosenHeading = props.chapters.find((item) => item.id === heading);
@@ -520,13 +519,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     }
   }
 
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
+  async function run(work: (signal: AbortSignal) => Promise<void>, adopting = false) {
     if (activeRequest.current) return;
     const request = new AbortController();
     activeRequest.current = request;
     setWorking(true);
     setError('');
     setNotice('');
+    if (adopting) props.onAdoptionPendingChange?.(true);
     try {
       await work(request.signal);
     } catch (failure) {
@@ -534,6 +534,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     } finally {
       activeRequest.current = undefined;
       if (!request.signal.aborted) setWorking(false);
+      if (adopting) props.onAdoptionPendingChange?.(false);
     }
   }
 
@@ -602,10 +603,6 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         generation: {maxOutputTokens: Math.min(2048, config.maxOutputTokens), stopSequences: []},
         timeoutSeconds: config.timeoutSeconds,
       };
-      if (props.inlineTasks) {
-        setTaskConfirmed(input);
-        return;
-      }
       submitTask(input);
       return;
     }
@@ -744,6 +741,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         }
         throw failure;
       }
+      signal.throwIfAborted();
+      if (props.inlineTasks || next.metadataOnly) await props.onAdopt(value, next.base, next.metadataOnly);
+      else await props.onAdopt(value, next.base);
       removeValue(key('adopt'));
       setPendingAdoption(null);
       setPreview(undefined);
@@ -755,9 +755,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
             ? '已另存文章'
             : '已采纳并同步',
       );
-      if (props.inlineTasks) await props.onAdopt(value, next.base, next.metadataOnly);
-      else await props.onAdopt(value, next.base);
-    });
+    }, true);
   }
 
   const scopeLabel = base.draftId
@@ -822,31 +820,6 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   );
 
   const content = <>
-    <Modal title="确认本次写作任务" open={!!taskConfirmed} onCancel={() => setTaskConfirmed(undefined)}
-           footer={<Flex gap={8} justify="end">
-             <Button autoFocus onClick={() => setTaskConfirmed(undefined)}>返回编辑</Button>
-             <Button type="primary" disabled={!props.clean || !config} onClick={() => {
-               const input = taskConfirmed;
-               setTaskConfirmed(undefined);
-               if (input && sameTaskBase(input.selection.base, base)) submitTask(input);
-               else setError('文章版本已变化，请重新确认资料。');
-             }}>确认并执行</Button>
-           </Flex>}>
-      {taskConfirmed && <Flex vertical gap={6}>
-        <Typography.Text strong>{tasks[taskConfirmed.task!]}</Typography.Text>
-        <Typography.Text>资料 {taskConfirmed.selection.material === 'RANGE' ? '固定选区' : taskConfirmed.selection.material === 'CHAPTER' ? chosenHeading?.title : '整篇正文'}
-          {' · '}{scopeLabel}</Typography.Text>
-        {taskConfirmed.selection.range &&
-          <Typography.Text>范围 {taskConfirmed.selection.range.from}–{taskConfirmed.selection.range.to}
-            {taskConfirmed.selection.before ? ' · 附前文' : ''}{taskConfirmed.selection.after ? ' · 附后文' : ''}</Typography.Text>}
-        {!!taskConfirmed.references?.length &&
-          <Typography.Text>同时提交 {taskConfirmed.references.length} 篇固定版本参考文章。</Typography.Text>}
-        <Typography.Text>模型 {taskConfirmed.binding.id}@{taskConfirmed.binding.version} ·
-          预算 {taskConfirmed.budgetRef}</Typography.Text>
-        <Typography.Text>输入上限 {taskConfirmed.maxInputTokens} ·
-          输出上限 {taskConfirmed.generation.maxOutputTokens} Token</Typography.Text>
-      </Flex>}
-    </Modal>
     <div className={props.inlineTasks ? 'article-ai-writing-tasks article-ai-task-stack' : 'space-y-3'}>
         {!props.inlineTasks && <div className="flex flex-wrap items-center gap-2">
           <Typography.Text strong>{props.title}</Typography.Text>

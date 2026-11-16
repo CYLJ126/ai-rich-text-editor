@@ -61,6 +61,7 @@ import {
 import SearchReplaceBar from './components/editor/SearchReplaceBar';
 import {TableHandle} from './components/editor/menus/table-options-menu';
 import {articleV1Extensions} from './extension/articleV1Extensions';
+import {isAbsoluteHttpUrl, isArticleLinkUrl} from './extension/MyLink/linkUrl';
 import {MathFormulaView} from './extension/MathFormula';
 import {ArticleCanvasContext} from './extension/canvas/canvas-block-view';
 import {
@@ -188,6 +189,7 @@ const labels = {
   saved: '已保存', dirty: '本地有修改', saving: '保存中', offline: '离线，仅保留本地',
   uncertain: '保存结果待确认', conflict: '版本冲突，本地修改已保留', failed: '保存失败',
 } as const;
+const aiRangeSyncHint = '请在已同步的富文本正文中选取资料';
 const versionMessage = (key: string, values?: Record<string, number>) => i18nText(`app.article.versions.${key}`, values);
 
 function EditorSession({
@@ -248,7 +250,7 @@ function EditorSession({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [drafts, setDrafts] = useState<DraftSummary[]>();
   const [checkpointName, setCheckpointName] = useState<string>();
-  const [media, setMedia] = useState<{ type: 'image' | 'audio' | 'video' | 'link'; url: string }>();
+  const [media, setMedia] = useState<{ type: 'image' | 'audio' | 'video' | 'link'; url: string; error?: string }>();
   const [compare, setCompare] = useState<{ title: string; revision?: ArticleRevision; document: JSONContent }>();
   const [compareFormat, setCompareFormat] = useState<'text' | 'structure'>('text');
   const [uiError, setUiError] = useState('');
@@ -612,8 +614,13 @@ function EditorSession({
     articleVersion: model.articleVersion, revisionNo: model.revisionNo,
     ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
   };
+  const canCaptureAiRange = !!editor && clean && format !== 'markdown';
+  const [showAiRangeSyncHint, setShowAiRangeSyncHint] = useState(false);
+  useEffect(() => {
+    if (canCaptureAiRange) setShowAiRangeSyncHint(false);
+  }, [canCaptureAiRange]);
   const captureAiRange = (wholeBlock = false, atInsertPoint = false): CapturedRange => {
-    if (!clean || !editor || format === 'markdown') throw new Error('请在已同步的富文本正文中选取资料');
+    if (!canCaptureAiRange) throw new Error(aiRangeSyncHint);
     const {$from, $to} = editor.state.selection;
     const node = $from.parent;
     if (!$from.sameParent($to) || !['paragraph', 'heading'].includes(node.type.name) || typeof node.attrs.nodeId !== 'string') {
@@ -636,6 +643,10 @@ function EditorSession({
   };
   const [summaryRefresh, setSummaryRefresh] = useState<{ value: ArticleAiAdopted; base?: ArticleAiBase }>();
   const [summaryRefreshing, setSummaryRefreshing] = useState(false);
+  const [pendingAiAdoptions, setPendingAiAdoptions] = useState(0);
+  const onAiAdoptionPendingChange = (pending: boolean) => {
+    setPendingAiAdoptions(count => count + (pending ? 1 : -1));
+  };
   const refreshAdoptedSummary = async (value: ArticleAiAdopted, base?: ArticleAiBase) => {
     setSummaryRefreshing(true);
     try {
@@ -646,6 +657,18 @@ function EditorSession({
       setSummaryRefresh({value, base});
     } finally {
       setSummaryRefreshing(false);
+    }
+  };
+  const applyAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase, metadataOnly?: boolean) => {
+    if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
+      leave(() => onOpenArticle?.(value.target.articleId), '打开采纳后的文章');
+    } else if (metadataOnly) {
+      await refreshAdoptedSummary(value, base);
+    } else if (value.destination !== 'PRIVATE_DRAFT') {
+      if (!await writing.acceptAiAdoption(value, base)) {
+        throw new Error('正文同步未完成，请核对当前编辑状态后重试。');
+      }
+      setUiError('');
     }
   };
   const [sharedAiVisited, setSharedAiVisited] = useState(false);
@@ -668,6 +691,10 @@ function EditorSession({
     { task: EditorAiTask; range: CapturedRange } | { task: 'SUMMARIZE'; modelKey: string }
   >();
   const openEditorAction = (task: EditorAiTask, wholeBlock = false) => {
+    if (!canCaptureAiRange) {
+      setShowAiRangeSyncHint(true);
+      return;
+    }
     try {
       const range = captureAiRange(wholeBlock, task === 'CONTINUE');
       if (sharedArticleAi) {
@@ -1248,6 +1275,7 @@ function EditorSession({
       <MathFormulaView/>
     </div>
   </div>;
+  const warning = uiError || writing.error || (showAiRangeSyncHint && !canCaptureAiRange ? aiRangeSyncHint : '');
   const feedback = <>
     {classicLayout && model.draft && <Alert type="info" showIcon
                                             title={draftMessage('branch', {revision: model.draft.baseRevision})}
@@ -1257,10 +1285,10 @@ function EditorSession({
     {classicLayout && draftError && !versionsSlot?.active && <Alert type="warning" title={draftError}/>}
     {classicLayout && !versionsSlot?.active && (draftCommitNotice || versionNotice) && !model.pending &&
       <p role="status">{draftCommitNotice || versionNotice}</p>}
-    {remoteRevision !== undefined && remoteRevision > model.revisionNo &&
+    {!pendingAiAdoptions && !summaryRefreshing && remoteRevision !== undefined && remoteRevision > model.revisionNo &&
       <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
              action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
-    {(writing.error || uiError) && <Alert type="warning" title={uiError || writing.error} showIcon/>}
+    {warning && <Alert type="warning" title={warning} showIcon/>}
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>
       {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
@@ -1492,9 +1520,7 @@ function EditorSession({
                         documentBytes={0} chapters={aiChapters} clean={clean && status !== 'conflict'}
                         editable={editorAction.task === 'SUMMARIZE' ? editable : canWrite}
                         governance={editorAction.task === 'SUMMARIZE' ? governance : undefined} capture={captureAiRange}
-                        onAdopt={async (value, base) => {
-                          if (!await writing.acceptAiAdoption(value, base)) setUiError('采纳已保存，请核对远端版本后重新打开。');
-                        }}/>}
+                        onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>}
     </> : <>
     <Space wrap>
       <Button onClick={backHome}>返回主页</Button>
@@ -1602,13 +1628,7 @@ function EditorSession({
                                                clean={clean} editable={editable} capture={captureAiRange}
                       chapters={aiChapters}
                                                documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                                               onAdopt={async (value, base) => {
-                                                 if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
-                                                   onOpenArticle?.(value.target.articleId);
-                                                 } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
-                                                   setUiError('采纳已保存，编辑区有更新。请核对远端版本后再切换。');
-                                                 }
-                                               }}/>}
+                      onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>}
       {feedback}
     <Space wrap>
       <Segmented value={format} options={[{value: 'rich', label: '富文本'},
@@ -1687,25 +1707,34 @@ function EditorSession({
            onOk={() => {
              if (!media || !editor || !canWrite) return;
              const value = media.url.trim();
-             try {
-               const url = new URL(value);
-               if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
-               if (media.type === 'link') {
-                 if (editor.state.selection.empty) {
-                   editor.chain().focus().insertContent({
-                     type: 'text', text: value,
-                     marks: [{type: 'link', attrs: {href: value}}]
-                   }).run();
-                 } else editor.chain().focus().setLink({href: value}).run();
-               } else editor.chain().focus().insertContent({type: media.type, attrs: {src: value}}).run();
-               setMedia(undefined);
-               setUiError('');
-             } catch {
-               setUiError('请输入有效的 HTTPS 地址。');
+             const valid = media.type === 'link' ? isArticleLinkUrl(value)
+               : /^https:/i.test(value) && isAbsoluteHttpUrl(value);
+             if (!valid) {
+               setMedia({
+                 ...media, error: media.type === 'link'
+                   ? '请输入有效的 HTTP(S) 地址、站内路径或锚点。' : '请输入有效的 HTTPS 地址。'
+               });
+               return;
              }
+             if (media.type === 'link') {
+               if (editor.state.selection.empty) {
+                 editor.chain().focus().insertContent({
+                   type: 'text', text: value,
+                   marks: [{type: 'link', attrs: {href: value}}]
+                 }).run();
+               } else editor.chain().focus().setLink({href: value}).run();
+             } else editor.chain().focus().insertContent({type: media.type, attrs: {src: value}}).run();
+             setMedia(undefined);
+             setUiError('');
            }}>
-      <Input aria-label="HTTPS 地址" maxLength={2048} value={media?.url}
-             onChange={event => setMedia(current => current && {...current, url: event.target.value})}/>
+      <Input aria-label={media?.type === 'link' ? '链接地址' : 'HTTPS 地址'} maxLength={2048} value={media?.url}
+             status={media?.error ? 'error' : undefined}
+             onChange={event => setMedia(current => current && {
+               ...current,
+               url: event.target.value,
+               error: undefined
+             })}/>
+      {media?.error && <div role="alert" className="mt-2 text-red-600">{media.error}</div>}
     </Modal>
     </>}
     {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
@@ -1718,15 +1747,7 @@ function EditorSession({
                         governance={governance} automation={automation} automationAgent={automationAgent}
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
                         onNavigate={proceed => leave(proceed, '打开 ChatNew')}
-                        onAdopt={async (value, base, metadataOnly) => {
-                          if (value.destination === 'NEW_ARTICLE' || value.destination === 'EXISTING_ARTICLE') {
-                            leave(() => onOpenArticle?.(value.target.articleId), '打开采纳后的文章');
-                          } else if (metadataOnly) {
-                            await refreshAdoptedSummary(value, base);
-                          } else if (value.destination !== 'PRIVATE_DRAFT' && !await writing.acceptAiAdoption(value, base)) {
-                            setUiError('采纳已保存，当前编辑内容已保留。请比较远端版本后同步。');
-                          }
-                        }}/>, aiSlot.target)}
+                        onAdoptionPendingChange={onAiAdoptionPendingChange} onAdopt={applyAiAdoption}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {

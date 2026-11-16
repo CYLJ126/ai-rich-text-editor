@@ -2,6 +2,7 @@ import {Button, Input, Modal, Typography} from 'antd';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {i18nText} from '@/utils/i18n';
+import {isAbsoluteHttpUrl} from './linkUrl';
 
 interface LinkValues {
   text: string;
@@ -20,8 +21,7 @@ function normalizeLinkUrl(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
 
-  const protocol = trimmed.match(/^([a-z][a-z\d+.-]*):/i)?.[1]?.toLowerCase();
-  if (protocol && protocol !== 'http' && protocol !== 'https') {
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed) && !isAbsoluteHttpUrl(trimmed)) {
     return undefined;
   }
 

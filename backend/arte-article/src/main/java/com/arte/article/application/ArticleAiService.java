@@ -585,17 +585,21 @@ public final class ArticleAiService {
                     || result.value().structuredOutput() != null || result.value().finishReason() != ModelResult.FinishReason.STOP) {
                 throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
             }
-            String text = result.value().outputs().stream().flatMap(message -> message.content().stream())
+            String output = result.value().outputs().stream().flatMap(message -> message.content().stream())
                     .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
                     .map(ChatMessage.Text::text).collect(Collectors.joining("\n"));
-            if (text.isBlank() || text.length() > 128_000) {
+            if (output.isBlank() || output.length() > 128_000) {
                 throw new ArticleFailure(LIMIT_EXCEEDED);
             }
+            Submit request = row.plan().request();
+            String text = request.task() == null ? output : ArticleAiDocument.modelText(output);
+            if (text.isBlank()) {
+                throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+            }
             ContextSnapshot snapshot = pair.getT2();
-            String originalText = row.plan().request().selection().material() != Material.RANGE ? null
+            String originalText = request.selection().material() != Material.RANGE ? null
                     : snapshot.fragments().stream().filter(fragment -> fragment.source().resource().equals(row.plan().target()))
                     .findFirst().map(ContextSnapshot.Fragment::text).orElse(null);
-            Submit request = row.plan().request();
             CollectionInput collection = request.collection();
             CollectionCoverage coverage = collection == null ? null : new CollectionCoverage(collection.membershipVersion(),
                     (int) snapshot.fragments().stream().map(fragment -> fragment.source().resource())

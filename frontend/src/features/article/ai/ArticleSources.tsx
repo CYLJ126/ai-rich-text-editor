@@ -63,7 +63,7 @@ export default function ArticleSources({
           <div>
             {excerpt.title} · 固定原文{excerpt.truncated ? '节选' : ''}
           </div>
-          <blockquote className="max-h-44 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
+          <blockquote className="tiny-scrollbar max-h-44 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
             {excerpt.text}
           </blockquote>
           <button

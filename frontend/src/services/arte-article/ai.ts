@@ -13,8 +13,8 @@ import type {ArticleTarget} from './writing';
 export interface ArticleAiBase {
   articleVersion: number;
   revisionNo: number;
-  draftId?: string;
-  draftRevision?: number;
+  draftId?: string | null;
+  draftRevision?: number | null;
 }
 
 export interface ArticleAiRange {
@@ -148,7 +148,14 @@ export const listArticleConversations = (target: ArticleTarget, options?: AiRequ
 export const articleConversationOrigin = (scope: AiScope, conversationId: string, options?: AiRequestOptions) =>
   call<{ link: ArticleAiLink | null }>('conversations/origin', {scope, conversationId}, options);
 export const submitArticleAi = (data: ArticleAiSubmit, key: string, options?: AiRequestOptions) =>
-  call<ArticleAiOperation>('submit', data, options, key);
+  call<ArticleAiOperation>('submit', {
+    ...data,
+    selection: {
+      ...data.selection,
+      before: data.selection.before ?? false,
+      after: data.selection.after ?? false,
+    },
+  }, options, key);
 export const listArticleAi = (target: ArticleTarget, options?: AiRequestOptions) =>
   call<ArticleAiOperation[]>('operations', target, options);
 export const articleAiReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>

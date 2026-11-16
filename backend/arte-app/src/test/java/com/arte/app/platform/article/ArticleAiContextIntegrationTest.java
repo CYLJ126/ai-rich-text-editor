@@ -64,6 +64,8 @@ import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -348,8 +350,9 @@ class ArticleAiContextIntegrationTest {
         assertTrue(retrieval.retrieve(query, context).block(WAIT).items().isEmpty());
     }
 
-    @Test
-    void recoversLostAcceptanceAndCommitsEditedAdoptionWithTheExactRangeAndReceipt() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoversLostAcceptanceAndCommitsOnlyProposalTextWithTheExactRangeAndReceipt(boolean editBeforeAdopting) {
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -422,8 +425,10 @@ class ArticleAiContextIntegrationTest {
                 new ExecutionOptions(current.deadline(), 1, 4096, 0, 0), current), requestDigest, null, "snapshot", null,
                 Invocation.State.SUCCEEDED, 3, "attempt", new ResultRef("result", "model-result", 1, "2".repeat(64), false),
                 null, clock.instant(), clock.instant());
+        String modelOutput = editBeforeAdopting ? "{\"text\":\"原建议\"}"
+                : "{\"citationId\":\"citation\",\"role\":\"TARGET\",\"text\":\"原建议\"}";
         var result = new ModelResult("result", new ModelResult.ModelIdentity("fixture", "fixture", null),
-                List.of(new ChatMessage("output", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("原建议")), List.of(), null)),
+                List.of(new ChatMessage("output", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(modelOutput)), List.of(), null)),
                 ModelResult.FinishReason.STOP, true, null, Usage.unknown(), List.of(source));
         when(aiExecution.status(any(), any())).thenReturn(Mono.just(invocation));
         when(aiEvents.result(any(), any())).thenReturn(Mono.just(new InvocationResult.Generation(result)));
@@ -431,17 +436,23 @@ class ArticleAiContextIntegrationTest {
                 List.of(input), List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, source, "🙂", 2)),
                 BUDGET, 80, true, "fixture", List.of(), requestDigest, clock.instant(), clock.instant().plusSeconds(60))));
 
-        assertEquals("🙂", ai.proposal(actor, authentication, ARTICLE, "durable-invocation").block(WAIT).originalText());
+        var proposal = ai.proposal(actor, authentication, ARTICLE, "durable-invocation").block(WAIT);
+        assertEquals("🙂", proposal.originalText());
+        assertEquals("原建议", proposal.text());
+        assertEquals("2".repeat(64), proposal.resultDigest());
+        assertEquals(List.of(source), proposal.sources());
         assertEquals(1, articles.head("tenant", "article-a", false).orElseThrow().view().revisionNo());
+        String edited = editBeforeAdopting ? "{\"text\":\"人工修改\"}" : null;
+        String expected = editBeforeAdopting ? edited : "原建议";
         var apply = new ArticleAi.Apply(ARTICLE, "durable-invocation", "2".repeat(64), ArticleAi.Destination.FORMAL,
-                "人工修改", null, "editor-a", null, null);
+                edited, null, "editor-a", null, null);
         var meta = new CommandMeta("adopt-operation", "trace-adopt");
         assertThrows(RuntimeException.class, () -> adoption.adopt(actor, authentication, apply, meta).block(WAIT));
         assertEquals(1, articles.head("tenant", "article-a", false).orElseThrow().view().revisionNo());
         receiptFailure.set(false);
         var committed = adoption.adopt(actor, authentication, apply, meta).block(WAIT);
-        assertEquals(ContentDigests.sha256("人工修改"), committed.value().fragmentDigest());
-        assertEquals("开始人工修改结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
+        assertEquals(ContentDigests.sha256(expected), committed.value().fragmentDigest());
+        assertEquals("开始" + expected + "结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
         assertEquals(committed.operationId(), adoption.adopt(actor, authentication, apply, meta).block(WAIT).operationId());
         assertEquals(committed.operationId(), adoption.receipt(actor, ARTICLE, meta.operationKey()).block(WAIT).operationId());
         assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
@@ -463,6 +474,7 @@ class ArticleAiContextIntegrationTest {
                 Invocation.State.SUCCEEDED, 3, "attempt", invocation.result(), null, clock.instant(), clock.instant())));
         var regenerated = ai.proposal(actor, authentication, ARTICLE, "regenerated").block(WAIT);
         assertEquals("regenerated", regenerated.invocationId());
+        assertEquals(modelOutput, regenerated.text());
         assertEquals(selection, regenerated.selection());
         assertEquals(List.of(source), regenerated.sources());
         assertEquals(1, calls.get());

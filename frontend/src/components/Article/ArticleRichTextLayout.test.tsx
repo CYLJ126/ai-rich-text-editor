@@ -4,6 +4,7 @@ import type {Editor} from '@tiptap/core';
 import {request} from '@umijs/max';
 import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -48,6 +49,8 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
+import {ArticleWritingEditor} from './ArticleWritingEditor';
+import {toggleLink} from './extension/MyLink';
 import {articleRecoveryEntries} from './useArticleWritingSession';
 
 const diff = vi.hoisted(() => ({
@@ -145,13 +148,14 @@ const detail: ArticleDetail = {
 };
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
-                     organization = false, publicTags = false, queryClient = new QueryClient(), aiSharedChat = false) {
+                     organization = false, publicTags = false, queryClient = new QueryClient(), aiSharedChat = false,
+                     keywordSearch = false) {
   return <QueryClientProvider client={queryClient}><LayoutMenuContextProvider>
     <ArticleSidebarLayout viewingArticle navigation={navigation}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
                           publicTags={publicTags}
                           collaboration={collaboration}
-                          governance aiWriting aiSharedChat={aiSharedChat} automation keywordSearch={false}
+                          governance aiWriting aiSharedChat={aiSharedChat} automation keywordSearch={keywordSearch}
                           esProjection={false}
                           router={{
                             params: new URLSearchParams({articleId, workspaceId: 'from-list'}),
@@ -881,6 +885,81 @@ describe('原版文章内容页', () => {
     expect(setParams.mock.calls[0]?.[0].has('articleId')).toBe(false);
   });
 
+  it('保存后清除 AI 续写的待同步提示，下次编辑时不重新显示', async () => {
+    vi.mocked(submitArticleWrite).mockResolvedValueOnce({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openArticle();
+    const title = await screen.findByRole('textbox', {name: '文章标题'});
+    const continueWriting = await screen.findByRole('button', {name: 'AI 续写'});
+    fireEvent.change(title, {target: {value: '待同步的标题'}});
+    fireEvent.click(continueWriting);
+    const warning = await screen.findByText('请在已同步的富文本正文中选取资料');
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+
+    await screen.findByText(/保存成功/);
+    expect(warning).not.toBeInTheDocument();
+    fireEvent.change(title, {target: {value: '下次修改'}});
+    expect(screen.queryByText(/请在已同步的富文本正文中选取资料/)).not.toBeInTheDocument();
+  });
+
+  it('拒绝缺少主机名的链接，并能原样保存站内文章路径', async () => {
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openArticle();
+    const content = await screen.findByText('原来的正文');
+    const {editor} = content.closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => {
+      editor.commands.setTextSelection({from: 1, to: 6});
+      toggleLink(editor);
+    });
+    const linkDialog = await screen.findByRole('dialog', {name: '编辑链接'});
+    const dialog = within(linkDialog);
+    const address = dialog.getByRole('textbox', {name: '链接地址'});
+    const saveLink = dialog.getByRole('button', {name: /^保\s*存$/});
+    const path = '/Writing/BasicWriting?articleId=69';
+    fireEvent.change(address, {target: {value: `https://${path}`}});
+    fireEvent.click(saveLink);
+    expect(dialog.getByText('请输入有效的链接地址')).toBeInTheDocument();
+    expect(content.querySelector('a')).toBeNull();
+
+    fireEvent.change(address, {target: {value: path}});
+    fireEvent.click(saveLink);
+    expect(await screen.findByRole('link', {name: '原来的正文'})).toHaveAttribute('href', path);
+    await waitFor(() => expect(linkDialog).toHaveClass('ant-zoom-leave-active'));
+    fireEvent.animationEnd(linkDialog);
+    await waitFor(() => expect(address).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({
+        document: expect.objectContaining({json: editor.getJSON()}),
+      }),
+    })));
+  });
+
+  it('在插入文字链接时提示主机名缺失，并接受中文锚点', async () => {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <ArticleWritingEditor detail={detail} subjectId="owner" onBackHome={vi.fn()} onOpenCopy={vi.fn()}/>
+    </QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', {name: /^插\s*入$/}));
+    fireEvent.click(await screen.findByRole('menuitem', {name: '文字链接'}));
+    const dialog = within(await screen.findByRole('dialog', {name: '插入链接'}));
+    const address = dialog.getByRole('textbox', {name: '链接地址'});
+    const confirm = dialog.getByRole('button', {name: /OK|确\s*定/});
+    fireEvent.change(address, {target: {value: 'https:///Writing/BasicWriting?articleId=69'}});
+    fireEvent.click(confirm);
+    expect(dialog.getByRole('alert')).toHaveTextContent('请输入有效的 HTTP(S) 地址、站内路径或锚点。');
+
+    fireEvent.change(address, {target: {value: '#然而'}});
+    fireEvent.click(confirm);
+    expect(await screen.findByRole('link', {name: '#然而'})).toHaveAttribute('href', '#然而');
+  });
+
   it('属性按真实文章空间读取模型，手工摘要按当前版本保存且失败后保留输入', async () => {
     const fresh: ArticleDetail = {
       ...detail,
@@ -965,6 +1044,65 @@ describe('原版文章内容页', () => {
       vi.mocked(discoverChatOptions).mockImplementation(async () => ({
         httpStatus: 200, body: {success: true, code: 'OK', desc: '', data: {modelOptions: []}},
       }));
+    }
+  });
+
+  it('采纳回执与修订通知交错到达时，原地同步正文且不显示远端修订横幅', async () => {
+    const target = {scope: detail.article.scope, articleId: detail.article.articleId};
+    const base = {articleVersion: 5, revisionNo: 3, draftId: null, draftRevision: null};
+    const next: ArticleDetail = {
+      ...detail, article: {...detail.article, articleVersion: 6, revisionNo: 4},
+      document: {
+        ...detail.document,
+        canonicalJson: detail.document.canonicalJson.replace('原来的正文', '采纳后的正文')
+      },
+    };
+    const key = storageKey({userId: 'owner', scope: target.scope}, 'article-ai-adopt', target.articleId);
+    writeValue(key, {key: 'adopt-op', base, input: {target, destination: 'EDITOR', invocationId: 'invocation'}});
+    let sendNotice!: (value: unknown) => void;
+    let sendReceipt!: (value: unknown) => void;
+    const notice = new Promise(resolve => {
+      sendNotice = resolve;
+    });
+    const receipt = new Promise(resolve => {
+      sendReceipt = resolve;
+    });
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(getWritingArticle).mockResolvedValue(next);
+    vi.mocked(request).mockImplementation(async url => {
+      if (url === '/arte/article/events') return notice;
+      if (url === '/arte/article/ai/adoptionReceipt') return receipt;
+      return {status: 404, data: {success: false, code: '404', desc: '夹具未提供此接口'}};
+    });
+    try {
+      const navigate = vi.fn();
+      render(articlePage('doc', false, navigate, undefined, false, false, undefined, true, true));
+      const editor = (await screen.findByText('原来的正文')).closest('.tiptap');
+      const sidebar = within(screen.getByRole('complementary'));
+      fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      fireEvent.click(await sidebar.findByRole('button', {name: '核对原采纳操作'}));
+      await waitFor(() => expect(request).toHaveBeenCalledWith('/arte/article/ai/adoptionReceipt', expect.anything()));
+      await act(async () => sendNotice({success: true, data: {items: [], next: 1}}));
+      await waitFor(() => expect(getWritingArticle).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(/服务端已有正式修订|采纳已保存/)).not.toBeInTheDocument();
+
+      await act(async () => sendReceipt({
+        status: 200, data: {
+          success: true, code: '200', desc: '', data: {
+            status: 1, value: {
+              ...base, target, originalTarget: target, invocationId: 'invocation', destination: 'EDITOR',
+              articleVersion: 6, revisionNo: 4
+            },
+          }
+        }
+      }));
+      expect(await within(editor as HTMLElement).findByText('采纳后的正文')).toBeVisible();
+      expect(await sidebar.findByText('已采纳并同步')).toBeVisible();
+      expect(screen.queryByText(/服务端已有正式修订|采纳已保存/)).not.toBeInTheDocument();
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      sessionStorage.removeItem(key);
+      vi.mocked(request).mockReset();
     }
   });
 

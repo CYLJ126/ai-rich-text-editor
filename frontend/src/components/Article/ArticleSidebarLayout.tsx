@@ -1,4 +1,5 @@
 import '@/features/article/ai/articleAiSidebar.css';
+import './ArticleSidebarLayout.css';
 import {
   CommentOutlined,
   FileWordOutlined,
@@ -8,7 +9,7 @@ import {
   MessageOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
-import {Button, Drawer, Splitter} from 'antd';
+import {Button, ConfigProvider, Drawer, Splitter, theme} from 'antd';
 import {
   createContext,
   type ReactNode,
@@ -101,6 +102,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   onTagsChanged?: () => void;
   onTagFilter?: (tag: TagSelection) => void;
 }) {
+  const {token: {colorBorder}} = theme.useToken();
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
   const [sidebarWidth, setSidebarWidth] = useState(20);
   const expandedWidth = useRef(20);
@@ -227,11 +229,13 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     </Splitter.Panel>
     <Splitter.Panel size={`${sidebarWidth}%`} min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
-      <aside className="h-full" inert={sidebarHidden} aria-hidden={sidebarHidden}>
-        <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={id => {
-          if (id === 'aiChat') openAi();
-          else setActiveTab(id);
-        }}/>
+      <aside className="article-sidebar h-full" inert={sidebarHidden} aria-hidden={sidebarHidden}>
+        <ConfigProvider theme={{token: {colorBorderSecondary: colorBorder, colorSplit: colorBorder}}}>
+          <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={id => {
+            if (id === 'aiChat') openAi();
+            else setActiveTab(id);
+          }}/>
+        </ConfigProvider>
       </aside>
     </Splitter.Panel>
   </Splitter>;

@@ -3,6 +3,10 @@ package com.arte.article.application;
 import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -25,11 +29,42 @@ import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
  */
 final class ArticleAiDocument {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+    private static final Pattern JSON_FENCE = Pattern.compile("\\A```json\\h*\\R(.*)\\R```\\z",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern HEADING = Pattern.compile("^(#{1,6})[ \t]+(\\S.*)$");
     private static final Pattern BULLET = Pattern.compile("^[-*+][ \t]+(\\S.*)$");
 
     private ArticleAiDocument() {
+    }
+
+    /**
+     * 提取模型额外包装的正文，兼容模型复述整条资料记录的情况。
+     */
+    static String modelText(String output) {
+        String candidate = output.strip();
+        Matcher fence = JSON_FENCE.matcher(candidate);
+        if (fence.matches()) {
+            candidate = fence.group(1).strip();
+        }
+        if (!candidate.startsWith("{") || !candidate.endsWith("}")) {
+            return output;
+        }
+        try {
+            JsonNode wrapper = JSON.readTree(candidate);
+            JsonNode text = wrapper.path("text");
+            if (text.isString() && (wrapper.size() == 1 || wrapper.size() == 3
+                    && wrapper.path("citationId").isString()
+                    && Set.of("TARGET", "USER_SELECTED").contains(wrapper.path("role").asString()))) {
+                return text.asString();
+            }
+        } catch (JacksonException ignored) {
+            // 保留不符合这两种包装的原始文本。
+        }
+        return output;
     }
 
     static DocumentInput append(String canonical, String fragment) {

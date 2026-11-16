@@ -15,6 +15,7 @@ import {
   prepareArticleChatProposal,
 } from '@/services/arte-article/ai';
 import type {ArticleTarget} from '@/services/arte-article/writing';
+import {sameArticleBase} from '@/services/arte-article/contract';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
 import type {CapturedRange} from './ArticleAiPanel';
 
@@ -36,11 +37,6 @@ export function readPendingArticleAdoption(context: BrowserContext, target: Arti
     pending.input.target?.scope?.tenantId !== target.scope.tenantId || pending.input.target?.scope?.workspaceId !== target.scope.workspaceId ||
     !Object.hasOwn(actionLabels, pending.action))) return {value: null, warning: '采纳记录与当前文章不匹配。'};
   return stored;
-}
-
-export function sameArticleBase(left: ArticleAiBase | undefined, right: ArticleAiBase) {
-  return left?.articleVersion === right.articleVersion && left.revisionNo === right.revisionNo &&
-    left.draftId === right.draftId && left.draftRevision === right.draftRevision;
 }
 
 export function articleRejection(error: unknown) {
@@ -82,7 +78,7 @@ export interface Availability {
 
 export default function ArticleChatProposal({
                                               context, target, result, onClose, base, clean, editable, instance,
-                                              capture, onAdopt, articleTitle
+                                              capture, onAdopt, onAdoptionPendingChange, articleTitle
                                             }: {
   context: BrowserContext;
   target: ArticleTarget;
@@ -95,6 +91,7 @@ export default function ArticleChatProposal({
   articleTitle: string;
   capture: () => CapturedRange;
   onAdopt: (value: ArticleAiAdopted, original: ArticleAiBase | undefined, metadataOnly: boolean) => Promise<void>;
+  onAdoptionPendingChange?: (pending: boolean) => void;
 }) {
   const key = storageKey(context, 'article-shared-chat-adoption', target.articleId);
   const [restored, setRestored] = useState(() => readPendingArticleAdoption(context, target));
@@ -109,15 +106,17 @@ export default function ArticleChatProposal({
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
-  function run(work: (signal: AbortSignal) => Promise<void>) {
+  function run(work: (signal: AbortSignal) => Promise<void>, adopting = false) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     setFailure('');
+    if (adopting) onAdoptionPendingChange?.(true);
     void work(controller.signal).catch(error => {
       if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : '操作待确认，请重试。');
     }).finally(() => {
+      if (adopting) onAdoptionPendingChange?.(false);
       if (active.current === controller) active.current = null;
       if (!controller.signal.aborted) setBusy(false);
     });
@@ -189,11 +188,11 @@ export default function ArticleChatProposal({
         value.originalTarget.scope.tenantId !== target.scope.tenantId || value.originalTarget.scope.workspaceId !== target.scope.workspaceId)
         throw new Error('采纳回执待核对。');
       await onAdopt(value, original.base, original.action === 'SUMMARY');
-      if (!removeValue(key)) throw new Error('采纳已保存，浏览器恢复记录仍待清除。');
+      if (!removeValue(key)) throw new Error('浏览器无法清除原采纳记录。');
       setRestored({value: null, warning: null});
       setPreview(undefined);
       onClose();
-    });
+    }, true);
   }
 
   const open = !!(evidence || restored.value || restored.warning);

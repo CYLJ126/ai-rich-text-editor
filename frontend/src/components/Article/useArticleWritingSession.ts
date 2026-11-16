@@ -2,7 +2,12 @@ import type {JSONContent} from '@tiptap/core';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
-import {ARTICLE_SCHEMA, articleRecoveryKey, supportsArticleSchema} from '@/services/arte-article/contract';
+import {
+  ARTICLE_SCHEMA,
+  articleRecoveryKey,
+  sameArticleBase,
+  supportsArticleSchema
+} from '@/services/arte-article/contract';
 import {
   type ArticleDetail,
   type ArticleDraft,
@@ -481,43 +486,49 @@ export function useArticleWritingSession(
   const acceptAiAdoption = async (value: ArticleAiAdopted, base?: ArticleAiBase, metadataOnly = false) => {
     if (value.target.articleId !== target.articleId || value.target.scope.tenantId !== target.scope.tenantId ||
       value.target.scope.workspaceId !== target.scope.workspaceId) return false;
-    const sameBase = () => (!base || state.articleVersion === base.articleVersion && state.revisionNo === base.revisionNo
-      && state.draft?.draftId === base.draftId && state.draft?.draftRevision === base.draftRevision);
-    const unchanged = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current && sameBase()
-      && (metadataOnly || (!state.dirty && !state.markdown && !composition.current));
-    if (!isCurrent() || (!metadataOnly && !unchanged())) return false;
+    const unchanged = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current
+      && !state.dirty && !state.markdown && !composition.current && (!metadataOnly || !state.draft)
+      && (!base || sameArticleBase(base, {
+        articleVersion: state.articleVersion, revisionNo: state.revisionNo,
+        draftId: state.draft?.draftId, draftRevision: state.draft?.draftRevision,
+      }));
+    const alreadyApplied = () => isCurrent() && (value.draftId
+      ? value.draftRevision !== null && state.draft?.draftId === value.draftId && state.draft.draftRevision >= value.draftRevision
+      : !state.draft && state.articleVersion >= value.articleVersion && state.revisionNo >= value.revisionNo);
+    if (!isCurrent()) return false;
+    if (!metadataOnly && !unchanged()) return alreadyApplied();
     const [fresh, draft] = await Promise.all([
       getWritingArticle(target), value.draftId ? getWritingDraft(target, value.draftId) : Promise.resolve(undefined),
     ]);
     if (!isCurrent() || !supportsArticleSchema(fresh.document.schemaVersion) ||
       fresh.article.articleId !== target.articleId || fresh.article.scope.tenantId !== target.scope.tenantId ||
       fresh.article.scope.workspaceId !== target.scope.workspaceId) return false;
-    const exactReceipt = fresh.article.articleVersion === value.articleVersion && fresh.article.revisionNo === value.revisionNo;
-    if (metadataOnly) {
-      if (fresh.article.articleVersion < value.articleVersion ||
-        remoteDetail.current.article.articleVersion > fresh.article.articleVersion) return false;
-      const canAdvance = exactReceipt && unchanged() && !state.draft && !state.dirty && !state.markdown && !composition.current;
-      // Summary metadata never replaces the Tiptap/Markdown buffer or its history.
-      remoteDetail.current = fresh;
-      if (canAdvance) {
-        state.articleVersion = fresh.article.articleVersion;
-        state.revisionNo = fresh.article.revisionNo;
-        setSavedChanges(true);
+    if (fresh.article.articleVersion < value.articleVersion || fresh.article.revisionNo < value.revisionNo ||
+      fresh.article.articleVersion < remoteDetail.current.article.articleVersion) return alreadyApplied();
+    if (value.draftId && (!draft || draft.draft.articleId !== target.articleId || draft.draft.draftId !== value.draftId ||
+      draft.draft.state !== 'EDITING' || value.draftRevision === null || draft.draft.draftRevision < value.draftRevision ||
+      !supportsArticleSchema(draft.document.schemaVersion))) return alreadyApplied();
+    if (!unchanged()) {
+      if (metadataOnly) {
+        remoteDetail.current = fresh;
+        publish();
       }
-      publish();
-      return canAdvance || state.articleVersion === fresh.article.articleVersion;
+      return alreadyApplied();
     }
-    if (!unchanged() || (draft ? draft.draft.draftRevision !== value.draftRevision : !exactReceipt)) return false;
-    const next = JSON.parse((draft ?? fresh).document.canonicalJson) as JSONContent;
-    loadDocument(next, value.destination === 'EDITOR');
+    const sameBody = metadataOnly && !draft && (fresh.article.revisionNo === state.revisionNo ||
+      (base && fresh.article.revisionNo === value.revisionNo));
+    if (!sameBody) {
+      const next = JSON.parse((draft ?? fresh).document.canonicalJson) as JSONContent;
+      loadDocument(next, value.destination === 'EDITOR');
+      state.json = next;
+    }
     remoteDetail.current = fresh;
-    state.json = next;
     state.title = fresh.article.title;
     state.draft = draft?.draft;
     if (draft) setDraftReceipt({draft: draft.draft, updatedAt: null});
     state.instance = draft?.editorInstance ?? state.instance;
-    state.articleVersion = value.articleVersion;
-    state.revisionNo = value.revisionNo;
+    state.articleVersion = draft?.draft.baseArticleVersion ?? fresh.article.articleVersion;
+    state.revisionNo = draft?.draft.baseRevision ?? fresh.article.revisionNo;
     state.generation++;
     setStatus('saved');
     setSavedChanges(true);

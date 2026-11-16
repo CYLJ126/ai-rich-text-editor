@@ -440,6 +440,7 @@ export default function ArticleAiSidebar(props: Props) {
     {visited && (result || adoptionRecovery) &&
       <ArticleChatProposal context={context} target={target} result={result} base={props.base} clean={props.clean}
                            editable={props.editable} instance={props.instance} capture={props.capture}
+                           onAdoptionPendingChange={props.onAdoptionPendingChange}
                            articleTitle={props.title}
                            onClose={() => {
                              setResult(null);

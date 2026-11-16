@@ -51,6 +51,16 @@ class ArticleAiDocumentTest {
     }
 
     @Test
+    void decodesFencedOutputButPreservesOtherJsonAndProse() {
+        assertEquals("第一行\n第二行", ArticleAiDocument.modelText("```json\n{\"text\":\"第一行\\n第二行\"}\n```"));
+        for (String unchanged : new String[]{"正常的文章正文", "{\"text\":\"正文\",\"count\":1}",
+                "{\"text\":\"第一条\",\"text\":\"第二条\"}", "{\"text\":\"正文\"}{\"text\":\"第二条\"}",
+                "请使用 {\"text\":\"正文\"}"}) {
+            assertEquals(unchanged, ArticleAiDocument.modelText(unchanged));
+        }
+    }
+
+    @Test
     void continuationOnlyInsertsAtTheConfirmedEnd() {
         ArticleDocumentCodec.Document changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写"));
         assertEquals("前🙂目标续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
