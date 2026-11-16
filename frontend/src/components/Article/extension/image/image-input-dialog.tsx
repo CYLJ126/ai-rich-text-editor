@@ -44,6 +44,7 @@ export function ImageInputDialog({
   onSubmit,
                                    onImport,
                                    httpsOnly = false,
+                                   attachmentAddress,
 }: {
   value?: Partial<ImageAttributes>;
   isOpen: boolean;
@@ -51,6 +52,7 @@ export function ImageInputDialog({
   onSubmit: (attributes: ImageAttributes, imported?: ImportedImage) => void;
   onImport?: (url: string) => Promise<ImportedImage>;
   httpsOnly?: boolean;
+  attachmentAddress?: string;
 }) {
   const {token} = theme.useToken();
   const [attributes, setAttributes] = useState<ImageAttributes>({
@@ -113,7 +115,8 @@ export function ImageInputDialog({
 
   const handleSubmit = () => {
     if (importPending.current) return;
-    const src = imported ? '' : validatedSource(httpsOnly);
+    const src = imported || (attachmentAddress && attributes.src.trim() === attachmentAddress)
+      ? '' : validatedSource(httpsOnly);
     if (src === undefined) return;
     try {
       onSubmit({

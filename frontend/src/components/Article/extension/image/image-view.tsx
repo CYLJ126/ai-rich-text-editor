@@ -1,16 +1,12 @@
 import {i18nText} from '@/utils/i18n';
-import type { ReactNodeViewProps } from '@tiptap/react';
-import { NodeViewWrapper } from '@tiptap/react';
-import {
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import { useEditorStore } from '@/components/Article/stores/editorStore';
-import { type ImageAttributes, ImageInputDialog } from './image-input-dialog';
-import { ImagePreview } from './image-preview';
-import { calculateImageDimensions, type ImageResizeSide } from './image-resize';
+import type {ReactNodeViewProps} from '@tiptap/react';
+import {NodeViewWrapper} from '@tiptap/react';
+import {type PointerEvent as ReactPointerEvent, useContext, useEffect, useMemo, useRef, useState,} from 'react';
+import {useEditorStore} from '@/components/Article/stores/editorStore';
+import {ArticleAttachmentContext, useAttachmentUrl} from '../articleAttachmentMedia';
+import {type ImageAttributes, ImageInputDialog} from './image-input-dialog';
+import {ImagePreview} from './image-preview';
+import {calculateImageDimensions, type ImageResizeSide} from './image-resize';
 
 const IMAGE_RESIZE_HANDLES = [
   {
@@ -69,6 +65,8 @@ export function ImageView({
   updateAttributes,
 }: ReactNodeViewProps) {
   const operationMode = useEditorStore((state) => state.operationMode);
+  const media = useContext(ArticleAttachmentContext);
+  const canEdit = media?.editable ?? operationMode === 'edit';
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewPosition, setPreviewPosition] = useState<number>();
@@ -76,7 +74,12 @@ export function ImageView({
     useState<ImageDimensions>();
   const resizeStateRef = useRef<ImageResizeState | undefined>(undefined);
   const previewTimerRef = useRef<number | undefined>(undefined);
-  const attributes = node.attrs as ImageAttributes;
+  const attributes = node.attrs as ImageAttributes & { attachmentId?: string | null };
+  const attachmentId = attributes.attachmentId;
+  const attachment = useAttachmentUrl(media?.load, attachmentId);
+  const src = attachmentId ? attachment.url : attributes.src;
+  const address = attachmentId ? media?.address?.(attachmentId) : undefined;
+  const dialogValue = useMemo(() => ({...attributes, src: address ?? attributes.src}), [attributes, address]);
   const width = getPositiveDimension(attributes.width);
   const height = getPositiveDimension(attributes.height);
   const displayedWidth = resizingDimensions?.width ?? width;
@@ -88,6 +91,10 @@ export function ImageView({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!canEdit) setIsDialogOpen(false);
+  }, [canEdit]);
 
   const openPreview = () => {
     const position = getPos();
@@ -106,7 +113,7 @@ export function ImageView({
 
   const handleImageDoubleClick = () => {
     if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
-    if (operationMode === 'edit') {
+    if (canEdit && editor.isEditable) {
       setIsDialogOpen(true);
     } else {
       openPreview();
@@ -173,7 +180,7 @@ export function ImageView({
     if (!resizeState || resizeState.pointerId !== event.pointerId) return;
 
     resizeStateRef.current = undefined;
-    updateAttributes(resizeState.nextDimensions);
+    if (editor.isEditable) updateAttributes(resizeState.nextDimensions);
     setResizingDimensions(undefined);
   };
 
@@ -186,6 +193,7 @@ export function ImageView({
 
   return (
     <NodeViewWrapper
+      data-article-attachment={attachmentId ?? undefined}
       className="group relative my-3 block w-fit max-w-full not-prose"
       style={{
         width: displayedWidth === undefined ? 'fit-content' : displayedWidth,
@@ -196,10 +204,12 @@ export function ImageView({
             : undefined,
       }}
     >
-      <img
-        src={attributes.src}
-        alt={attributes.alt ?? ''}
+      {src ? <img
+        src={src}
+        alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
         title={attributes.title ?? undefined}
+        width={width}
+        height={height}
         draggable={false}
         className={`tiptap-img block max-w-full cursor-zoom-in rounded-md shadow-[4px_5px_10px_rgba(0,0,0,0.22)] ${
           resizingDimensions === undefined
@@ -215,9 +225,9 @@ export function ImageView({
         }}
         onClick={handleImageClick}
         onDoubleClick={handleImageDoubleClick}
-      />
+      /> : attachmentId && <span>{attachment.loading ? '正在读取附件…' : '附件当前不可读'}</span>}
 
-      {operationMode === 'edit' &&
+      {canEdit && src &&
         IMAGE_RESIZE_HANDLES.map((handle) => (
           <button
             key={handle.corner}
@@ -235,11 +245,18 @@ export function ImageView({
         ))}
 
       <ImageInputDialog
-        value={attributes}
-        isOpen={isDialogOpen}
+        value={dialogValue}
+        isOpen={isDialogOpen && canEdit}
+        attachmentAddress={address}
+        httpsOnly={!!media}
         onOpenChange={setIsDialogOpen}
         onSubmit={(nextAttributes) => {
-          updateAttributes(nextAttributes);
+          if (editor.isEditable) {
+            updateAttributes(attachmentId && nextAttributes.src ? {
+              ...nextAttributes,
+              attachmentId: null
+            } : nextAttributes);
+          }
           setIsDialogOpen(false);
         }}
       />

@@ -7,13 +7,15 @@ import {
   ZoomInOutlined,
   ZoomOutOutlined,
 } from '@ant-design/icons';
-import type { Editor } from '@tiptap/core';
-import { App, Button, Modal, Tooltip } from 'antd';
-import React, { useEffect, useRef, useState } from 'react';
+import type {Editor} from '@tiptap/core';
+import {App, Button, Modal, Tooltip} from 'antd';
+import React, {useContext, useEffect, useRef, useState} from 'react';
+import {ArticleAttachmentContext, useAttachmentUrl} from '../articleAttachmentMedia';
 import styles from './image-preview.less';
 
 interface PreviewImage {
-  src: string;
+  src?: string;
+  attachmentId?: string;
   alt: string;
   position: number;
 }
@@ -32,9 +34,10 @@ const SCALE_STEP = 0.1;
 function collectImages(editor: Editor): PreviewImage[] {
   const images: PreviewImage[] = [];
   editor.state.doc.descendants((node, position) => {
-    if (node.type.name !== 'image' || !node.attrs.src) return;
+    if (node.type.name !== 'image' || (!node.attrs.src && !node.attrs.attachmentId)) return;
     images.push({
       src: node.attrs.src,
+      attachmentId: node.attrs.attachmentId,
       alt: node.attrs.alt ?? '',
       position,
     });
@@ -91,6 +94,9 @@ export function ImagePreview({
     | undefined
   >(undefined);
   const activeImage = images[activeIndex];
+  const {url, loading} = useAttachmentUrl(useContext(ArticleAttachmentContext)?.load,
+    open ? activeImage?.attachmentId : undefined);
+  const activeSrc = activeImage?.attachmentId ? url : activeImage?.src;
 
   useEffect(() => {
     if (!open) return;
@@ -155,7 +161,7 @@ export function ImagePreview({
 
   useEffect(() => {
     if (open && imageRef.current?.complete) fitImage(imageRef.current);
-  }, [activeImage?.src, open]);
+  }, [activeSrc, open]);
 
   const startPan = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !viewportRef.current) return;
@@ -186,10 +192,10 @@ export function ImagePreview({
   };
 
   const copyImage = async () => {
-    if (!activeImage) return;
+    if (!activeSrc) return;
     setCopying(true);
     try {
-      const blob = await getClipboardPng(activeImage.src);
+      const blob = await getClipboardPng(activeSrc);
       await navigator.clipboard.write([
         new ClipboardItem({ 'image/png': blob }),
       ]);
@@ -209,7 +215,7 @@ export function ImagePreview({
     onClose();
     window.setTimeout(() => {
       element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      element?.animate(
+      element?.animate?.(
         [
           { boxShadow: '0 0 0 3px rgba(22, 119, 255, 0.9)' },
           { boxShadow: '0 0 0 3px rgba(22, 119, 255, 0)' },
@@ -264,11 +270,11 @@ export function ImagePreview({
         }}
       >
         <div className={styles.canvas}>
-          {activeImage && (
+          {activeImage && (activeSrc ? (
             <img
               ref={imageRef}
               key={activeImage.position}
-              src={activeImage.src}
+              src={activeSrc}
               alt={activeImage.alt}
               draggable={false}
               className={styles.previewImage}
@@ -278,7 +284,7 @@ export function ImagePreview({
               }}
               onLoad={(event) => fitImage(event.currentTarget)}
             />
-          )}
+          ) : <span className="text-white">{loading ? '正在读取附件…' : '附件当前不可读'}</span>)}
         </div>
       </div>
 
@@ -287,6 +293,7 @@ export function ImagePreview({
           <Button
             type="text"
             icon={<LeftOutlined />}
+            aria-label={i18nText("app.article.image.imagepreview.fd0a862b")}
             disabled={images.length <= 1}
             onClick={() => turnPage(-1)}
           />
@@ -298,6 +305,7 @@ export function ImagePreview({
           <Button
             type="text"
             icon={<RightOutlined />}
+            aria-label={i18nText("app.article.image.imagepreview.a4eef18f")}
             disabled={images.length <= 1}
             onClick={() => turnPage(1)}
           />
@@ -329,12 +337,14 @@ export function ImagePreview({
           <Button
             type="text"
             icon={<CopyOutlined />}
+            disabled={!activeSrc}
             loading={copying}
             onClick={copyImage}
           />
         </Tooltip>
         <Tooltip title={i18nText("app.article.image.imagepreview.2bcaf666")}>
-          <Button type="text" icon={<AimOutlined />} onClick={locateImage}>
+          <Button type="text" icon={<AimOutlined/>} aria-label={i18nText("app.article.image.imagepreview.2bcaf666")}
+                  onClick={locateImage}>
             {i18nText("app.article.image.imagepreview.6825f70e")}
           </Button>
         </Tooltip>

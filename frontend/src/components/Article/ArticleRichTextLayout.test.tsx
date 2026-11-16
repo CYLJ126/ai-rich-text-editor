@@ -987,6 +987,105 @@ describe('原版文章内容页', () => {
     }
   });
 
+  it('粘贴和拖入图片后自动上传，附件图片可缩放和双击编辑', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:local-image';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    const pasted = new File(['image'], '粘贴.png', {type: 'image/png'});
+    const dropped = new File(['another image'], '拖入.png', {type: 'image/png'});
+    vi.mocked(uploadAttachment)
+      .mockResolvedValueOnce({id: 'pasted-image', name: pasted.name, mediaType: pasted.type, version: 1})
+      .mockResolvedValueOnce({id: 'dropped-image', name: dropped.name, mediaType: dropped.type, version: 1});
+    openArticle({}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    fireEvent.paste(area, {clipboardData: {files: [pasted], getData: () => ''}});
+    const image = await screen.findByRole('img', {name: pasted.name});
+    const dropPosition = vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({pos: 1, inside: 0});
+    try {
+      fireEvent.drop(area, {dataTransfer: {files: [dropped]}});
+      await screen.findByRole('img', {name: dropped.name});
+    } finally {
+      dropPosition.mockRestore();
+    }
+    expect(uploadAttachment).toHaveBeenNthCalledWith(1, detail.article.scope, pasted);
+    expect(uploadAttachment).toHaveBeenNthCalledWith(2, detail.article.scope, dropped);
+
+    const wrapper = image.closest<HTMLElement>('[data-article-attachment]')!;
+    expect(wrapper).toHaveAttribute('data-article-attachment', 'pasted-image');
+    expect(image).toHaveClass('rounded-md');
+    expect(wrapper.querySelectorAll('[data-image-resize-handle]')).toHaveLength(4);
+    const handle = within(wrapper).getByRole('button', {name: '拖动右下角调整图片大小'});
+    handle.setPointerCapture = vi.fn();
+    const imageBounds = vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 100));
+    const parentBounds = vi.spyOn(wrapper.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400));
+    try {
+      fireEvent.pointerDown(handle, {pointerId: 1, clientX: 200});
+      fireEvent.pointerMove(handle, {pointerId: 1, clientX: 300});
+      fireEvent.pointerUp(handle, {pointerId: 1, clientX: 300});
+      await waitFor(() => expect(image).toHaveAttribute('width', '300'));
+      expect(image).toHaveAttribute('height', '150');
+    } finally {
+      imageBounds.mockRestore();
+      parentBounds.mockRestore();
+    }
+
+    fireEvent.doubleClick(image);
+    const dialog = within(await screen.findByRole('dialog', {name: '修改图片'}));
+    const address = dialog.getByRole('textbox', {name: '图片地址'}) as HTMLInputElement;
+    expect(new URL(address.value).searchParams.get('id')).toBe('pasted-image');
+    fireEvent.change(dialog.getByRole('textbox', {name: 'Alt 文本'}), {target: {value: '修改后的描述'}});
+    fireEvent.click(dialog.getByRole('button', {name: /^更\s*新$/}));
+    await screen.findByRole('img', {name: '修改后的描述'});
+    expect(area.editor.getJSON().content).toContainEqual(expect.objectContaining({
+      type: 'image', attrs: expect.objectContaining({attachmentId: 'pasted-image', src: '', width: 300, height: 150}),
+    }));
+  });
+
+  it('单击附件图片可预览，与外链图片前后切换并定位到正文', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:saved-image';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    vi.mocked(readAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+    const external = 'https://images.example.test/other.png';
+    openArticle({
+      document: {
+        ...detail.document, canonicalJson: JSON.stringify({
+          type: 'doc', content: [
+            {type: 'image', attrs: {nodeId: 'private-img', attachmentId: 'saved-image', alt: '私有图片'}},
+            {type: 'image', attrs: {nodeId: 'external-img', src: external, alt: '外链图片'}},
+          ]
+        })
+      }
+    }, true);
+    const first = await screen.findByRole('img', {name: '私有图片'});
+    const area = first.closest('.tiptap') as HTMLElement & { editor: Editor };
+    const imageDom = area.editor.view.nodeDOM(0) as HTMLElement;
+    const scroll = vi.spyOn(imageDom, 'scrollIntoView').mockImplementation(() => undefined);
+    try {
+      fireEvent.click(first);
+      const preview = within(await screen.findByRole('dialog'));
+      expect(await preview.findByRole('img', {name: '私有图片'})).toHaveAttribute('src', 'blob:saved-image');
+      fireEvent.click(preview.getByRole('button', {name: '下一张'}));
+      expect(await preview.findByRole('img', {name: '外链图片'})).toHaveAttribute('src', external);
+      fireEvent.click(preview.getByRole('button', {name: '上一张'}));
+      await preview.findByRole('img', {name: '私有图片'});
+      fireEvent.click(preview.getByRole('button', {name: '定位到正文'}));
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'center'}));
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it('上传封面为私有附件，重新打开可预览并能清除', async () => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL() {

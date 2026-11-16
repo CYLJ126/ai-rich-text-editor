@@ -10,7 +10,7 @@ import {ArticleSnapshot} from './ArticleSnapshot';
 import type {useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleHistoryDiff} from './components/sidebar/HistorySidebar/ArticleHistoryDiff';
 import {draftMessage} from './ArticleDraftsPanel';
-import {ArticleAttachmentContext} from './extension/ArticleAttachmentView';
+import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
 
 export type ArticleVersionSelection = { kind: 'preview'; revision: number }
   | { kind: 'compare'; left: number; right: number; latestAtOpen: number }
@@ -88,7 +88,7 @@ function VersionPreview({revision, target, draft}: {
   return <article className="mx-auto w-full max-w-5xl p-4">
     <h2 className="my-2 break-words text-lg">{draft ? draftMessage('draftNumber', {number})
       : `R${number} · ${revision.summary.title || untitled()}`}</h2>
-    <ArticleAttachmentContext.Provider value={loadAttachment}>
+    <ArticleAttachmentContext.Provider value={{load: loadAttachment}}>
       <ArticleSnapshot canonical={(draft?.document ?? revision.document).canonicalJson}
                      referencedImage={(id, alt) => <VersionImage target={target} id={id} alt={alt}
                                                                  revision={number} draftId={draft?.draftId}/>}/>

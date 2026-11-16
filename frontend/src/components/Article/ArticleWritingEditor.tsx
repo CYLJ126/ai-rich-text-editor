@@ -40,7 +40,7 @@ import {
 } from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
-import {ArticleAttachmentContext} from './extension/ArticleAttachmentView';
+import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
 import {
   canLocateDiscussion,
   type CommentSelection,
@@ -757,6 +757,14 @@ function EditorSession({
     if (local && local.revision === readRevision && local.draftId === draftId) return Promise.resolve(local.file);
     return readAttachment({scope: {tenantId, workspaceId}, articleId}, id, readRevision, draftId, signal);
   }, [tenantId, workspaceId, articleId, readRevision, draftId]);
+  const attachmentAddress = useCallback((id: string) =>
+      new URL(independentAttachmentAddress({tenantId, workspaceId}, id), window.location.origin).href,
+    [tenantId, workspaceId]);
+  const mediaAccess = useMemo(() => ({
+    load: collaboration ? attachmentLoader : undefined,
+    editable: canInsertImage,
+    address: attachmentAddress,
+  }), [collaboration, attachmentLoader, canInsertImage, attachmentAddress]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const refreshAiArticle = async (signal: AbortSignal) => {
@@ -1158,7 +1166,7 @@ function EditorSession({
     try {
       const {value} = await collaborationWrite<Attachment>('attachments/importRemoteImage', {scope: target.scope, url});
       const file = await readIndependentAttachment(target.scope, value.id);
-      const address = new URL(independentAttachmentAddress(target.scope, value.id), window.location.origin).href;
+      const address = attachmentAddress(value.id);
       return {id: value.id, address, file};
     } finally {
       uploadInFlight.current = false;
@@ -1317,7 +1325,7 @@ function EditorSession({
       setSelectedThreadId(threadId);
       showDiscussions();
     }}>
-      <ArticleAttachmentContext.Provider value={collaboration ? attachmentLoader : null}>
+      <ArticleAttachmentContext.Provider value={mediaAccess}>
         <ArticleCanvasContext.Provider value={canvasAccess}>
           <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
         </ArticleCanvasContext.Provider>
