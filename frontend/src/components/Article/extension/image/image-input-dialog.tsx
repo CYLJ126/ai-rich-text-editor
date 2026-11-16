@@ -1,6 +1,8 @@
 import {i18nText} from '@/utils/i18n';
-import {Button, Input, InputNumber, Modal, Typography} from 'antd';
-import {useEffect, useState} from 'react';
+import {CloudDownloadOutlined} from '@ant-design/icons';
+import {Button, Input, InputNumber, Modal, theme, Tooltip, Typography} from 'antd';
+import {useEffect, useRef, useState} from 'react';
+import {isAbsoluteHttpUrl} from '../MyLink/linkUrl';
 
 export interface ImageAttributes {
   src: string;
@@ -8,6 +10,12 @@ export interface ImageAttributes {
   title: string | null;
   width: number | null;
   height: number | null;
+}
+
+export interface ImportedImage {
+  id: string;
+  address: string;
+  file: Blob;
 }
 
 export const DEFAULT_IMAGE_ATTRIBUTES: ImageAttributes = {
@@ -34,23 +42,32 @@ export function ImageInputDialog({
   isOpen,
   onOpenChange,
   onSubmit,
+                                   onImport,
+                                   httpsOnly = false,
 }: {
   value?: Partial<ImageAttributes>;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (attributes: ImageAttributes) => void;
+  onSubmit: (attributes: ImageAttributes, imported?: ImportedImage) => void;
+  onImport?: (url: string) => Promise<ImportedImage>;
+  httpsOnly?: boolean;
 }) {
+  const {token} = theme.useToken();
   const [attributes, setAttributes] = useState<ImageAttributes>({
     ...DEFAULT_IMAGE_ATTRIBUTES,
     ...value,
   });
   const [error, setError] = useState<string>();
+  const [imported, setImported] = useState<ImportedImage>();
+  const [importing, setImporting] = useState(false);
+  const importPending = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
 
     setAttributes({...DEFAULT_IMAGE_ATTRIBUTES, ...value});
     setError(undefined);
+    setImported(undefined);
   }, [isOpen, value]);
 
   const updateAttribute = <Key extends keyof ImageAttributes>(
@@ -58,29 +75,57 @@ export function ImageInputDialog({
     nextValue: ImageAttributes[Key],
   ) => {
     setAttributes((current) => ({...current, [key]: nextValue}));
-    if (key === 'src') setError(undefined);
+    if (key === 'src') {
+      setImported(undefined);
+      setError(undefined);
+    }
   };
 
-  const handleSubmit = () => {
+  const validatedSource = (requireHttps: boolean) => {
     const src = attributes.src.trim();
     if (!src) {
       setError(i18nText("app.article.image.imageinputdialog.498e200a"));
       return;
     }
-    if (!isValidImageSource(src)) {
-      setError(i18nText("app.article.image.imageinputdialog.c7da297b"));
+    if (requireHttps ? !/^https:\/\//i.test(src) || !isAbsoluteHttpUrl(src) : !isValidImageSource(src)) {
+      setError(requireHttps ? '请输入有效的 HTTPS 图片地址' : i18nText("app.article.image.imageinputdialog.c7da297b"));
       return;
     }
+    return src;
+  };
 
-    onSubmit({
-      ...attributes,
-      src,
-      alt: attributes.alt?.trim() || null,
-      title: attributes.title?.trim() || null,
-      width: attributes.width && attributes.width > 0 ? attributes.width : null,
-      height:
-        attributes.height && attributes.height > 0 ? attributes.height : null,
-    });
+  const importImage = async () => {
+    if (!onImport || imported || importPending.current) return;
+    const src = validatedSource(true);
+    if (!src) return;
+    importPending.current = true;
+    setImporting(true);
+    setError(undefined);
+    try {
+      setImported(await onImport(src));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '图片导入失败');
+    } finally {
+      importPending.current = false;
+      setImporting(false);
+    }
+  };
+
+  const handleSubmit = () => {
+    if (importPending.current) return;
+    const src = imported ? '' : validatedSource(httpsOnly);
+    if (src === undefined) return;
+    try {
+      onSubmit({
+        src,
+        alt: attributes.alt?.trim() || null,
+        title: attributes.title?.trim() || null,
+        width: attributes.width && attributes.width > 0 ? attributes.width : null,
+        height: attributes.height && attributes.height > 0 ? attributes.height : null,
+      }, imported);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '无法插入图片');
+    }
   };
 
   const fieldStyle = {
@@ -95,31 +140,46 @@ export function ImageInputDialog({
       title={value ? i18nText("app.article.image.imageinputdialog.aba31061") : i18nText("app.article.image.imageinputdialog.13ae2a60")}
       width={640}
       mask={{closable: false}}
-      onCancel={() => onOpenChange(false)}
+      closable={!importing}
+      keyboard={!importing}
+      onCancel={() => !importPending.current && onOpenChange(false)}
       destroyOnHidden
       footer={
         <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
-          <Button onClick={() => onOpenChange(false)}>{i18nText("app.article.image.imageinputdialog.e1ce6692")}</Button>
-          <Button type="primary" onClick={handleSubmit}>
+          <Button disabled={importing}
+                  onClick={() => onOpenChange(false)}>{i18nText("app.article.image.imageinputdialog.e1ce6692")}</Button>
+          <Button type="primary" disabled={importing} onClick={handleSubmit}>
             {value ? i18nText("app.article.image.imageinputdialog.7cf8b53a") : i18nText("app.article.image.imageinputdialog.7c01f1e5")}
           </Button>
         </div>
       }
     >
       <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
-        <label htmlFor="image-src" style={fieldStyle}>
-          <span>{i18nText("app.article.image.imageinputdialog.db65d8e7")}</span>
-          <Input
-            id="image-src"
-            value={attributes.src}
-            status={error ? 'error' : undefined}
-            placeholder="https://.../image.jpg"
-            autoFocus
-            onChange={(event) => updateAttribute('src', event.target.value)}
-            onPressEnter={handleSubmit}
-          />
-          {error && <Typography.Text type="danger">{error}</Typography.Text>}
-        </label>
+        <div style={fieldStyle}>
+          <label htmlFor="image-src">{i18nText("app.article.image.imageinputdialog.db65d8e7")}</label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="image-src"
+              value={imported?.address ?? attributes.src}
+              status={error ? 'error' : undefined}
+              disabled={importing}
+              placeholder="https://.../image.jpg"
+              autoFocus
+              onChange={(event) => updateAttribute('src', event.target.value)}
+              onPressEnter={handleSubmit}
+            />
+            {onImport &&
+              <Tooltip title="导入为文章附件" autoAdjustOverflow={false} placement="bottom">
+                <Button icon={<CloudDownloadOutlined/>} loading={importing}
+                        aria-label="导入为文章附件" onClick={() => void importImage()}/>
+              </Tooltip>}
+          </div>
+          {imported && <div role="status" className="rounded px-2 py-1"
+                            style={{color: token.colorSuccessText, backgroundColor: token.colorSuccessBg}}>
+            已导入图片，链接地址已更新
+          </div>}
+          {error && <Typography.Text type="danger" role="alert">{error}</Typography.Text>}
+        </div>
 
         <div
           style={{

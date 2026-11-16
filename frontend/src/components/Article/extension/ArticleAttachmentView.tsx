@@ -1,6 +1,7 @@
 import {type NodeViewProps, NodeViewWrapper} from '@tiptap/react';
 import {createContext, useContext, useEffect, useRef, useState} from 'react';
 import {AudioView} from './audio/audio-view';
+import type {ImageAttributes} from './image/image-input-dialog';
 import {ImageView} from './image/image-view';
 import {VideoView} from './video/video-view';
 
@@ -15,7 +16,8 @@ export function ArticleAttachmentView(props: NodeViewProps) {
       <ArticleFileDownload id={id} name={props.node.attrs.name}/>
     </NodeViewWrapper>;
   }
-  if (id) return <ReferencedMedia id={id} type={props.node.type.name} alt={props.node.attrs.alt}/>;
+  if (id) return <ReferencedMedia id={id} type={props.node.type.name}
+                                  attributes={props.node.attrs as ImageAttributes}/>;
   switch (props.node.type.name) {
     case 'audio':
       return <AudioView {...props} ref={ref}/>;
@@ -66,7 +68,7 @@ export function ArticleFileDownload({id, name}: { id: string | null | undefined;
   </span>;
 }
 
-function ReferencedMedia({id, type, alt}: { id: string; type: string; alt?: string }) {
+function ReferencedMedia({id, type, attributes}: { id: string; type: string; attributes: ImageAttributes }) {
   const load = useContext(ArticleAttachmentContext);
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -89,7 +91,12 @@ function ReferencedMedia({id, type, alt}: { id: string; type: string; alt?: stri
   }, [id, load]);
   return <NodeViewWrapper contentEditable={false} data-article-attachment={id}>
     {!url ? <span>{failed || !load ? '附件当前不可读' : '正在读取附件…'}</span>
-      : type === 'image' ? <img src={url} alt={alt || '文章附件'}/>
+      : type === 'image' ? <img src={url} alt={attributes.alt ?? '文章附件'} title={attributes.title ?? undefined}
+                                width={attributes.width ?? undefined} height={attributes.height ?? undefined}
+                                className="max-w-full"
+                                style={attributes.width && attributes.height ? {
+                                  aspectRatio: `${attributes.width} / ${attributes.height}`, height: 'auto'
+                                } : undefined}/>
         : type === 'audio' ? <audio src={url} controls preload="metadata"/>
           : <video src={url} controls preload="metadata" className="max-w-full"/>}
   </NodeViewWrapper>;

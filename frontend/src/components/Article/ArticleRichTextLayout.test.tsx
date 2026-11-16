@@ -846,12 +846,25 @@ describe('原版文章内容页', () => {
     expect(panel.getByText('创建文章')).toBeInTheDocument();
   });
 
-  it('在新版工具栏导入远程图片并把私有附件引用写入正文', async () => {
+  it('在插入图片弹窗导入附件，保留图片属性等到确认后再写入正文', async () => {
     const url = 'https://images.example.test/figure.png';
+    const replacement = 'https://images.example.test/replacement.png';
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:article-image-preview';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
     vi.mocked(collaborationWrite)
       .mockRejectedValueOnce(new Error('来源未获授权'))
-      .mockResolvedValueOnce({value: {id: 'remote-image-1'}} as never);
-    vi.mocked(readIndependentAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+      .mockResolvedValueOnce({value: {id: 'remote-image-1', name: 'figure.png'}} as never)
+      .mockResolvedValueOnce({value: {id: 'remote-image-2', name: 'replacement.png'}} as never);
+    let finishRead!: (blob: Blob) => void;
+    vi.mocked(readIndependentAttachment).mockReturnValue(new Promise(resolve => {
+      finishRead = resolve;
+    }));
     vi.mocked(submitArticleWrite).mockResolvedValue({
       operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
       acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
@@ -861,27 +874,117 @@ describe('原版文章内容页', () => {
     const paragraph = await screen.findByText('原来的正文');
     const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
     const before = editor.getJSON();
-    fireEvent.click(screen.getByRole('button', {name: '导入远程图片'}));
-    const modal = await screen.findByRole('dialog', {name: '导入远程图片'});
-    const dialog = within(modal);
-    fireEvent.change(dialog.getByRole('textbox', {name: '远程图片地址'}), {target: {value: url}});
-    const run = dialog.getByRole('button', {name: /^导\s*入$/});
+    expect(screen.queryByRole('button', {name: '导入远程图片'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '插入图片'}));
+    const dialog = within(await screen.findByRole('dialog', {name: '插入图片'}));
+    const address = dialog.getByRole('textbox', {name: '图片地址'});
+    const run = dialog.getByRole('button', {name: '导入为文章附件'});
+    fireEvent.mouseEnter(run);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('导入为文章附件');
+    fireEvent.mouseLeave(run);
+    fireEvent.click(run);
+    expect(await dialog.findByText('请输入图片地址')).toBeInTheDocument();
+    expect(vi.mocked(collaborationWrite).mock.calls.some(([path]) => path === 'attachments/importRemoteImage')).toBe(false);
+    fireEvent.change(address, {target: {value: url}});
+    fireEvent.change(dialog.getByRole('textbox', {name: 'Alt 文本'}), {target: {value: '图像说明'}});
+    fireEvent.change(dialog.getByRole('textbox', {name: '图片标题'}), {target: {value: '图像标题'}});
+    fireEvent.change(dialog.getByRole('spinbutton', {name: '图片宽度'}), {target: {value: '320'}});
+    fireEvent.change(dialog.getByRole('spinbutton', {name: '图片高度'}), {target: {value: '240'}});
     fireEvent.click(run);
     await dialog.findByText('来源未获授权');
+    expect(address).toHaveValue(url);
     expect(editor.getJSON()).toEqual(before);
     fireEvent.click(run);
-    await waitFor(() => expect(screen.queryByRole('dialog', {name: '导入远程图片'})).not.toBeInTheDocument());
+    expect(dialog.getByRole('button', {name: /^插\s*入$/})).toBeDisabled();
+    finishRead(new Blob(['image'], {type: 'image/png'}));
+    expect(await dialog.findByRole('status')).toHaveTextContent('已导入图片，链接地址已更新');
+    expect(dialog.getByRole('textbox', {name: '图片地址'})).toBe(address);
+    const systemAddress = new URL((address as HTMLInputElement).value);
+    expect(systemAddress.origin).toBe(window.location.origin);
+    expect(systemAddress.pathname).toBe('/arte/article/attachments/read');
+    expect(Object.fromEntries(systemAddress.searchParams)).toEqual({
+      ...detail.article.scope, id: 'remote-image-1',
+    });
+    expect(editor.getJSON()).toEqual(before);
     expect(collaborationWrite).toHaveBeenLastCalledWith('attachments/importRemoteImage', {
       scope: detail.article.scope,
       url
     });
     expect(readIndependentAttachment).toHaveBeenCalledWith(detail.article.scope, 'remote-image-1');
+    expect(dialog.getByRole('button', {name: '导入为文章附件'})).toBe(run);
+    fireEvent.change(address, {target: {value: replacement}});
+    expect(dialog.queryByText('已导入图片，链接地址已更新')).not.toBeInTheDocument();
+    fireEvent.click(run);
+    await dialog.findByText('已导入图片，链接地址已更新');
+    expect(new URL((address as HTMLInputElement).value).searchParams.get('id')).toBe('remote-image-2');
+    expect(collaborationWrite).toHaveBeenLastCalledWith('attachments/importRemoteImage', {
+      scope: detail.article.scope, url: replacement,
+    });
+    expect(readIndependentAttachment).toHaveBeenLastCalledWith(detail.article.scope, 'remote-image-2');
+    fireEvent.click(dialog.getByRole('button', {name: /^插\s*入$/}));
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '插入图片'})).not.toBeInTheDocument());
+    const picture = await screen.findByRole('img', {name: '图像说明'});
+    expect(picture).toHaveAttribute('title', '图像标题');
+    expect(picture).toHaveAttribute('width', '320');
+    expect(picture).toHaveAttribute('height', '240');
     fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
     await waitFor(() => expect(submitArticleWrite).toHaveBeenCalled());
     const saved = vi.mocked(submitArticleWrite).mock.lastCall?.[0].body as { document: { json: object } };
     const json = JSON.stringify(saved.document.json);
-    expect(json).toContain('"attachmentId":"remote-image-1"');
-    expect(json).not.toContain(url);
+    expect(json).toContain('"attachmentId":"remote-image-2"');
+    expect(json).not.toContain('remote-image-1');
+    expect(json).not.toContain(replacement);
+    expect(json).not.toContain(systemAddress.href);
+  });
+
+  it('斜杠图片命令打开同一个弹窗，重新填写地址后可以直接插入外链', async () => {
+    const url = 'https://images.example.test/first.png';
+    const external = 'https://images.example.test/second.png';
+    vi.mocked(collaborationWrite).mockResolvedValueOnce({value: {id: 'abandoned', name: 'first.png'}} as never);
+    vi.mocked(readIndependentAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+    openArticle({}, true);
+    const paragraph = await screen.findByText('原来的正文');
+    const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    act(() => {
+      editor.commands.insertContentAt(1, '/image');
+    });
+    await screen.findByText('通过链接插入图片。');
+    fireEvent.keyDown(area, {key: 'Enter'});
+    const dialog = within(await screen.findByRole('dialog', {name: '插入图片'}));
+    fireEvent.change(dialog.getByRole('textbox', {name: '图片地址'}), {target: {value: url}});
+    fireEvent.click(dialog.getByRole('button', {name: '导入为文章附件'}));
+    await dialog.findByText('已导入图片，链接地址已更新');
+    expect(dialog.queryByRole('button', {name: '更换来源'})).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByRole('textbox', {name: '图片地址'}), {target: {value: external}});
+    fireEvent.click(dialog.getByRole('button', {name: /^插\s*入$/}));
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '插入图片'})).not.toBeInTheDocument());
+    expect(editor.getText()).toContain('原来的正文');
+    expect(editor.getText()).not.toContain('/image');
+    expect(editor.getJSON().content).toContainEqual(expect.objectContaining({
+      type: 'image', attrs: expect.objectContaining({src: external, attachmentId: null}),
+    }));
+  });
+
+  it('拖入本地文件后上传并插入附件，工具栏不再提供上传按钮', async () => {
+    const file = new File(['local document'], '资料.pdf', {type: 'application/pdf'});
+    vi.mocked(uploadAttachment).mockResolvedValue({
+      id: 'local-file', name: file.name, mediaType: 'application/octet-stream', version: 1,
+    });
+    openArticle({}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    expect(screen.queryByRole('button', {name: '上传附件'})).not.toBeInTheDocument();
+    const dropPosition = vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({pos: 1, inside: 0});
+    try {
+      fireEvent.drop(area, {dataTransfer: {files: [file]}});
+      await screen.findByRole('button', {name: '下载 资料.pdf'});
+      expect(uploadAttachment).toHaveBeenCalledWith(detail.article.scope, file);
+      expect(area.editor.getJSON().content).toContainEqual(expect.objectContaining({
+        type: 'fileAttachment', attrs: expect.objectContaining({attachmentId: 'local-file', name: '资料.pdf'}),
+      }));
+    } finally {
+      dropPosition.mockRestore();
+    }
   });
 
   it('上传封面为私有附件，重新打开可预览并能清除', async () => {

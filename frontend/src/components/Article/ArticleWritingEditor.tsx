@@ -1,4 +1,4 @@
-import type {Editor, JSONContent} from '@tiptap/core';
+import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {useQueryClient} from '@tanstack/react-query';
@@ -15,8 +15,10 @@ import {
 } from 'react';
 import {createPortal} from 'react-dom';
 import {
+  type Attachment,
   collaborationWrite,
   type Discussion,
+  independentAttachmentAddress,
   readAttachment,
   readIndependentAttachment,
   uploadAttachment
@@ -61,6 +63,7 @@ import {
 import SearchReplaceBar from './components/editor/SearchReplaceBar';
 import {TableHandle} from './components/editor/menus/table-options-menu';
 import {articleV1Extensions} from './extension/articleV1Extensions';
+import {type ImageAttributes, ImageInputDialog, type ImportedImage} from './extension/image/image-input-dialog';
 import {isAbsoluteHttpUrl, isArticleLinkUrl} from './extension/MyLink/linkUrl';
 import {MathFormulaView} from './extension/MathFormula';
 import {ArticleCanvasContext} from './extension/canvas/canvas-block-view';
@@ -251,7 +254,7 @@ function EditorSession({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [drafts, setDrafts] = useState<DraftSummary[]>();
   const [checkpointName, setCheckpointName] = useState<string>();
-  const [media, setMedia] = useState<{ type: 'image' | 'audio' | 'video' | 'link'; url: string; error?: string }>();
+  const [media, setMedia] = useState<{ type: 'audio' | 'video' | 'link'; url: string; error?: string }>();
   const [compare, setCompare] = useState<{ title: string; revision?: ArticleRevision; document: JSONContent }>();
   const [compareFormat, setCompareFormat] = useState<'text' | 'structure'>('text');
   const [uiError, setUiError] = useState('');
@@ -264,10 +267,11 @@ function EditorSession({
   const saveRef = useRef(writing.save);
   saveRef.current = writing.save;
   const pasteFiles = useRef<(files: File[]) => void>(() => undefined);
+  const openImageAt = useRef<(range?: Range) => void>(() => undefined);
   const extensions = useMemo(() => {
     const base = articleV1Extensions(!!classicLayout);
     return classicLayout ? [...base, SlashCommand.configure({
-      suggestion: getSuggestions(false),
+      suggestion: getSuggestions(false, range => openImageAt.current(range)),
     })] : base;
   }, [classicLayout]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
@@ -293,13 +297,13 @@ function EditorSession({
     editorProps: {
       handlePaste: (_view, event) => {
         const files = Array.from(event.clipboardData?.files ?? []);
-        if (!classicLayout || !collaboration || !editable || !editing || markdownDirty || !files.length) return false;
+        if (!collaboration || !editable || !editing || markdownDirty || !files.length) return false;
         pasteFiles.current(files);
         return true;
       },
       handleDrop: (view, event, _slice, moved) => {
         const files = Array.from(event.dataTransfer?.files ?? []);
-        if (!classicLayout || !collaboration || !editable || !editing || markdownDirty || moved || !files.length) return false;
+        if (!collaboration || !editable || !editing || markdownDirty || moved || !files.length) return false;
         const drop = view.posAtCoords({left: event.clientX, top: event.clientY});
         if (drop) editorRef.current?.commands.setTextSelection(drop.pos);
         pasteFiles.current(files);
@@ -738,9 +742,11 @@ function EditorSession({
   const captureRequest = useRef(0);
   const [uploading, setUploading] = useState(false);
   const uploadInFlight = useRef(false);
-  const [remoteUrl, setRemoteUrl] = useState<string>();
-  const [remoteImageError, setRemoteImageError] = useState('');
-  const input = useRef<HTMLInputElement>(null);
+  const [imageInsert, setImageInsert] = useState<{ doc: Editor['state']['doc']; range: Range }>();
+  const canInsertImage = canWrite && !!editor && format !== 'markdown' && !versionOpen;
+  useEffect(() => {
+    if (!canInsertImage) setImageInsert(undefined);
+  }, [canInsertImage]);
   const localFiles = useRef(new Map<string, { file: Blob; revision: number; draftId?: string }>());
   const {tenantId, workspaceId} = target.scope;
   const articleId = target.articleId;
@@ -1144,47 +1150,41 @@ function EditorSession({
     selectFormat('split');
     pasteFiles.current(Array.from(event.clipboardData.files));
   };
-  const importRemoteImage = async () => {
-    if (!editor || !canWrite || !remoteUrl?.trim() || uploadInFlight.current) return;
-    const url = remoteUrl.trim();
-    if (!/^https:\/\//i.test(url)) {
-      setRemoteImageError('请输入 HTTPS 图片地址。');
-      return;
-    }
-    const {doc, selection} = editor.state;
+  const importRemoteImage = async (url: string): Promise<ImportedImage> => {
+    if (!canInsertImage || !editor?.isEditable) throw new Error('当前无法插入图片。');
+    if (uploadInFlight.current) throw new Error('请等待当前附件上传完成。');
     uploadInFlight.current = true;
     setUploading(true);
-    setRemoteImageError('');
     try {
-      const receipt = await collaborationWrite<{ id: string }>('attachments/importRemoteImage', {
-        scope: target.scope,
-        url,
-      });
-      if (editor.isDestroyed) return;
-      const id = receipt.value.id;
-      const file = await readIndependentAttachment(target.scope, id);
-      if (editor.isDestroyed) return;
-      if (!editor.isEditable || editor.state.doc !== doc) throw new Error('正文已变更，请重新选择插入位置后重试。');
-      localFiles.current.set(id, {file, revision: readRevision, draftId});
-      const inserted = editor.chain().focus().insertContentAt(selection.from, {
-        type: 'image',
-        attrs: {nodeId: crypto.randomUUID(), attachmentId: id}
-      }).run();
-      if (!inserted) {
-        localFiles.current.delete(id);
-        throw new Error('无法在当前位置插入图片。');
-      }
-      setRemoteUrl(undefined);
-    } catch (failure) {
-      if (!editor.isDestroyed) setRemoteImageError(errorText(failure));
+      const {value} = await collaborationWrite<Attachment>('attachments/importRemoteImage', {scope: target.scope, url});
+      const file = await readIndependentAttachment(target.scope, value.id);
+      const address = new URL(independentAttachmentAddress(target.scope, value.id), window.location.origin).href;
+      return {id: value.id, address, file};
     } finally {
       uploadInFlight.current = false;
       setUploading(false);
     }
   };
-  const openRemoteImage = () => {
-    setRemoteImageError('');
-    setRemoteUrl('');
+  openImageAt.current = range => {
+    if (!editor || !canInsertImage || editor.isDestroyed || !editor.isEditable) return;
+    const {doc, selection} = editor.state;
+    setImageInsert({doc, range: range ?? {from: selection.from, to: selection.from}});
+  };
+  const insertImage = (attributes: ImageAttributes, imported?: ImportedImage) => {
+    if (!imageInsert || !editor || !canInsertImage || editor.isDestroyed || !editor.isEditable) {
+      throw new Error('当前无法插入图片。');
+    }
+    if (editor.state.doc !== imageInsert.doc) throw new Error('正文已变更，请关闭弹窗后重新选择插入位置。');
+    if (imported) localFiles.current.set(imported.id, {file: imported.file, revision: readRevision, draftId});
+    const inserted = editor.chain().focus().insertContentAt(imageInsert.range, {
+      type: 'image',
+      attrs: {...attributes, nodeId: crypto.randomUUID(), ...(imported ? {attachmentId: imported.id} : {})},
+    }).run();
+    if (!inserted) {
+      if (imported) localFiles.current.delete(imported.id);
+      throw new Error('无法在当前位置插入图片。');
+    }
+    setImageInsert(undefined);
   };
   const captureCommentSelection = () => {
     if (!commentBase) throw new Error('请先保存正文，再选择批注位置。');
@@ -1298,10 +1298,11 @@ function EditorSession({
       label: '画布数据',
       onClick: () => editor.chain().focus().insertCanvasBlock({canvasType: 'drawio'}).run()
     },
-    ...(['image', 'audio', 'video', 'link'] as const).map((type, index) =>
+    {key: 'image', label: '插入图片', onClick: () => openImageAt.current()},
+    ...(['audio', 'video', 'link'] as const).map((type, index) =>
       ({
         key: type,
-        label: ['图片链接', '音频链接', '视频链接', '文字链接'][index],
+        label: ['音频链接', '视频链接', '文字链接'][index],
         onClick: () => setMedia({type, url: ''})
       })),
   ] : [];
@@ -1364,12 +1365,6 @@ function EditorSession({
         if (canWrite && !versionOpen) void writing.save();
       }
     }}>
-    {collaboration && <input ref={input} type="file" hidden multiple aria-label="选择文章附件"
-                             onChange={event => {
-                               const files = Array.from(event.target.files ?? []);
-                               event.target.value = '';
-                               if (files.length) void upload(files);
-                             }}/>}
     {modalContext}
     {classicLayout ? <>
       <div className={versionOpen ? 'contents invisible' : 'contents'} inert={versionOpen} aria-hidden={versionOpen}>
@@ -1384,11 +1379,7 @@ function EditorSession({
                                coverDisabled={!canWrite || !clean}
                                onCover={editing && currentDetail.editable && !model.draft
                                  ? () => setCoverOpen(true) : undefined}
-                               onUploadAttachment={collaboration && canWrite && format !== 'markdown' && !versionOpen
-                                 ? () => input.current?.click() : undefined}
-                               onImportRemoteImage={collaboration && canWrite && format !== 'markdown' && !versionOpen
-                                 ? openRemoteImage : undefined}
-                               importingImage={uploading}
+                               onInsertImage={canInsertImage ? () => openImageAt.current() : undefined}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                                onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
                              onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
@@ -1641,9 +1632,6 @@ function EditorSession({
       <Space wrap>
         <Button size="small" onMouseDown={event => event.preventDefault()}
                 onClick={() => void openDiscussions()}>批注</Button>
-        {canWrite &&
-          <Button size="small" loading={uploading} onClick={() => input.current?.click()}>上传私有附件</Button>}
-        {canWrite && <Button size="small" disabled={uploading} onClick={openRemoteImage}>导入远程图片</Button>}
         <Button size="small" onClick={() => setPanel('export')}>导出</Button>
         <Button size="small" disabled={!clean || !!model.draft}
                 onClick={() => setPanel('publication')}>公开发布</Button>
@@ -1833,18 +1821,10 @@ function EditorSession({
         </div>
       </div>
     </Modal>
-    {remoteUrl !== undefined && <Modal open title="导入远程图片" okText="导入"
-                                       onCancel={() => !uploading && setRemoteUrl(undefined)}
-                                       onOk={() => void importRemoteImage()} confirmLoading={uploading}
-                                       closable={!uploading} mask={{closable: !uploading}} keyboard={!uploading}
-                                       okButtonProps={{disabled: !remoteUrl?.trim() || !canWrite}}>
-      <Input aria-label="远程图片地址" value={remoteUrl} disabled={uploading} maxLength={2048} placeholder="https://"
-             onChange={event => {
-               setRemoteUrl(event.target.value);
-               setRemoteImageError('');
-             }}/>
-      {remoteImageError && <Alert className="mt-3" type="error" title={remoteImageError} showIcon/>}
-    </Modal>}
+    {imageInsert && canInsertImage && <ImageInputDialog isOpen httpsOnly
+                                                        onOpenChange={open => !open && setImageInsert(undefined)}
+                                                        onSubmit={insertImage}
+                                                        onImport={collaboration ? importRemoteImage : undefined}/>}
     <Modal open={!!metadata} title="文章属性" onCancel={() => setMetadata(undefined)}
            okButtonProps={{disabled: !clean || !detail.editable || !!model.draft}}
            onOk={() => {

@@ -4,6 +4,7 @@
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
 
 import {i18nText} from '@/utils/i18n';
+import type {Range} from '@tiptap/core';
 import {type Editor, posToDOMRect, ReactRenderer} from '@tiptap/react';
 import type {SuggestionOptions} from '@tiptap/suggestion';
 import {
@@ -350,7 +351,7 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
   element.style.width = 'max-content';
 };
 
-const getSuggestions = (includeAiWriter = true): SuggestionType => {
+const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
@@ -390,7 +391,7 @@ const getSuggestions = (includeAiWriter = true): SuggestionType => {
             cancelAnimationFrame(initialPositionFrame);
           }
           component = new ReactRenderer(SuggestionList, {
-            props,
+            props: {...props, onImage},
             editor: props.editor,
           });
           if (!props.clientRect) {

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
 
-import type {SuggestionKeyDownProps, SuggestionProps,} from '@tiptap/suggestion';
+import {exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps} from '@tiptap/suggestion';
+import type {Range} from '@tiptap/core';
 import type {LucideIcon} from 'lucide-react';
 import {i18nText} from '@/utils/i18n';
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState,} from 'react';
@@ -11,7 +12,7 @@ import {AudioInputDialog} from '../audio';
 import {ImageInputDialog} from '../image';
 import {MermaidInputDialog} from '../mermaid';
 import {VideoInputDialog} from '../video';
-import type {SlashCommandNodeAttrs, SuggestionItem} from './slash-command';
+import {type SlashCommandNodeAttrs, slashCommandPluginKey, type SuggestionItem} from './slash-command';
 
 export interface CommandSuggestionItem extends SuggestionItem {
   icon: LucideIcon;
@@ -20,7 +21,7 @@ export interface CommandSuggestionItem extends SuggestionItem {
 export type SuggestionListProps = SuggestionProps<
   CommandSuggestionItem,
   SlashCommandNodeAttrs
->;
+> & { onImage?: (range: Range) => void };
 
 export interface SuggestionListHandle {
   onKeyDown: (props: SuggestionKeyDownProps) => boolean;
@@ -126,7 +127,10 @@ export const SuggestionList = forwardRef<
       return;
     }
     if (item.id === 'image') {
-      setOpenImageInputDialog(true);
+      if (props.onImage) {
+        props.onImage(props.range);
+        exitSuggestion(props.editor.view, slashCommandPluginKey);
+      } else setOpenImageInputDialog(true);
       return;
     }
     if (item.id === 'video') {
@@ -225,25 +229,7 @@ export const SuggestionList = forwardRef<
                 if (isKeyboardNavigatingRef.current) return;
                 applyHighlight(selectedIndexRef.current, false);
               }}
-              onClick={() => {
-                if (item.id === 'mermaid') {
-                  setOpenMermaidInputDialog(true);
-                  return;
-                }
-                if (item.id === 'audio') {
-                  setOpenAudioInputDialog(true);
-                  return;
-                }
-                if (item.id === 'image') {
-                  setOpenImageInputDialog(true);
-                  return;
-                }
-                if (item.id === 'video') {
-                  setOpenVideoInputDialog(true);
-                  return;
-                }
-                props.command(item);
-              }}
+              onClick={() => selectItem(i)}
             >
               <div
                 style={{

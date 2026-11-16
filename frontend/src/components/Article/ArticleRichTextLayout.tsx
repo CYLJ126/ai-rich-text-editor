@@ -2,12 +2,11 @@ import {
   AppstoreFilled,
   AppstoreOutlined,
   BookOutlined,
-  CloudDownloadOutlined,
-  PaperClipOutlined,
   CommentOutlined,
   DownloadOutlined,
   EditOutlined,
   EditTwoTone,
+  FileImageOutlined,
   FileUnknownOutlined,
   HomeOutlined,
   LayoutOutlined,
@@ -85,9 +84,7 @@ interface Props {
   onCover?: () => void;
   coverDisabled?: boolean;
   hasCover: boolean;
-  onUploadAttachment?: () => void;
-  onImportRemoteImage?: () => void;
-  importingImage?: boolean;
+  onInsertImage?: () => void;
   onShare?: () => void;
   onComment?: () => void;
   onTranslate?: (wholeBlock: boolean) => void;
@@ -124,9 +121,7 @@ export function ArticleRichTextLayout({
                                         onCover,
                                         coverDisabled,
                                         hasCover,
-                                        onUploadAttachment,
-                                        onImportRemoteImage,
-                                        importingImage,
+                                        onInsertImage,
                                         onShare,
                                         onComment,
                                         onTranslate,
@@ -191,13 +186,8 @@ export function ArticleRichTextLayout({
       key: 'cover', label: title(hasCover ? '6efad4b2' : '54070f86'), icon: <PictureOutlined/>,
       disabled: coverDisabled, tooltip: coverDisabled ? '请先保存正文' : undefined, onClick: onCover
     }] : []),
-    ...(onUploadAttachment ? [{
-      key: 'upload-attachment', label: '上传附件', icon: <PaperClipOutlined/>,
-      disabled: importingImage || !canWrite, onClick: onUploadAttachment
-    }] : []),
-    ...(onImportRemoteImage ? [{
-      key: 'remote-image', label: '导入远程图片', icon: <CloudDownloadOutlined/>,
-      disabled: importingImage, onClick: onImportRemoteImage,
+    ...(onInsertImage ? [{
+      key: 'insert-image', label: '插入图片', icon: <FileImageOutlined/>, onClick: onInsertImage,
     }] : []),
     {
       key: 'view', label: title('00c51681'), renderCustom: () =>

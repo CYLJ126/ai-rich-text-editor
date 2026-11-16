@@ -124,12 +124,19 @@ export async function digest(bytes: ArrayBuffer): Promise<string> {
     value => value.toString(16).padStart(2, '0')).join('');
 }
 
+function fileAddress(path: string, scope: ArticleScope, parameters: Record<string, string>): string {
+  return `${ARTICLE_API}/${path}?${new URLSearchParams({...scope, ...parameters})}`;
+}
+
+export function independentAttachmentAddress(scope: ArticleScope, id: string): string {
+  return fileAddress('attachments/read', scope, {id});
+}
+
 async function authenticated(path: string, scope: ArticleScope, parameters: Record<string, string>, signal?: AbortSignal,
                              file?: File, key?: string, title?: string): Promise<Response> {
   const token = currentAiCredential();
   if (!token) throw new Error('登录已失效');
-  const query = new URLSearchParams({...scope, ...parameters});
-  const response = await fetch(`${ARTICLE_API}/${path}?${query}`, {
+  const response = await fetch(fileAddress(path, scope, parameters), {
     method: file ? 'POST' : 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
