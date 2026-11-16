@@ -140,6 +140,8 @@ arte.article.ai-writing.enabled=false
 # 新版续写先迁移 AI 任务配置、AI 执行准备凭证和文章准备记录，升级生成 Worker 后启用。
 arte.ai-new-action.enabled=false
 arte.article.ai-prepared-continuation.enabled=false
+# 标题建议复用同一套准备表与 Worker，按文章模块开关启用。
+arte.article.ai-prepared-title.enabled=false
 # AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
 arte.article.ai-chat-proposal.enabled=true
 # 新文章受权 MCP 查询和编辑预检

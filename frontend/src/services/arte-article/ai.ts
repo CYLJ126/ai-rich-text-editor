@@ -131,6 +131,7 @@ export interface ArticleAiProposal {
   resultStatus?: 'PENDING' | 'VALID' | 'INVALID_OUTPUT' | 'NO_RESULT';
   invalidReason?: 'INCOMPLETE' | 'INVALID_JSON' | 'SCHEMA_MISMATCH' | 'LIMIT_EXCEEDED';
   rawResult?: string;
+  titles?: string[];
   originalText: string | null;
   selection: ArticleAiSelection;
   task: ArticleAiTask | null;
@@ -145,6 +146,7 @@ export interface ArticleAiApply {
   resultDigest: string;
   destination: ArticleAiDestination;
   edited?: string;
+  titleCandidate?: number;
   title?: string;
   editorInstance?: string;
   existing?: ArticleTarget;

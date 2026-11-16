@@ -168,8 +168,8 @@ const adoptionSyncedNotice = '已采纳并同步';
 const resultProblems = {
   INCOMPLETE: '模型只返回了部分内容。',
   INVALID_JSON: '模型返回的内容无法解析为 JSON。',
-  SCHEMA_MISMATCH: '模型返回的字段不符合续写格式。',
-  LIMIT_EXCEEDED: '生成内容超过续写字数上限。',
+  SCHEMA_MISMATCH: '模型返回的字段不符合任务要求。',
+  LIMIT_EXCEEDED: '生成结果超出任务的字数或条数限制。',
 };
 const materialLabels = {TARGET: '目标正文', BEFORE: '附前文', AFTER: '附后文', USER_SELECTED: '参考资料'};
 const preparedSelectionLabel = (action: NonNullable<ArticleAiTaskAvailability['action']>) =>
@@ -231,7 +231,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const [before, setBefore] = useState(false);
   const [after, setAfter] = useState(false);
   const [task, setTask] = useState<ArticleAiTask>(actionTask ?? 'POLISH');
-  const [taskAvailability, setTaskAvailability] = useState<ArticleAiTaskAvailability>();
+  const [taskAvailability, setTaskAvailability] = useState<ArticleAiTaskAvailability[]>([]);
   const [taskDiscovery, setTaskDiscovery] = useState<'loading' | 'ready' | 'error'>('loading');
   const [preparation, setPreparation] = useState<{
     value: ArticleAiTaskPreview;
@@ -267,6 +267,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const submittedExecution = useArticleExecution(context, submittedInvocationId, open);
   const waitingForTaskResult = !!submittedInvocationId && submittedExecution.waitingForResult;
   const [preview, setPreview] = useState<ArticleAiProposal>();
+  const [titleCandidate, setTitleCandidate] = useState<number>();
   const [edited, setEdited] = useState<string>();
   const [destination, setDestination] =
     useState<ArticleAiDestination>('EDITOR');
@@ -348,18 +349,23 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     ? [language.trim() && `目标语言：${language.trim()}`, instruction.trim()].filter(Boolean).join('\n')
     : summaryChoice && summaryMode === 'general'
       ? ['总结所选资料的要点。', instruction.trim()].filter(Boolean).join('\n') : instruction.trim();
+  const isConfigurableTask = taskKind === 'CONTINUE' || taskKind === 'TITLE';
+  const configuredTask = taskAvailability.find(item => item.task === taskKind);
+  const isPreparedTask = !!configuredTask?.available;
+  const isPreparedContinuation = isPreparedTask && taskKind === 'CONTINUE';
+  const isPreparedTitle = isPreparedTask && taskKind === 'TITLE';
+  const preparedLabel = taskKind === 'TITLE' ? '标题建议' : '续写';
   const taskSelection: ArticleAiSelection =
     taskKind === 'SECTION_SUMMARY'
       ? {material: 'CHAPTER', base, headingId: heading}
       : (rangeTasks.has(task) || material === 'RANGE') && currentRange
-        ? {material: 'RANGE', base, range: currentRange.range, before, after}
+        ? {material: 'RANGE', base, range: currentRange.range,
+          before: !isPreparedTitle && before, after: !isPreparedTitle && after}
         : rangeTasks.has(task) || material === 'RANGE'
           ? {material: 'RANGE', base}
           : material === 'CHAPTER'
             ? {material, base, headingId: heading}
             : {material: 'FULL', base};
-  const configuredContinuation = taskKind === 'CONTINUE' ? taskAvailability : undefined;
-  const isPreparedContinuation = !!configuredContinuation?.available;
   const beforeText = currentRange?.before.trim() ? currentRange.before
     : isPreparedContinuation ? currentRange?.adjacentBefore ?? '' : '';
   const afterText = currentRange?.after.trim() ? currentRange.after
@@ -369,7 +375,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     (!(summaryAction || props.inlineTasks && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
     !!config &&
     (taskSelection.material !== 'RANGE' || !!currentRange || isPreparedContinuation) &&
-    (taskKind !== 'CONTINUE' || taskDiscovery === 'ready' && (!configuredContinuation || configuredContinuation.available)) &&
+    (!isConfigurableTask || taskDiscovery === 'ready' && (!configuredTask || configuredTask.available)) &&
+    (!isPreparedTitle || props.editable && !base.draftId) &&
     (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
     (taskKind !== 'SECTION_SUMMARY' || !base.draftId) &&
     (taskKind !== 'COMPARE' || references.length > 0) && taskInstruction.length <= 4096;
@@ -383,6 +390,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   };
   const formalSummary = !!summaryAction || !!props.inlineTasks && (preview ? preview.task === 'SUMMARIZE' : taskKind === 'SUMMARIZE');
   const finalSummary = formalSummary && preview ? (edited ?? preview.text ?? '').replace(/\r\n?/g, '\n') : undefined;
+  const titleProposal = preview?.task === 'TITLE' && preview.resultStatus !== undefined;
+  const titleReady = !!titleProposal && preview.resultStatus === 'VALID' && titleCandidate !== undefined &&
+    !!preview.titles?.[titleCandidate] && !base.draftId && sameArticleBase(preview.selection.base, base);
   const invalidSummary = finalSummary !== undefined && (!finalSummary.trim() || finalSummary.length > 1000);
   const staleSummary = formalSummary && !!preview &&
     (preview.selection.base?.articleVersion !== base.articleVersion || preview.selection.base?.revisionNo !== base.revisionNo);
@@ -523,11 +533,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     sectionRevision,
   ]);
 
-  const preparationKey = (selected = currentRange) => JSON.stringify([
-    target, base, selected?.range, before, after, taskKind, taskInstruction, references, config, personalPreferences,
+  const preparationKey = (selected = currentRange, selectedMaterial = material) => JSON.stringify([
+    target, base, selected?.range, selectedMaterial, heading, before, after, taskKind, taskInstruction, references, config, personalPreferences,
   ]);
   const preparedKey = preparationKey();
-  const confirmedPreparation = isPreparedContinuation && preparation?.key === preparedKey ? preparation : undefined;
+  const confirmedPreparation = isPreparedTask && preparation?.key === preparedKey ? preparation : undefined;
 
   useEffect(() => {
     if (!open) {
@@ -538,11 +548,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     }
     const controller = new AbortController();
     setTaskDiscovery('loading');
-    setTaskAvailability(undefined);
+    setTaskAvailability([]);
     void listArticleAiTasks(target, {signal: controller.signal})
       .then(({body}) => {
         if (controller.signal.aborted) return;
-        setTaskAvailability(body.data.find(item => item.task === 'CONTINUE'));
+        setTaskAvailability(body.data);
         setTaskDiscovery('ready');
       })
       .catch(failure => {
@@ -553,11 +563,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   }, [open, target.articleId, target.scope.tenantId, target.scope.workspaceId, subjectId]);
 
   useEffect(() => {
-    if (taskKind !== 'CONTINUE' || !taskAvailability) return;
-    setBefore(taskAvailability.includeBefore);
-    setAfter(taskAvailability.includeAfter);
+    if (taskKind !== 'CONTINUE' || !configuredTask) return;
+    setBefore(configuredTask.includeBefore);
+    setAfter(configuredTask.includeAfter);
     setPreparation(undefined);
-  }, [taskKind, taskAvailability]);
+  }, [taskKind, configuredTask]);
 
   function applyConfig() {
     if (!selectedModel?.budgetRefs.includes(budget)) return;
@@ -658,8 +668,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     try {
       setRange(props.capture(wholeBlock));
       setMaterial('RANGE');
-      setBefore(isPreparedContinuation && !!configuredContinuation?.includeBefore);
-      setAfter(isPreparedContinuation && !!configuredContinuation?.includeAfter);
+      setBefore(isPreparedContinuation && !!configuredTask?.includeBefore);
+      setAfter(isPreparedContinuation && !!configuredTask?.includeAfter);
       setPreparation(undefined);
       setError('');
     } catch (failure) {
@@ -707,8 +717,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         generation: {maxOutputTokens: Math.min(2048, config.maxOutputTokens), stopSequences: []},
         timeoutSeconds: config.timeoutSeconds,
       };
-      if (isPreparedContinuation) {
-        const key = preparationKey(chosen);
+      if (isPreparedTask) {
+        const key = preparationKey(chosen, isPreparedContinuation ? 'RANGE' : material);
         void run(async signal => {
           const {body} = await prepareArticleAi(input, {signal});
           signal.throwIfAborted();
@@ -791,6 +801,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       }
       setPreview(result.body.data);
       setEdited(undefined);
+      setTitleCandidate(undefined);
       setDestination(result.body.data.resultStatus ? 'EDITOR'
         : (summaryAction || props.inlineTasks && result.body.data.task === 'SUMMARIZE') ? 'FORMAL' : props.editable ? 'EDITOR' : 'NEW_ARTICLE');
     });
@@ -801,7 +812,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       let next = pendingAdoption;
       if (!next) {
         if (
-          !preview?.resultDigest ||
+          !preview?.resultDigest || (titleProposal && !titleReady) ||
           (preview.resultStatus !== undefined && preview.resultStatus !== 'VALID' && (!preview.rawResult || !edited?.trim())) ||
           (formalSummary && (invalidSummary || staleSummary || !!base.draftId)) ||
           (destination === 'EXISTING_ARTICLE' && !existingId) ||
@@ -827,7 +838,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
             resultDigest: preview.resultDigest,
             destination,
             edited: formalSummary && edited !== undefined ? finalSummary : edited,
-            title: newTitle.trim() || undefined,
+            title: titleProposal ? undefined : newTitle.trim() || undefined,
+            titleCandidate: titleProposal ? titleCandidate : undefined,
             editorInstance: props.instance,
             existing,
             existingBase: chosen
@@ -872,7 +884,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       setPreview(undefined);
       setSectionRevision((revision) => revision + 1);
       setNotice(
-        formalSummary ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
+        titleProposal ? '文章标题已更新' : formalSummary ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
           ? '已保存为私有草稿'
           : value.destination === 'NEW_ARTICLE'
             ? '已另存文章'
@@ -1265,7 +1277,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
                         {currentRange.text}
                       </blockquote>
-                      <Space wrap>
+                      {!isPreparedTitle && <Space wrap>
                         <label>
                           <input
                             type="checkbox"
@@ -1286,13 +1298,13 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                           />{' '}
                           附后文
                         </label>
-                      </Space>
-                      {before && beforeText.trim() && (
+                      </Space>}
+                      {!isPreparedTitle && before && beforeText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
                           前文 {beforeText}
                         </div>
                       )}
-                      {after && afterText.trim() && (
+                      {!isPreparedTitle && after && afterText.trim() && (
                         <div className="max-h-20 overflow-auto whitespace-pre-wrap text-xs">
                           后文 {afterText}
                         </div>
@@ -1385,19 +1397,20 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       writeValue(key('instruction'), event.target.value);
                     }}
                   />
-                  {taskKind === 'CONTINUE' && (taskDiscovery === 'error' || configuredContinuation && !configuredContinuation.available) && (
-                    <Alert type="warning" title={configuredContinuation?.reason ?? '无法读取续写配置，请重新打开面板。'}/>
+                  {isConfigurableTask && (taskDiscovery === 'error' || configuredTask && !configuredTask.available) && (
+                    <Alert type="warning" title={configuredTask?.reason ?? '无法读取任务配置，请重新打开面板。'}/>
                   )}
-                  {configuredContinuation && <div className="flex items-center justify-between gap-2 text-xs">
-                    <span>{configuredContinuation.action && preparedSelectionLabel(configuredContinuation.action)}</span>
+                  {isPreparedTitle && base.draftId && <Alert type="info" title="请打开正式文章后生成并采纳标题。"/>}
+                  {configuredTask && <div className="flex items-center justify-between gap-2 text-xs">
+                    <span>{configuredTask.action && preparedSelectionLabel(configuredTask.action)}</span>
                     <Button type="link" size="small" onClick={() => {
-                      const params = new URLSearchParams({...target.scope, task: 'continue'});
+                      const params = new URLSearchParams({...target.scope, task: taskKind === 'TITLE' ? 'title' : 'continue'});
                       const navigate = () => history.push(`/AI/Tools?${params}`);
                       if (props.onNavigate) props.onNavigate(navigate, '打开任务配置');
                       else navigate();
                     }}>管理任务配置</Button>
                   </div>}
-                  {confirmedPreparation && preparationMaterials(confirmedPreparation.value, '续写资料预览')}
+                  {confirmedPreparation && preparationMaterials(confirmedPreparation.value, `${preparedLabel}资料预览`)}
                   {taskRow('article-ai-task-row', <>
                     <Button
                       type="primary"
@@ -1414,7 +1427,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       onClick={runTask}
                     >
                       {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要'
-                        : isPreparedContinuation ? confirmedPreparation ? '执行续写' : '预览续写资料' : '确认资料并执行'}
+                        : isPreparedTask ? confirmedPreparation ? `执行${preparedLabel}` : `预览${preparedLabel}资料` : '确认资料并执行'}
                     </Button>
                     <Select
                       aria-label="最近写作任务"
@@ -1528,7 +1541,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           >
             <Typography.Text strong>提案预览</Typography.Text>
             <div className="grid gap-2 sm:grid-cols-2">
-              {(formalSummary || preview.originalText) && (
+              {titleProposal && <div>
+                <Typography.Text type="secondary">当前文章标题</Typography.Text>
+                <div className="whitespace-pre-wrap rounded border p-2">{props.title}</div>
+              </div>}
+              {!titleProposal && (formalSummary || preview.originalText) && (
                 <div>
                   <Typography.Text type="secondary">{formalSummary ? '当前文章摘要' : '固定原文'}</Typography.Text>
                   <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
@@ -1536,7 +1553,16 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                   </div>
                 </div>
               )}
-              <div>
+              {titleProposal ? !!preview.titles?.length && (
+                <fieldset className="space-y-2">
+                  <legend>标题候选</legend>
+                  {preview.titles.map((title, index) => <label key={title} className="flex items-start gap-2">
+                    <input type="radio" name={`title-${preview.invocationId}`} checked={titleCandidate === index}
+                           onChange={() => setTitleCandidate(index)}/>
+                    <span className="break-words">{title}</span>
+                  </label>)}
+                </fieldset>
+              ) : <div>
                 <Typography.Text type="secondary">
                   {formalSummary ? '摘要候选' : preview.task === 'CONTINUE'
                     ? '在选区末尾插入'
@@ -1545,7 +1571,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 <div className="max-h-36 overflow-auto whitespace-pre-wrap rounded border p-2">
                   {edited ?? preview.text}
                 </div>
-              </div>
+              </div>}
             </div>
             {preview.selection.range && (
               <div>
@@ -1571,13 +1597,13 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
               <Alert type="warning"
                      title={preview.invalidReason ? resultProblems[preview.invalidReason] : '生成结果无法采纳。'}/>
             )}
-            {preview.resultStatus === 'PENDING' && <Alert type="info" title="续写仍在执行。"/>}
-            {preview.resultStatus === 'NO_RESULT' && <Alert type="warning" title="这次调用没有生成正文。"/>}
+            {preview.resultStatus === 'PENDING' && <Alert type="info" title="任务仍在执行。"/>}
+            {preview.resultStatus === 'NO_RESULT' && <Alert type="warning" title="这次调用没有生成结果。"/>}
             {preview.rawResult && <details>
               <summary>查看原始输出</summary>
               <pre className="max-h-36 overflow-auto whitespace-pre-wrap">{preview.rawResult}</pre>
             </details>}
-            {edited === undefined ? (
+            {!titleProposal && (edited === undefined ? (
               (preview.text != null || preview.rawResult) &&
               <Button size="small" onClick={() => setEdited(preview.text ?? '')}>
                 {preview.rawResult ? '手动提取正文' : '编辑建议'}
@@ -1590,10 +1616,12 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 value={edited}
                 onChange={(event) => setEdited(event.target.value)}
               />
-            )}
+            ))}
             {invalidSummary && <Alert type="warning" title="请将摘要调整为 1 至 1000 字后采纳。"/>}
             {staleSummary && <Alert type="warning" title="文章版本已更新，请基于当前版本重新生成摘要。"/>}
-            {!formalSummary && <Select
+            {titleProposal && !sameArticleBase(preview.selection.base, base) &&
+              <Alert type="warning" title="文章版本已更新，请基于当前版本重新生成标题。"/>}
+            {!formalSummary && !titleProposal && <Select
               aria-label="采纳去向"
               value={destination}
               onChange={setDestination}
@@ -1648,7 +1676,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 loading={working}
                 disabled={
                   !pendingAdoption &&
-                  (!preview.resultDigest || invalidSummary || staleSummary || (formalSummary && !!base.draftId) ||
+                  (!preview.resultDigest || (titleProposal && !titleReady) || invalidSummary || staleSummary || (formalSummary && !!base.draftId) ||
                     (preview.resultStatus !== undefined && preview.resultStatus !== 'VALID' && (!preview.rawResult || !edited?.trim())) ||
                     (edited !== undefined && !edited.trim()) ||
                     (destination === 'EXISTING_ARTICLE' && !existingId) ||
@@ -1661,7 +1689,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
               >
                 {pendingAdoption
                   ? '核对原采纳操作'
-                  : formalSummary ? '采纳为文章摘要' : edited === undefined
+                  : titleProposal ? '采纳所选标题' : formalSummary ? '采纳为文章摘要' : edited === undefined
                     ? '直接采纳'
                     : '确认采纳编辑后的内容'}
               </Button>

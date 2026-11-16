@@ -80,10 +80,19 @@ public interface PreparedActionService {
 
     enum InvalidReason {INCOMPLETE, INVALID_JSON, SCHEMA_MISMATCH, LIMIT_EXCEEDED}
 
-    record WritingText(String text) {
+    sealed interface Output permits WritingText, WritingTitles {
+    }
+
+    record WritingText(String text) implements Output {
+    }
+
+    record WritingTitles(List<String> titles) implements Output {
+        public WritingTitles {
+            titles = List.copyOf(titles);
+        }
     }
 
     record Result(String invocationId, DefinitionRef definitionRef, DefinitionRef schemaRef, String resultDigest,
-                  List<SourceRef> sources, Status status, WritingText value, InvalidReason reason) {
+                  List<SourceRef> sources, Status status, Output value, InvalidReason reason) {
     }
 }

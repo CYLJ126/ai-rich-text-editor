@@ -98,38 +98,42 @@ public final class ArticleAiService {
     private final NewAiProperties properties;
     private final Clock clock;
     private PreparedActionService preparedActions;
-    private boolean preparedContinuationEnabled;
+    private List<Task> preparedTasks = List.of();
 
-    public ArticleAiService preparedActions(PreparedActionService service, boolean enabled) {
-        if (enabled) operations.verifyActionPreparationSchema();
+    public ArticleAiService preparedActions(PreparedActionService service, boolean continuationEnabled, boolean titleEnabled) {
+        if (continuationEnabled || titleEnabled) operations.verifyActionPreparationSchema();
         this.preparedActions = Objects.requireNonNull(service);
-        this.preparedContinuationEnabled = enabled;
+        this.preparedTasks = java.util.stream.Stream.of(continuationEnabled ? Task.CONTINUE : null, titleEnabled ? Task.TITLE : null)
+                .filter(Objects::nonNull).toList();
         return this;
     }
 
     public Mono<List<TaskAvailability>> tasks(TrustedActor actor, Authentication auth, Target target) {
         return database(() -> writing.get(actor, target)).then(Mono.defer(() -> {
-            if (!preparedContinuationEnabled) return Mono.just(List.of());
+            if (preparedTasks.isEmpty()) return Mono.just(List.of());
             return readContext(auth, target, false, current -> {
                 sameActor(actor, current);
-                return preparedActions.activeTask("continue", current)
-                        .map(value -> List.of(new TaskAvailability(Task.CONTINUE, true, null, value.action(),
-                                value.values().get("includeBefore").asBoolean(), value.values().get("includeAfter").asBoolean())))
+                return Flux.fromIterable(preparedTasks).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
+                        .map(value -> new TaskAvailability(task, true, null, value.action(),
+                                task == Task.CONTINUE && value.values().get("includeBefore").asBoolean(),
+                                task == Task.CONTINUE && value.values().get("includeAfter").asBoolean()))
                         .onErrorResume(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_VERSION_CONFLICT
-                                ? Mono.just(List.of(new TaskAvailability(Task.CONTINUE, false, "生效版本需重新配置", null, false, false)))
-                                : Mono.error(error));
+                                ? Mono.just(new TaskAvailability(task, false, "生效版本需重新配置", null, false, false))
+                                : Mono.error(error))).collectList();
             });
         }));
     }
 
-    public Mono<TaskPreview> prepareContinuation(TrustedActor actor, Authentication auth, Submit request) {
+    public Mono<TaskPreview> prepareTask(TrustedActor actor, Authentication auth, Submit request) {
         return Mono.defer(() -> {
-            requireNewPreparation();
-            if (request.task() != Task.CONTINUE || request.prepareId() != null
+            requireNewPreparation(request.task());
+            if (request.prepareId() != null
+                    || request.task() == Task.TITLE && (request.selection().base().draftId() != null
+                    || request.selection().before() || request.selection().after())
                     || request.generation().temperature() != null || request.generation().topP() != null
                     || !request.generation().stopSequences().isEmpty()
                     || Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
-                throw new IllegalArgumentException("Invalid prepared continuation");
+                throw new IllegalArgumentException("Invalid prepared article task");
             }
             return database(() -> {
                 var fixed = selections(actor, request, true);
@@ -139,9 +143,10 @@ public final class ArticleAiService {
                 var nodes = JsonNodeFactory.instance;
                 String instruction = guidance == null || guidance.isBlank() ? request.text()
                         : String.join("\n", guidance, request.text()).strip();
-                var intent = new PreparedActionService.Intent("continue", fixed.target(), fixed.before(), fixed.after(), fixed.references(), Map.of(
-                        "includeBefore", nodes.booleanNode(request.selection().before()), "includeAfter", nodes.booleanNode(request.selection().after())),
-                        instruction, request.capability(), request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens());
+                var overrides = request.task() == Task.CONTINUE ? Map.<String, tools.jackson.databind.JsonNode>of(
+                        "includeBefore", nodes.booleanNode(request.selection().before()), "includeAfter", nodes.booleanNode(request.selection().after())) : Map.<String, tools.jackson.databind.JsonNode>of();
+                var intent = new PreparedActionService.Intent(request.task().action().id(), fixed.target(), fixed.before(), fixed.after(), fixed.references(),
+                        overrides, instruction, request.capability(), request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens());
                 return contexts.prepare(auth, request.target(), ArticleAiExecutionContext.Operation.ACTION, Duration.ofSeconds(request.timeoutSeconds()),
                         request.budgetRef(), properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
@@ -161,10 +166,10 @@ public final class ArticleAiService {
 
     public Mono<TaskPreview> prepareRepeat(TrustedActor actor, Authentication auth, Target target, String invocationId) {
         return database(() -> {
-            requireNewPreparation();
             writing.get(actor, target);
             var row = operations.invocation(subject(actor), target, invocationId)
                     .filter(value -> value.plan().prepared() != null).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            requireNewPreparation(row.plan().request().task());
             requireBase(actor, row.plan(), false);
             return row.plan();
         }).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
@@ -194,8 +199,8 @@ public final class ArticleAiService {
         if (preparedActions == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
-    private void requireNewPreparation() {
-        if (!preparedContinuationEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
+    private void requireNewPreparation(Task task) {
+        if (task == null || !preparedTasks.contains(task)) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     private void requireBase(TrustedActor actor, Plan plan, boolean current) {
@@ -353,7 +358,7 @@ public final class ArticleAiService {
     }
 
     private Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
-        requireNewPreparation();
+        requireNewPreparation(request.task());
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
             var existing = operations.operation(subject(actor), request.target().scope(), key, true);
             if (existing.isPresent()) {
@@ -679,12 +684,13 @@ public final class ArticleAiService {
                            List<ContextSnapshot.Truncation> truncations, CollectionCoverage collectionCoverage,
                            @JsonInclude(JsonInclude.Include.NON_NULL) PreparedActionService.Status resultStatus,
                            @JsonInclude(JsonInclude.Include.NON_NULL) PreparedActionService.InvalidReason invalidReason,
-                           @JsonInclude(JsonInclude.Include.NON_NULL) String rawResult) {
+                           @JsonInclude(JsonInclude.Include.NON_NULL) String rawResult,
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> titles) {
         public Proposal(String invocationId, long resultVersion, String resultDigest, String text, String originalText,
                         Selection selection, Task task, List<SourceRef> sources, List<ContextSnapshot.Truncation> truncations,
                         CollectionCoverage collectionCoverage) {
             this(invocationId, resultVersion, resultDigest, text, originalText, selection, task, sources, truncations,
-                    collectionCoverage, null, null, null);
+                    collectionCoverage, null, null, null, List.of());
         }
     }
 
@@ -759,11 +765,16 @@ public final class ArticleAiService {
                     ? events.result(id, current).ofType(InvocationResult.Generation.class)
                     .map(value -> generationText(value.value())).filter(text -> !text.isBlank() && text.length() <= 128_000)
                     : Mono.<String>empty();
+            var request = row.plan().request();
+            var text = result.value() instanceof PreparedActionService.WritingText writing ? writing.text() : null;
+            var titles = result.value() instanceof PreparedActionService.WritingTitles candidates ? candidates.titles() : List.<String>of();
+            if (result.status() == PreparedActionService.Status.VALID && (request.task() == Task.TITLE ? titles.isEmpty() : text == null))
+                return Mono.error(new ArticleFailure(SOURCE_CHANGED));
             return raw.map(Optional::of).defaultIfEmpty(Optional.empty()).map(output ->
-                    new Evidence(new Proposal(id, invocation.version(), result.resultDigest(),
-                            result.value() == null ? null : result.value().text(), original.text(), row.plan().request().selection(),
-                            row.plan().request().task(), result.sources(), snapshot.truncations(), null,
-                            result.status(), result.reason(), output.orElse(null)), row, current));
+                    new Evidence(new Proposal(id, invocation.version(), result.resultDigest(), text,
+                            request.selection().material() == Material.RANGE ? original.text() : null, request.selection(),
+                            request.task(), result.sources(), snapshot.truncations(), null,
+                            result.status(), result.reason(), output.orElse(null), titles), row, current));
         });
     }
 

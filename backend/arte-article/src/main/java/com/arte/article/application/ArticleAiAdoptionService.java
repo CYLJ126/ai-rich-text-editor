@@ -387,7 +387,7 @@ public final class ArticleAiAdoptionService {
         if (proposal.resultDigest() == null || !proposal.resultDigest().equals(input.resultDigest())) {
             throw new ArticleFailure(SOURCE_CHANGED);
         }
-        String text = ArticleAiDocument.normalize(input.edited() == null ? proposal.text() : input.edited());
+        String text = selectedText(input, proposal);
         Target target = input.target();
         List<ResourceVersionRef> refs = proposal.sources().stream().map(source -> source.resource()).distinct().toList();
         if (!refs.isEmpty() && input.destination() == Destination.EXISTING_ARTICLE
@@ -423,7 +423,8 @@ public final class ArticleAiAdoptionService {
                     }
                     Applied written = write(actor, input, proposal, evidence.row().plan().target(), text,
                             new CommandMeta(ContentDigests.key("article-ai-adoption-write", operation), meta.traceId()));
-                    var continuation = evidence.row().plan().prepared() != null && input.destination() == Destination.EDITOR
+                    var continuation = evidence.row().plan().prepared() != null && proposal.task() == Task.CONTINUE
+                            && input.destination() == Destination.EDITOR
                             ? continuationChange(proposal, text) : null;
                     Adopted result = new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(),
                             ContentDigests.sha256(text), documentDigest(actor, written), input.edited() != null, input.destination(), target, written.target(),
@@ -433,6 +434,21 @@ public final class ArticleAiAdoptionService {
                     return new DefaultCommandExecutor.Result<>(result,
                             written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
                 })));
+    }
+
+    private static String selectedText(Apply input, ArticleAiService.Proposal proposal) {
+        if (proposal.task() == Task.TITLE && proposal.resultStatus() != null) {
+            Integer candidate = input.titleCandidate();
+            if (proposal.resultStatus() != Status.VALID || candidate == null || candidate >= proposal.titles().size())
+                throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+            if (input.edited() != null || input.title() != null || proposal.selection().base().draftId() != null
+                    || input.destination() != Destination.EDITOR && input.destination() != Destination.FORMAL) {
+                throw new IllegalArgumentException("Invalid title adoption");
+            }
+            return proposal.titles().get(candidate);
+        }
+        if (input.titleCandidate() != null) throw new IllegalArgumentException("Unexpected title candidate");
+        return ArticleAiDocument.normalize(input.edited() == null ? proposal.text() : input.edited());
     }
 
     private static ContinuationChange continuationChange(ArticleAiService.Proposal proposal, String text) {

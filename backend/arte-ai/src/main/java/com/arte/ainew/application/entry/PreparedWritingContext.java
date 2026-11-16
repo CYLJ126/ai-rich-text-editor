@@ -59,9 +59,9 @@ final class PreparedWritingContext {
                                    ContextBudget budget, ExecutionContext context, Instant now, Instant expiry) {
         var selections = new ArrayList<Selection>();
         selections.add(new Selection(Origin.TARGET, intent.target()));
-        if (intent.before() != null && values.get("includeBefore").asBoolean())
+        if (intent.before() != null && values.getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean())
             selections.add(new Selection(Origin.BEFORE, intent.before()));
-        if (intent.after() != null && values.get("includeAfter").asBoolean())
+        if (intent.after() != null && values.getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean())
             selections.add(new Selection(Origin.AFTER, intent.after()));
         for (var ref : intent.references()) selections.add(new Selection(Origin.USER_SELECTED, ref));
         return Flux.fromIterable(selections)
@@ -72,9 +72,10 @@ final class PreparedWritingContext {
 
     private static ContextSnapshot snapshot(Intent intent, WritingActionDefinition definition, Map<String, JsonNode> values,
                                             ContextBudget budget, List<MaterialInput> materials, Instant now, Instant expiry) {
-        var system = message(ChatMessage.Role.SYSTEM, definition.systemMessage(values.get("minCharacters").asInt(),
-                values.get("maxCharacters").asInt()));
+        var system = message(ChatMessage.Role.SYSTEM, definition.systemMessage(values));
         var preference = values.get("instruction").asString();
+        var style = values.get("style");
+        if (style != null && !style.asString().isBlank()) preference = "风格：" + style.asString() + "\n" + preference;
         var fixed = new ArrayList<Fragment>();
         var truncations = new ArrayList<Truncation>();
         for (var material : materials) {

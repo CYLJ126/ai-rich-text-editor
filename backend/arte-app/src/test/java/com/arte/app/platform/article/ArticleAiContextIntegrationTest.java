@@ -64,7 +64,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -485,8 +484,9 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void preparedContinuationBindsExactRequestRecoversAndReversesOnlyItsInsertion(boolean manual) {
+    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false"})
+    void preparedArticleTaskBindsExactRequestAndAppliesTheConfirmedResult(ArticleAi.Task task, boolean manual) {
+        boolean title = task == ArticleAi.Task.TITLE;
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -505,26 +505,35 @@ class ArticleAiContextIntegrationTest {
                 new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), oldActions,
                 mock(BindingManager.class), mock(ExecutionReceiptService.class), status, events, snapshots,
                 new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
-                .preparedActions(prepared, true);
+                .preparedActions(prepared, true, true);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
-        var selection = new ArticleAi.Selection(ArticleAi.Material.RANGE, new ArticleAi.Base(1, 1, null, null),
-                new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
+        var base = new ArticleAi.Base(1, 1, null, null);
+        var selection = title ? new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null)
+                : new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
         var cap = new DefinitionRef("capability", "text", "1");
         var binding = new DefinitionRef("binding", "text", "1");
-        var action = new DefinitionRef("action", "continue", "2");
+        var action = new DefinitionRef("action", task.action().id(), "2");
         var active = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
         var options = new GenerationOptions(128, null, null, List.of());
-        var request = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.CONTINUE, "", selection, List.of(),
+        var request = new ArticleAi.Submit(ARTICLE, null, null, task, "", selection, List.of(),
                 cap, binding, "budget", 2048, options, 30);
         String prepareDigest = "a".repeat(64);
         var targetRef = new AtomicReference<ResourceVersionRef>();
         when(prepared.prepare(any(), any())).thenAnswer(call -> {
             PreparedActionService.Intent input = call.getArgument(0);
             targetRef.set(input.target());
-            assertEquals("paragraph-a:2:4", input.target().rangeRef());
-            assertEquals("paragraph-a:0:2", input.before().rangeRef());
-            assertEquals("paragraph-a:4:6", input.after().rangeRef());
+            assertEquals(task.action().id(), input.entryId());
+            if (title) {
+                assertNull(input.target().rangeRef());
+                assertNull(input.before());
+                assertNull(input.after());
+                assertTrue(input.overrides().isEmpty());
+            } else {
+                assertEquals("paragraph-a:2:4", input.target().rangeRef());
+                assertEquals("paragraph-a:0:2", input.before().rangeRef());
+                assertEquals("paragraph-a:4:6", input.after().rangeRef());
+            }
             assertTrue(input.references().isEmpty());
             ExecutionContext current = call.getArgument(1);
             return Mono.just(new PreparedActionService.Preview("prepare-a", current.deadline(), active, prepareDigest,
@@ -546,9 +555,9 @@ class ArticleAiContextIntegrationTest {
             });
         });
 
-        var preview = ai.prepareContinuation(actor, auth, request).block(WAIT);
+        var preview = ai.prepareTask(actor, auth, request).block(WAIT);
         assertEquals("prepare-a", preview.preparation().prepareId());
-        var changed = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.CONTINUE, "改变资料", selection,
+        var changed = new ArticleAi.Submit(ARTICLE, null, null, task, "改变资料", selection,
                 List.of(), cap, binding, "budget", 2048, options, 30).withPrepareId("prepare-a");
         assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT, assertThrows(ArticleFailure.class,
                 () -> ai.submit(actor, auth, changed, "submit").block(WAIT)).code());
@@ -560,7 +569,8 @@ class ArticleAiContextIntegrationTest {
         assertEquals(1, submissionCalls.get());
         verifyNoInteractions(oldActions);
 
-        var ref = new SourceRef("citation", targetRef.get(), ContentDigests.sha256("🙂"));
+        String excerpt = title ? document.json() : "🙂";
+        var ref = new SourceRef("citation", targetRef.get(), ContentDigests.sha256(excerpt));
         var user = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
         var gen = new GenerationRequest(List.of(user), options, List.of(), new GenerationRequest.TextOutput(), List.of(ref), action);
         ExecutionContext current = context("alice", SCOPE);
@@ -571,8 +581,34 @@ class ArticleAiContextIntegrationTest {
                 null, clock.instant(), clock.instant());
         when(status.status(eq("invocation-a"), any())).thenReturn(Mono.just(invocation));
         when(snapshots.find(any(), any())).thenReturn(Mono.just(new ContextSnapshot("prepare-a", null, binding, List.of(user),
-                List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, ref, "🙂", 2)), BUDGET, 80, true, "fixture",
+                List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, ref, excerpt, excerpt.length())), BUDGET, 80, true, "fixture",
                 List.of(), prepareDigest, clock.instant(), clock.instant().plusSeconds(60))));
+        if (title) {
+            var titles = List.of("第一候选", "第二候选");
+            when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",
+                    action, WritingActionDefinition.Schema.TITLES.reference(), resultDigest, List.of(ref),
+                    PreparedActionService.Status.VALID, new PreparedActionService.WritingTitles(titles), null)));
+            var proposal = ai.proposal(actor, auth, ARTICLE, "invocation-a").block(WAIT);
+            assertEquals(titles, proposal.titles());
+            assertNull(proposal.text());
+            var meta = new CommandMeta("adopt-title-v2", "trace-title");
+            var noChoice = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                    null, null, "editor-a", null, null);
+            assertEquals(ArticleErrorCode.AI_PROPOSAL_NOT_READY, assertThrows(ArticleFailure.class,
+                    () -> adoption.adopt(actor, auth, noChoice, meta).block(WAIT)).code());
+            var pick = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                    null, null, "editor-a", null, null, 1);
+            var acceptedTitle = adoption.adopt(actor, auth, pick, meta).block(WAIT);
+            var savedTitle = articles.revision(ARTICLE, 2).orElseThrow();
+            assertEquals("第二候选", savedTitle.view().summary().title());
+            assertEquals(document.digest(), savedTitle.digest());
+            assertEquals(articles.revision(ARTICLE, 1).orElseThrow().view().metadata(), savedTitle.view().metadata());
+            assertNull(acceptedTitle.value().continuation());
+            assertEquals(acceptedTitle.operationId(), adoption.adopt(actor, auth, pick, meta).block(WAIT).operationId());
+            assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
+                    () -> adoption.adopt(actor, auth, pick, new CommandMeta("stale-title", "trace-title")).block(WAIT)).code());
+            return;
+        }
         when(prepared.result(eq("invocation-a"), any())).thenReturn(Mono.just(new PreparedActionService.Result("invocation-a",
                 action, WritingActionDefinition.OUTPUT_SCHEMA, resultDigest, List.of(ref),
                 PreparedActionService.Status.INVALID_OUTPUT, null, PreparedActionService.InvalidReason.INVALID_JSON)));

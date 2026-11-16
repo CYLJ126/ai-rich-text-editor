@@ -1,6 +1,12 @@
 package com.arte.ainew.application.entry;
 
 import com.arte.ainew.api.entry.PreparedActionService.InvalidReason;
+import com.arte.ainew.api.entry.PreparedActionService.Output;
+import com.arte.ainew.api.entry.PreparedActionService.WritingTitles;
+import com.arte.ainew.api.entry.WritingActionDefinition.Schema;
+import com.arte.core.pojo.reference.DefinitionRef;
+import java.util.LinkedHashSet;
+import java.util.List;
 import com.arte.ainew.api.entry.PreparedActionService.WritingText;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.ModelResult;
@@ -28,7 +34,7 @@ final class PreparedActionResults {
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
-    record Checked(WritingText value, InvalidReason reason) {
+    record Checked(Output value, InvalidReason reason) {
         private static Checked invalid(InvalidReason reason) {
             return new Checked(null, reason);
         }
@@ -37,7 +43,7 @@ final class PreparedActionResults {
     private PreparedActionResults() {
     }
 
-    static Checked validate(ModelResult result, boolean partial, int maxCharacters) {
+    static Checked validate(ModelResult result, boolean partial, DefinitionRef schema, int maxCharacters, Integer candidateCount) {
         if (partial || !result.complete() || result.finishReason() != ModelResult.FinishReason.STOP)
             return Checked.invalid(INCOMPLETE);
         if (result.outputs().size() != 1) return Checked.invalid(SCHEMA_MISMATCH);
@@ -54,15 +60,36 @@ final class PreparedActionResults {
         if (json.toString().isBlank()) return Checked.invalid(INVALID_JSON);
         try {
             JsonNode root = STRICT_JSON.readTree(json.toString());
-            if (root == null || !root.isObject() || root.size() != 1 || !root.path("text").isString())
+            if (root == null || !root.isObject() || root.size() != 1) return Checked.invalid(SCHEMA_MISMATCH);
+            if (Schema.TITLES.reference().equals(schema)) return titles(root.path("titles"), maxCharacters, candidateCount);
+            if (!Schema.TEXT.reference().equals(schema) || !root.path("text").isString())
                 return Checked.invalid(SCHEMA_MISMATCH);
             String text = root.path("text").asString();
-            if (text.isBlank() || text.codePoints().anyMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE))
+            if (!validText(text))
                 return Checked.invalid(SCHEMA_MISMATCH);
             if (text.codePointCount(0, text.length()) > maxCharacters) return Checked.invalid(LIMIT_EXCEEDED);
             return new Checked(new WritingText(text), null);
         } catch (JacksonException error) {
             return Checked.invalid(INVALID_JSON);
         }
+    }
+
+    private static Checked titles(JsonNode array, int limit, Integer count) {
+        if (count == null || !array.isArray()) return Checked.invalid(SCHEMA_MISMATCH);
+        if (array.size() != count) return Checked.invalid(array.size() > count ? LIMIT_EXCEEDED : SCHEMA_MISMATCH);
+        var titles = new LinkedHashSet<String>();
+        for (var item : array) {
+            if (!item.isString()) return Checked.invalid(SCHEMA_MISMATCH);
+            var title = item.asString().strip();
+            if (!validText(title) || title.codePoints().anyMatch(c ->
+                    Character.isISOControl(c) || Character.getType(c) == Character.LINE_SEPARATOR || Character.getType(c) == Character.PARAGRAPH_SEPARATOR)
+                    || !titles.add(title)) return Checked.invalid(SCHEMA_MISMATCH);
+            if (title.codePointCount(0, title.length()) > limit) return Checked.invalid(LIMIT_EXCEEDED);
+        }
+        return new Checked(new WritingTitles(List.copyOf(titles)), null);
+    }
+
+    private static boolean validText(String text) {
+        return !text.isBlank() && text.codePoints().noneMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE);
     }
 }

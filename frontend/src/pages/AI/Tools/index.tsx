@@ -23,18 +23,19 @@ export default function ToolsPage() {
       tenantId: params.get('tenantId'),
       workspaceId: params.get('workspaceId')
     });
-    return params.get('task') === 'continue' && scope.success ? scope.data : undefined;
+    const task = params.get('task');
+    return (task === 'continue' || task === 'title') && scope.success ? {scope: scope.data, task} : undefined;
   }, [search]);
   const [linked, setLinked] = useState<{ scope: string; userId: string; workspace?: WorkspaceView; error?: boolean }>();
-  const scopeKey = deepLink && JSON.stringify(deepLink);
-  const sameScope = !!deepLink && deepLink.tenantId === current?.scope.tenantId && deepLink.workspaceId === current.scope.workspaceId;
+  const scopeKey = deepLink && JSON.stringify(deepLink.scope);
+  const sameScope = !!deepLink && deepLink.scope.tenantId === current?.scope.tenantId && deepLink.scope.workspaceId === current.scope.workspaceId;
   useEffect(() => {
     if (!userId || !deepLink || sameScope || !scopeKey) return;
     const controller = new AbortController();
-    void getWorkspace(deepLink, {signal: controller.signal}).then(({body}) => {
+    void getWorkspace(deepLink.scope, {signal: controller.signal}).then(({body}) => {
       if (controller.signal.aborted) return;
       const workspace = body.data;
-      if (workspace.scope.tenantId !== deepLink.tenantId || workspace.scope.workspaceId !== deepLink.workspaceId)
+      if (workspace.scope.tenantId !== deepLink.scope.tenantId || workspace.scope.workspaceId !== deepLink.scope.workspaceId)
         throw new Error('工作空间不匹配');
       setLinked({scope: scopeKey, userId, workspace});
     }).catch(() => {
@@ -53,7 +54,7 @@ export default function ToolsPage() {
                                                     protectWorkspaceChange(userId, next.scope, () => {
                                                       const params = new URLSearchParams({
                                                         ...next.scope,
-                                                        task: 'continue'
+                                                        task: deepLink.task
                                                       });
                                                       history.replace(`/AI/Tools?${params}`);
                                                     });
@@ -68,14 +69,14 @@ export default function ToolsPage() {
           : '请从上方选择工作空间。'}</Typography.Paragraph></>
       ) : (
         <WorkspaceAiPreparation
-          key={JSON.stringify([userId, workspace.scope, !!deepLink])}
+          key={JSON.stringify([userId, workspace.scope, deepLink?.task])}
           scope={workspace.scope}
           context={{userId, scope: workspace.scope}}
           legacy={false}
           fallback={workspaceFallback}
         >
           <ToolWorkspace userId={userId} workspace={workspace} tabBarExtraContent={workspaceSelect}
-                         initialAction={deepLink ? 'continue' : undefined}/>
+                         initialAction={deepLink?.task}/>
         </WorkspaceAiPreparation>
       )}
     </main>

@@ -83,6 +83,9 @@ public class ResourceContextIntegrationTest {
     private static final ResourceVersionRef REFERENCE = reference("reference", "node:0:700");
     private static final ResourceVersionRef WHOLE = reference("reference", null);
 
+    private static final DefinitionRef LABELS = new DefinitionRef("action", "note-labels", "1");
+    private static final ResourceVersionRef NOTE = new ResourceVersionRef("note", "note-a", "1", null, null,
+            CanonicalJson.sha256("一份独立笔记"));
     private static final DefinitionRef CONTINUE = new DefinitionRef("action", "continue", "2");
     private static final ResourceVersionRef BEFORE = reference("before", "node:0:708");
     private static final ResourceVersionRef AFTER = reference("after", "node:0:708");
@@ -370,7 +373,7 @@ public class ResourceContextIntegrationTest {
         assertEquals(WritingActionDefinition.OUTPUT_SCHEMA, result.schemaRef());
         assertEquals(snapshot.sources(), result.sources());
         assertEquals(invocation(accepted).result().contentDigest(), result.resultDigest());
-        assertEquals("新内容\n下一段", result.value().text());
+        assertEquals("新内容\n下一段", ((PreparedActionService.WritingText) result.value()).text());
     }
 
     @Test
@@ -497,6 +500,49 @@ public class ResourceContextIntegrationTest {
                 }
             };
 
+    @Test
+    public void nonArticleResourceUsesARegisteredListSchemaAndRetainsItsResponseOrder() {
+        var noteSource = new MutableSource("note");
+        fixture.authorization.resourceContexts(new ResourceContexts(List.of(noteSource)));
+        var features = preparedActions();
+        var intent = new PreparedActionService.Intent(LABELS.id(), NOTE, null, null, List.of(), Map.of(), "",
+                AdmissionFixture.CAP, AdmissionFixture.BINDING, 768, 128);
+        var outputs = List.of(
+                "{\"titles\":[\"笔记甲\",\"笔记乙\"]}",
+                "{\"titles\":[\"只有一条\"]}",
+                "{\"titles\":[\"重复\",\"重复\"]}",
+                "{\"titles\":[\"包含\\n换行\",\"正常\"]}",
+                "{\"titles\":[\"😀😀😀😀😀😀😀😀😀\",\"正常\"]}",
+                "{\"text\":\"旧版正文格式\"}");
+        for (int i = 0; i < outputs.size(); i++) {
+            var current = fixture.context("alice", "note-labels-" + i);
+            var preview = features.service().prepare(intent, current).block(WAIT);
+            assertEquals(LABELS, preview.action().definitionRef());
+            assertEquals(NOTE, preview.materials().getFirst().source().resource());
+            var accepted = features.service().submitPrepared(preview.prepareId(), current).block(WAIT);
+            String output = outputs.get(i);
+            dispatch(accepted, call -> {
+                var system = (ChatMessage.Text) call.request().input().messages().getFirst().content().getFirst();
+                assertEquals("给出 2 条标签，每条最多 8 字。", system.text());
+                var user = (ChatMessage.Text) call.request().input().messages().getLast().content().getFirst();
+                assertTrue(user.text().contains("一份独立笔记"));
+                assertTrue(user.text().contains("简洁"));
+                return Flux.just(writingResult(output));
+            });
+            var result = features.service().result(accepted.executionId(), current).block(WAIT);
+            assertEquals(WritingActionDefinition.Schema.TITLES.reference(), result.schemaRef());
+            if (i == 0) {
+                assertEquals(PreparedActionService.Status.VALID, result.status());
+                assertEquals(new PreparedActionService.WritingTitles(List.of("笔记甲", "笔记乙")), result.value());
+            } else {
+                assertEquals(PreparedActionService.Status.INVALID_OUTPUT, result.status());
+                assertEquals(i == 4 ? PreparedActionService.InvalidReason.LIMIT_EXCEEDED : PreparedActionService.InvalidReason.SCHEMA_MISMATCH,
+                        result.reason());
+                assertNull(result.value());
+            }
+        }
+    }
+
     private PreparedFeatures preparedActions() {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-action-configuration-migration.sql"),
                 new ClassPathResource("arte-ai-action-preparation-migration.sql")).execute(db);
@@ -556,9 +602,17 @@ public class ResourceContextIntegrationTest {
                 throw new AssertionError("Preparing a writing action cannot dispatch");
             }
         };
-        var configs = new ActionConfigurationService(List.of(definition), new JdbcActionConfigurationStore(db), transactions, scheduler);
+        var list = new ActionPresetDefinition(LABELS, "笔记标签", Map.of(
+                "candidateCount", new ActionPresetDefinition.Field("条数", integer, nodes.numberNode(2), 1, 5),
+                "maxCharacters", new ActionPresetDefinition.Field("单条上限", integer, nodes.numberNode(8), 1, 100),
+                "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096),
+                "style", new ActionPresetDefinition.Field("风格", ActionPresetDefinition.Kind.TEXT, nodes.stringNode("简洁"), 0, 120)), List.of());
+        var configs = new ActionConfigurationService(List.of(definition, list), new JdbcActionConfigurationStore(db), transactions, scheduler);
         var tickets = new JdbcPreparedActionStore(db, fixture.codec);
-        var service = new DefaultPreparedActionService(List.of(new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512)),
+        var service = new DefaultPreparedActionService(List.of(
+                        new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512),
+                        new WritingActionDefinition(LABELS, "给出 {{@task.candidate_count@}} 条标签，每条最多 {{@task.target_chars@}} 字。",
+                                100, 0, WritingActionDefinition.Schema.TITLES)),
                 configs, tickets, fixture.authorization, fixture.catalog, fixture.catalog.policyProvider(), fixture.properties.limits(),
                 fixture.catalog.readAdapter(), null, gateway, fixture.executions, fixture.catalog.admissionGuard(), fixture.coordinator,
                 new DefaultExecutionControl(fixture.authorization, fixture.executions, fixture.coordinator), fixture.executions,
@@ -640,12 +694,23 @@ public class ResourceContextIntegrationTest {
         volatile Purpose denied;
         volatile Purpose deniedTransaction;
 
+        private final String type;
+
+        MutableSource() {
+            this("article");
+        }
+
+        MutableSource(String type) {
+            this.type = type;
+        }
+
         @Override
         public String resourceType() {
-            return "article";
+            return type;
         }
 
         String text(ResourceVersionRef resource) {
+            if (resource.equals(NOTE)) return "一份独立笔记";
             if (resource.equals(TARGET)) return "目标🙂";
             if (resource.equals(BEFORE)) return "远处" + "前文🙂".repeat(175) + "最近";
             if (resource.equals(AFTER)) return "最近" + "后文🙂".repeat(175) + "远处";

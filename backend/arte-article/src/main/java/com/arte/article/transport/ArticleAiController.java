@@ -113,7 +113,7 @@ public class ArticleAiController {
 
     @PostMapping("/prepare")
     public Mono<ResultContext<TaskPreview>> prepare(Authentication auth, @RequestBody Submit body) {
-        return service.prepareContinuation(actors.currentActor(), auth, body).map(ResultContext::success);
+        return service.prepareTask(actors.currentActor(), auth, body).map(ResultContext::success);
     }
 
     @PostMapping("/submit")

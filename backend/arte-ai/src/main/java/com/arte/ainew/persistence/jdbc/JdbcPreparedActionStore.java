@@ -33,7 +33,8 @@ public final class JdbcPreparedActionStore {
     public record Plan(Active action, DefinitionRef capability, DefinitionRef binding, String budgetRef,
                        String releaseRef,
                        ExecutionOptions options, String contentDigest, DefinitionRef schema, int maxCharacters,
-                       boolean repeat) {
+                       boolean repeat,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer candidateCount) {
     }
 
     public record Ticket(Plan plan, Instant expiry, String operationHash, ContextSnapshot snapshot) {

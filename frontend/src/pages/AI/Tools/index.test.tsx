@@ -86,13 +86,13 @@ it('only offers space selection when no space is selected and never renders a ma
   expect(getWorkspaceAi).not.toHaveBeenCalled();
 });
 
-it('opens the continuation settings for the article workspace without changing the current workspace', async () => {
-  state.search = '?task=continue&tenantId=tenant&workspaceId=article-space';
+it.each(['continue', 'title'])('opens the %s settings in the article workspace without changing the current workspace', async task => {
+  state.search = `?task=${task}&tenantId=tenant&workspaceId=article-space`;
   const articleScope = {tenantId: 'tenant', workspaceId: 'article-space'};
   vi.mocked(getWorkspace).mockResolvedValue({body: {data: {...state.workspace!, scope: articleScope}}} as never);
   vi.mocked(getWorkspaceAi).mockResolvedValue({body: {data: {needsImport: false}}} as never);
   render(<ToolsPage/>);
-  expect(await screen.findByText('任务 continue')).toBeVisible();
+  expect(await screen.findByText(`任务 ${task}`)).toBeVisible();
   expect(getWorkspaceAi).toHaveBeenCalledWith(articleScope, expect.any(Object));
   expect(state.workspace?.scope.workspaceId).toBe('space');
 });

@@ -160,7 +160,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 .flatMap(snapshot -> {
                     var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
                     var plan = new Plan(effective.active(), intent.capability(), binding.definition(), current.budgetRef(),
-                            current.releaseRef(), options, snapshot.contentDigest(), WritingActionDefinition.OUTPUT_SCHEMA, maxCharacters, false);
+                            current.releaseRef(), options, snapshot.contentDigest(), definition.schema().reference(), maxCharacters, false, definition.candidateCount(effective.values()));
                     var request = submission(plan, snapshot, current).request();
                     return guard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
                                     AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
@@ -209,7 +209,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                         requireBudget(current, spend).then(Mono.defer(() -> {
                             var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
                             var prepared = new Plan(source.action(), source.capability(), source.binding(), current.budgetRef(),
-                                    current.releaseRef(), options, snapshot.contentDigest(), source.schema(), source.maxCharacters(), true);
+                                    current.releaseRef(), options, snapshot.contentDigest(), source.schema(), source.maxCharacters(), true, source.candidateCount());
                             return guard.authorize(new AiAdmissionAuthorizationGuard.Check(submission(prepared, snapshot, current).request(),
                                             binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
                                     .then(savePreview(current, expiry, snapshot, prepared));
@@ -354,7 +354,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 .map(value -> {
                     if (!(value instanceof InvocationResult.Generation output))
                         throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
-                    var checked = PreparedActionResults.validate(output.value(), ref.partial(), plan.maxCharacters());
+                    var checked = PreparedActionResults.validate(output.value(), ref.partial(), plan.schema(), plan.maxCharacters(), plan.candidateCount());
                     return new Result(id, generation.action(), plan.schema(), ref.contentDigest(), generation.sources(),
                             checked.reason() == null ? Status.VALID : Status.INVALID_OUTPUT, checked.value(), checked.reason());
                 });

@@ -255,7 +255,7 @@ public final class ArticleAi {
             Objects.requireNonNull(target);
             Objects.requireNonNull(selection);
             ContractChecks.optionalId(prepareId, "prepareId");
-            if (prepareId != null && task != Task.CONTINUE) {
+            if (prepareId != null && task != Task.CONTINUE && task != Task.TITLE) {
                 throw new IllegalArgumentException("Invalid prepared task");
             }
             references = references == null ? List.of() : ContractChecks.list(references, "references", 0, 4);
@@ -354,12 +354,19 @@ public final class ArticleAi {
      * @param existingBase 已有目标文章的版本基准
      */
     public record Apply(Target target, String invocationId, String resultDigest, Destination destination,
-                        String edited, String title, String editorInstance, Target existing, Base existingBase) {
+                        String edited, String title, String editorInstance, Target existing, Base existingBase,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer titleCandidate) {
+        public Apply(Target target, String invocationId, String resultDigest, Destination destination,
+                     String edited, String title, String editorInstance, Target existing, Base existingBase) {
+            this(target, invocationId, resultDigest, destination, edited, title, editorInstance, existing, existingBase, null);
+        }
+
         public Apply {
             Objects.requireNonNull(target);
             Objects.requireNonNull(destination);
             ContractChecks.id(invocationId, "invocationId");
             ContractChecks.digest(resultDigest, "resultDigest");
+            if (titleCandidate != null) ContractChecks.range(titleCandidate, "titleCandidate", 0, 4);
             if (edited != null) {
                 ContractChecks.text(edited, "edited", 128_000);
             }

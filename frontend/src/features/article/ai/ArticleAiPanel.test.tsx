@@ -426,3 +426,46 @@ it('预览段落后才提交新版续写，格式失败需要手动提取，并�
   await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 4}), base));
   expect(mocks.undo.mock.calls[0][1]).toBe(mocks.adopt.mock.calls[0][1]);
 });
+
+it('预览标题资料后列出候选，确认只提交所选标题的序号', async () => {
+  const action = {selection: 'SYSTEM_DEFAULT', definitionRef: {type: 'action', id: 'title', version: '2'}};
+  const full = {material: 'FULL', base};
+  mocks.tasks.mockResolvedValue({body: {data: [
+    {task: 'TITLE', available: true, reason: null, action, includeBefore: false, includeAfter: false},
+  ]}});
+  mocks.prepare.mockResolvedValue({body: {data: {selection: full, preparation: {
+    prepareId: 'prepare-title', expiresAt: '2099-01-01T00:00:00Z', action,
+    materials: [{role: 'TARGET', source: {citationId: 'target'}, includedCharacters: 4, excerpt: '文章正文'}],
+    truncations: [], maximumFee: {amount: 0.001, currency: 'CNY'},
+  }}}});
+  mocks.submit.mockImplementationOnce(async (_input, key: string) => ({body: {data: {
+    key, invocationId: 'invoke-title', task: 'TITLE', selection: full, action,
+  }}}));
+  mocks.proposal.mockResolvedValue({body: {data: {
+    invocationId: 'invoke-title', resultVersion: 1, resultDigest: 'a'.repeat(64), text: null, resultStatus: 'VALID',
+    titles: ['标题甲', '标题乙'], originalText: null, task: 'TITLE', selection: full, sources: [], truncations: [],
+  }}});
+  render(<ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="原有标题"
+                         taskPreset={{task: 'TITLE', revision: 1}} sharedConfig={{
+    ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
+    budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+  }} base={base} instance="editor" editable clean documentBytes={64} chapters={[]}
+                         capture={() => { throw new Error('全文任务不读取选区'); }} onAdopt={onAdopt}/>);
+  fireEvent.click(await screen.findByRole('button', {name: '预览标题建议资料'}));
+  expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({task: 'TITLE', selection: full}), expect.any(Object));
+  expect(await screen.findByRole('region', {name: '标题建议资料预览'})).toHaveTextContent('文章正文');
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '执行标题建议'}));
+  expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({prepareId: 'prepare-title'}), expect.any(String), expect.any(Object));
+  fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));
+  const proposal = within(await screen.findByRole('region', {name: '提案预览'}));
+  expect(proposal.getByText('原有标题')).toBeVisible();
+  const accept = proposal.getByRole('button', {name: '采纳所选标题'});
+  expect(accept).toBeDisabled();
+  fireEvent.click(proposal.getByRole('radio', {name: '标题乙'}));
+  fireEvent.click(accept);
+  expect(mocks.adopt).toHaveBeenCalledWith(expect.objectContaining({
+    target, titleCandidate: 1, invocationId: 'invoke-title', destination: 'EDITOR', edited: undefined,
+  }), expect.any(String), expect.any(Object));
+  await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 3}), base, true));
+});
