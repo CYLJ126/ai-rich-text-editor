@@ -1,7 +1,106 @@
 .tool-page {
-  padding: 16px;
-  max-width: 1440px;
-  margin: 0 auto;
+  --tool-page-padding: 16px;
+  padding: var(--tool-page-padding);
+}
+
+.tool-action-configuration {
+  --viewport-page-bottom-inset: var(--tool-page-padding, 0px);
+}
+
+.tool-action-configuration .master-detail-editor {
+  padding: 0;
+}
+
+.master-detail-editor > .tool-action-detail-pane {
+  height: 100%;
+  margin-bottom: 0;
+}
+
+.tool-action-detail-pane > * {
+  flex-shrink: 0;
+}
+
+.tool-action-history {
+  display: flex;
+  flex-direction: column;
+  max-height: 50%;
+}
+
+.tool-action-history > .ant-card-head {
+  flex-shrink: 0;
+}
+
+.tool-action-history-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.tool-action-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40%;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tool-action-card-title {
+  display: block;
+}
+
+.tool-action-card-expand {
+  flex: none;
+}
+
+.tool-action-version-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 8px;
+  max-height: 10rem;
+  margin: 0;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.tool-action-version-details dt {
+  color: var(--ant-color-text-secondary);
+}
+
+.tool-action-version-details dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.tool-action-version-trigger {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.tool-action-version-trigger:enabled {
+  cursor: pointer;
+}
+
+.tool-action-version-trigger .tool-action-version-tag {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tool-action-version-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-action-versions {
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(400px, 60dvh);
+  overflow: auto;
+}
+
+.tool-action-pagination {
+  margin-top: 12px;
 }
 
 .tool-workspace {
@@ -45,7 +144,7 @@
 
 @media (max-width: 600px) {
   .tool-page {
-    padding: 8px;
+    --tool-page-padding: 8px;
   }
 
   .tool-filters .ant-form-item {

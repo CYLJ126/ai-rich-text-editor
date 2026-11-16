@@ -8,7 +8,8 @@ export function useToolPage<T>(
   load: (
     cursor: string | null,
     signal: AbortSignal,
-  ) => Promise<AiHttpResponse<AiResult<ToolPage<T>>>>,
+  ) => Promise<AiHttpResponse<AiResult<Pick<ToolPage<T>, 'records' | 'nextCursor' | 'exhausted'>>>>,
+  describeError: (error: unknown) => string = toolFailure,
 ) {
   const [state, setState] = useState<{
     records: T[];
@@ -67,11 +68,11 @@ export function useToolPage<T>(
           setState((value) => ({
             ...value,
             loading: false,
-            error: toolFailure(error),
+            error: describeError(error),
           }));
       }
     },
-    [load],
+    [load, describeError],
   );
   useEffect(() => {
     void read(false);

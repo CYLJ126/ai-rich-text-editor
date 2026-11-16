@@ -1,20 +1,26 @@
-import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Card, Empty, Flex, Form, Input, InputNumber, message, Select, Spin, Switch, Tag, Typography} from 'antd';
+import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
+import {Alert, Button, Card, Dropdown, Empty, Flex, Form, Input, InputNumber, message, Modal, Select, Spin, Switch, Tag, Typography} from 'antd';
+import {DownOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {z} from 'zod';
+import MasterDetailLayout from '@/components/MasterDetailLayout';
+import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
+  type ActionActive,
   type ActionConfiguration,
   actionConfigurationReceipt,
   type ActionOverride,
   type ActionRevision,
   type ActionRevisionRef,
   type ActionSummary,
+  type ActionVersionFilter,
   getActionConfiguration,
   listActionConfigurations,
   writeActionConfiguration,
 } from '@/services/arte-ai/actionConfiguration';
 import type {AiScope} from '@/services/arte-ai/types';
+import {useToolPage} from './useToolPage';
 
 const pendingSchema = z.object({
   key: z.string().uuid(), entryId: z.string().min(1).max(256),
@@ -22,9 +28,30 @@ const pendingSchema = z.object({
 });
 type Pending = z.infer<typeof pendingSchema>;
 type Draft = Record<string, ActionOverride | null>;
+type VersionSelection = {selection: 'SYSTEM_DEFAULT'} | ({selection: 'PERSONAL'} & ActionRevisionRef);
+const versionOptions: {value: ActionVersionFilter | 'ALL'; label: string}[] = [
+  {value: 'ALL', label: '全部版本'},
+  {value: 'SYSTEM_DEFAULT', label: '系统默认'},
+  {value: 'PERSONAL', label: '个人版本'},
+  {value: 'UNAVAILABLE', label: '当前版本不可用'},
+];
+
+function activeVersion(active: ActionActive) {
+  const version = active.selection === 'SYSTEM_DEFAULT' ? '系统默认' : `个人 v${active.ref?.presetRevision}`;
+  return active.available ? version : `${version}（已不可用）`;
+}
 
 function matches(first: ActionRevisionRef | null, second: ActionRevisionRef) {
   return first?.presetId === second.presetId && first.presetRevision === second.presetRevision;
+}
+
+function appendHistory(current: ActionConfiguration | undefined, next: ActionConfiguration): ActionConfiguration {
+  if (!current) return next;
+  return {...next, history: {
+    ...next.history,
+    records: [...current.history.records, ...next.history.records.filter(item =>
+      !current.history.records.some(previous => matches(previous.ref, item.ref)))],
+  }};
 }
 
 function failure(error: unknown) {
@@ -52,48 +79,49 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
   const [pending, setPending] = useState(initial.pending);
   const [busy, setBusy] = useState(false);
   const run = useRef<AbortController | null>(null);
-  const [catalog, setCatalog] = useState<ActionSummary[]>();
-  const [catalogCursor, setCatalogCursor] = useState<string | null>(null);
+  const [keyword, setKeyword] = useState('');
+  const [versionFilter, setVersionFilter] = useState<ActionVersionFilter | 'ALL'>('ALL');
+  const [expandedEntries, setExpandedEntries] = useState<Set<string>>(() => new Set());
+  const cardDetailsId = useId();
   const [entry, setEntry] = useState(initial.pending?.entryId ?? initialEntry ?? '');
+  const [nextEntry, setNextEntry] = useState<string>();
   const [detail, setDetail] = useState<ActionConfiguration>();
   const [base, setBase] = useState<ActionRevision | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [dirty, setDirty] = useState(false);
   const [reload, setReload] = useState(0);
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [messageApi, messageContext] = message.useMessage();
-  const catalogRead = useRef<AbortController | null>(null);
   const historyRead = useRef<AbortController | null>(null);
   const pendingRef = useRef(pending);
   const action = detail?.definition.definitionRef.id === entry ? detail : undefined;
+  const loadCatalog = useCallback(async (cursor: string | null, signal: AbortSignal) => {
+    const credential = currentAiCredential();
+    const response = await listActionConfigurations(scope, cursor, {signal}, {
+      keyword: keyword || undefined,
+      versionFilter: versionFilter === 'ALL' ? undefined : versionFilter,
+    });
+    if (credential !== currentAiCredential()) throw new DOMException('Account changed', 'AbortError');
+    const page = response.body.data;
+    return {...response, body: {...response.body, data: {...page, exhausted: page.nextCursor === null}}};
+  }, [scope, keyword, versionFilter, catalogRevision]);
+  const catalog = useToolPage(loadCatalog, failure);
+
+  useEffect(() => {
+    const first = catalog.records[0];
+    if (first) setEntry(current => current || first.entryId);
+  }, [catalog.records]);
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
 
   useEffect(() => () => {
     run.current?.abort();
-    catalogRead.current?.abort();
     historyRead.current?.abort();
   }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const credential = currentAiCredential();
-    void listActionConfigurations(scope, null, {signal: controller.signal}).then(({body}) => {
-      if (controller.signal.aborted || currentAiCredential() !== credential) return;
-      setCatalog(body.data.records);
-      setCatalogCursor(body.data.nextCursor);
-      setEntry(current => current || body.data.records[0]?.entryId || '');
-    }).catch(reason => {
-      if (!controller.signal.aborted && credential === currentAiCredential()) {
-        setCatalog(undefined);
-        setError(failure(reason));
-      }
-    });
-    return () => controller.abort();
-  }, [scope, reload]);
 
   useEffect(() => {
     historyRead.current?.abort();
@@ -115,23 +143,6 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     return () => controller.abort();
   }, [scope, entry, reload]);
 
-  const readNextCatalog = async () => {
-    if (!catalogCursor || catalogRead.current) return;
-    const controller = new AbortController();
-    const credential = currentAiCredential();
-    catalogRead.current = controller;
-    try {
-      const {body} = await listActionConfigurations(scope, catalogCursor, {signal: controller.signal});
-      if (controller.signal.aborted || credential !== currentAiCredential()) return;
-      setCatalog(previous => [...(previous ?? []), ...body.data.records.filter(item => !previous?.some(p => p.entryId === item.entryId))]);
-      setCatalogCursor(body.data.nextCursor);
-    } catch (reason) {
-      if (!controller.signal.aborted && credential === currentAiCredential()) setError(failure(reason));
-    } finally {
-      if (catalogRead.current === controller) catalogRead.current = null;
-    }
-  };
-
   const readNextHistory = async () => {
     const cursor = action?.history.nextCursor;
     if (!cursor || historyRead.current) return;
@@ -141,12 +152,7 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     try {
       const {body} = await getActionConfiguration(scope, entry, cursor, {signal: controller.signal});
       if (controller.signal.aborted || credential !== currentAiCredential()) return;
-      setDetail(current => current?.definition.definitionRef.id === entry ? {
-        ...body.data, history: {
-          ...body.data.history,
-          records: [...current.history.records, ...body.data.history.records.filter(item => !current.history.records.some(p => matches(p.ref, item.ref)))],
-        }
-      } : current);
+      setDetail(current => current?.definition.definitionRef.id === entry ? appendHistory(current, body.data) : current);
     } catch (reason) {
       if (!controller.signal.aborted && credential === currentAiCredential()) setError(failure(reason));
     } finally {
@@ -170,6 +176,13 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     const credential = currentAiCredential();
     const options = {signal: controller.signal};
     const current = () => !controller.signal.aborted && credential === currentAiCredential();
+    const refresh = () => {
+      setCatalogRevision(value => value + 1);
+      if (operation.entryId === entry) {
+        setLoaded(false);
+        setReload(value => value + 1);
+      }
+    };
     const write = () => writeActionConfiguration(operation.path, {
       ...operation.fields,
       scope,
@@ -186,26 +199,22 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
       if (!current()) return;
       const receipt = response.body.data;
       if (receipt.operationKey !== operation.key) throw new Error('Unexpected configuration receipt');
-      if (receipt.savedRevision) {
-        setBase(receipt.savedRevision);
-        setDraft(receipt.savedRevision.overrides);
-        setDirty(false);
-      }
-      setLoaded(false);
       clearPending();
       if (operation.path === 'saveRevision') {
+        if (receipt.savedRevision && operation.entryId === entry) edit(receipt.savedRevision);
         void messageApi.success('个人版本已保存');
-      } else {
+      } else if (operation.entryId === entry) {
         setNotice('使用版本已更新。');
+      } else {
+        void messageApi.success('使用版本已更新');
       }
-      setEntry(operation.entryId);
-      setReload(value => value + 1);
+      refresh();
     } catch (reason) {
       if (!current()) return;
       setError(failure(reason));
       if (reason instanceof AiApiError && reason.httpStatus >= 400 && reason.httpStatus < 500 && reason.httpStatus !== 408) {
         clearPending();
-        setReload(value => value + 1);
+        refresh();
       }
     } finally {
       if (run.current === controller) run.current = null;
@@ -213,19 +222,20 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     }
   }
 
-  function start(path: Pending['path'], fields: Pending['fields']) {
-    if (blocked || pendingRef.current || run.current || !action || !loaded) return;
+  function start(path: Pending['path'], fields: Pending['fields'], target = loaded ? action : undefined) {
+    if (blocked || pendingRef.current || run.current || !target) return false;
     const operation: Pending = {
-      key: crypto.randomUUID(), entryId: entry, path,
-      fields: {...fields, expectedVersion: action.configurationVersion}
+      key: crypto.randomUUID(), entryId: target.definition.definitionRef.id, path,
+      fields: {...fields, expectedVersion: target.configurationVersion}
     };
     if (!writeValue(storage, operation)) {
       setError('浏览器无法保存原操作记录，请检查存储后重试。');
-      return;
+      return false;
     }
     pendingRef.current = operation;
     setPending(operation);
     void execute(operation, false);
+    return true;
   }
 
   function edit(revision: ActionRevision | null) {
@@ -239,91 +249,295 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     setDirty(true);
   }
 
+  function switchEntry(value: string) {
+    setDetail(undefined);
+    setLoaded(false);
+    setError('');
+    setNotice('');
+    setEntry(value);
+    edit(null);
+  }
+
   const valueFor = (name: string) => Object.hasOwn(draft, name) ? draft[name] : action?.definition.fields[name]?.defaultValue;
   const invalid = !!action && (Object.keys(action.definition.fields).some(name => valueFor(name) == null) ||
     action.definition.ranges.some(({lower, upper}) => Number(valueFor(lower)) > Number(valueFor(upper))));
   const disabled = !!pending || busy || blocked || !loaded;
-  return <Flex vertical gap={16}>
-    {messageContext}
+  const detailPane = <Flex vertical gap={16} className="tool-action-detail-pane">
+    {action && <Card size="small" title="个人版本历史" className="tool-action-history"
+                     classNames={{body: 'tool-action-history-body tiny-scrollbar'}}
+                     role="region" aria-label="个人版本历史">
+      {action.history.records.length === 0 && <Empty description="暂无个人版本"/>}
+      <Flex vertical gap={8}>
+        {action.history.records.map(revision => {
+          const active = matches(action.active.ref, revision.ref);
+          const compatible = revision.definitionRef.version === action.definition.definitionRef.version;
+          return <Flex key={`${revision.ref.presetId}:${revision.ref.presetRevision}`} gap={8} align="center" wrap>
+            <Typography.Text strong={active} aria-current={active || undefined}>
+              {`个人 v${revision.ref.presetRevision}`}
+            </Typography.Text>
+            <Button size="small" disabled={disabled || dirty} onClick={() => edit(revision)}>基于此版本编辑</Button>
+            <Button size="small" disabled={disabled || active || !compatible}
+                    onClick={() => start('setActiveRevision',
+                      {selection: 'PERSONAL', ...revision.ref})}>设为使用版本</Button>
+          </Flex>;
+        })}
+        {action.history.nextCursor && <Button onClick={() => void readNextHistory()}>更多历史版本</Button>}
+      </Flex>
+    </Card>}
     {error && <Alert type="warning" showIcon title={error} action={<Button onClick={() => {
       setError('');
       setReload(value => value + 1);
+      setCatalogRevision(value => value + 1);
     }}>重新读取</Button>}/>}
     {blocked && <Alert type="warning" title="原操作记录不可用，请检查浏览器存储后刷新。"/>}
     {pending && <Alert type="info" title="原配置操作待确认" action={<Button loading={busy}
                                                                             disabled={blocked}
                                                                             onClick={() => void execute(pending, true)}>确认原操作</Button>}/>}
     {notice && <Alert type="success" showIcon title={notice}/>}
-    {!catalog && !error && <Spin/>}
-    {catalog?.length === 0 && <Empty description="当前空间没有可配置的 AI 任务"/>}
-    {!!catalog?.length && <Flex gap={8} align="center">
-      <Select aria-label="AI 任务" value={entry || undefined} disabled={!!pending || dirty}
-              options={catalog.map(item => ({value: item.entryId, label: item.title}))} onChange={value => {
-        setDetail(undefined);
-        setEntry(value);
-        edit(null);
-      }}/>
-      {catalogCursor && <Button onClick={() => void readNextCatalog()}>更多任务</Button>}
-    </Flex>}
+    {!entry && !catalog.loading && !catalog.error && <Empty description="请选择要配置的 AI 任务"/>}
     {entry && !loaded && <Spin/>}
-    {catalog && action && <>
-      <Card size="small" title={`${action.definition.title} · 使用版本`}>
-        <Flex gap={8} align="center" wrap>
-          <Tag color={action.active.available ? 'blue' : 'orange'}>{action.active.selection === 'SYSTEM_DEFAULT'
-            ? '系统默认' : `个人 v${action.active.ref?.presetRevision}${action.active.available ? '' : '（已不可用）'}`}</Tag>
-          <Button disabled={disabled || action.active.selection === 'SYSTEM_DEFAULT'}
-                  onClick={() => start('setActiveRevision', {selection: 'SYSTEM_DEFAULT'})}>使用系统默认</Button>
+    {action && <Card size="small" title={base ? `编辑个人 v${base.ref.presetRevision}` : '新增个人版本'}>
+      <Form layout="vertical" onFinish={() => start('saveRevision', {
+        definitionRef: action.definition.definitionRef, presetId: (base ?? action.history.records[0])?.ref.presetId,
+        fromPresetRevision: base?.ref.presetRevision,
+        overrides: Object.fromEntries(Object.entries(action.definition.fields)
+          .map(([name]) => [name, valueFor(name)]).filter(([name, value]) => value !== action.definition.fields[String(name)].defaultValue)),
+      })}>
+        {Object.entries(action.definition.fields).map(([name, field]) => {
+          const label = `action-field-${name}`;
+          const value = valueFor(name);
+          return <Form.Item key={name} label={field.title} htmlFor={label}>
+            {field.kind === 'BOOLEAN' ? <Switch id={label} aria-label={field.title} checked={value === true}
+                                                disabled={disabled}
+                                                onChange={next => change(name, next)}/> : field.kind === 'INTEGER'
+              ?
+              <InputNumber id={label} value={typeof value === 'number' ? value : null} min={field.min} max={field.max}
+                           precision={0}
+                           disabled={disabled} onChange={next => change(name, next)}/>
+              : <Input.TextArea id={label} value={typeof value === 'string' ? value : ''} maxLength={field.max}
+                                disabled={disabled} autoSize={{minRows: 2, maxRows: 6}}
+                                onChange={event => change(name, event.target.value)}/>}
+          </Form.Item>;
+        })}
+        {invalid && <Typography.Text type="danger">请填写有效的数值范围，最小值不能大于最大值。</Typography.Text>}
+        <Flex gap={8} wrap>
+          <Button type="primary" htmlType="submit" disabled={disabled || invalid}>保存为新版本</Button>
+          {dirty && <Button disabled={disabled} onClick={() => edit(base)}>放弃修改</Button>}
         </Flex>
-      </Card>
-      <Card size="small" title={base ? `编辑个人 v${base.ref.presetRevision}` : '新增个人版本'}>
-        <Form layout="vertical" onFinish={() => start('saveRevision', {
-          definitionRef: action.definition.definitionRef, presetId: (base ?? action.history.records[0])?.ref.presetId,
-          fromPresetRevision: base?.ref.presetRevision,
-          overrides: Object.fromEntries(Object.entries(action.definition.fields)
-            .map(([name]) => [name, valueFor(name)]).filter(([name, value]) => value !== action.definition.fields[String(name)].defaultValue)),
-        })}>
-          {Object.entries(action.definition.fields).map(([name, field]) => {
-            const label = `action-field-${name}`;
-            const value = valueFor(name);
-            return <Form.Item key={name} label={field.title} htmlFor={label}>
-              {field.kind === 'BOOLEAN' ? <Switch id={label} aria-label={field.title} checked={value === true}
-                                                  disabled={disabled}
-                                                  onChange={next => change(name, next)}/> : field.kind === 'INTEGER'
-                ?
-                <InputNumber id={label} value={typeof value === 'number' ? value : null} min={field.min} max={field.max}
-                             precision={0}
-                             disabled={disabled} onChange={next => change(name, next)}/>
-                : <Input.TextArea id={label} value={typeof value === 'string' ? value : ''} maxLength={field.max}
-                                  disabled={disabled} autoSize={{minRows: 2, maxRows: 6}}
-                                  onChange={event => change(name, event.target.value)}/>}
-            </Form.Item>;
-          })}
-          {invalid && <Typography.Text type="danger">请填写有效的数值范围，最小值不能大于最大值。</Typography.Text>}
-          <Flex gap={8} wrap>
-            <Button type="primary" htmlType="submit" disabled={disabled || invalid}>保存为新版本</Button>
-            {dirty && <Button disabled={disabled} onClick={() => edit(base)}>放弃修改</Button>}
-          </Flex>
-        </Form>
-      </Card>
-      <Card size="small" title="个人版本历史">
-        {action.history.records.length === 0 && <Empty description="暂无个人版本"/>}
-        <Flex vertical gap={8}>
-          {action.history.records.map(revision => {
-            const active = matches(action.active.ref, revision.ref);
-            const compatible = revision.definitionRef.version === action.definition.definitionRef.version;
-            return <Flex key={`${revision.ref.presetId}:${revision.ref.presetRevision}`} gap={8} align="center" wrap>
-              <Typography.Text>{`个人 v${revision.ref.presetRevision}`}</Typography.Text>
-              {active && <Tag color="green">使用中</Tag>}
-              {!compatible && <Tag>基准已更新</Tag>}
-              <Button size="small" disabled={disabled || dirty} onClick={() => edit(revision)}>基于此版本编辑</Button>
-              <Button size="small" disabled={disabled || active || !compatible}
-                      onClick={() => start('setActiveRevision',
-                        {selection: 'PERSONAL', ...revision.ref})}>设为使用版本</Button>
-            </Flex>;
-          })}
-          {action.history.nextCursor && <Button onClick={() => void readNextHistory()}>更多历史版本</Button>}
-        </Flex>
-      </Card>
-    </>}
+      </Form>
+    </Card>}
   </Flex>;
+
+  return <ViewportPage as="section" className="tool-action-configuration" label="AI 任务配置">
+    {messageContext}
+    <Modal title="有尚未保存的配置" open={nextEntry !== undefined}
+           okText="放弃并切换" cancelText="继续编辑" onCancel={() => setNextEntry(undefined)}
+           onOk={() => {
+             if (nextEntry && !pendingRef.current && !run.current) switchEntry(nextEntry);
+             setNextEntry(undefined);
+           }}>切换任务将放弃当前表单的修改。</Modal>
+    <MasterDetailLayout label="AI 任务" actions={[]} selectedKey={entry}
+                        onSelect={value => {
+                          if (value === entry || pendingRef.current || run.current) return;
+                          if (dirty) setNextEntry(value);
+                          else switchEntry(value);
+                        }}
+                        listHeader={<div className="tool-action-filters">
+                          <Input.Search aria-label="搜索 AI 任务" placeholder="搜索任务名称或标识" maxLength={100}
+                                        allowClear onSearch={value => setKeyword(value.trim())}
+                                        enterButton={<Button aria-label="搜索" icon={<SearchOutlined/>}/>}/>
+                          <Select aria-label="使用版本筛选" value={versionFilter} onChange={setVersionFilter}
+                                  options={versionOptions}/>
+                        </div>}
+                        emptyText={catalog.loading ? '正在读取 AI 任务…' : catalog.error ? '无法读取 AI 任务。'
+                          : keyword || versionFilter !== 'ALL' ? '没有匹配的 AI 任务。' : '当前空间没有可配置的 AI 任务。'}
+                        items={catalog.records.map(item => {
+                          const expanded = expandedEntries.has(item.entryId);
+                          const detailsId = `${cardDetailsId}-${item.entryId}`;
+                          return {
+                            key: item.entryId, label: `配置 ${item.title}`, disabled: !!pending || busy,
+                            inlineActions: true,
+                            content: <Typography.Text strong ellipsis className="tool-action-card-title"
+                                                      title={item.title}>{item.title}</Typography.Text>,
+                            actions: <>
+                              <ActionVersionDropdown scope={scope} task={item} disabled={!!pending || busy || blocked}
+                                                     onActivate={(configuration, selection) =>
+                                                       start('setActiveRevision', {...selection}, configuration)}/>
+                              <Button type="text" size="small" className="tool-action-card-expand"
+                                      icon={expanded ? <UpOutlined/> : <DownOutlined/>} aria-expanded={expanded}
+                                      aria-controls={expanded ? detailsId : undefined}
+                                      aria-label={`${expanded ? '收起' : '展开'} ${item.title} 的版本详情`}
+                                      onClick={() => setExpandedEntries(previous => {
+                                        const next = new Set(previous);
+                                        if (next.has(item.entryId)) next.delete(item.entryId);
+                                        else next.add(item.entryId);
+                                        return next;
+                                      })}/>
+                            </>,
+                            details: expanded && <div id={detailsId} role="region" aria-label={`${item.title} 的版本详情`}>
+                              <ActionVersionDetails scope={scope} entryId={item.entryId}/>
+                            </div>,
+                          };
+                        })}
+                        listFooter={catalog.error || catalog.cursor ? <div className="tool-action-pagination">
+                          {catalog.error ? <Alert type="warning" showIcon title={catalog.error}
+                                                   action={<Button onClick={catalog.cursor ? catalog.more : catalog.refresh}>重试</Button>}/>
+                            : <Button loading={catalog.loading} onClick={catalog.more}>继续加载</Button>}
+                        </div> : undefined}>
+      {detailPane}
+    </MasterDetailLayout>
+  </ViewportPage>;
+}
+
+function ActionVersionDetails({scope, entryId}: {scope: AiScope; entryId: string}) {
+  const [configuration, setConfiguration] = useState<ActionConfiguration>();
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const credential = currentAiCredential();
+    const current = () => !controller.signal.aborted && credential === currentAiCredential();
+    void getActionConfiguration(scope, entryId, null, {signal: controller.signal}).then(({body}) => {
+      if (!current()) return;
+      if (body.data.definition.definitionRef.id !== entryId) throw new Error('Unexpected action configuration');
+      setConfiguration(body.data);
+    }).catch(reason => {
+      if (current()) setError(failure(reason));
+    });
+    return () => controller.abort();
+  }, [scope, entryId, reload]);
+
+  if (error) return <Flex gap={4} align="center" wrap>
+    <Typography.Text type="danger">{error}</Typography.Text>
+    <Button type="link" size="small" onClick={() => {
+      setError('');
+      setReload(value => value + 1);
+    }}>重试</Button>
+  </Flex>;
+  if (!configuration) return <Typography.Text type="secondary" role="status">正在读取版本详情…</Typography.Text>;
+  const {active, definition, history, activeRevision} = configuration;
+  if (!active.available) return <Typography.Text type="warning">当前使用版本已不可用。</Typography.Text>;
+
+  const revision = activeRevision ?? history.records.find(item => matches(active.ref, item.ref));
+  if (active.selection === 'PERSONAL' && !revision)
+    return <Typography.Text type="warning">无法读取当前使用的个人版本。</Typography.Text>;
+
+  const fields = Object.entries(definition.fields);
+  if (fields.length === 0) return <Typography.Text type="secondary">无可配置参数。</Typography.Text>;
+  return <dl className="tool-action-version-details">
+    {fields.map(([name, field]) => {
+      const value = revision?.overrides[name] ?? field.defaultValue;
+      return <React.Fragment key={name}>
+        <dt>{field.title}</dt>
+        <dd>{typeof value === 'boolean' ? (value ? '开启' : '关闭') : value === '' ? '未设置' : value}</dd>
+      </React.Fragment>;
+    })}
+  </dl>;
+}
+
+function ActionVersionDropdown({scope, task, disabled, onActivate}: {
+  scope: AiScope;
+  task: ActionSummary;
+  disabled: boolean;
+  onActivate(configuration: ActionConfiguration, selection: VersionSelection): boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [configuration, setConfiguration] = useState<ActionConfiguration>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const read = useRef<AbortController | null>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => () => {
+    read.current?.abort();
+    read.current = null;
+  }, []);
+
+  async function load(cursor: string | null) {
+    if (read.current) return;
+    const controller = new AbortController();
+    const credential = currentAiCredential();
+    const current = () => !controller.signal.aborted && credential === currentAiCredential();
+    read.current = controller;
+    setLoading(true);
+    setError('');
+    if (!cursor) setConfiguration(undefined);
+    try {
+      const {body} = await getActionConfiguration(scope, task.entryId, cursor, {signal: controller.signal});
+      if (!current()) return;
+      if (body.data.definition.definitionRef.id !== task.entryId) throw new Error('Unexpected action configuration');
+      setConfiguration(previous => cursor ? appendHistory(previous, body.data) : body.data);
+    } catch (reason) {
+      if (current()) setError(failure(reason));
+    } finally {
+      if (read.current === controller) {
+        read.current = null;
+        setLoading(false);
+      }
+    }
+  }
+
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    if (next) {
+      void load(null);
+    } else {
+      read.current?.abort();
+      read.current = null;
+      setLoading(false);
+    }
+  }
+
+  function versionRow(label: string, selection: VersionSelection, active: boolean, compatible = true) {
+    return <Flex align="center" justify="space-between" gap={8}>
+      <Flex align="center" gap={4} wrap>
+        <Typography.Text>{label}</Typography.Text>
+        {active && <Tag color="green">使用中</Tag>}
+        {!compatible && <Tag>基准已更新</Tag>}
+      </Flex>
+      <Button size="small" aria-label={`设为使用版本 ${label}`} disabled={disabled || active || !compatible} onClick={() => {
+        if (configuration && onActivate(configuration, selection)) changeOpen(false);
+      }}>设为使用版本</Button>
+    </Flex>;
+  }
+
+  const cursor = configuration?.history.nextCursor ?? null;
+  return <Dropdown trigger={['click']} placement="bottomLeft" open={open} onOpenChange={changeOpen}
+                   destroyOnHidden disabled={disabled} popupRender={() =>
+      <Card size="small" className="tool-action-versions" role="group" aria-label={`${task.title} 的版本列表`}
+            ref={popup} tabIndex={-1} onKeyDown={event => {
+              if (event.key === 'Tab') event.stopPropagation();
+            }}>
+        <Flex vertical gap={8}>
+          {configuration && <>
+            {versionRow('系统默认', {selection: 'SYSTEM_DEFAULT'}, configuration.active.selection === 'SYSTEM_DEFAULT')}
+            {configuration.history.records.map(revision =>
+              <React.Fragment key={`${revision.ref.presetId}:${revision.ref.presetRevision}`}>
+                {versionRow(`个人 v${revision.ref.presetRevision}`, {selection: 'PERSONAL', ...revision.ref},
+                  matches(configuration.active.ref, revision.ref),
+                  configuration.definition.definitionRef.version === revision.definitionRef.version)}
+              </React.Fragment>)}
+          </>}
+          {loading && !configuration && <Spin/>}
+          {error ? <Alert type="warning" showIcon title={error}
+                          action={<Button size="small" onClick={() => void load(cursor)}>重试</Button>}/>
+            : cursor && <Button size="small" loading={loading} onClick={() => void load(cursor)}>更多历史版本</Button>}
+        </Flex>
+      </Card>}>
+    <button type="button" disabled={disabled} aria-expanded={open}
+            aria-label={`选择 ${task.title} 的使用版本`}
+            className="tool-action-version-trigger" onKeyDown={event => {
+              if (open && event.key === 'Tab' && !event.shiftKey && popup.current) {
+                event.preventDefault();
+                event.stopPropagation();
+                popup.current.focus();
+              }
+            }}>
+      <Tag color={task.active.available ? 'green' : 'orange'} variant="filled" disabled={disabled}
+           className="tool-action-version-tag">
+        <span className="tool-action-version-label">{activeVersion(task.active)}</span>
+        <DownOutlined aria-hidden/>
+      </Tag>
+    </button>
+  </Dropdown>;
 }

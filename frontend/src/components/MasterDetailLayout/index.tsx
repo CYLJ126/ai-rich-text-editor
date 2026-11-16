@@ -17,6 +17,8 @@ export interface MasterDetailItem {
   label: string;
   content: React.ReactNode;
   actions?: React.ReactNode;
+  inlineActions?: boolean;
+  details?: React.ReactNode;
   disabled?: boolean;
 }
 
@@ -78,6 +80,7 @@ export default function MasterDetailLayout({
               {items.map(item =>
                 <Card key={item.key} size="small" data-disabled={item.disabled || undefined}
                       className={`master-detail-card${selectedKey === item.key ? ' master-detail-card-selected' : ''}`}
+                      classNames={item.inlineActions ? {body: 'master-detail-card-inline'} : undefined}
                       onClick={() => {
                         if (!item.disabled) onSelect(item.key);
                       }}>
@@ -94,6 +97,9 @@ export default function MasterDetailLayout({
                                          onClick={event => event.stopPropagation()}>
                     {item.actions}
                   </Flex>}
+                  {item.details && <div className="master-detail-card-details" onClick={event => event.stopPropagation()}>
+                    {item.details}
+                  </div>}
                 </Card>)}
             </Flex>
             {listFooter}

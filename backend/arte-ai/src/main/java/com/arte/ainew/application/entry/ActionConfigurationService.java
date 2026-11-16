@@ -18,6 +18,7 @@ import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -51,17 +52,30 @@ public final class ActionConfigurationService {
         this.scheduler = scheduler;
     }
 
-    public Mono<Page<Summary>> list(Session session, Scope scope, String cursor) {
+    public Mono<Page<Summary>> list(Session session, Scope scope, String cursor, String keyword, VersionFilter versionFilter) {
         if (cursor != null) ContractChecks.id(cursor, "cursor");
+        String query = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
         return inScope(session, scope, owner -> {
-            var page = (cursor == null ? definitions : definitions.tailMap(cursor, false)).values().stream()
+            var matches = (cursor == null ? definitions : definitions.tailMap(cursor, false)).entrySet().stream()
+                    .filter(item -> item.getKey().toLowerCase(Locale.ROOT).contains(query)
+                            || item.getValue().title().toLowerCase(Locale.ROOT).contains(query))
+                    .map(item -> new Summary(item.getKey(), item.getValue().title(),
+                            active(item.getValue(), store.state(id(owner, item.getKey())))))
+                    .filter(summary -> matchesVersion(summary.active(), versionFilter))
                     .limit(PAGE_SIZE + 1).toList();
-            var records = page.stream().limit(PAGE_SIZE).map(definition -> {
-                String entryId = definition.definitionRef().id();
-                return new Summary(entryId, definition.title(), active(definition, store.state(id(owner, entryId))));
-            }).toList();
-            return new Page<>(records, page.size() > PAGE_SIZE ? records.getLast().entryId() : null);
+            if (matches.size() <= PAGE_SIZE) return new Page<>(matches, null);
+            var records = matches.subList(0, PAGE_SIZE);
+            return new Page<>(records, records.getLast().entryId());
         });
+    }
+
+    private static boolean matchesVersion(Active active, VersionFilter filter) {
+        if (filter == null) return true;
+        return switch (filter) {
+            case SYSTEM_DEFAULT -> active.selection() == Selection.SYSTEM_DEFAULT;
+            case PERSONAL -> active.selection() == Selection.PERSONAL;
+            case UNAVAILABLE -> !active.available();
+        };
     }
 
     public Mono<Detail> detail(Session session, Scope scope, String entryId, String cursor) {
@@ -73,7 +87,12 @@ public final class ActionConfigurationService {
             var history = store.history(id, entryId, before, PAGE_SIZE + 1);
             var page = history.stream().limit(PAGE_SIZE).map(History::revision).toList();
             String next = history.size() > PAGE_SIZE ? Long.toString(history.get(PAGE_SIZE - 1).position()) : null;
-            return new Detail(definition, Long.toString(state.version()), active(definition, state), new Page<>(page, next));
+            var active = active(definition, state);
+            var activeRevision = active.available() && active.ref() != null
+                    ? page.stream().filter(revision -> active.ref().equals(revision.ref())).findFirst()
+                            .orElseGet(() -> store.revision(id, entryId, active.ref()))
+                    : null;
+            return new Detail(definition, Long.toString(state.version()), active, new Page<>(page, next), activeRevision);
         });
     }
 

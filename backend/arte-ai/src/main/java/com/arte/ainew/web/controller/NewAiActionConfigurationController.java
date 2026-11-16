@@ -10,6 +10,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -40,7 +41,8 @@ public class NewAiActionConfigurationController {
         this.access = access;
     }
 
-    public record ListRequest(@NotNull Scope scope, String cursor) {
+    public record ListRequest(@NotNull Scope scope, String cursor, @Size(max = 100) String keyword,
+                              VersionFilter versionFilter) {
     }
 
     public record DetailRequest(@NotNull Scope scope, @NotBlank String entryId, String cursor) {
@@ -60,7 +62,8 @@ public class NewAiActionConfigurationController {
 
     @PostMapping("/listConfigurations")
     public Mono<ResultContext<Page<Summary>>> list(Authentication authentication, @Valid @RequestBody ListRequest request, Locale locale) {
-        return configurations.list(access.capture(authentication), request.scope(), request.cursor()).map(value -> success(value, locale));
+        return configurations.list(access.capture(authentication), request.scope(), request.cursor(),
+                request.keyword(), request.versionFilter()).map(value -> success(value, locale));
     }
 
     @PostMapping("/getConfiguration")

@@ -3,6 +3,8 @@ package com.arte.ainew.admission;
 import com.arte.ainew.api.entry.ActionConfigurations.Activate;
 import com.arte.ainew.api.entry.ActionConfigurations.Save;
 import com.arte.ainew.api.entry.ActionConfigurations.Selection;
+import com.arte.ainew.api.entry.ActionConfigurations.Summary;
+import com.arte.ainew.api.entry.ActionConfigurations.VersionFilter;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.entry.PreparedActionService;
@@ -73,6 +75,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.Assert.*;
 
@@ -501,6 +505,42 @@ public class ResourceContextIntegrationTest {
             };
 
     @Test
+    public void actionCatalogSearchesAndFiltersBeforeApplyingItsPageLimit() {
+        var additional = IntStream.rangeClosed(1, 21)
+                .mapToObj(number -> new ActionPresetDefinition(
+                        new DefinitionRef("action", "writing-" + number, "1"), "写作 " + number, Map.of(), List.of()))
+                .toArray(ActionPresetDefinition[]::new);
+        var configurations = preparedActions(additional).configurations();
+        var scope = new Scope("tenant", "workspace");
+        var first = configurations.list(ALICE_CONFIG, scope, null, " 写作 ", VersionFilter.SYSTEM_DEFAULT).block(WAIT);
+        var second = configurations.list(ALICE_CONFIG, scope, first.nextCursor(), "写作", VersionFilter.SYSTEM_DEFAULT).block(WAIT);
+        assertEquals(20, first.records().size());
+        assertEquals(1, second.records().size());
+        assertNull(second.nextCursor());
+        assertEquals(21, Stream.concat(first.records().stream(), second.records().stream()).map(Summary::entryId).distinct().count());
+
+        String entryId = second.records().getFirst().entryId();
+        var definition = second.records().getFirst().active().definitionRef();
+        var saved = configurations.save(ALICE_CONFIG, scope, entryId, "save-filter-test",
+                new Save("0", definition, null, null, Map.of())).block(WAIT);
+        configurations.activate(ALICE_CONFIG, scope, entryId, "activate-filter-test",
+                new Activate("1", Selection.PERSONAL, saved.savedRevision().ref())).block(WAIT);
+        var personal = configurations.list(ALICE_CONFIG, scope, null, " WRITING ", VersionFilter.PERSONAL).block(WAIT);
+        assertEquals(List.of(entryId), personal.records().stream().map(Summary::entryId).toList());
+        assertNull(personal.nextCursor());
+        assertTrue(personal.records().getFirst().active().available());
+        var detail = configurations.detail(ALICE_CONFIG, scope, entryId, "1").block(WAIT);
+        assertTrue(detail.history().records().isEmpty());
+        assertEquals(saved.savedRevision(), detail.activeRevision());
+        assertTrue(configurations.list(ALICE_CONFIG, scope, null, null, VersionFilter.UNAVAILABLE).block(WAIT).records().isEmpty());
+
+        jdbc.update("UPDATE arte_ai_action_configuration SET active_definition_version = '0' WHERE active_preset_id IS NOT NULL");
+        var unavailable = configurations.list(ALICE_CONFIG, scope, null, null, VersionFilter.UNAVAILABLE).block(WAIT);
+        assertEquals(List.of(entryId), unavailable.records().stream().map(Summary::entryId).toList());
+        assertFalse(unavailable.records().getFirst().active().available());
+    }
+
+    @Test
     public void nonArticleResourceUsesARegisteredListSchemaAndRetainsItsResponseOrder() {
         var noteSource = new MutableSource("note");
         fixture.authorization.resourceContexts(new ResourceContexts(List.of(noteSource)));
@@ -543,7 +583,7 @@ public class ResourceContextIntegrationTest {
         }
     }
 
-    private PreparedFeatures preparedActions() {
+    private PreparedFeatures preparedActions(ActionPresetDefinition... additional) {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-action-configuration-migration.sql"),
                 new ClassPathResource("arte-ai-action-preparation-migration.sql")).execute(db);
         var nodes = JsonNodeFactory.instance;
@@ -607,7 +647,8 @@ public class ResourceContextIntegrationTest {
                 "maxCharacters", new ActionPresetDefinition.Field("单条上限", integer, nodes.numberNode(8), 1, 100),
                 "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096),
                 "style", new ActionPresetDefinition.Field("风格", ActionPresetDefinition.Kind.TEXT, nodes.stringNode("简洁"), 0, 120)), List.of());
-        var configs = new ActionConfigurationService(List.of(definition, list), new JdbcActionConfigurationStore(db), transactions, scheduler);
+        var definitions = Stream.concat(Stream.of(definition, list), Stream.of(additional)).toList();
+        var configs = new ActionConfigurationService(definitions, new JdbcActionConfigurationStore(db), transactions, scheduler);
         var tickets = new JdbcPreparedActionStore(db, fixture.codec);
         var service = new DefaultPreparedActionService(List.of(
                         new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512),

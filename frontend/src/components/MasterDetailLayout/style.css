@@ -71,6 +71,24 @@
   cursor: default;
 }
 
+.master-detail-card-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 8px;
+}
+
+.master-detail-card-inline .master-detail-card-actions {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.master-detail-card-details {
+  grid-column: 1 / -1;
+  min-width: 0;
+  cursor: default;
+}
+
 .master-detail-layout .ant-card, .master-detail-layout .ant-card-body {
   min-width: 0;
 }

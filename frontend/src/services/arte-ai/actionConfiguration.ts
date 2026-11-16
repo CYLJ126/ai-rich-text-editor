@@ -23,6 +23,7 @@ export interface ActionRevision {
 }
 
 export type ActionSelection = 'SYSTEM_DEFAULT' | 'PERSONAL';
+export type ActionVersionFilter = ActionSelection | 'UNAVAILABLE';
 
 export interface ActionActive {
   selection: ActionSelection;
@@ -52,6 +53,7 @@ export interface ActionConfiguration {
   configurationVersion: string;
   active: ActionActive;
   history: ActionPage<ActionRevision>;
+  activeRevision?: ActionRevision | null;
 }
 
 export interface ActionConfigurationReceipt {
@@ -61,8 +63,9 @@ export interface ActionConfigurationReceipt {
   savedRevision: ActionRevision | null;
 }
 
-export function listActionConfigurations(scope: AiScope, cursor: string | null, options?: AiRequestOptions) {
-  return postResult<ActionPage<ActionSummary>>('action/listConfigurations', {scope, cursor}, options);
+export function listActionConfigurations(scope: AiScope, cursor: string | null, options?: AiRequestOptions,
+                                         filters?: {keyword?: string; versionFilter?: ActionVersionFilter}) {
+  return postResult<ActionPage<ActionSummary>>('action/listConfigurations', {scope, cursor, ...filters}, options);
 }
 
 export function getActionConfiguration(scope: AiScope, entryId: string, cursor: string | null, options?: AiRequestOptions) {
