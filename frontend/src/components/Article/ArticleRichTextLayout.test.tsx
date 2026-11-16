@@ -377,7 +377,7 @@ describe('原版文章内容页', () => {
     const modal = modalTitle.closest<HTMLElement>('[role="dialog"]');
     if (!modal) throw new Error('发布预览弹窗缺失');
     const preview = within(modal);
-    expect(preview.getByText('快照正文 3')).toBeInTheDocument();
+    expect(preview.getByText('快照正文 3').closest('.tiny-scrollbar')).toBeInTheDocument();
     expect(inline.queryByText('快照正文 3')).not.toBeInTheDocument();
     expect(deliveryRequest).not.toHaveBeenCalled();
     expect(copy).not.toHaveBeenCalled();
@@ -1360,19 +1360,22 @@ describe('原版文章内容页', () => {
       localStorage.removeItem(preference);
       openArticle();
       const body = await screen.findByText('原来的正文');
-      const host = body.closest('[data-show-scrollbar]');
-      expect(body.closest('.tiptap-editor-content')).toBeInTheDocument();
-      expect(host).toHaveAttribute('data-show-scrollbar', 'true');
+      const richContent = body.closest('.tiptap-editor-content');
+      const markdown = screen.getByLabelText('Markdown 正文');
+      expect(richContent).toHaveClass('tiny-scrollbar');
+      expect(markdown).toHaveClass('tiny-scrollbar');
 
       fireEvent.mouseEnter(screen.getByRole('button', {name: '文章快捷操作'}));
       fireEvent.click(screen.getByRole('menuitemcheckbox', {name: '内容滚动条', checked: true}));
-      expect(host).toHaveAttribute('data-show-scrollbar', 'false');
+      expect(richContent).not.toHaveClass('tiny-scrollbar');
+      expect(markdown).not.toHaveClass('tiny-scrollbar');
       expect(localStorage.getItem(preference)).toBe('false');
 
       cleanup();
       openArticle();
-      expect((await screen.findByText('原来的正文')).closest('[data-show-scrollbar]'))
-        .toHaveAttribute('data-show-scrollbar', 'false');
+      expect((await screen.findByText('原来的正文')).closest('.tiptap-editor-content'))
+        .not.toHaveClass('tiny-scrollbar');
+      expect(screen.getByLabelText('Markdown 正文')).not.toHaveClass('tiny-scrollbar');
     } finally {
       if (previous === null) localStorage.removeItem(preference);
       else localStorage.setItem(preference, previous);

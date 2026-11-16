@@ -1,5 +1,5 @@
 import {history} from '@umijs/max';
-import {Alert, Button, Drawer, Flex, Input, Modal, Select, Space, Tabs, Tag, Typography,} from 'antd';
+import {Alert, Button, ConfigProvider, Drawer, Flex, Input, Modal, Select, Space, Tabs, Tag, Typography,} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   type ChatTestConfig,
@@ -64,6 +64,18 @@ import {
   listWritingArticles,
 } from '@/services/arte-article/writing';
 import ArticleSources from './ArticleSources';
+
+export const articleAiCompactControlsTheme = {
+  components: {
+    Button: {controlHeight: 26, controlHeightSM: 26},
+    Select: {controlHeight: 26, controlHeightSM: 26},
+  },
+};
+
+const writingTaskSelectScroll = {
+  virtual: false,
+  classNames: {popup: {list: 'tiny-scrollbar'}},
+};
 
 const tasks: Record<ArticleAiTask, string> = {
   POLISH: '润色',
@@ -752,7 +764,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     ? `已同步草稿 v${base.draftRevision}`
     : `正式修订 ${base.revisionNo}`;
   const captureControls = (
-    <Space wrap>
+    <Space wrap className="article-ai-task-actions">
       <Button size="small" disabled={!props.clean} onMouseDown={event => event.preventDefault()}
               onClick={() => capture()}>
         使用当前选区
@@ -791,11 +803,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       }))}
     />
   );
+  const taskSelectScroll = props.inlineTasks ? writingTaskSelectScroll : undefined;
   const referenceChooser = (
     <Select
+      {...taskSelectScroll}
       aria-label="同空间参考文章"
       mode="multiple"
       maxCount={4}
+      maxTagCount={props.inlineTasks ? 'responsive' : undefined}
       placeholder="选择同空间参考文章（可选）"
       value={referenceIds}
       onChange={setReferenceIds}
@@ -832,7 +847,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           输出上限 {taskConfirmed.generation.maxOutputTokens} Token</Typography.Text>
       </Flex>}
     </Modal>
-      <div className="space-y-3">
+    <div className={props.inlineTasks ? 'article-ai-writing-tasks article-ai-task-stack' : 'space-y-3'}>
         {!props.inlineTasks && <div className="flex flex-wrap items-center gap-2">
           <Typography.Text strong>{props.title}</Typography.Text>
           <Tag>{target.scope.workspaceId}</Tag>
@@ -1073,46 +1088,47 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
               key: 'tasks',
               label: '写作任务',
               children: (
-                <div className="space-y-3">
-                  {!actionTask && <Select
-                    aria-label="写作动作"
-                    value={task}
-                    onChange={value => {
-                      setTask(value);
-                      setSummaryMode('formal');
-                      setPreview(undefined);
-                      if (props.inlineTasks) setSelectedOperation(undefined);
-                    }}
-                    options={Object.entries(tasks).map(([value, label]) => ({
-                      value,
-                      label,
-                    }))}
-                  />}
-                  {summaryChoice && <Select aria-label="摘要用途" value={summaryMode} onChange={setSummaryMode}
-                                            options={[
-                                              {value: 'formal', label: '正式文章摘要'},
-                                              {value: 'section', label: '章节摘要'},
-                                              {value: 'general', label: '普通总结'},
-                                            ]}/>}
-                  {!rangeTasks.has(taskKind) && taskKind !== 'SECTION_SUMMARY' && (
-                    <Select
-                      aria-label="任务资料范围"
-                      value={taskSelection.material}
-                      onChange={setMaterial}
-                      options={[
-                        {value: 'FULL', label: '整篇当前版本'},
-                        {value: 'RANGE', label: '当前选区'},
-                        {value: 'CHAPTER', label: '固定章节'},
-                      ]}
-                    />
-                  )}
-                  {taskSelection.material === 'CHAPTER' && chapterChooser}
-                  {!actionTask && referenceChooser}
-                  {(rangeTasks.has(task) || material === 'RANGE') && (
-                    <div>{captureControls}</div>
-                  )}
+                <div className={props.inlineTasks ? 'article-ai-task-stack' : 'space-y-3'}>
+                  {taskRow('article-ai-task-options', <>
+                    {!actionTask && <Select
+                      {...taskSelectScroll}
+                      aria-label="写作动作"
+                      value={task}
+                      onChange={value => {
+                        setTask(value);
+                        setSummaryMode('formal');
+                        setPreview(undefined);
+                        if (props.inlineTasks) setSelectedOperation(undefined);
+                      }}
+                      options={Object.entries(tasks).map(([value, label]) => ({
+                        value,
+                        label,
+                      }))}
+                    />}
+                    {summaryChoice && <Select aria-label="摘要用途" value={summaryMode} onChange={setSummaryMode}
+                                              options={[
+                                                {value: 'formal', label: '正式文章摘要'},
+                                                {value: 'section', label: '章节摘要'},
+                                                {value: 'general', label: '普通总结'},
+                                              ]}/>}
+                    {!rangeTasks.has(taskKind) && taskKind !== 'SECTION_SUMMARY' && (
+                      <Select
+                        aria-label="任务资料范围"
+                        value={taskSelection.material}
+                        onChange={setMaterial}
+                        options={[
+                          {value: 'FULL', label: '整篇当前版本'},
+                          {value: 'RANGE', label: '当前选区'},
+                          {value: 'CHAPTER', label: '固定章节'},
+                        ]}
+                      />
+                    )}
+                    {taskSelection.material === 'CHAPTER' && chapterChooser}
+                    {!actionTask && referenceChooser}
+                  </>)}
+                  {(rangeTasks.has(task) || material === 'RANGE') && <div>{captureControls}</div>}
                   {taskSelection.material === 'RANGE' && currentRange ? (
-                    <div className="space-y-2">
+                    <div className={props.inlineTasks ? 'article-ai-task-stack' : 'space-y-2'}>
                       <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap border-l-2 pl-3">
                         {currentRange.text}
                       </blockquote>
@@ -1161,7 +1177,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                     </div>
                   )}
                   {taskKind === 'SECTION_SUMMARY' && heading && !base.draftId && (
-                    <div className="space-y-2 rounded border p-2">
+                    <div className={`${props.inlineTasks ? 'article-ai-task-stack' : 'space-y-2'} rounded border p-2`}>
                       {section?.stale && (
                         <Tag color="gold">原章节有更新 · 摘要待更新</Tag>
                       )}
@@ -1236,42 +1252,44 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       writeValue(key('instruction'), event.target.value);
                     }}
                   />
-                  <Button
-                    type="primary"
-                    loading={working && !!pendingTask}
-                    disabled={
-                      !pendingTask &&
-                      (!taskReady ||
-                        (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
-                          ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
-                    }
-                    onClick={runTask}
-                  >
-                    {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要' : '确认资料并执行'}
-                  </Button>
-                  <Select
-                    aria-label="最近写作任务"
-                    placeholder="恢复最近任务"
-                    value={selectedOperation?.key}
-                    options={recent.flatMap((item) =>
-                      item.task
-                        ? [
-                          {
-                            value: item.key,
-                            label: `${tasks[item.task]} · ${item.acceptedAt ? new Date(item.acceptedAt).toLocaleString() : '受理待确认'}`,
-                          },
-                        ]
-                        : [],
-                    )}
-                    onChange={(value) => {
-                      const operation = recent.find(
-                        (item) => item.key === value,
-                      );
-                      if (operation?.invocationId)
-                        setSelectedOperation(operation);
-                      else if (operation) recoverTask(operation);
-                    }}
-                  />
+                  {taskRow('article-ai-task-row', <>
+                    <Button
+                      type="primary"
+                      loading={working && !!pendingTask}
+                      disabled={
+                        !pendingTask &&
+                        (!taskReady ||
+                          (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
+                            ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
+                      }
+                      onClick={runTask}
+                    >
+                      {pendingTask ? '核对并恢复原任务' : summaryAction ? '确认资料并生成摘要' : '确认资料并执行'}
+                    </Button>
+                    <Select
+                      aria-label="最近写作任务"
+                      placeholder="恢复最近任务"
+                      value={selectedOperation?.key}
+                      options={recent.flatMap((item) =>
+                        item.task
+                          ? [
+                            {
+                              value: item.key,
+                              label: `${tasks[item.task]} · ${item.acceptedAt ? new Date(item.acceptedAt).toLocaleString() : '受理待确认'}`,
+                            },
+                          ]
+                          : [],
+                      )}
+                      onChange={(value) => {
+                        const operation = recent.find(
+                          (item) => item.key === value,
+                        );
+                        if (operation?.invocationId)
+                          setSelectedOperation(operation);
+                        else if (operation) recoverTask(operation);
+                      }}
+                    />
+                  </>)}
                   {selectedOperation && !selectedOperation.invocationId && (
                     <Button
                       loading={working}
@@ -1340,7 +1358,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         )}
         {preview && (
           <section
-            className="space-y-2 rounded border p-3"
+            className={`${props.inlineTasks ? 'article-ai-task-stack' : 'space-y-2'} rounded border p-3`}
             aria-label="提案预览"
           >
             <Typography.Text strong>提案预览</Typography.Text>
@@ -1448,7 +1466,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                 onChange={(event) => setNewTitle(event.target.value)}
               />
             )}
-            <Space wrap>
+            <Space wrap className="article-ai-task-actions">
               <Button
                 type="primary"
                 loading={working}
@@ -1484,10 +1502,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                                 config={config} sources={references} agent={props.automationAgent}
                                 close={() => setAutomationOpen(false)}/>}
   </>;
-  return props.inlineTasks ? content : <Drawer
+  return props.inlineTasks ? <ConfigProvider theme={articleAiCompactControlsTheme}>{content}</ConfigProvider> : <Drawer
     title={summaryAction ? 'AI 生成摘要' : actionTask ? tasks[actionTask] : '文章 AI'}
     open={open} onClose={props.close} size="large" mask={false} focusable={{trap: false}}
   >{content}</Drawer>;
+
+  function taskRow(className: string, children: React.ReactNode) {
+    return props.inlineTasks ? <div className={className}>{children}</div> : children;
+  }
 
   function renderTasksAndChat(items: { key: string; label: string; children: React.ReactNode }[]) {
     if (props.inlineTasks) return items.find(item => item.key === 'tasks')?.children;
@@ -1988,7 +2010,7 @@ function ArticleExecution({
   return (
     <div className="space-y-2 rounded border p-3">
       {error && <Alert type="warning" title={error}/>}
-      <Space wrap>
+      <Space wrap className="article-ai-task-result-actions">
         <Tag>{status?.state ?? '读取执行状态'}</Tag>
         {status?.budgetState && (
           <Tag>

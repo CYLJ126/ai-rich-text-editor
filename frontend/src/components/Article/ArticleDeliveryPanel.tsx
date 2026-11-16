@@ -15,7 +15,6 @@ import ClipboardUtil from '@/utils/ClipboardUtil';
 import {i18nText} from '@/utils/i18n';
 import {ArticleSnapshot} from './ArticleSnapshot';
 import {errorText} from './ArticleDiscussionPanel';
-import styles from './RichTextEditor.less';
 
 type Item = { articleId: string; revisionNo: number; relationGeneration?: number };
 type Options = { articleId: string; revisionNo: number; relationGeneration: number; title: string; eligible: boolean };
@@ -180,7 +179,7 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
              }}
              classNames={{
                header: 'shrink-0',
-               body: `${styles.articleScrollbar} min-h-0 space-y-3 overflow-y-auto`,
+               body: 'tiny-scrollbar min-h-0 space-y-3 overflow-y-auto',
                footer: 'shrink-0'
              }}
              okText={publicationText('confirmDelivery')} cancelText={publicationText('cancelDelivery')}

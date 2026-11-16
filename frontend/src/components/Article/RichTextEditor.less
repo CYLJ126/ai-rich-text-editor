@@ -58,30 +58,6 @@
   }
 }
 
-.classicEditor[data-show-scrollbar='true'] :global(.tiptap-editor-content),
-.classicEditor[data-show-scrollbar='true'] :global(#raw-text),
-.articleScrollbar {
-  --article-scrollbar-color: var(--ant-color-border, #d9d9d9);
-  scrollbar-width: thin;
-  scrollbar-color: var(--article-scrollbar-color) transparent;
-
-  :global(.dark) & {
-    --article-scrollbar-color: var(--ant-color-border, #595959);
-  }
-
-  &::-webkit-scrollbar {
-    display: block;
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--article-scrollbar-color);
-    border: 2px solid transparent;
-    border-radius: 8px;
-    background-clip: padding-box;
-  }
-}
-
 .classicToolbar:global(.ant-splitter) {
   flex: 0 0 31px;
   height: 31px;

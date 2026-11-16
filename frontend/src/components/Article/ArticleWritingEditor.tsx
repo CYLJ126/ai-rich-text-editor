@@ -1228,8 +1228,10 @@ function EditorSession({
       })),
   ] : [];
 
-  const editorBody = <div className={`h-full min-h-0 min-w-0 flex-1 ${editorStyles.richTextArea}`}>
-    <div className="tiptap-editor-content" onClick={event => {
+  const renderEditorBody = (showScrollbar: boolean) => <div
+    className={`h-full min-h-0 min-w-0 flex-1 ${editorStyles.richTextArea}`}>
+    <div className={showScrollbar ? 'tiptap-editor-content tiny-scrollbar' : 'tiptap-editor-content'}
+         onClick={event => {
       if (!(event.target instanceof Element) || !editor?.state.selection.empty) return;
       const threadId = event.target.closest('[data-comment-thread]')?.getAttribute('data-comment-thread');
       if (!threadId) return;
@@ -1303,7 +1305,7 @@ function EditorSession({
                                onExport={currentDetail.exportable && !model.draft ? value => void exportArticle(value) : undefined}
                              markdownExportable={!!collaboration}
                              editable={editable} canWrite={canWrite} saving={status === 'saving'}
-                             richContent={editorBody} feedback={feedback}
+                               renderRichContent={renderEditorBody} feedback={feedback}
                              meta={{
                                createBy: currentDetail.authorLoginName || currentDetail.article.author,
                                createTime: currentDetail.createdAt,
@@ -1637,7 +1639,7 @@ function EditorSession({
       </nav>}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto"
            style={{display: format === 'markdown' ? 'none' : undefined}}>
-        {editorBody}
+        {renderEditorBody(false)}
       </div>
       {format !== 'rich' && <Input.TextArea value={markdown} aria-label="Markdown 正文"
                                             readOnly={!editable || !editing}

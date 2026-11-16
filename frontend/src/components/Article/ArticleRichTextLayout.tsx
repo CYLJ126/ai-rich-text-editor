@@ -94,7 +94,7 @@ interface Props {
   canWrite: boolean;
   saving: boolean;
   meta: React.ComponentProps<typeof ArticleMetaInfo>;
-  richContent: ReactNode;
+  renderRichContent: (showScrollbar: boolean) => ReactNode;
   feedback: ReactNode;
 }
 
@@ -130,7 +130,7 @@ export function ArticleRichTextLayout({
                                         canWrite,
                                         saving,
                                         meta,
-                                        richContent,
+                                        renderRichContent,
                                         feedback
                                       }: Props) {
   const {visible, toggleMenu} = useLayoutMenu();
@@ -291,7 +291,7 @@ export function ArticleRichTextLayout({
     },
   ];
   const paperStyle = {width: width || '100%', backgroundColor: background.backgroundColor || undefined};
-  return <div ref={containerRef} className={styles.classicEditor} data-show-scrollbar={showScrollbar}>
+  return <div ref={containerRef} className={styles.classicEditor}>
     <Splitter className={styles.classicToolbar}>
       <Splitter.Panel defaultSize="30%" min="10%" max="50%" className={styles.classicToolbarPanel}>
         <ToolbarButtonGroup buttons={operationButtons}/>
@@ -327,7 +327,7 @@ export function ArticleRichTextLayout({
         <div className={styles.classicPane} hidden={format === 'rich'}>
           <div className={styles.classicPaper} style={paperStyle}>
             <Input.TextArea id="raw-text" aria-label="Markdown 正文" variant="borderless"
-                            className={rawStyles.rawTextArea}
+                            className={showScrollbar ? `${rawStyles.rawTextArea} tiny-scrollbar` : rawStyles.rawTextArea}
                             value={markdown} readOnly={!editable || mode !== 'edit'}
                             onChange={event => onMarkdown(event.target.value)}
                             onPaste={onMarkdownPaste} style={{height: '100%', resize: 'none'}}/>
@@ -338,7 +338,7 @@ export function ArticleRichTextLayout({
                       resizable={format === 'split'} style={{overflow: 'hidden'}}>
         <div className={styles.classicPane} hidden={format === 'markdown'}>
           <div className={styles.classicPaper} style={paperStyle}>
-            {richContent}
+            {renderRichContent(showScrollbar)}
           </div>
           {editor && format !== 'markdown' && (richEditable || mode === 'revise') && !!bubbleButtons.length &&
             <BubbleToolbarButton editor={editor} editButtons={bubbleButtons} allowReadOnly={mode === 'revise'}/>}

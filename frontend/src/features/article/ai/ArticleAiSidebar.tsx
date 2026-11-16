@@ -1,4 +1,4 @@
-import {Alert, Button, Flex, Input, Select, Tabs, Typography} from 'antd';
+import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Typography} from 'antd';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
@@ -21,7 +21,7 @@ import {
   type NewArticleConversation,
 } from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
-import ArticleAiPanel, {type ArticleAiPanelProps} from './ArticleAiPanel';
+import ArticleAiPanel, {articleAiCompactControlsTheme, type ArticleAiPanelProps} from './ArticleAiPanel';
 import ArticleChatProposal, {
   ArticleChatProposalAction,
   articleRejection,
@@ -38,6 +38,12 @@ type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'share
 };
 
 const t = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;
+const settingsSelectProps = {
+  virtual: false,
+  classNames: {popup: {list: 'tiny-scrollbar'}},
+  maxTagCount: 'responsive' as const,
+};
+
 const conversationTitleTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -345,7 +351,8 @@ export default function ArticleAiSidebar(props: Props) {
         />)
       },
       {
-        key: 'settings', label: '会话配置', children: pane('settings', creation ?
+        key: 'settings', label: '会话配置', children: <ConfigProvider theme={articleAiCompactControlsTheme}>
+          {pane('settings', creation ?
           <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
                              onBusy={busy => setCreation(value => value && (busy ? 'submitting' : 'editing'))}
                              onClose={() => {
@@ -358,36 +365,38 @@ export default function ArticleAiSidebar(props: Props) {
                                setTitle('');
                                setSearchRevision(n => n + 1);
                                void open(id, 'messages');
-                             }}/> : <>
+                             }}/> : <Flex vertical gap={8} className="article-ai-settings">
             {conversation ? <>
-                <Input className="mb-2" aria-label="会话名称" value={conversation.title} readOnly/>
-                <ChatConversationDefaults key={conversation.conversationId} context={context}
-                                          conversationId={conversation.conversationId}
-                                          writable={writable} active={active && tab === 'settings'}/>
-              </> :
-            <Button onClick={() => setTab('directory')}>选择或创建会话</Button>}
-            {config && <Typography.Text type="secondary" className="my-2 block break-all">
+              <Input aria-label="会话名称" value={conversation.title} readOnly/>
+              <ChatConversationDefaults key={conversation.conversationId} context={context}
+                                        conversationId={conversation.conversationId}
+                                        writable={writable} active={active && tab === 'settings'}
+                                        selectProps={settingsSelectProps}/>
+            </> : <Button onClick={() => setTab('directory')}>选择或创建会话</Button>}
+              {config && <Typography.Text type="secondary" className="break-all">
               已应用 {appliedOption?.displayName} · {config.budgetRef}
             </Typography.Text>}
-          <details>
-            <summary>发送偏好 · 仅此浏览器</summary>
-            {limits && <Flex vertical gap={6}>
-              {([
-                ['maxInputTokens', '输入 Token 上限'], ['maxOutputTokens', '输出 Token 上限'], ['timeoutSeconds', '超时秒数'],
-              ] as const).map(([field, label]) => <label key={field}>{label}
-                <Input type="number" min={1} aria-label={label} value={limits[field]}
-                       disabled={!config || !!requestedModel} onChange={event =>
-                  setLimits({...limits, [field]: event.target.value})}/></label>)}
-              <Button disabled={!config || !!requestedModel || !editedParameters}
-                      onClick={saveParameters}>保存参数</Button>
-            </Flex>}
-          </details>
-          {conversation && <ArticleChatInfo context={context} conversation={conversation} articleTitle={props.title}
-                                            space={workspace?.name ?? target.scope.workspaceId}
-                                            onEnter={() => setTab('messages')}
-                                            active={active && tab === 'settings'} onOpen={() => props.onNavigate(() =>
-            history.push(`/AI/ChatNew?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`))}/>}
-        </>)
+              <details>
+                <summary>发送偏好 · 仅此浏览器</summary>
+                {limits && <Flex vertical gap={8} className="article-ai-settings-details">
+                  {([
+                    ['maxInputTokens', '输入 Token 上限'], ['maxOutputTokens', '输出 Token 上限'], ['timeoutSeconds', '超时秒数'],
+                  ] as const).map(([field, label]) => <label key={field}>{label}
+                    <Input type="number" min={1} aria-label={label} value={limits[field]}
+                           disabled={!config || !!requestedModel} onChange={event =>
+                      setLimits({...limits, [field]: event.target.value})}/></label>)}
+                  <Button disabled={!config || !!requestedModel || !editedParameters}
+                          onClick={saveParameters}>保存参数</Button>
+                </Flex>}
+              </details>
+              {conversation && <ArticleChatInfo context={context} conversation={conversation} articleTitle={props.title}
+                                                space={workspace?.name ?? target.scope.workspaceId}
+                                                onEnter={() => setTab('messages')}
+                                                active={active && tab === 'settings'}
+                                                onOpen={() => props.onNavigate(() =>
+                                                  history.push(`/AI/ChatNew?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`))}/>}
+            </Flex>)}
+        </ConfigProvider>
       },
       {
         key: 'messages',
@@ -447,7 +456,7 @@ function ArticleChatInfo({context, conversation, articleTitle, space, active, on
   articleTitle: string; space: string; active: boolean; onEnter: () => void; onOpen: () => void;
 }) {
   const execution = useConversationExecutionState(context.scope, conversation.conversationId, active);
-  return <Flex vertical gap={4}>
+  return <Flex vertical gap={8}>
     <Typography.Text>关联文章 {articleTitle} · {space}</Typography.Text>
     <Typography.Text>最近活动 {new Date(conversation.updatedAt).toLocaleString('zh-CN')}</Typography.Text>
     <Typography.Text>{execution.loading ? '正在核对会话状态…' : execution.error ? '会话状态待核对' : execution.state?.activeExecution ? '有活动执行' : '无活动执行'}</Typography.Text>
@@ -526,7 +535,8 @@ function CreateArticleChat({target, context, title, writable, busy, onBusy, onCl
     {restored.warning && <Alert type="warning" title={restored.warning}/>}
     {failure && <Alert type="warning" title={failure}/>}
     {!restored.value && !restored.warning && <>
-      <Select aria-label="新会话默认助手" placeholder="默认助手 · 无" allowClear loading={choices.loading}
+      <Select {...settingsSelectProps} aria-label="新会话默认助手" placeholder="默认助手 · 无" allowClear
+              loading={choices.loading}
               value={settings.assistant ? referenceKey(settings.assistant) : undefined}
               options={choices.assistants.map(item => ({
                 value: referenceKey(item.chatProfile),
@@ -536,7 +546,8 @@ function CreateArticleChat({target, context, title, writable, busy, onBusy, onCl
                 ...settings,
                 assistant: choices.assistants.find(item => referenceKey(item.chatProfile) === value)?.chatProfile ?? null
               })}/>
-      <Select mode="multiple" aria-label="新会话默认工具" placeholder="默认工具 · 无" loading={choices.loading}
+      <Select {...settingsSelectProps} mode="multiple" aria-label="新会话默认工具" placeholder="默认工具 · 无"
+              loading={choices.loading}
               value={settings.tools.map(referenceKey)}
               options={choices.tools.map(item => ({
                 value: referenceKey(toolBindingReference(item)),

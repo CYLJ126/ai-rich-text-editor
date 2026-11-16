@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Flex, Select, Typography} from 'antd';
+import {Alert, Button, Flex, Select, type SelectProps, Typography} from 'antd';
 import {
   applyChatDefaults,
   CHAT_DEFAULTS_CHANGED,
@@ -27,8 +27,9 @@ function readPendingDefaults(key: string) {
     ? {value: null, warning: '默认配置恢复记录无法读取。'} : saved;
 }
 
-export default function ChatConversationDefaults({context, conversationId, writable, active}: {
+export default function ChatConversationDefaults({context, conversationId, writable, active, selectProps}: {
   context: BrowserContext; conversationId: string; writable: boolean; active: boolean;
+  selectProps?: Pick<SelectProps, 'classNames' | 'maxTagCount' | 'virtual'>;
 }) {
   const target = storageKey(context, 'chat-defaults-apply', conversationId);
   const query = {scope: context.scope, conversationId};
@@ -139,14 +140,14 @@ export default function ChatConversationDefaults({context, conversationId, writa
 
   return <Flex vertical gap={8}>
     {saved.warning && <Alert type="warning" title="默认配置恢复记录无法读取，请检查浏览器存储。"/>}
-    <Select aria-label="会话默认助手" placeholder="默认助手 · 无" allowClear disabled={disabled}
+    <Select {...selectProps} aria-label="会话默认助手" placeholder="默认助手 · 无" allowClear disabled={disabled}
             loading={directory.loading} value={value?.assistant ? referenceKey(value.assistant) : undefined}
             options={assistantRefs.map(ref => ({value: referenceKey(ref), label: directory.assistantName(ref)}))}
             onChange={key => value && edit({
               ...value,
               assistant: assistantRefs.find(ref => referenceKey(ref) === key) ?? null
             })}/>
-    <Select mode="multiple" aria-label="会话默认工具" placeholder="默认工具 · 无" disabled={disabled}
+    <Select {...selectProps} mode="multiple" aria-label="会话默认工具" placeholder="默认工具 · 无" disabled={disabled}
             loading={directory.loading} value={value?.tools.map(referenceKey) ?? []}
             options={toolRefs.map(ref => ({value: referenceKey(ref), label: directory.toolName(ref)}))}
             onChange={keys => value && edit({
@@ -162,7 +163,7 @@ export default function ChatConversationDefaults({context, conversationId, writa
                        expectedVersion: applied!.version,
                        settings: draft!.settings
                      })}>保留我的选择</Button>}/>}
-    <Flex gap={8} wrap>
+    <Flex gap={8} wrap className="ainew-chat-defaults-actions">
       <Button onClick={apply} loading={loading}
               disabled={!writable || !applied || (!saved.value && (!draft || stale)) || !!saved.warning}>
         {saved.value ? '核对原默认配置操作' : '应用会话默认值'}
@@ -172,17 +173,19 @@ export default function ChatConversationDefaults({context, conversationId, writa
     </Flex>
     {confirmed && <details>
       <summary>已允许在相同范围内沿用</summary>
-      <div>模型 {confirmed.binding.id}@{confirmed.binding.version}</div>
-      <div>助手 {confirmed.effective.assistant ? directory.assistantName(confirmed.effective.assistant) : '无'}</div>
-      <div>工具 {confirmed.effective.tools.map(directory.toolName).join('、') || '无'}</div>
-      <div>账户 {confirmed.accountRefs.join('、')}</div>
-      <div>费用上限 {confirmed.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}</div>
-      <Button disabled={!writable || loading} onClick={() => void run(async signal => {
-        const revoked = await revokeConfirmedChatScope(query, confirmed.version, {signal});
-        signal.throwIfAborted();
-        await read(signal);
-        setNotice(revoked ? '已撤回沿用授权。' : '该确认范围已变更，请核对当前授权。');
-      })}>撤回沿用授权</Button>
+      <div className="ainew-chat-defaults-scope">
+        <div>模型 {confirmed.binding.id}@{confirmed.binding.version}</div>
+        <div>助手 {confirmed.effective.assistant ? directory.assistantName(confirmed.effective.assistant) : '无'}</div>
+        <div>工具 {confirmed.effective.tools.map(directory.toolName).join('、') || '无'}</div>
+        <div>账户 {confirmed.accountRefs.join('、')}</div>
+        <div>费用上限 {confirmed.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}</div>
+        <Button disabled={!writable || loading} onClick={() => void run(async signal => {
+          const revoked = await revokeConfirmedChatScope(query, confirmed.version, {signal});
+          signal.throwIfAborted();
+          await read(signal);
+          setNotice(revoked ? '已撤回沿用授权。' : '该确认范围已变更，请核对当前授权。');
+        })}>撤回沿用授权</Button>
+      </div>
     </details>}
     {notice && <Typography.Text role="status">{notice}</Typography.Text>}
   </Flex>;

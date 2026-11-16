@@ -43,8 +43,72 @@
   padding: 8px;
 }
 
+.article-ai-task-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.article-ai-task-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.article-ai-task-options > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.article-ai-task-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.article-ai-writing-tasks .article-ai-task-actions,
+.article-ai-writing-tasks .article-ai-task-result-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.article-ai-task-row > *,
+.article-ai-task-options > * {
+  min-width: 0;
+}
+
+.article-ai-writing-tasks .article-ai-task-actions > .ant-space-item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.article-ai-writing-tasks .article-ai-task-result-actions > .ant-space-item:has(> .ant-btn) {
+  flex: 1 1 auto;
+}
+
+.article-ai-writing-tasks .article-ai-task-actions .ant-btn,
+.article-ai-writing-tasks .article-ai-task-result-actions .ant-btn {
+  width: 100%;
+}
+
 .article-ai-fill .ainew-directory {
   height: 100%;
+}
+
+.article-ai-settings .ainew-chat-defaults-actions > .ant-btn {
+  flex: 1 0 auto;
+}
+
+.article-ai-settings-details,
+.article-ai-settings .ainew-chat-defaults-scope {
+  margin-top: 8px;
+}
+
+.article-ai-settings .ainew-chat-defaults-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 @container (max-width: 440px) {

@@ -64,6 +64,46 @@ body,
   }
 }
 
+.tiny-scrollbar {
+  --tiny-scrollbar-color: var(--ant-color-border, #d9d9d9);
+}
+
+.dark .tiny-scrollbar {
+  --tiny-scrollbar-color: var(--ant-color-border, #595959);
+}
+
+/* Select 的类名挂在列表外层，holder 负责滚动。 */
+.tiny-scrollbar,
+.tiny-scrollbar > :where(.ant-select-dropdown-list-holder) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tiny-scrollbar-color) transparent;
+}
+
+/* Chromium 需要将标准属性设为 auto，才会使用下方的像素尺寸。 */
+@supports selector(::-webkit-scrollbar) {
+  .tiny-scrollbar,
+  .tiny-scrollbar > :where(.ant-select-dropdown-list-holder) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+.tiny-scrollbar::-webkit-scrollbar,
+.tiny-scrollbar > :where(.ant-select-dropdown-list-holder)::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+
+.tiny-scrollbar::-webkit-scrollbar-thumb,
+.tiny-scrollbar > :where(.ant-select-dropdown-list-holder)::-webkit-scrollbar-thumb {
+  background: var(--tiny-scrollbar-color);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
+}
+
 .colorWeak {
   filter: invert(80%);
 }
