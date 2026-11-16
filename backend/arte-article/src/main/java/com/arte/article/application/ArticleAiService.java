@@ -593,6 +593,9 @@ public final class ArticleAiService {
             }
             Submit request = row.plan().request();
             String text = request.task() == null ? output : ArticleAiDocument.modelText(output);
+            if (request.task() == Task.CONTINUE || request.task() == Task.REWRITE) {
+                text = ArticleAiDocument.finalWritingText(text);
+            }
             if (text.isBlank()) {
                 throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
             }

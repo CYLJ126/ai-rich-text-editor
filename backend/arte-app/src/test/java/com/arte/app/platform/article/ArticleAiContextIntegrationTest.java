@@ -65,7 +65,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -351,8 +351,9 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void recoversLostAcceptanceAndCommitsOnlyProposalTextWithTheExactRangeAndReceipt(boolean editBeforeAdopting) {
+    @CsvSource({"REWRITE, false", "REWRITE, true", "CONTINUE, false"})
+    void recoversLostAcceptanceAndCommitsOnlyProposalTextWithTheExactRangeAndReceipt(ArticleAi.Task task, boolean editBeforeAdopting) {
+        boolean continuation = task == ArticleAi.Task.CONTINUE;
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -382,7 +383,7 @@ class ArticleAiContextIntegrationTest {
         when(aiReceipt.find(any(), any())).thenAnswer(call -> {
             ExecutionReceiptService.Query query = call.getArgument(0);
             assertEquals(requestDigest, query.requestDigest());
-            assertEquals(new DefinitionRef("action", "rewrite", "1"), query.action());
+            assertEquals(task.action(), query.action());
             return Mono.justOrEmpty(accepted.get());
         });
         var conversations = mock(ConversationService.class);
@@ -400,7 +401,8 @@ class ArticleAiContextIntegrationTest {
         var binding = new DefinitionRef("binding", "text", "1");
         var capability = new DefinitionRef("capability", "text", "1");
         var generationOptions = new GenerationOptions(128, null, null, List.of());
-        var request = new ArticleAi.Submit(ARTICLE, null, null, ArticleAi.Task.REWRITE, "改写", selection, List.of(), capability, binding,
+        String instruction = continuation ? "续写" : "改写";
+        var request = new ArticleAi.Submit(ARTICLE, null, null, task, instruction, selection, List.of(), capability, binding,
                 "budget", 2048, generationOptions, 30, null, true);
 
         assertThrows(RuntimeException.class, () -> ai.submit(actor, authentication, request, "operation").block(WAIT));
@@ -410,7 +412,7 @@ class ArticleAiContextIntegrationTest {
         assertEquals("durable-invocation", ai.lookup(actor, authentication, ARTICLE, "operation").block(WAIT).invocationId());
         assertEquals("durable-invocation", ai.submit(actor, authentication, request, "operation").block(WAIT).invocationId());
         assertEquals(1, calls.get());
-        assertEquals(new StructuredValue.StringValue("改写\n\n写作约定\n" + originalGuidance), actualAction.get().input().fields().get("instruction"));
+        assertEquals(new StructuredValue.StringValue(instruction + "\n\n写作约定\n" + originalGuidance), actualAction.get().input().fields().get("instruction"));
         assertEquals("paragraph-a:2:4", actualAction.get().target().rangeRef());
         assertEquals(List.of("paragraph-a:0:2", "paragraph-a:4:6"),
                 actualAction.get().references().stream().map(ResourceVersionRef::rangeRef).toList());
@@ -419,7 +421,7 @@ class ArticleAiContextIntegrationTest {
         var source = new SourceRef("citation", targetRef, ContentDigests.sha256("🙂"));
         var input = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
         var generation = new GenerationRequest(List.of(input), generationOptions, List.of(), new GenerationRequest.TextOutput(), List.of(source),
-                ArticleAi.Task.REWRITE.action());
+                task.action());
         ExecutionContext current = context("alice", SCOPE);
         var invocation = new Invocation(new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, generation,
                 new ExecutionOptions(current.deadline(), 1, 4096, 0, 0), current), requestDigest, null, "snapshot", null,
@@ -427,6 +429,9 @@ class ArticleAiContextIntegrationTest {
                 null, clock.instant(), clock.instant());
         String modelOutput = editBeforeAdopting ? "{\"text\":\"原建议\"}"
                 : "{\"citationId\":\"citation\",\"role\":\"TARGET\",\"text\":\"原建议\"}";
+        if (continuation) {
+            modelOutput = "- **先明确写作思路**：让段落自然衔接。\n\n新增内容如下：\n\n> 原建议";
+        }
         var result = new ModelResult("result", new ModelResult.ModelIdentity("fixture", "fixture", null),
                 List.of(new ChatMessage("output", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(modelOutput)), List.of(), null)),
                 ModelResult.FinishReason.STOP, true, null, Usage.unknown(), List.of(source));
@@ -452,7 +457,7 @@ class ArticleAiContextIntegrationTest {
         receiptFailure.set(false);
         var committed = adoption.adopt(actor, authentication, apply, meta).block(WAIT);
         assertEquals(ContentDigests.sha256(expected), committed.value().fragmentDigest());
-        assertEquals("开始" + expected + "结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
+        assertEquals("开始" + (continuation ? "🙂\n" : "") + expected + "结束", articles.revision(ARTICLE, 2).orElseThrow().plainText());
         assertEquals(committed.operationId(), adoption.adopt(actor, authentication, apply, meta).block(WAIT).operationId());
         assertEquals(committed.operationId(), adoption.receipt(actor, ARTICLE, meta.operationKey()).block(WAIT).operationId());
         assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->

@@ -63,7 +63,16 @@ class ArticleAiDocumentTest {
     @Test
     void continuationOnlyInsertsAtTheConfirmedEnd() {
         ArticleDocumentCodec.Document changed = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "续写"));
-        assertEquals("前🙂目标续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
+        assertEquals("前🙂目标\n续写后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
+        ArticleDocumentCodec.Document withBreak = codec.validate(ArticleAiDocument.replace(DOCUMENT, new Range("paragraph", 3, 5), true, "\r\n续写"));
+        assertEquals(changed.json(), withBreak.json());
+    }
+
+    @Test
+    void extractsAnExplicitFinalBodyWithoutFlatteningItsParagraphs() {
+        assertEquals("第一段\n\n第二段", ArticleAiDocument.finalWritingText("写作思路\n\n### **改写后的正文**：\n\n> 第一段\n>\n> 第二段"));
+        assertEquals("> 引自原文\n然后继续论述。", ArticleAiDocument.finalWritingText("> 引自原文\n然后继续论述。"));
+        assertEquals("", ArticleAiDocument.finalWritingText("写作思路\n\n新增内容如下：\n"));
     }
 
     @Test

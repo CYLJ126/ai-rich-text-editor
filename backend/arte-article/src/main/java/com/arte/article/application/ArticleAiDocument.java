@@ -35,6 +35,10 @@ final class ArticleAiDocument {
             .build();
     private static final Pattern JSON_FENCE = Pattern.compile("\\A```json\\h*\\R(.*)\\R```\\z",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern FINAL_BODY = Pattern.compile(
+            "(?m)^\\h*(?:#{1,6}\\h+)?(?:\\*\\*)?(?:新增内容如下|续写内容如下|续写正文|改写内容如下|改写后的正文)"
+                    + "(?:\\*\\*)?\\h*[:：](?:\\*\\*)?\\h*$");
+    private static final Pattern QUOTE_PREFIX = Pattern.compile("(?m)^\\h*>\\h?");
     private static final Pattern HEADING = Pattern.compile("^(#{1,6})[ \t]+(\\S.*)$");
     private static final Pattern BULLET = Pattern.compile("^[-*+][ \t]+(\\S.*)$");
 
@@ -65,6 +69,22 @@ final class ArticleAiDocument {
             // 保留不符合这两种包装的原始文本。
         }
         return output;
+    }
+
+    /**
+     * 只在模型明确标出成稿时剔除前面的写作说明。
+     */
+    static String finalWritingText(String output) {
+        String normalized = normalize(output);
+        Matcher label = FINAL_BODY.matcher(normalized);
+        if (!label.find()) {
+            return output;
+        }
+        String body = normalized.substring(label.end()).strip();
+        if (body.lines().filter(line -> !line.isBlank()).allMatch(line -> QUOTE_PREFIX.matcher(line).lookingAt())) {
+            return QUOTE_PREFIX.matcher(body).replaceAll("").strip();
+        }
+        return body;
     }
 
     static DocumentInput append(String canonical, String fragment) {
@@ -106,8 +126,12 @@ final class ArticleAiDocument {
     static DocumentInput replace(String canonical, Range range, boolean insert, String fragment) {
         ObjectNode document = (ObjectNode) JSON.readTree(canonical);
         ObjectNode node = textBlock(document, range.nodeId());
-        if (node == null || ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to()) == null) {
+        String selected = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
+        if (node == null || selected == null) {
             throw new ArticleFailure(STALE_ANCHOR);
+        }
+        if (insert && !selected.endsWith("\n") && !normalize(fragment).startsWith("\n")) {
+            fragment = "\n" + fragment;
         }
         int from = insert ? range.to() : range.from();
         int to = range.to();
