@@ -112,6 +112,7 @@ it('opens an overview only after selecting a card when the menu has no target', 
   expect(screen.queryByRole('region', {name: '配置详情测试'})).not.toBeInTheDocument();
   choose();
   expect(screen.getByText('编辑目标 B · overview')).toBeInTheDocument();
+  expect(screen.queryByLabelText('当前配置目标')).not.toBeInTheDocument();
   expect(retainWorkspaceSelection).not.toHaveBeenCalled();
   page.unmount();
   render(<Page/>);

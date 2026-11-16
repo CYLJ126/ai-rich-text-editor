@@ -79,6 +79,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -505,7 +506,16 @@ class ArticleAiContextIntegrationTest {
                 new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), oldActions,
                 mock(BindingManager.class), mock(ExecutionReceiptService.class), status, events, snapshots,
                 new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
-                .preparedActions(prepared, true, true);
+                .preparedActions(prepared);
+        when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
+            var definition = new DefinitionRef("action", call.getArgument(0), "2");
+            var activeTask = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition, null, true);
+            var include = tools.jackson.databind.node.BooleanNode.FALSE;
+            return Mono.just(new PreparedActionService.ActiveTask(activeTask, Map.of("includeBefore", include, "includeAfter", include)));
+        });
+        var available = ai.tasks(actor, auth, ARTICLE).block(WAIT);
+        assertEquals(List.of(ArticleAi.Task.CONTINUE, ArticleAi.Task.TITLE), available.stream().map(ArticleAi.TaskAvailability::task).toList());
+        assertTrue(available.stream().allMatch(ArticleAi.TaskAvailability::available));
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);

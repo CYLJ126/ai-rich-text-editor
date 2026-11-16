@@ -77,6 +77,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 public final class ArticleAiService {
 
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(12);
+    private static final List<Task> PREPARED_TASKS = List.of(Task.CONTINUE, Task.TITLE);
 
     private final ArticleAiStore operations;
     private final ArticleJdbcStore articles;
@@ -98,22 +99,19 @@ public final class ArticleAiService {
     private final NewAiProperties properties;
     private final Clock clock;
     private PreparedActionService preparedActions;
-    private List<Task> preparedTasks = List.of();
 
-    public ArticleAiService preparedActions(PreparedActionService service, boolean continuationEnabled, boolean titleEnabled) {
-        if (continuationEnabled || titleEnabled) operations.verifyActionPreparationSchema();
+    public ArticleAiService preparedActions(PreparedActionService service) {
+        operations.verifyActionPreparationSchema();
         this.preparedActions = Objects.requireNonNull(service);
-        this.preparedTasks = java.util.stream.Stream.of(continuationEnabled ? Task.CONTINUE : null, titleEnabled ? Task.TITLE : null)
-                .filter(Objects::nonNull).toList();
         return this;
     }
 
     public Mono<List<TaskAvailability>> tasks(TrustedActor actor, Authentication auth, Target target) {
         return database(() -> writing.get(actor, target)).then(Mono.defer(() -> {
-            if (preparedTasks.isEmpty()) return Mono.just(List.of());
+            if (preparedActions == null) return Mono.just(List.of());
             return readContext(auth, target, false, current -> {
                 sameActor(actor, current);
-                return Flux.fromIterable(preparedTasks).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
+                return Flux.fromIterable(PREPARED_TASKS).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
                         .map(value -> new TaskAvailability(task, true, null, value.action(),
                                 task == Task.CONTINUE && value.values().get("includeBefore").asBoolean(),
                                 task == Task.CONTINUE && value.values().get("includeAfter").asBoolean()))
@@ -200,7 +198,8 @@ public final class ArticleAiService {
     }
 
     private void requireNewPreparation(Task task) {
-        if (task == null || !preparedTasks.contains(task)) throw new ArticleFailure(CAPABILITY_NOT_READY);
+        requirePreparedActions();
+        if (task == null || !PREPARED_TASKS.contains(task)) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     private void requireBase(TrustedActor actor, Plan plan, boolean current) {

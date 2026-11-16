@@ -43,6 +43,17 @@ class PlatformProfileConfigurationTest {
     }
 
     @Test
+    void importsTheAiActionSwitchFromTheFilteredPlatformConfiguration() {
+        runner.run(context -> {
+            var source = context.getEnvironment().getPropertySources().stream()
+                    .filter(value -> value.getName().contains("platform/config/application.properties"))
+                    .findFirst().orElseThrow();
+            var enabled = source.getProperty("arte.ai-new-action.enabled");
+            assertTrue("true".equals(enabled) || "false".equals(enabled));
+        });
+    }
+
+    @Test
     void reviewedTestOverridesBindAllLimitsPoliciesAndTheOriginalFixedSubject() {
         runner.withUserConfiguration(BindingConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true",

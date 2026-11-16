@@ -117,22 +117,16 @@ class ArticleAiConfiguration {
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
                                       ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
                                       ObjectProvider<ArticleGovernanceService> governance, ObjectProvider<PreparedActionService> prepared,
-                                      ListableBeanFactory beans,
-                                      @org.springframework.beans.factory.annotation.Value("${arte.article.ai-prepared-continuation.enabled:false}")
-                                      boolean continuationEnabled,
-                                      @org.springframework.beans.factory.annotation.Value("${arte.article.ai-prepared-title.enabled:false}")
-                                      boolean titleEnabled) {
+                                      ListableBeanFactory beans) {
         var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
                 collections.getIfAvailable(), governance.getIfAvailable());
-        boolean enabled = continuationEnabled || titleEnabled;
-        var action = enabled ? prepared.getObject() : prepared.getIfAvailable();
+        var action = prepared.getIfAvailable();
         if (action == null) return service;
         if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
-            if (enabled) throw new IllegalStateException("Prepared article actions require a shared DataSource");
-            return service;
+            throw new IllegalStateException("Prepared article actions require a shared DataSource");
         }
-        return service.preparedActions(action, continuationEnabled, titleEnabled);
+        return service.preparedActions(action);
     }
 
     @Bean

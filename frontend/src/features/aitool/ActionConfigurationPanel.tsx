@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Card, Empty, Flex, Form, Input, InputNumber, Select, Spin, Switch, Tag, Typography} from 'antd';
+import {Alert, Button, Card, Empty, Flex, Form, Input, InputNumber, message, Select, Spin, Switch, Tag, Typography} from 'antd';
 import {z} from 'zod';
 import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
@@ -63,6 +63,7 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [messageApi, messageContext] = message.useMessage();
   const catalogRead = useRef<AbortController | null>(null);
   const historyRead = useRef<AbortController | null>(null);
   const pendingRef = useRef(pending);
@@ -192,7 +193,11 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
       }
       setLoaded(false);
       clearPending();
-      setNotice(operation.path === 'saveRevision' ? '个人版本已保存。可在版本列表中启用。' : '使用版本已更新。');
+      if (operation.path === 'saveRevision') {
+        void messageApi.success('个人版本已保存');
+      } else {
+        setNotice('使用版本已更新。');
+      }
       setEntry(operation.entryId);
       setReload(value => value + 1);
     } catch (reason) {
@@ -239,6 +244,7 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     action.definition.ranges.some(({lower, upper}) => Number(valueFor(lower)) > Number(valueFor(upper))));
   const disabled = !!pending || busy || blocked || !loaded;
   return <Flex vertical gap={16}>
+    {messageContext}
     {error && <Alert type="warning" showIcon title={error} action={<Button onClick={() => {
       setError('');
       setReload(value => value + 1);

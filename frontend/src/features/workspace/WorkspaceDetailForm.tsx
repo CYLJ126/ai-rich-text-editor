@@ -35,6 +35,7 @@ interface Props {
   onClosed?: () => void;
   onCancel?: () => void;
   onUnsafeChange?: (unsafe: boolean) => void;
+  showScopeIds?: boolean;
   tab?: WorkspaceTab;
   onTabChange?: (tab: WorkspaceTab) => void;
   focusedModel?: AiModel;
@@ -57,6 +58,7 @@ function Detail({
                   onClosed,
                   onCancel,
                   onUnsafeChange,
+                  showScopeIds,
                   tab,
                   onTabChange,
                   focusedModel, focusBudget
@@ -318,7 +320,12 @@ function Detail({
                                              items={[
                                                {
                                                  key: 'overview', label: '概览', children: <Flex vertical gap={12}>
-                                                   <Descriptions size="small" column={{xs: 1, sm: 2}} items={[
+                                                   <Descriptions size="small" column={showScopeIds ? 3 : {xs: 1, sm: 2}} items={[
+                                                     ...(showScopeIds ? [{
+                                                       key: 'tenantId',
+                                                       label: '租户ID',
+                                                       children: view.scope.tenantId
+                                                     }] : []),
                                                      {
                                                        key: 'identity',
                                                        label: '空间归属',
@@ -329,6 +336,11 @@ function Detail({
                                                        label: '我的关系',
                                                        children: workspaceRelationship(view) || '—'
                                                      },
+                                                     ...(showScopeIds ? [{
+                                                       key: 'workspaceId',
+                                                       label: '空间ID',
+                                                       children: view.scope.workspaceId
+                                                     }] : []),
                                                      {
                                                        key: 'role',
                                                        label: '我的角色',

@@ -1308,9 +1308,9 @@ v1 恢复、异常 JSON 与手工提取、资料范围变化、并发采纳和�
 `/undoContinuation` 以原采纳键确定撤销命令和反向修改，保留片段之外的后续编辑。插入片段或局部锚点变动、出现歧义时返回锚点冲突。
 
 部署顺序见 [AI 执行准备迁移](ARTE%20AI%20TOOL%20需求及设计.md#1775-第三步交付与启用)。
-另外应用[文章准备记录迁移](backend/arte-article/scripts/arte-article-ai-preparation-migration-mysql.sql)，再启用
-`arte.ai-new-action.enabled=true` 和 `arte.article.ai-prepared-continuation.enabled=true`。启用后文章 AI 沿用 AC6
-的能力和同库条件。 暂停新入口可关闭文章续写开关，AI 任务开关保持启用以读取和恢复已登记操作。
+另外应用[文章准备记录迁移](backend/arte-article/scripts/arte-article-ai-preparation-migration-mysql.sql)。
+在 `backend/profile/app.properties` 设置 `arte.ai-new-action.enabled=true` 后重新构建并重启应用。也可在启动时传入同名属性。
+该开关统一启用 AI 任务配置、新版续写和新版标题建议。文章执行沿用 AC6 的能力和同库条件。
 
 #### 10.10.7 第五步标题建议
 
@@ -1320,8 +1320,7 @@ v1 恢复、异常 JSON 与手工提取、资料范围变化、并发采纳和�
 结果使用 `writing-titles@1`。提案显示原有标题和有序候选。采纳请求提交结果摘要与候选序号，服务端从固定结果取出标题，在同一文章版本上执行标题更新。
 正文和其他元信息随原修订保留，编辑器原地同步。结果格式无效时可以查看可用的原始输出及失败原因。文章已更新时，重新按最新版本准备。
 
-第 5 步沿用第 3、4 步的表，无新增迁移。升级生成 Worker 和应用后，启用 `arte.ai-new-action.enabled` 及
-`arte.article.ai-prepared-title.enabled`。续写沿用独立的续写开关。
+第 5 步复用第 3、4 步的表。升级生成 Worker 和应用后，通过 `arte.ai-new-action.enabled=true` 同时启用续写和标题建议。
 
 ## 11. 事务、幂等与可靠任务
 

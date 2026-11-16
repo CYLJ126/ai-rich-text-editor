@@ -93,7 +93,8 @@ it('刷新后按原键查询丢失的保存回执', async () => {
 
   display();
   fireEvent.click(await screen.findByRole('button', {name: '确认原操作'}));
-  expect(await screen.findByText('个人版本已保存。可在版本列表中启用。')).toBeInTheDocument();
+  const feedback = await screen.findByText('个人版本已保存');
+  expect(feedback.closest('.ant-message-notice')).toBeInTheDocument();
   expect(actionConfigurationReceipt).toHaveBeenCalledWith(scope, 'continue', key, expect.anything());
   expect(writeActionConfiguration).toHaveBeenCalledTimes(1);
 });

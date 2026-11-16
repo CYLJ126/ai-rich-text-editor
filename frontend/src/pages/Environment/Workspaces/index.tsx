@@ -15,7 +15,6 @@ import ConfigurationBoundary, {
   useConfigurationFallback,
   useConfigurationNavigation
 } from '@/features/configuration/ConfigurationBoundary';
-import ConfigurationTarget from '@/features/configuration/ConfigurationTarget';
 import {sameScope} from '@/features/ainew/storage';
 import {
   type AiIntent,
@@ -192,7 +191,6 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
 
   if (closed) return <Alert type="warning" title="账号会话已结束，请重新登录后打开工作空间配置。"/>;
   return <ViewportPage className="personal-models-page workspace-configuration-page" label="工作空间配置">
-    <ConfigurationTarget name={creating ? '新建工作空间' : target?.name} scope={target?.scope} purpose="工作空间配置"/>
     <div className="workspace-configuration-content">
       <MasterDetailLayout
         label="工作空间管理" actions={[]}
@@ -295,6 +293,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
           : target ? <>
             <WorkspaceEntry key={keyOf(target.scope)} userId={userId} target={target}/>
             <WorkspaceDetailForm userId={userId} scope={target.scope} tab={targetTab} focusedModel={focusedModel}
+                                 showScopeIds
                                  focusBudget={task?.focus === 'budget'}
                                  onClosed={() => {
                                    setTarget(null);

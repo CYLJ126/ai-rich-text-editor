@@ -221,11 +221,17 @@ it('discards late details from a previous space and clears the form on logout', 
   vi.mocked(api.getWorkspace).mockImplementationOnce(() => new Promise(resolve => {
     finish = resolve;
   }));
-  const page = render(<WorkspaceDetailForm userId={userId} scope={scope}/>);
-  page.rerender(<WorkspaceDetailForm userId={userId} scope={{...scope, workspaceId: 'C'}}/>);
+  const page = render(<WorkspaceDetailForm userId={userId} scope={scope} showScopeIds/>);
+  page.rerender(<WorkspaceDetailForm userId={userId} scope={{tenantId: 'tenant-C', workspaceId: 'C'}} showScopeIds/>);
   await waitFor(() => expect(screen.getByLabelText('空间名称')).toHaveValue('空间 C'));
   await act(async () => finish(reply(view())));
   expect(screen.getByLabelText('空间名称')).toHaveValue('空间 C');
+  const overview = screen.getByRole('tabpanel', {name: '概览'});
+  const rows = within(within(overview).getByRole('table')).getAllByRole('row');
+  expect(rows.map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual([
+    ['租户IDtenant-C', '空间归属空间归属信息待更新', '我的关系—'],
+    ['空间IDC', '我的角色负责人', '空间状态正常'],
+  ]);
   act(() => window.dispatchEvent(new CustomEvent('arte-account-session-cleared', {detail: userId})));
   expect(screen.getByLabelText('空间名称')).toHaveValue('');
   expect(screen.queryByRole('tab', {name: 'AI 配置'})).not.toBeInTheDocument();

@@ -2402,10 +2402,10 @@ Invocation、ContextSnapshot 和原键回执。第 2 步以保存与启用分离
 「AI 工具 → AI 任务配置」已接入续写的系统默认、个人修订历史、保存和启用。保存新修订与切换生效版本各自使用幂等命令。生效指向按用户、空间及任务隔离，普通配置
 API 可按原键核对写结果。旧 TOOL 页签沿用已有绑定接口。
 
-目标环境先应用 [个人任务配置增量 DDL](backend/arte-ai/scripts/arte-ai-action-configuration-migration.sql)，再设置
-`arte.ai-new-action.enabled=true`。动作配置复用现有 `arte.ai-new.enabled`、`appDataSource`、平台空间 AI 使用授权及文章 AI
-装配。配置只需要当前空间的 AI 使用资格，模型调用与预算属于后续执行步骤。`continue@2` 在本步提供配置定义，文章生成链路按第
-3、4 步消费启用的版本。
+目标环境启用 `arte.ai-new-action.enabled=true` 前，应用[个人任务配置增量 DDL](backend/arte-ai/scripts/arte-ai-action-configuration-migration.sql)
+及[文章新版任务所需迁移](ARTE%20ARTICLE%20%E9%9C%80%E6%B1%82%E5%8F%8A%E8%AE%BE%E8%AE%A1.md#10106-第四步交付与启用)。
+该开关统一启用任务配置、新版续写和新版标题建议。动作配置复用现有 `arte.ai-new.enabled`、`appDataSource`、平台空间 AI 使用授权及文章 AI
+装配。配置只需要当前空间的 AI 使用资格，模型与预算用于实际执行。
 
 #### 17.7.5 第三步交付与启用
 
