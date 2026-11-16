@@ -12,6 +12,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.tag.ResourceTags.*;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
@@ -75,7 +76,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
 
     @Override
     public PageResult<Node> list(TrustedActor actor, Scope scope, String parentId, PageQuery page) {
-        optionalTagId(parentId, "parentId");
+        ResourceTags.optionalTagId(parentId, "parentId");
         return read(() -> {
             authorization.require(actor, workspace(scope, WORKSPACE_READ));
             if (parentId != null && tag(scope, parentId, false).state() != State.ACTIVE) {
@@ -108,7 +109,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
 
     @Override
     public Node get(TrustedActor actor, Scope scope, String tagId) {
-        tagId(tagId, "tagId");
+        ResourceTags.tagId(tagId, "tagId");
         return read(() -> {
             authorization.require(actor, workspace(scope, WORKSPACE_READ));
             return new Views(scope, false, true).node(tag(scope, tagId, false));
@@ -117,7 +118,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
 
     @Override
     public CommandReceipt<Node> create(TrustedActor actor, Scope scope, String parentId, String name, CommandMeta meta) {
-        optionalTagId(parentId, "parentId");
+        ResourceTags.optionalTagId(parentId, "parentId");
         String display = PlatformChecks.name(name);
         String normalized = normalize(display);
         return treeCommand(actor, scope, meta, "create", Arrays.asList(parentId, display), (operation, affected) -> {
@@ -125,7 +126,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
             uniqueName(scope, normalized, null);
             Tag created = new Tag(ids.nextId(), parentId, appendRank(scope, parentId), display, normalized,
                     State.ACTIVE, 0, actor.principal().subjectId(), now(), null);
-            tagId(created.id(), "tagId");
+            ResourceTags.tagId(created.id(), "tagId");
             store.insert(scope, created);
             markParent(affected, parentId);
             dictionaryChanged(actor, scope, "create", operation, created);
@@ -203,7 +204,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
     public CommandReceipt<Node> restore(TrustedActor actor, Scope scope, String tagId, String targetParentId,
                                         long expectedVersion, CommandMeta meta) {
         validateVersion(tagId, expectedVersion);
-        optionalTagId(targetParentId, "targetParentId");
+        ResourceTags.optionalTagId(targetParentId, "targetParentId");
         return treeCommand(actor, scope, meta, "restore", Arrays.asList(tagId, Long.toString(expectedVersion), targetParentId),
                 (operation, affected) -> {
                     Tag previous = requireVersion(scope, tagId, expectedVersion, State.ARCHIVED);
@@ -232,7 +233,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
         PlatformChecks.require(tagIds != null, "tagIds required");
         Set<String> requested = new TreeSet<>();
         for (String id : tagIds) {
-            tagId(id, "tagId");
+            ResourceTags.tagId(id, "tagId");
             requested.add(id);
         }
         ResourceTagAdapter adapter = adapter(target.resource().type());
@@ -244,7 +245,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
         fields.addAll(requested);
         // 范围门控与资源读取先于字典锁。字典命令在相同空间门控下执行。
         return tx.required(() -> guard.inCurrentTransaction(actor, List.of(readAccess), () ->
-                commands.execute(actor, meta, commandScope(target.scope()), "tag:bindings:set", BINDINGS_RECEIPT,
+                commands.execute(actor, meta, commandScope(target.scope()), "tag:bindings:set", ResourceTags.BINDINGS_RECEIPT,
                         Bindings.class, fields, () -> {
                         }, saved -> {
                             descriptor(adapter, target, true);
@@ -288,7 +289,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
 
     @Override
     public PageResult<ResourceRef> listResources(TrustedActor actor, Scope scope, String tagId, ResourceType type, PageQuery page) {
-        tagId(tagId, "tagId");
+        ResourceTags.tagId(tagId, "tagId");
         return read(() -> {
             authorization.require(actor, workspace(scope, WORKSPACE_READ));
             tag(scope, tagId, false);
@@ -343,7 +344,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
                                              List<String> fields, BiFunction<String, Set<String>, Tag> work) {
         List<AccessRequest> checks = List.of(workspace(scope, WORKSPACE_READ), workspace(scope, WORKSPACE_TAG_MANAGE));
         return tx.required(() -> guard.inCurrentTransaction(actor, checks, () ->
-                commands.execute(actor, meta, commandScope(scope), "tag:tree:" + action, TAG_RECEIPT, Node.class,
+                commands.execute(actor, meta, commandScope(scope), "tag:tree:" + action, ResourceTags.TAG_RECEIPT, Node.class,
                         fields, () -> {
                         }, saved -> {
                         }, operation -> {
@@ -484,7 +485,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
     }
 
     private static void validateVersion(String tagId, long version) {
-        tagId(tagId, "tagId");
+        ResourceTags.tagId(tagId, "tagId");
         PlatformChecks.version(version, "expectedVersion");
     }
 
