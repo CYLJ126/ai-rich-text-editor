@@ -1,7 +1,7 @@
 import {useQueries} from '@tanstack/react-query';
 import type {JSONContent} from '@tiptap/core';
 import {Button} from 'antd';
-import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import {readAttachment} from '@/services/arte-article/collaboration';
 import {supportsArticleSchema} from '@/services/arte-article/contract';
 import {type ArticleRevision, type ArticleTarget, getWritingRevision} from '@/services/arte-article/writing';
@@ -10,6 +10,7 @@ import {ArticleSnapshot} from './ArticleSnapshot';
 import type {useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleHistoryDiff} from './components/sidebar/HistorySidebar/ArticleHistoryDiff';
 import {draftMessage} from './ArticleDraftsPanel';
+import {ArticleAttachmentContext} from './extension/ArticleAttachmentView';
 
 export type ArticleVersionSelection = { kind: 'preview'; revision: number }
   | { kind: 'compare'; left: number; right: number; latestAtOpen: number }
@@ -32,6 +33,8 @@ function snapshotText(node: JSONContent): string {
     case 'inlineMath':
     case 'blockMath':
       return node.attrs?.latex ?? '';
+    case 'fileAttachment':
+      return node.attrs?.name ?? '';
     case 'image':
       return node.attrs?.alt ?? '';
     case 'text':
@@ -79,12 +82,17 @@ function VersionPreview({revision, target, draft}: {
   draft?: Extract<ArticleVersionSelection, { kind: 'draft' }>;
 }) {
   const number = draft?.revision ?? revision.summary.revisionNo;
+  const loadAttachment = useCallback((id: string, signal: AbortSignal) =>
+      readAttachment(target, id, number, draft?.draftId, signal),
+    [target, number, draft?.draftId]);
   return <article className="mx-auto w-full max-w-5xl p-4">
     <h2 className="my-2 break-words text-lg">{draft ? draftMessage('draftNumber', {number})
       : `R${number} · ${revision.summary.title || untitled()}`}</h2>
-    <ArticleSnapshot canonical={(draft?.document ?? revision.document).canonicalJson}
+    <ArticleAttachmentContext.Provider value={loadAttachment}>
+      <ArticleSnapshot canonical={(draft?.document ?? revision.document).canonicalJson}
                      referencedImage={(id, alt) => <VersionImage target={target} id={id} alt={alt}
                                                                  revision={number} draftId={draft?.draftId}/>}/>
+    </ArticleAttachmentContext.Provider>
   </article>;
 }
 

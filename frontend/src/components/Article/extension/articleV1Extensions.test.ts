@@ -83,6 +83,19 @@ describe('BasicWriting 新文章 Schema', () => {
     expect(() => schema.nodeFromJSON({type: 'doc', content: [{type: 'tableRow'}]}).check()).toThrow();
   });
 
+  it('round trips a private file with a non-ASCII name through the Markdown editor', () => {
+    const attachment = {type: 'fileAttachment', attrs: {attachmentId: 'asset-1', name: '设计稿 {v2}.pdf'}};
+    const editor = new Editor({
+      extensions: articleV1Extensions(),
+      content: {type: 'doc', content: [attachment]},
+    });
+    try {
+      expect(editor.markdown?.parse(editor.getMarkdown()).content?.[0]).toMatchObject(attachment);
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it('keeps new recovery scoped and does not open unknown schema versions for editing', () => {
     const scope = {tenantId: 'tenant', workspaceId: 'one'};
     expect(articleRecoveryKey('alice', scope, 'doc-1', 'tab-1'))

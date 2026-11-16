@@ -151,6 +151,16 @@ public final class ArticleDocumentCodec {
                 throw invalid();
             }
             attrs(node, spec);
+            if ("fileAttachment".equals(type)) {
+                JsonNode file = node.path("attrs");
+                String name = string(file.path("name"));
+                if (!file.hasNonNull("attachmentId") || name.isBlank() || name.length() > 200
+                        || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+                        || name.chars().anyMatch(Character::isISOControl)) {
+                    throw invalid();
+                }
+                plain.append(name);
+            }
             if ("text".equals(type)) {
                 String text = string(node.path("text"));
                 if (text.isEmpty()) {

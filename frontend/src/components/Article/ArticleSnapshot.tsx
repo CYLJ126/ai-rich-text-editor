@@ -2,6 +2,7 @@ import type {JSONContent} from '@tiptap/core';
 import {Fragment, type ReactNode} from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import {ArticleFileDownload} from './extension/ArticleAttachmentView';
 
 export function ArticleSnapshot({canonical, asset, referencedImage}: {
   canonical: string;
@@ -89,6 +90,8 @@ function render(node: JSONContent, asset?: (id: string) => string | undefined,
       const url = asset?.(id);
       return url ? <img src={url} alt={alt} referrerPolicy="no-referrer"/> : <p>［{alt}］</p>;
     }
+    case 'fileAttachment':
+      return <p><ArticleFileDownload id={node.attrs?.attachmentId} name={node.attrs?.name || '附件'}/></p>;
     case 'inlineMath':
     case 'blockMath': {
       const latex = node.attrs?.latex ?? '';

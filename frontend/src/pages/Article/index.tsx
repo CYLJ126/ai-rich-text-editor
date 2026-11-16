@@ -1,6 +1,6 @@
 import {useQueryClient} from '@tanstack/react-query';
 import {useLocation, useModel, useSearchParams} from '@umijs/max';
-import {Button, Spin} from 'antd';
+import {Alert, Button, Modal, Spin} from 'antd';
 import {lazy, Suspense, useLayoutEffect, useRef, useState} from 'react';
 import ArticleHome, {
   type ArticleHomeRef,
@@ -8,9 +8,12 @@ import ArticleHome, {
   useArticleHomeCapabilities
 } from '@/components/Article/ArticleHome';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
+import {ArticleWorkspacePicker} from '@/components/Article/ArticleWorkspacePicker';
+import {errorText} from '@/components/Article/ArticleDiscussionPanel';
+import type {WorkspaceSelection} from '@/components/Workspace';
 import ArticleCatalogSidebar from '@/components/Article/components/sidebar/ArticleCatalogSidebar';
 import type {CatalogChange} from '@/components/Article/components/sidebar/ArticleCatalogActions';
-import {readAddress} from '@/services/arte-article/collaboration';
+import {copyPublicArticle, readAddress} from '@/services/arte-article/collaboration';
 import type {ArticleTarget} from '@/services/arte-article/writing';
 import type {TagSelection} from '@/services/platform/resourceTags';
 import {i18nText} from '@/utils/i18n';
@@ -61,6 +64,8 @@ function ArticleWorkspace({userId}: { userId: string }) {
   const organization = capabilities?.writing && capabilities.organization;
   const openArticle = ({scope, articleId, nodeId}: ArticleHomeSelection) => {
     const next = new URLSearchParams(params);
+    next.delete('publicationId');
+    next.delete('publicationItem');
     next.set('articleId', articleId);
     next.set('tenantId', scope.tenantId);
     next.set('workspaceId', scope.workspaceId);
@@ -68,6 +73,11 @@ function ArticleWorkspace({userId}: { userId: string }) {
     if (nodeId) next.set('node', nodeId);
     else next.delete('node');
     setParams(next);
+  };
+  const openPublicCopy = (target: ArticleTarget) => {
+    void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+    void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
+    openArticle(target);
   };
   const openCatalogArticle = (article: ArticleTarget) => {
     if (article.articleId === articleId) return;
@@ -92,7 +102,8 @@ function ArticleWorkspace({userId}: { userId: string }) {
     setParams(next, {state: {fromArticleList: true}});
   };
   const closePublication = () => {
-    if (location.state?.fromArticleList === true) {
+    if (location.state && typeof location.state === 'object' && 'fromArticleList' in location.state
+      && location.state.fromArticleList === true) {
       window.history.back();
       return;
     }
@@ -132,21 +143,90 @@ function ArticleWorkspace({userId}: { userId: string }) {
       </ArticleSidebarLayout>
     </div>
     {publicationId &&
-      <PublicArticleReader id={publicationId} item={params.get('publicationItem')} onBack={closePublication}/>}
+      <PublicArticleReader key={publicationId} id={publicationId} item={params.get('publicationItem')}
+                           userId={userId} onBack={closePublication} onCopy={openPublicCopy}/>}
   </>;
 }
 
-function PublicArticleReader({id, item, onBack}: { id: string; item: string | null; onBack: () => void }) {
+interface CopySnapshot {
+  articleId: string;
+  generation: number;
+  title: string;
+}
+
+function PublicArticleReader({id, item, userId, onBack, onCopy}: {
+  id: string;
+  item: string | null;
+  userId: string;
+  onBack: () => void;
+  onCopy: (target: ArticleTarget) => void;
+}) {
   const height = useComponentHeight(0, 300);
   const back = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => back.current?.focus(), []);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [snapshot, setSnapshot] = useState<CopySnapshot>();
+  const [chooseWorkspace, setChooseWorkspace] = useState(false);
+  const [copy, setCopy] = useState<{ snapshot: CopySnapshot; workspace: WorkspaceSelection; key: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = useRef(false);
+
+  useLayoutEffect(() => {
+    active.current = true;
+    back.current?.focus();
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow
+        || event.data?.type !== 'article-publication-snapshot' || event.data?.id !== id) return;
+      const value = event.data.copy;
+      setSnapshot(value && typeof value.title === 'string' && typeof value.articleId === 'string'
+      && Number.isSafeInteger(value.generation) && value.generation > 0
+      && (!item || value.articleId === item) ? value : undefined);
+    };
+    window.addEventListener('message', receive);
+    return () => {
+      active.current = false;
+      window.removeEventListener('message', receive);
+    };
+  }, [id, item]);
+
+  const submit = async () => {
+    if (!copy || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const {workspace: {scope}, snapshot: {articleId, generation}, key} = copy;
+      const receipt = await copyPublicArticle(scope, id, articleId, generation, key);
+      if (active.current) onCopy({scope, articleId: receipt.value.articleId});
+    } catch (failure) {
+      if (active.current) setError(errorText(failure));
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  };
+
   const address = new URL(readAddress('publication', id));
   if (item) address.searchParams.set('article', item);
   return <div className="flex flex-col" style={{height}}>
-    <div className="border-b border-[var(--ant-color-border-secondary)] px-4 py-2">
+    <div className="flex justify-between gap-2 border-b border-[var(--ant-color-border-secondary)] px-4 py-2">
       <Button ref={back} onClick={onBack}>{i18nText('app.article.sidebar.catalog.public.back')}</Button>
+      {snapshot && <Button onClick={() => setChooseWorkspace(true)}>另存到我的空间</Button>}
     </div>
-    <iframe className="w-full min-h-0 flex-1 border-0" src={address.href}
+    <iframe ref={frame} className="w-full min-h-0 flex-1 border-0" src={address.href}
             title={i18nText('app.article.sidebar.catalog.public.reader')}/>
+    {chooseWorkspace && snapshot && <ArticleWorkspacePicker userId={userId} workspaces={[]} title="选择副本的工作空间"
+                                                            onClose={() => setChooseWorkspace(false)}
+                                                            onSelect={workspace => {
+                                                              setCopy({snapshot, workspace, key: crypto.randomUUID()});
+                                                              setChooseWorkspace(false);
+                                                              setError('');
+                                                            }}/>}
+    {copy && <Modal open title="另存到我的空间" okText="创建私有副本" cancelText="取消"
+                    confirmLoading={busy} cancelButtonProps={{disabled: busy}} closable={!busy}
+                    onCancel={() => {
+                      if (!busy) setCopy(undefined);
+                    }} onOk={() => void submit()}>
+      <p>将《{copy.snapshot.title || '未命名文章'}》的当前公开版本保存到「{copy.workspace.name}」的根目录。</p>
+      {error && <Alert type="error" title={error} showIcon/>}
+    </Modal>}
   </div>;
 }

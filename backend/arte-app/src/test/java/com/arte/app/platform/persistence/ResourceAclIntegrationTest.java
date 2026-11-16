@@ -616,9 +616,14 @@ class ResourceAclIntegrationTest {
                 tx, stores.workspaces(), stores.tenants(), services.writeGuard(), services.resources(), identity);
         ArticleWritingService writing = new ArticleWritingService(articles, codec, access, services.authorization(), services.writeGuard(),
                 services.resources(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(), ids, clock, sharing, attachments, deliveryStore);
+        ArticleOrganizationService organizationService = new ArticleOrganizationService(organization, articles,
+                access, services.authorization(), services.resources(), services.resources(), services.resources(),
+                stores.workspaceMembers(), sharing, commands, tx, codec, stores.outbox(), attachments, deliveryStore);
+        var locks = new WorkspaceGovernanceLocks(tx, stores.tenants(), stores.workspaces(), stores.tenantMembers(),
+                stores.workspaceMembers(), stores.preferences());
         return new CollaborationFixture(writing, new ArticleCollaborationService(collaboration, articles, organization, deliveryStore,
                 commands, services.resources(), tx), attachments, deliveries, new ArticleFileExchangeService(new ArticleExportStore(context),
-                articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity),
+                articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity, organizationService, deliveries, locks),
                 new ArticleSearchService(articles, deliveryStore, deliveries, searchStore, services.authorization(), tx, index),
                 new ArticleProjectionService(searchStore, articles, deliveryStore, commands, tx, stores.workspaces(), index), searchStore);
     }
@@ -875,6 +880,8 @@ class ResourceAclIntegrationTest {
         context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
         context.registerBean(DefaultResourceAccessService.class, services::resources);
         context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
+        context.getBeanFactory().registerSingleton("tenantMembershipStore", stores.tenantMembers());
+        context.getBeanFactory().registerSingleton("preferenceStore", stores.preferences());
         context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
         context.getBeanFactory().registerSingleton("workspaceStore", stores.workspaces());
         context.getBeanFactory().registerSingleton("tenantStore", stores.tenants());
@@ -908,7 +915,11 @@ class ResourceAclIntegrationTest {
     }
 
     private void allowArticleFiles() {
-        WorkspacePolicyViews.TenantPolicyView tenant = services.policies().getTenantPolicyView(alice, scope.tenantId());
+        allowArticleFiles(alice, scope);
+    }
+
+    private void allowArticleFiles(TrustedActor actor, Scope scope) {
+        WorkspacePolicyViews.TenantPolicyView tenant = services.policies().getTenantPolicyView(actor, scope.tenantId());
         PolicyRules original = tenant.policy().rules();
         Set<ResourceType> types = new HashSet<>(original.allowedCreationTypes());
         types.add(ARTICLE_ATTACHMENT);
@@ -917,10 +928,10 @@ class ResourceAclIntegrationTest {
         PolicyRules rules = new PolicyRules(types, original.extraCreationRoles(), original.guestAiAllowed(),
                 original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(),
                 original.allowedDestinations(), exports, original.egressTypes(), original.shareTargetKinds());
-        TenantPolicy updated = services.policies().updateTenantPolicy(alice, new TenantCommands.UpdateTenantPolicy(meta("files-tenant-policy"),
+        TenantPolicy updated = services.policies().updateTenantPolicy(actor, new TenantCommands.UpdateTenantPolicy(meta("files-tenant-policy"),
                 scope.tenantId(), tenant.tenantVersion(), tenant.policy().version(), rules, tenant.policy().membersMayCreateWorkspace())).value();
-        WorkspacePolicyViews.WorkspacePolicyView workspace = services.policies().getWorkspacePolicyView(alice, scope);
-        services.policies().updateWorkspacePolicy(alice, new WorkspaceCommands.UpdateWorkspacePolicy(meta("files-workspace-policy"),
+        WorkspacePolicyViews.WorkspacePolicyView workspace = services.policies().getWorkspacePolicyView(actor, scope);
+        services.policies().updateWorkspacePolicy(actor, new WorkspaceCommands.UpdateWorkspacePolicy(meta("files-workspace-policy"),
                 scope, workspace.workspaceVersion(), workspace.policy().version(), rules, updated.version()));
     }
 
@@ -1146,6 +1157,127 @@ class ResourceAclIntegrationTest {
             bad.finish();
             assertThrows(ArticleFailure.class, () -> fixture.files().preview(alice, scope, ExportFormat.ZIP, data.toByteArray()));
         }
+    }
+
+    @Test
+    void publicArticleCopyRequiresCurrentOptInAndCopiesOnlyTheDeliveredRevision() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        Scope destination = services.personal().initialize(bob, meta("bob-space")).value().workspace().scope();
+        allowArticleFiles(bob, destination);
+        byte[] image = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        String attachment = fixture.attachments().ticket(alice, scope, meta("copy-upload"), "photo.png",
+                "image/png", image.length, sha(image)).value().id();
+        fixture.attachments().complete(alice, scope, meta("copy-upload-bytes"), attachment, image);
+        var input = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                {"type":"doc","content":[{"type":"image","attrs":{"nodeId":"image","attachmentId":"%s"}}]}
+                """.formatted(attachment));
+        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("copy-source"), scope, null,
+                "公开标题", input)).value().articleId();
+        var target = new ArticleWriting.Target(scope, id);
+        var container = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
+        fixture.deliveries().changePolicy(alice, scope, meta("copy-tenant"), true, 0, true, false, null, Set.of());
+        fixture.deliveries().changePolicy(alice, scope, meta("copy-workspace"), false, 0, true, false, null, Set.of());
+        Delivery publication = fixture.deliveries().create(alice, meta("copy-publish"), container,
+                DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
+        assertFalse(fixture.deliveries().content(DeliveryKind.PUBLICATION, publication.id(), null).allowCopy());
+        assertThrows(ArticleFailure.class, () -> tx.required(() ->
+                fixture.files().copyPublication(bob, destination, meta("copy-denied"), publication.id(), 1, id)));
+        Delivery allowed = fixture.deliveries().change(alice, meta("copy-allow"), container, DeliveryKind.PUBLICATION,
+                publication.id(), publication.version(), "setCopy", null, List.of(), null, true).receipt().value();
+        assertTrue(fixture.deliveries().content(DeliveryKind.PUBLICATION, publication.id(), null).allowCopy());
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(bob, target));
+        fixture.writing().save(alice, new ArticleContracts.Save(meta("copy-private-head"), scope, id, 1,
+                ArticleContracts.SaveReason.MANUAL_SAVE, "未公开标题", articleDocument("未公开正文")));
+
+        final String copiedId;
+        final String operationId;
+        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
+                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"), null, () -> bob)) {
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class))
+                    .setControllerAdvice(new ArticleWritingErrors()).build();
+            var request = new ArticleCollaborationController.PublicationCopy(destination, publication.id(), 1, id);
+            var response = mvc.perform(post("/arte/article/publication/copy").contextPath("/arte")
+                            .header("Idempotency-Key", "copy-public").contentType(MediaType.APPLICATION_JSON)
+                            .content(new PlatformJson().write(request)))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            var payload = tools.jackson.databind.json.JsonMapper.builder().build().readTree(response.getContentAsByteArray());
+            copiedId = payload.path("data").path("value").path("articleId").asString();
+            operationId = payload.path("data").path("operationId").asString();
+        }
+        var newTarget = new ArticleWriting.Target(destination, copiedId);
+        var copy = fixture.writing().get(bob, newTarget);
+        assertEquals("公开标题", copy.article().title());
+        assertFalse(copy.document().canonicalJson().contains(attachment));
+        var json = tools.jackson.databind.json.JsonMapper.builder().build().readTree(copy.document().canonicalJson());
+        String copiedAsset = json.path("content").get(0).path("attrs").path("attachmentId").asString();
+        assertEquals("image/png", fixture.attachments().referenced(bob, newTarget, copiedAsset, 1, null).mediaType());
+        assertThrows(ArticleFailure.class, () -> fixture.writing().get(alice, newTarget));
+        assertEquals(1, count("arte_article_public_copy_source"));
+
+        Delivery disabled = fixture.deliveries().change(alice, meta("copy-disable"), container, DeliveryKind.PUBLICATION,
+                publication.id(), allowed.version(), "setCopy", null, List.of(), null, false).receipt().value();
+        assertThrows(ArticleFailure.class, () -> tx.required(() ->
+                fixture.files().copyPublication(bob, destination, meta("copy-after-disable"), publication.id(), 1, id)));
+        var replay = tx.required(() -> fixture.files().copyPublication(bob, destination, meta("copy-public"),
+                publication.id(), 1, id));
+        assertEquals(operationId, replay.operationId());
+        assertEquals(1, count("arte_article_public_copy_source"));
+        Delivery reenabled = fixture.deliveries().change(alice, meta("copy-reenable"), container, DeliveryKind.PUBLICATION,
+                publication.id(), disabled.version(), "setCopy", null, List.of(), null, true).receipt().value();
+        fixture.deliveries().change(alice, meta("copy-new-generation"), container, DeliveryKind.PUBLICATION,
+                publication.id(), reenabled.version(), "update", null, List.of(new ItemSelection(id, 2, null)), null);
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () -> tx.required(() ->
+                fixture.files().copyPublication(bob, destination, meta("copy-stale"), publication.id(), 1, id))).code());
+    }
+
+    @Test
+    void markdownArchiveAndBatchExportPreserveOrderAndProtectPrivateFiles() throws Exception {
+        CollaborationFixture fixture = collaborationFixture();
+        allowArticleFiles();
+        byte[] attachment = "<html>仅作为文件下载</html>".getBytes(StandardCharsets.UTF_8);
+        byte[] archive = archive(Map.of(
+                "project/a.md", "# 标题\n\n**重点** *[附件](../files/notes.html)*".getBytes(StandardCharsets.UTF_8),
+                "project/sub/b.markdown", "- 第二篇\n- 另一个条目".getBytes(StandardCharsets.UTF_8),
+                "files/notes.html", attachment));
+        assertThrows(ArticleFailure.class, () -> fixture.files().previewMarkdownArchive(alice, scope, archive));
+        allowFolderCreation();
+        var preview = fixture.files().previewMarkdownArchive(alice, scope, archive);
+        assertEquals(List.of("project/a.md", "project/sub/b.markdown"), preview.paths());
+        assertEquals(1, preview.attachmentCount());
+        var imported = fixture.files().importMarkdownArchive(alice, scope, meta("batch-import"), archive, preview.digest());
+        assertEquals(imported.operationId(), fixture.files().importMarkdownArchive(alice, scope,
+                meta("batch-import"), archive, preview.digest()).operationId());
+        assertEquals(2, count("arte_article_folder"));
+        assertEquals(2, count("arte_article_document"));
+        var first = new ArticleWriting.Target(scope, imported.value().articles().getFirst().articleId());
+        var second = new ArticleWriting.Target(scope, imported.value().articles().getLast().articleId());
+        var canonical = fixture.writing().get(alice, first).document().canonicalJson();
+        assertTrue(canonical.contains("fileAttachment"));
+        String file = jdbc.queryForObject("SELECT id FROM arte_article_attachment", String.class);
+        assertArrayEquals(attachment, fixture.attachments().referenced(alice, first, file, 1, null).bytes());
+        assertThrows(ArticleFailure.class, () -> fixture.attachments().referenced(bob, first, file, 1, null));
+        var selection = List.of(new ArticleFileExchangeService.ExportSelection(second.articleId(), 1),
+                new ArticleFileExchangeService.ExportSelection(first.articleId(), 1));
+        var result = tx.required(() -> fixture.files().exportMarkdownBatch(alice, scope, selection));
+        String markdown = new String(result.bytes(), StandardCharsets.UTF_8);
+        assertTrue(markdown.indexOf("# b") == 0 && markdown.indexOf("# a") > markdown.indexOf("第二篇"));
+        assertTrue(markdown.contains("**重点**") && markdown.contains("notes.html"));
+        assertThrows(PlatformException.class, () -> tx.required(() -> fixture.files().exportMarkdownBatch(bob, scope, selection)));
+        assertThrows(ArticleFailure.class, () -> fixture.files().previewMarkdownArchive(alice, scope,
+                archive(Map.of("../outside.md", "越界".getBytes(StandardCharsets.UTF_8)))));
+    }
+
+    private static byte[] archive(Map<String, byte[]> files) throws Exception {
+        var data = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(data)) {
+            for (var file : files.entrySet()) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(file.getKey()));
+                zip.write(file.getValue());
+                zip.closeEntry();
+            }
+        }
+        return data.toByteArray();
     }
 
     @Test

@@ -64,6 +64,7 @@ public final class PlatformJson {
                     Map.entry(ArticleCollaboration.ATTACHMENT_RESULT, ArticleCollaboration.Attachment.class),
                     Map.entry(ArticleCollaboration.DELIVERY_RESULT, ArticleCollaboration.Delivery.class),
                     Map.entry(ArticleCollaboration.EXPORT_RESULT, ArticleCollaboration.Export.class),
+                    Map.entry(ArticleCollaboration.IMPORT_BATCH_RESULT, ArticleCollaboration.ImportBatch.class),
                     Map.entry(ArticleCollaboration.POLICY_RESULT, ArticleDeliveryPolicy.Rule.class),
                     Map.entry(ArticleOrganization.RULE_RESULT, ArticleOrganization.RuleResult.class),
                     Map.entry("personal:view:v1", WorkspaceViews.PersonalWorkspaceView.class),

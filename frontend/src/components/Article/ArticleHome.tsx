@@ -542,6 +542,10 @@ export default function ArticleHome({
       {activeImport && importWorkspace && <ArticleWorkspaceCollaboration kind="import" scope={importWorkspace.scope}
                                                                          panelTitle={i18nText('app.article.article.articlehome.importTitle', {workspace: importWorkspace.name})}
                                                                          close={() => setImport()}
+                                                                         onImported={() => {
+                                                                           void queryClient.invalidateQueries({queryKey: ['article-home', userId]});
+                                                                           void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
+                                                                         }}
                                                                          onOpen={articleId => {
                                                                            if (!mounted.current || activeImport.credential !== currentAiCredential()) return;
                                                                            if (currentImport.current === activeImport) {

@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -8,6 +9,8 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleExportStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
+import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
+import com.arte.core.utils.platform.PlatformChecks;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
@@ -71,11 +74,16 @@ public final class ArticleFileExchangeService {
     private final PublicTransactionRunner tx;
     private final WorkspaceWriteGuard guard;
     private final IdentityProvider identities;
+    private final ArticleOrganizationService organization;
+    private final ArticleDeliveryService deliveries;
+    private final WorkspaceGovernanceLocks locks;
 
     public ArticleFileExchangeService(ArticleExportStore exports, ArticleJdbcStore articles, ArticleWritingService writing,
                                       ArticleAttachmentService attachments, ArticleDocumentCodec codec,
                                       ArticleOrganizationCommands commands, PublicTransactionRunner tx,
-                                      WorkspaceWriteGuard guard, IdentityProvider identities) {
+                                      WorkspaceWriteGuard guard, IdentityProvider identities,
+                                      ArticleOrganizationService organization, ArticleDeliveryService deliveries,
+                                      WorkspaceGovernanceLocks locks) {
         this.exports = exports;
         this.articles = articles;
         this.writing = writing;
@@ -85,6 +93,9 @@ public final class ArticleFileExchangeService {
         this.tx = tx;
         this.guard = guard;
         this.identities = identities;
+        this.organization = organization;
+        this.deliveries = deliveries;
+        this.locks = locks;
     }
 
     /**
@@ -177,10 +188,7 @@ public final class ArticleFileExchangeService {
                     for (ImportedFile file : input.files()) {
                         Entry entry = file.entry();
                         CommandMeta fileMeta = derived(operation, entry.id(), meta);
-                        Attachment ticket = attachments.ticket(actor, scope, fileMeta, entry.name(), entry.mediaType(),
-                                entry.size(), entry.digest()).value();
-                        attachments.complete(actor, scope, fileMeta, ticket.id(), file.payload());
-                        mapping.put(entry.id(), ticket.id());
+                        mapping.put(entry.id(), attachments.storePackaged(actor, scope, fileMeta, entry.name(), entry.mediaType(), file.payload()));
                     }
                     DocumentInput inputDocument = new DocumentInput(SCHEMA_VERSION, input.preview().canonicalJson());
                     DocumentInput document = ArticlePortableDocument.remap(inputDocument, mapping::get);
@@ -188,6 +196,144 @@ public final class ArticleFileExchangeService {
                             title, document, sharingConfirmation)).value();
                     return new Result<>(saved, saved.articleVersion());
                 });
+    }
+
+    public record BatchImportPreview(String digest, List<String> paths, List<String> warnings, int attachmentCount) {
+    }
+
+    public record ExportSelection(String articleId, long revisionNo) {
+        public ExportSelection {
+            ArticleContracts.resourceId(articleId);
+            if (revisionNo < 1) throw new IllegalArgumentException("revision required");
+        }
+    }
+
+    public BatchImportPreview previewMarkdownArchive(TrustedActor actor, Scope scope, byte[] bytes) {
+        if (!commands.allows(actor, scope, workspace(scope), ARTICLE_CREATE)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+        var archive = markdownArchive(bytes);
+        for (AccessRequest check : importGates(scope, archive)) {
+            if (!commands.allows(actor, scope, check.resource(), check.action())) {
+                throw new ArticleFailure(ACCESS_DENIED);
+            }
+        }
+        return new BatchImportPreview(ArticleAnchors.digest(bytes),
+                archive.documents().stream().map(ArticleMarkdownArchive.Document::path).toList(),
+                archive.warnings(), archive.assets().size());
+    }
+
+    public CommandReceipt<ImportBatch> importMarkdownArchive(TrustedActor actor, Scope scope, CommandMeta meta,
+                                                             byte[] bytes, String digest) {
+        if (!ArticleAnchors.digest(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
+        var archive = markdownArchive(bytes);
+        return commands.execute(actor, scope, meta, "article:import-markdown-archive", IMPORT_BATCH_RESULT, ImportBatch.class,
+                List.of(digest), importGates(scope, archive), result -> result.articles().forEach(article ->
+                        commands.requireCurrent(actor, scope, ref(new Target(scope, article.articleId())), ARTICLE_READ)),
+                operation -> {
+                    Map<String, String> folders = new HashMap<>();
+                    Map<String, String> assetIds = new HashMap<>();
+                    List<ImportedArticle> imported = new ArrayList<>();
+                    for (var asset : archive.assets()) {
+                        String id = attachments.storePackaged(actor, scope, derived(operation, "asset/" + asset.id(), meta),
+                                asset.name(), asset.mediaType(), asset.payload());
+                        assetIds.put(asset.id(), id);
+                    }
+                    for (var document : archive.documents()) {
+                        String folder = importFolder(actor, scope, meta, operation, folders, document.folders());
+                        DocumentInput input = ArticlePortableDocument.remap(document.input(), assetIds::get);
+                        var saved = writing.create(actor, new Create(derived(operation, "document/" + document.path(), meta),
+                                scope, folder, document.title(), input)).value();
+                        imported.add(new ImportedArticle(document.path(), saved.articleId()));
+                    }
+                    return new Result<>(new ImportBatch(List.copyOf(imported)), 0);
+                });
+    }
+
+    public CommandReceipt<SaveReceipt> copyPublication(TrustedActor actor, Scope scope, CommandMeta meta,
+                                                       String publicationId, long generation, String articleId) {
+        ArticleContracts.resourceId(articleId);
+        if (generation < 1) throw new IllegalArgumentException("content generation required");
+        Scope source = deliveries.publicCopyScope(publicationId);
+        locks.scopes(subject(actor), List.of(source, scope));
+        return commands.execute(actor, scope, meta, "article:publication:copy", SAVE_RESULT_SCHEMA, SaveReceipt.class,
+                List.of(publicationId, Long.toString(generation), articleId),
+                List.of(request(scope, workspace(scope), ARTICLE_CREATE)),
+                value -> commands.requireCurrent(actor, scope, ref(new Target(scope, value.articleId())), ARTICLE_READ),
+                operation -> {
+                    var snapshot = deliveries.publicCopySnapshot(publicationId, generation, articleId);
+                    Map<String, String> assetIds = new HashMap<>();
+                    for (String id : attachmentIds(snapshot.canonical())) {
+                        Binary asset = deliveries.copyAsset(snapshot, id);
+                        assetIds.put(id, attachments.storePackaged(actor, scope, derived(operation, "asset/" + id, meta),
+                                asset.name(), asset.mediaType(), asset.bytes()));
+                    }
+                    DocumentInput input = ArticlePortableDocument.remap(new DocumentInput(SCHEMA_VERSION,
+                            snapshot.canonical()), assetIds::get);
+                    var saved = writing.create(actor, new Create(derived(operation, "create", meta), scope,
+                            null, snapshot.title(), input)).value();
+                    Target target = new Target(scope, saved.articleId());
+                    deliveries.recordPublicCopy(target, snapshot);
+                    commands.changed(actor, scope, "article:publication:copied", operation, target.articleId(), saved.articleVersion());
+                    return new Result<>(saved, saved.articleVersion());
+                });
+    }
+
+    public Binary exportMarkdownBatch(TrustedActor actor, Scope scope, List<ExportSelection> items) {
+        if (items.isEmpty() || items.size() > 50
+                || items.stream().map(ExportSelection::articleId).distinct().count() != items.size()) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+        return guard.inCurrentTransaction(actor, items.stream()
+                .flatMap(item -> exportGates(new Target(scope, item.articleId())).stream()).toList(), () -> {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            for (ExportSelection item : items) {
+                var source = revision(new Target(scope, item.articleId()), item.revisionNo()).view();
+                String title = source.summary().title().replaceAll("\\R", " ");
+                String section = (bytes.size() == 0 ? "" : "\n\n---\n\n") + "# " + ArticlePortableDocument.escape(title)
+                        + "\n\n" + ArticlePortableDocument.markdown(source.document().canonicalJson());
+                byte[] part = section.getBytes(StandardCharsets.UTF_8);
+                if (bytes.size() + part.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+                bytes.writeBytes(part);
+            }
+            return new Binary("articles.md", "text/markdown;charset=UTF-8", bytes.toByteArray());
+        });
+    }
+
+    private ArticleMarkdownArchive.Parsed markdownArchive(byte[] bytes) {
+        var archive = ArticleMarkdownArchive.parse(bytes);
+        for (var document : archive.documents()) {
+            if (!document.folders().isEmpty() && organization == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
+            if (document.title().length() > 500) throw new ArticleFailure(INVALID_DOCUMENT);
+            document.folders().forEach(PlatformChecks::name);
+            ArticleAttachmentService.references(codec.validate(document.input()).json());
+        }
+        return archive;
+    }
+
+    private static List<AccessRequest> importGates(Scope scope, ArticleMarkdownArchive.Parsed archive) {
+        List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, workspace(scope), ARTICLE_CREATE)));
+        if (archive.documents().stream().anyMatch(document -> !document.folders().isEmpty())) {
+            checks.add(request(scope, workspace(scope), ARTICLE_FOLDER_CREATE));
+        }
+        if (!archive.assets().isEmpty()) checks.add(request(scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE));
+        return checks;
+    }
+
+    private String importFolder(TrustedActor actor, Scope scope, CommandMeta meta, String operation,
+                                Map<String, String> folders, List<String> parts) {
+        String parent = null;
+        for (int count = 1; count <= parts.size(); count++) {
+            String path = String.join("/", parts.subList(0, count));
+            String existing = folders.get(path);
+            if (existing == null) {
+                existing = organization.createFolder(actor, scope, derived(operation, "folder/" + path, meta),
+                        parts.get(count - 1), parent, 0).value().id();
+                folders.put(path, existing);
+            }
+            parent = existing;
+        }
+        return parent;
     }
 
     public CommandReceipt<Export> create(TrustedActor actor, Target target, CommandMeta meta, long revision, ExportFormat format) {
@@ -346,7 +492,8 @@ public final class ArticleFileExchangeService {
             String path = "attachments/" + entry.digest();
             paths.add(path);
             byte[] payload = required(archive, path);
-            ArticleAttachmentService.validateManifest(entry.name(), entry.mediaType(), entry.size(), entry.digest());
+            ArticleAttachmentService.validateManifest(entry.name(), entry.mediaType(), entry.size(), entry.digest(),
+                    ArticleAttachmentService.packagedLimit(entry.mediaType()));
             if (payload.length != entry.size() || !ArticleAnchors.digest(payload).equals(entry.digest())) {
                 throw new ArticleFailure(INVALID_DOCUMENT);
             }
@@ -368,7 +515,7 @@ public final class ArticleFileExchangeService {
                         || !name.equals("article.json") && !name.equals("manifest.json") && !name.matches("attachments/[a-f0-9]{64}")) {
                     throw new ArticleFailure(INVALID_DOCUMENT);
                 }
-                int cap = Math.min(remaining, name.startsWith("attachments/") ? ArticleAttachmentService.MAX_BYTES : MAX_BYTES);
+                int cap = Math.min(remaining, name.startsWith("attachments/") ? ArticleAttachmentService.MAX_PACKAGED_IMAGE_BYTES : MAX_BYTES);
                 byte[] payload = zip.readNBytes(cap + 1);
                 if (payload.length > cap) {
                     throw new ArticleFailure(LIMIT_EXCEEDED);
@@ -394,7 +541,7 @@ public final class ArticleFileExchangeService {
         return result;
     }
 
-    private static String decode(byte[] bytes) throws IOException {
+    static String decode(byte[] bytes) throws IOException {
         return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     }

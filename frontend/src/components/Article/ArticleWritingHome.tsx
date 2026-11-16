@@ -494,7 +494,7 @@ export function ArticleWritingHome({
                                                                     close={() => {
                                                                       setWorkspacePanel(undefined);
                                                                       if (workspacePanel === 'trash') load();
-                                                                    }} onOpen={id => {
+                                                                    }} onImported={load} onOpen={id => {
       setWorkspacePanel(undefined);
       openArticle(id);
     }}/>}

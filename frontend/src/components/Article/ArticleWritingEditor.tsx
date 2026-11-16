@@ -1119,12 +1119,14 @@ function EditorSession({
       for (const file of files) {
         const attachment = await uploadAttachment(target.scope, file);
         if (editor.isDestroyed || !editor.isEditable) return;
-        localFiles.current.set(attachment.id, {file, revision: readRevision, draftId});
-        const type = attachment.mediaType.split('/')[0];
+        const blob = file.slice(0, file.size, attachment.mediaType);
+        localFiles.current.set(attachment.id, {file: blob, revision: readRevision, draftId});
+        const type = attachment.mediaType === 'application/octet-stream' ? 'fileAttachment' : attachment.mediaType.split('/')[0];
         editor.chain().focus().insertContent({
           type, attrs: {
             nodeId: crypto.randomUUID(), attachmentId: attachment.id,
-            ...(type === 'image' ? {alt: attachment.name} : {})
+            ...(type === 'image' ? {alt: attachment.name} : {}),
+            ...(type === 'fileAttachment' ? {name: attachment.name} : {})
           }
         }).run();
       }
@@ -1362,6 +1364,12 @@ function EditorSession({
         if (canWrite && !versionOpen) void writing.save();
       }
     }}>
+    {collaboration && <input ref={input} type="file" hidden multiple aria-label="选择文章附件"
+                             onChange={event => {
+                               const files = Array.from(event.target.files ?? []);
+                               event.target.value = '';
+                               if (files.length) void upload(files);
+                             }}/>}
     {modalContext}
     {classicLayout ? <>
       <div className={versionOpen ? 'contents invisible' : 'contents'} inert={versionOpen} aria-hidden={versionOpen}>
@@ -1376,6 +1384,8 @@ function EditorSession({
                                coverDisabled={!canWrite || !clean}
                                onCover={editing && currentDetail.editable && !model.draft
                                  ? () => setCoverOpen(true) : undefined}
+                               onUploadAttachment={collaboration && canWrite && format !== 'markdown' && !versionOpen
+                                 ? () => input.current?.click() : undefined}
                                onImportRemoteImage={collaboration && canWrite && format !== 'markdown' && !versionOpen
                                  ? openRemoteImage : undefined}
                                importingImage={uploading}
@@ -1634,12 +1644,6 @@ function EditorSession({
         {canWrite &&
           <Button size="small" loading={uploading} onClick={() => input.current?.click()}>上传私有附件</Button>}
         {canWrite && <Button size="small" disabled={uploading} onClick={openRemoteImage}>导入远程图片</Button>}
-        <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/gif,audio/wav,video/mp4"
-               onChange={event => {
-                 const file = event.target.files?.[0];
-                 event.target.value = '';
-                 if (file) void upload([file]);
-               }}/>
         <Button size="small" onClick={() => setPanel('export')}>导出</Button>
         <Button size="small" disabled={!clean || !!model.draft}
                 onClick={() => setPanel('publication')}>公开发布</Button>

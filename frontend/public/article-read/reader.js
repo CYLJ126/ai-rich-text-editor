@@ -85,7 +85,24 @@
     return element;
   }
 
+  function publishCopyOption(copy) {
+    if (channel !== 'publications') return;
+    if (window.parent !== window) {
+      window.parent.postMessage({type: 'article-publication-snapshot', id, copy}, window.location.origin);
+      return;
+    }
+    document.getElementById('copy-publication')?.remove();
+    if (copy) {
+      const action = document.createElement('a');
+      action.id = 'copy-publication';
+      action.href = '/Article?' + new URLSearchParams({publicationId: id, publicationItem: copy.articleId});
+      action.textContent = '登录后另存到我的空间';
+      document.querySelector('main').append(action);
+    }
+  }
+
   async function load() {
+    publishCopyOption(null);
     status.hidden = false;
     status.textContent = '正在读取文章…';
     refresh.hidden = true;
@@ -122,6 +139,10 @@
       });
       status.hidden = true;
       content.replaceChildren(...articles);
+      if (snapshot.allowCopy && snapshot.items.length === 1) {
+        const {articleId, title} = snapshot.items[0];
+        publishCopyOption({articleId, title, generation: snapshot.contentGeneration});
+      }
       if (channel === 'publications' && query.has('article')) {
         articles.find(article => article.dataset.articleId === query.get('article'))?.scrollIntoView({block: 'start'});
       }

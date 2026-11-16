@@ -184,7 +184,7 @@ public class ArticleCollaborationController {
      * @param label 用于显示的标签
      */
     public record DeliveryRequest(Container source, DeliveryMode mode, Instant expiresAt, List<ItemSelection> items,
-                                  String label) {
+                                  String label, boolean allowCopy) {
     }
 
     /**
@@ -199,7 +199,7 @@ public class ArticleCollaborationController {
      */
     public record DeliveryChange(Container source, String id, long expectedVersion, DeliveryMode mode,
                                  List<ItemSelection> items,
-                                 String itemId) {
+                                 String itemId, Boolean allowCopy) {
     }
 
     /**
@@ -321,7 +321,7 @@ public class ArticleCollaborationController {
             }
             binary = attachments.referenced(actor, new Target(scope, articleId), id, revision, draftId);
         }
-        return ArticleBinaryResponse.file(binary, range, false);
+        return ArticleBinaryResponse.file(binary, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(binary.mediaType()));
     }
 
     /** 预览导入内容及格式提示。 */
@@ -342,6 +342,38 @@ public class ArticleCollaborationController {
         String title = java.net.URLDecoder.decode(encodedTitle, java.nio.charset.StandardCharsets.UTF_8);
         return mutate(actor -> files.commit(actor, new Scope(tenantId, workspaceId), meta(key), format, bytes,
                 digest, title, folderId, sharingConfirmation));
+    }
+
+    @PostMapping(path = "/imports/markdown-archive/preview", consumes = "application/octet-stream")
+    public ResultContext<?> previewMarkdownArchive(@RequestParam String tenantId, @RequestParam String workspaceId,
+                                                   HttpServletRequest request) {
+        return ResultContext.success(files.previewMarkdownArchive(actors.currentActor(), new Scope(tenantId, workspaceId),
+                read(request, ArticleFileExchangeService.MAX_BYTES)));
+    }
+
+    @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/octet-stream")
+    public ResultContext<?> importMarkdownArchive(@RequestHeader("Idempotency-Key") String key,
+                                                  @RequestParam String tenantId, @RequestParam String workspaceId,
+                                                  @RequestParam String digest, HttpServletRequest request) {
+        byte[] bytes = read(request, ArticleFileExchangeService.MAX_BYTES);
+        return mutate(actor -> files.importMarkdownArchive(actor, new Scope(tenantId, workspaceId), meta(key), bytes, digest));
+    }
+
+    public record PublicationCopy(Scope scope, String publicationId, long generation, String articleId) {
+    }
+
+    @PostMapping("/publication/copy")
+    public ResultContext<?> copyPublication(@RequestHeader("Idempotency-Key") String key, @RequestBody PublicationCopy body) {
+        return mutate(actor -> files.copyPublication(actor, body.scope(), meta(key), body.publicationId(), body.generation(), body.articleId()));
+    }
+
+    public record BatchMarkdownExport(Scope scope, List<ArticleFileExchangeService.ExportSelection> items) {
+    }
+
+    @PostMapping("/exports/markdown-batch")
+    public ResponseEntity<byte[]> exportMarkdownBatch(@RequestBody BatchMarkdownExport body) {
+        Binary file = tx.required(() -> files.exportMarkdownBatch(actors.currentActorInTransaction(), body.scope(), list(body.items())));
+        return ArticleBinaryResponse.file(file, null, true);
     }
 
     /** 为固定修订登记导出任务。 */
@@ -386,17 +418,17 @@ public class ArticleCollaborationController {
     public ResponseEntity<ResultContext<?>> createDelivery(@PathVariable String channel, @RequestHeader("Idempotency-Key") String key,
                                                            @RequestBody DeliveryRequest body) {
         ResultContext<?> result = mutate(actor -> deliveries.create(actor, meta(key), body.source(), kind(channel), body.mode(),
-                body.expiresAt(), body.label(), list(body.items())));
+                body.expiresAt(), body.label(), list(body.items()), body.allowCopy()));
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
     }
 
     /** 更新交付内容、凭据或状态。 */
-    @PostMapping({"/{channel:publication}/{operation:update|setMode|withdraw|revokeItem}",
+    @PostMapping({"/{channel:publication}/{operation:update|setMode|setCopy|withdraw|revokeItem}",
             "/sharing/{channel:links}/{operation:update|setMode|rotate|revoke|revokeItem}"})
     public ResponseEntity<ResultContext<?>> changeDelivery(@PathVariable String channel, @PathVariable String operation,
                                                            @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
         ResultContext<?> result = mutate(actor -> deliveries.change(actor, meta(key), body.source(), kind(channel), body.id(),
-                body.expectedVersion(), operation.equals("withdraw") ? "revoke" : operation, body.mode(), list(body.items()), body.itemId()));
+                body.expectedVersion(), operation.equals("withdraw") ? "revoke" : operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy()));
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
     }
 

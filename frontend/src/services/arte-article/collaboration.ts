@@ -49,6 +49,18 @@ export interface ImportPreview {
   attachmentCount: number;
 }
 
+export interface BatchImportPreview {
+  digest: string;
+  paths: string[];
+  warnings: string[];
+  attachmentCount: number;
+}
+
+export interface ImportedArticle {
+  path: string;
+  articleId: string;
+}
+
 export type FileFormat = 'JSON' | 'TEXT' | 'MARKDOWN' | 'ZIP';
 export type DeliveryMode = 'FIXED' | 'FOLLOW';
 export type Channel = 'publication' | 'sharing/links';
@@ -65,6 +77,7 @@ export interface Delivery {
   updateState: string;
   items: { articleId: string; revisionNo: number; title: string; deliverable: boolean }[];
   hasUnpublishedChanges: boolean;
+  allowCopy?: boolean;
 }
 
 export interface DeliveredArticle {
@@ -142,9 +155,28 @@ async function result<T>(response: Response): Promise<T> {
   return body.data;
 }
 
+const attachmentMedia: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  wav: 'audio/wav', mp3: 'audio/mpeg',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+};
+const supportedMedia = new Set(Object.values(attachmentMedia));
+const mediaAliases: Record<string, string> = {
+  'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav',
+  'audio/mp3': 'audio/mpeg', 'audio/x-mpeg': 'audio/mpeg',
+  'application/mp4': 'video/mp4', 'video/m4v': 'video/mp4', 'video/x-m4v': 'video/mp4',
+};
+
+function uploadMediaType(file: File) {
+  const extension = file.name.includes('.') ? file.name.split('.').at(-1)?.toLowerCase() ?? '' : '';
+  const fromName = Object.hasOwn(attachmentMedia, extension) ? attachmentMedia[extension] : undefined;
+  const type = Object.hasOwn(mediaAliases, file.type) ? mediaAliases[file.type] : file.type;
+  return fromName ?? (supportedMedia.has(type) ? type : 'application/octet-stream');
+}
+
 export async function uploadAttachment(scope: ArticleScope, file: File): Promise<Attachment> {
   if (!file.size || file.size > 8 * 1024 * 1024) throw new Error('附件大小必须在 1 字节至 8 MiB 之间');
-  const mediaType = file.type === 'audio/x-wav' || file.type === 'audio/wave' ? 'audio/wav' : file.type;
+  const mediaType = uploadMediaType(file);
   const uploaded = await collaborationWrite<Attachment>('attachments/createUpload', {
     scope, name: file.name, mediaType, size: file.size, digest: await digest(await file.arrayBuffer()),
   });
@@ -179,13 +211,50 @@ export async function commitImport(scope: ArticleScope, file: File, format: File
     file, key, title));
 }
 
+export async function previewMarkdownArchive(scope: ArticleScope, file: File): Promise<BatchImportPreview> {
+  if (!file.size || file.size > 24 * 1024 * 1024) throw new Error('导入文件大小必须在 1 字节至 24 MiB 之间');
+  return result(await authenticated('imports/markdown-archive/preview', scope, {}, undefined, file));
+}
+
+export async function importMarkdownArchive(scope: ArticleScope, file: File, digest: string, key: string) {
+  return result<CommandReceipt<{ articles: ImportedArticle[] }>>(await authenticated(
+    'imports/markdown-archive/commit', scope, {digest}, undefined, file, key));
+}
+
+export const copyPublicArticle = (scope: ArticleScope, publicationId: string, articleId: string, generation: number,
+                                  key: string) =>
+  collaborationWrite<{ articleId: string }>('publication/copy', {scope, publicationId, articleId, generation}, key);
+
+export async function downloadMarkdownBatch(scope: ArticleScope, items: { articleId: string; revisionNo: number }[]) {
+  const token = currentAiCredential();
+  if (!token) throw new Error('登录已失效');
+  const response = await fetch(`${ARTICLE_API}/exports/markdown-batch`, {
+    method: 'POST',
+    headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
+    body: JSON.stringify({scope, items}),
+    cache: 'no-store',
+  });
+  if (currentAiCredential() !== token) throw new Error('登录账户已切换');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.desc || body?.message || body?.msg || '批量导出未完成');
+  }
+  const file = await response.blob();
+  if (currentAiCredential() !== token) throw new Error('登录账户已切换');
+  downloadBlob(file, 'articles.md');
+}
+
 export async function downloadExport(scope: ArticleScope, job: ExportJob) {
   const response = await authenticated('exports/download', scope, {id: job.id});
   const extension = {JSON: 'json', MARKDOWN: 'md', TEXT: 'txt', ZIP: 'zip'}[job.format];
-  const url = URL.createObjectURL(await response.blob());
+  downloadBlob(await response.blob(), `article-r${job.revisionNo}.${extension}`);
+}
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `article-r${job.revisionNo}.${extension}`;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

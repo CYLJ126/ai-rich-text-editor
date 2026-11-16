@@ -21,7 +21,7 @@ import {
   listWritingArticles
 } from '@/services/arte-article/writing';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
-import {type Channel, collaborationWrite} from '@/services/arte-article/collaboration';
+import {type Channel, collaborationWrite, downloadMarkdownBatch} from '@/services/arte-article/collaboration';
 import {ArticleSharingPanel, describeRecipient} from './ArticleSharingPanel';
 import {useArticleOrganizationCommand} from './useArticleOrganizationCommand';
 
@@ -69,6 +69,7 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose, colla
   const [copySelection, setCopySelection] = useState<string[]>([]);
   const [folderCopy, setFolderCopy] = useState<{ items: ArticleSummary[]; page: number; more: boolean }>();
   const [selectedArticles, setSelectedArticles] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [batchFolder, setBatchFolder] = useState<string>();
   const [folderOptionCursor, setFolderOptionCursor] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<{ source: Container; channel: Channel }>();
@@ -289,6 +290,23 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose, colla
     }
   };
 
+  const exportSelected = async () => {
+    const selected = new Map(folderArticles.map(article => [article.articleId, article]));
+    const items = selectedArticles.flatMap(articleId => {
+      const article = selected.get(articleId);
+      return article ? [{articleId, revisionNo: article.revisionNo}] : [];
+    });
+    if (!items.length) return;
+    setExporting(true);
+    try {
+      await downloadMarkdownBatch(scope, items);
+    } catch (failure) {
+      report(failure);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const submitBatchMove = async () => {
     if (batchFolder === undefined || blocked) return;
     const articles = folderArticles.filter(article => selectedArticles.includes(article.articleId));
@@ -406,6 +424,9 @@ export function ArticleOrganizationPanel({scope, article, onOpen, onClose, colla
       {folderArticles.length > 0 && <div className="mt-3">
         <Button disabled={blocked || !selectedArticles.length} onClick={() => void loadDestinations()
           .then(() => setBatchFolder('')).catch(report)}>移动所选文章</Button>
+        {collaboration &&
+          <Button loading={exporting} disabled={blocked || !selectedArticles.length || selectedArticles.length > 50}
+                  onClick={() => void exportSelected()}>合并导出 Markdown</Button>}
         {collaboration && <Button danger disabled={blocked || !selectedArticles.length || selectedArticles.length > 50}
                                   onClick={() => modal.confirm({
                                     title: '将所选文章移入回收站？', content: '所选文章的公开发布和免登录链接会撤回。',

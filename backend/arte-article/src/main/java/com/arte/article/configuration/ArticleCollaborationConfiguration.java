@@ -7,12 +7,11 @@ import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
 import com.arte.core.api.access.ResourceRegistrationService;
+import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.workspace.PolicyStore;
-import com.arte.core.spi.workspace.TenantStore;
-import com.arte.core.spi.workspace.WorkspaceStore;
+import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -86,8 +85,13 @@ class ArticleCollaborationConfiguration {
                                                           ArticleWritingService writing, ArticleAttachmentService attachments,
                                                           ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
                                                           ArticlePersistenceContext context, WorkspaceWriteGuard guard,
-                                                          IdentityProvider identities) {
-        return new ArticleFileExchangeService(store, articles, writing, attachments, codec, commands, context.transactions(), guard, identities);
+                                                          IdentityProvider identities, ObjectProvider<ArticleOrganizationService> organization,
+                                                          ArticleDeliveryService deliveries, TenantStore tenants, WorkspaceStore workspaces,
+                                                          TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers,
+                                                          PreferenceStore preferences) {
+        var locks = new WorkspaceGovernanceLocks(context.transactions(), tenants, workspaces, tenantMembers, workspaceMembers, preferences);
+        return new ArticleFileExchangeService(store, articles, writing, attachments, codec, commands, context.transactions(), guard,
+                identities, organization.getIfAvailable(), deliveries, locks);
     }
 
     @Bean

@@ -125,6 +125,7 @@ create table if not exists arte_article_delivery
     credential_generation bigint                                            not null comment '免登录链接的凭据代次，用于判定旧会话是否失效',
     secret_digest         char(64) character set ascii collate ascii_bin    null     comment '免登录链接密钥的 SHA-256 十六进制摘要，公开发布为 NULL',
     expires_at            datetime(6)                                       null     comment '免登录链接到期时间（UTC），未设期限或公开发布时为 NULL',
+    allow_copy boolean not null default false comment '允许登录读者将单篇公开快照另存到自己的空间',
     label                 varchar(160)                                      not null comment '交付记录备注',
     owner_id              varchar(256)                                      not null comment '创建交付记录的稳定主体 ID',
     follow_actor          varchar(256)                                      null     comment '启用跟随的稳定主体 ID，固定模式为 NULL',
@@ -238,3 +239,34 @@ create table if not exists arte_article_delivery_asset
 )
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '按交付内容代次保存的公开派生附件';
+
+create table if not exists arte_article_public_copy_source
+(
+    tenant_id
+    varchar
+(
+    256
+) not null comment '副本租户 ID',
+    workspace_id varchar
+(
+    256
+) not null comment '副本工作空间 ID',
+    article_id varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '副本文章 ID',
+    publication_id varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '来源发布 ID',
+    source_article_id varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '来源文章 ID',
+    content_generation bigint not null comment '复制时的公开快照代次',
+    source_revision bigint not null comment '复制时的来源正文修订',
+    primary key
+(
+    article_id
+)
+    ) engine = InnoDB default charset = utf8mb4 comment '公开快照副本的来源记录';

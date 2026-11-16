@@ -1,4 +1,4 @@
-import {Alert, Button, DatePicker, Drawer, Input, message, Modal, Select, Space, Tag, Typography} from 'antd';
+import {Alert, Button, Checkbox, DatePicker, Drawer, Input, message, Modal, Select, Space, Tag, Typography} from 'antd';
 import type {Dayjs} from 'dayjs';
 import {useCallback, useEffect, useState} from 'react';
 import {
@@ -44,6 +44,7 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
   const [mode, setMode] = useState<DeliveryMode>('FIXED');
   const [expires, setExpires] = useState<Dayjs | null>(null);
   const [label, setLabel] = useState('');
+  const [allowCopy, setAllowCopy] = useState(false);
   const [choices, setChoices] = useState<Options[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [loadedRecords, setRecords] = useState<Delivery[]>([]);
@@ -128,7 +129,8 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
         mode: record?.mode ?? mode,
         expiresAt: record ? record.expiresAt : expires?.toISOString(),
         items,
-        label
+        label,
+        ...(!link && single && !record && allowCopy ? {allowCopy: true} : {})
       };
       const result = await articlePost<{ items: DeliveredArticle[] }>(`${channel}/preview`, body);
       setPreview({
@@ -146,11 +148,15 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
 
   const change = (record: Delivery, operation: string, text: string, fields?: object) => confirm.confirm({
     title: text,
-    content: operation === 'setMode' ? '当前已交付的内容保持到下一次更新。开启跟随后，有相应资格的编辑者保存正式修订可触发更新。' : undefined,
+    content: operation === 'setMode' ? '当前已交付的内容保持到下一次更新。开启跟随后，有相应资格的编辑者保存正式修订可触发更新。'
+      : operation === 'setCopy' && fields && 'allowCopy' in fields && fields.allowCopy
+        ? '登录读者可以从已发布内容创建独立的可编辑副本。' : undefined,
     onOk: () => run(operation, {source, id: record.id, expectedVersion: record.version, ...fields}),
   });
 
   const previewContent = preview && <>
+    {!link && single && preview.action === 'publish' && allowCopy &&
+      <Typography.Text>允许登录读者另存已发布的文章</Typography.Text>}
     {link && <Alert type="info" title="拿到此链接的人均可阅读，转发也会带来访问权限。"/>}
     {(activePublication?.mode ?? mode) === 'FOLLOW' &&
       <Alert type="info" title="有交付资格的编辑者保存正式修订可触发更新。"/>}
@@ -212,6 +218,10 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
         label: `${item.title || '未命名文章'} · 修订 ${item.revisionNo}${item.eligible ? '' : ' · 不可交付'}`,
         value: item.articleId, disabled: !item.eligible,
       }))}/>}
+      {!link && single && !records.length && <Checkbox checked={allowCopy} disabled={busy || !!preview}
+                                                       onChange={event => setAllowCopy(event.target.checked)}>
+        允许登录读者另存到自己的空间
+      </Checkbox>}
       {!inline && <>
         <Space wrap>
           <Select value={mode} onChange={setMode} options={options} style={{width: 190}}/>
@@ -261,6 +271,11 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
           {single && <Button size="small" disabled={busy} onClick={() => change(record, 'setMode',
             record.mode === 'FOLLOW' ? '切换为固定版本？' : '开启跟随最新？',
             {mode: record.mode === 'FOLLOW' ? 'FIXED' : 'FOLLOW'})}>切换模式</Button>}
+          {!link && single && <Button size="small" disabled={busy || !!preview}
+                                      onClick={() => change(record, 'setCopy',
+                                        record.allowCopy ? '关闭读者另存？' : '允许读者另存？', {allowCopy: !record.allowCopy})}>
+            {record.allowCopy ? '关闭读者另存' : '允许读者另存'}
+          </Button>}
           {link && <Button size="small" disabled={busy}
                            onClick={() => change(record, 'rotate', '重新生成链接并使旧链接失效？')}>重新生成</Button>}
           <Button danger size="small" disabled={busy} onClick={() => change(record, link ? 'revoke' : 'withdraw',

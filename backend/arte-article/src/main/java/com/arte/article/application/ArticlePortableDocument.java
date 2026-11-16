@@ -140,6 +140,7 @@ final class ArticlePortableDocument {
                     ? "mermaid" : node.path("attrs").path("language").asString(""));
             case "image", "audio", "video", "youtube" ->
                     "[媒体：" + escape(node.path("attrs").path("alt").asString("请使用文章包")) + "]";
+            case "fileAttachment" -> "[附件：" + escape(node.path("attrs").path("name").asString("附件")) + "]";
             case "table" -> "[表格]\n" + String.join("\n", children);
             case "tableRow" -> String.join(" | ", children);
             default -> "[结构：" + node.path("type").asString("") + "] " + inline;
@@ -163,7 +164,7 @@ final class ArticlePortableDocument {
         return value;
     }
 
-    private static String escape(String text) {
+    static String escape(String text) {
         return text.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("[", "\\[").replace("]", "\\]").replace("*", "\\*").replace("_", "\\_");
     }

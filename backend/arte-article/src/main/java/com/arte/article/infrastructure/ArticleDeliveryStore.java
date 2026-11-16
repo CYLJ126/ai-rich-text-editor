@@ -38,7 +38,7 @@ public final class ArticleDeliveryStore {
         return new Row(new Delivery(row.getString("id"), source, DeliveryKind.valueOf(row.getString("kind")),
                 DeliveryMode.valueOf(row.getString("mode")), row.getString("state"), row.getLong("version"),
                 row.getLong("content_generation"), time(row, "expires_at"), row.getString("label"),
-                time(row, "updated_at"), null), row.getLong("mode_epoch"), row.getLong("credential_generation"),
+                time(row, "updated_at"), null, List.of(), false, row.getBoolean("allow_copy")), row.getLong("mode_epoch"), row.getLong("credential_generation"),
                 row.getString("secret_digest"), row.getString("owner_id"), row.getString("follow_actor"));
     };
     private static final RowMapper<Item> ITEM = (row, index) -> new Item(row.getString("article_id"),
@@ -168,13 +168,13 @@ public final class ArticleDeliveryStore {
         Container source = view.source();
         jdbc.update("""
                         INSERT INTO arte_article_delivery(id,tenant_id,workspace_id,source_kind,source_id,kind,state,mode,mode_epoch,
-                        version,content_generation,credential_generation,secret_digest,expires_at,label,owner_id,follow_actor,published_at,updated_at)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        version,content_generation,credential_generation,secret_digest,expires_at,label,owner_id,follow_actor,published_at,updated_at,allow_copy)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, view.id(), source.scope().tenantId(), source.scope().workspaceId(), source.resource().type().value(),
                 source.resource().resourceId(), view.kind().name(), view.state(), view.mode().name(), row.epoch(), view.version(),
                 view.contentGeneration(), row.credentialGeneration(), row.secretDigest(), timestamp(view.expiresAt()),
                 view.label(), row.owner(), row.follower(),
-                view.kind() == DeliveryKind.PUBLICATION ? timestamp(view.updatedAt()) : null, timestamp(view.updatedAt()));
+                view.kind() == DeliveryKind.PUBLICATION ? timestamp(view.updatedAt()) : null, timestamp(view.updatedAt()), view.allowCopy());
         dirty(view);
     }
 
@@ -184,11 +184,11 @@ public final class ArticleDeliveryStore {
                         UPDATE arte_article_delivery SET
                         published_at=CASE WHEN kind='PUBLICATION' AND content_generation<>? THEN ? ELSE published_at END,
                         state=?,mode=?,mode_epoch=?,version=?,content_generation=?,
-                        credential_generation=?,secret_digest=?,follow_actor=?,updated_at=?
+                        credential_generation=?,secret_digest=?,follow_actor=?,updated_at=?,allow_copy=?
                         WHERE id=? AND version=?
                         """, view.contentGeneration(), timestamp(view.updatedAt()), view.state(), view.mode().name(),
                 row.epoch(), view.version(), view.contentGeneration(), row.credentialGeneration(), row.secretDigest(),
-                row.follower(), timestamp(view.updatedAt()), view.id(), expected) == 1;
+                row.follower(), timestamp(view.updatedAt()), view.allowCopy(), view.id(), expected) == 1;
         if (changed) {
             dirty(view);
         }
@@ -196,8 +196,12 @@ public final class ArticleDeliveryStore {
     }
 
     public List<Item> items(Delivery delivery) {
+        return items(delivery, false);
+    }
+
+    public List<Item> items(Delivery delivery, boolean current) {
         return jdbc.query("SELECT article_id,revision_no,relation_generation,revoked FROM arte_article_delivery_item "
-                        + "WHERE tenant_id=? AND workspace_id=? AND delivery_id=? AND content_generation=? ORDER BY position_no",
+                        + "WHERE tenant_id=? AND workspace_id=? AND delivery_id=? AND content_generation=? ORDER BY position_no" + lock(current),
                 ITEM, delivery.source().scope().tenantId(), delivery.source().scope().workspaceId(),
                 delivery.id(), delivery.contentGeneration());
     }
@@ -245,6 +249,15 @@ public final class ArticleDeliveryStore {
                 WHERE i.tenant_id=? AND i.workspace_id=? AND i.article_id=? AND i.revoked=FALSE AND d.state='ACTIVE'
                    AND (d.expires_at IS NULL OR d.expires_at>?) LIMIT 1
                 """, String.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), timestamp(now)).isEmpty();
+    }
+
+    public void recordPublicCopy(Target copy, Delivery delivery, Item item) {
+        jdbc.update("""
+                        INSERT INTO arte_article_public_copy_source(tenant_id,workspace_id,article_id,publication_id,
+                            source_article_id,content_generation,source_revision)
+                        VALUES(?,?,?,?,?,?,?)
+                        """, copy.scope().tenantId(), copy.scope().workspaceId(), copy.articleId(), delivery.id(),
+                item.articleId(), delivery.contentGeneration(), item.revisionNo());
     }
 
     public void asset(Delivery delivery, Item item, String attachment, Binary binary) {

@@ -281,6 +281,12 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     public Issued create(TrustedActor actor, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
                          Instant expiresAt, String label, List<ItemSelection> selection) {
+        return create(actor, meta, source, kind, mode, expiresAt, label, selection, false);
+    }
+
+    public Issued create(TrustedActor actor, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
+                         Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy) {
+        if (allowCopy) requireSinglePublication(source, kind);
         validateSelection(source, mode, selection);
         String name = label == null ? "" : label.strip();
         if (name.length() > 160) {
@@ -301,7 +307,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     List<Item> items = checkedItems(actor, source, kind, selection);
                     String secret = kind == DeliveryKind.LINK ? randomSecret() : null;
                     Instant now = commands.now();
-                    Delivery view = new Delivery(commands.id(), source, kind, mode, "ACTIVE", 0, 1, expiresAt, name, now, null);
+                    Delivery view = new Delivery(commands.id(), source, kind, mode, "ACTIVE", 0, 1,
+                            expiresAt, name, now, null, List.of(), false, allowCopy);
                     store.create(new Row(view, 0, 0, secret == null ? null : digest(secret), subject(actor),
                             mode == DeliveryMode.FOLLOW ? subject(actor) : null));
                     saveSnapshot(view, items);
@@ -314,6 +321,12 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     public Issued change(TrustedActor actor, CommandMeta meta, Container source, DeliveryKind kind, String id, long expected,
                          String operationKind, DeliveryMode mode, List<ItemSelection> selection, String itemId) {
+        return change(actor, meta, source, kind, id, expected, operationKind, mode, selection, itemId, null);
+    }
+
+    public Issued change(TrustedActor actor, CommandMeta meta, Container source, DeliveryKind kind, String id, long expected,
+                         String operationKind, DeliveryMode mode, List<ItemSelection> selection, String itemId,
+                         Boolean allowCopy) {
         ArticleContracts.resourceId(id);
         ArticleContracts.version(expected);
         if (itemId != null) {
@@ -322,6 +335,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         String operationName = switch (operationKind) {
             case "setMode" -> "set-mode";
             case "revokeItem" -> "revoke-item";
+            case "setCopy" -> "set-copy";
             case "update", "revoke", "rotate" -> operationKind;
             default -> throw new IllegalArgumentException("unknown delivery operation");
         };
@@ -334,6 +348,10 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         Scope scope = source.scope();
         List<String> fields = new ArrayList<>(fields(source, kind, mode, null, "", selection));
         fields.addAll(Arrays.asList(id, Long.toString(expected), operationKind, itemId));
+        if (operationKind.equals("setCopy")) {
+            requireSinglePublication(source, kind);
+            fields.add(Objects.requireNonNull(allowCopy, "copy permission required").toString());
+        }
         AtomicReference<String> issued = new AtomicReference<>();
         boolean reducing = operationKind.equals("revoke") || operationKind.equals("revokeItem");
         AccessRequest gate = reducing ? request(scope, workspace(scope), WORKSPACE_READ)
@@ -353,9 +371,12 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     String follower = old.follower();
                     DeliveryMode nextMode = prior.mode();
                     String state = prior.state();
+                    boolean copyAllowed = prior.allowCopy();
                     List<Item> items = null;
-                    if (!reducing) {
-                        deliveryRules(scope, kind, mode == null ? prior.mode() : mode, prior.expiresAt(), true, false);
+                    if (!reducing && !(operationKind.equals("setCopy") && Boolean.FALSE.equals(allowCopy))) {
+                        DeliveryMode checkedMode = operationKind.equals("setCopy") ? DeliveryMode.FIXED
+                                : mode == null ? prior.mode() : mode;
+                        deliveryRules(scope, kind, checkedMode, prior.expiresAt(), true, false);
                     }
                     switch (operationKind) {
                         case "update" -> {
@@ -376,6 +397,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                             follower = mode == DeliveryMode.FOLLOW ? subject(actor) : null;
                             epoch++;
                         }
+                        case "setCopy" -> copyAllowed = allowCopy;
                         case "revoke" -> {
                             state = "REVOKED";
                             credential++;
@@ -398,7 +420,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                         default -> throw new IllegalArgumentException("unknown delivery operation");
                     }
                     Delivery next = new Delivery(id, source, kind, nextMode, state, expected + 1, generation,
-                            prior.expiresAt(), prior.label(), commands.now(), null);
+                            prior.expiresAt(), prior.label(), commands.now(), null, List.of(), false, copyAllowed);
                     expect(store.update(new Row(next, epoch, credential, secret, old.owner(), follower), expected));
                     if (items != null) {
                         saveSnapshot(next, items);
@@ -442,7 +464,50 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         Delivery view = row.view();
         List<DeliveredArticle> result = currentItems(view).stream()
                 .map(item -> render(view.source().scope(), item, view)).toList();
-        return new DeliveryContent(id, view.contentGeneration(), result);
+        return new DeliveryContent(id, view.contentGeneration(), result, view.allowCopy());
+    }
+
+    Scope publicCopyScope(String id) {
+        ArticleContracts.resourceId(id);
+        return store.get(id, false).filter(row -> row.view().kind() == DeliveryKind.PUBLICATION)
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().source().scope();
+    }
+
+    record CopySnapshot(Delivery delivery, Item item, String title, String canonical) {
+    }
+
+    CopySnapshot publicCopySnapshot(String id, long generation, String articleId) {
+        tx.requireWritable();
+        Delivery delivery = store.get(id, true)
+                .filter(row -> row.view().kind() == DeliveryKind.PUBLICATION && row.view().state().equals("ACTIVE")
+                        && row.view().allowCopy() && row.view().source().resource().type().equals(ARTICLE))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        expect(delivery.contentGeneration() == generation && delivery.source().resource().resourceId().equals(articleId));
+        Scope scope = delivery.source().scope();
+        deliveryRules(scope, DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, true, false);
+        Target target = new Target(scope, articleId);
+        articles.head(scope.tenantId(), articleId, true).filter(head -> head.view().scope().equals(scope)
+                        && head.state().equals("ACTIVE") && head.restriction().equals("UNRESTRICTED"))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        Item item = store.items(delivery, true).stream().filter(value -> value.articleId().equals(articleId) && !value.revoked())
+                .findFirst().orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        var source = revision(target, item.revisionNo()).view();
+        return new CopySnapshot(delivery, item, source.summary().title(), source.document().canonicalJson());
+    }
+
+    Binary copyAsset(CopySnapshot snapshot, String attachmentId) {
+        return store.asset(snapshot.delivery(), snapshot.item(), attachmentId)
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    void recordPublicCopy(Target target, CopySnapshot snapshot) {
+        store.recordPublicCopy(target, snapshot.delivery(), snapshot.item());
+    }
+
+    private static void requireSinglePublication(Container source, DeliveryKind kind) {
+        if (kind != DeliveryKind.PUBLICATION || !source.resource().type().equals(ARTICLE)) {
+            throw new IllegalArgumentException("copy permission requires a single public article");
+        }
     }
 
     List<Item> currentPublicItems(String id) {
@@ -535,7 +600,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     checkItem(contributor, view.source(), view.kind(), new ItemSelection(target.articleId(), candidate.revisionNo(), null), true);
                 }
                 Delivery next = new Delivery(view.id(), view.source(), view.kind(), view.mode(), view.state(), view.version() + 1,
-                        view.contentGeneration() + 1, view.expiresAt(), view.label(), commands.now(), null);
+                        view.contentGeneration() + 1, view.expiresAt(), view.label(), commands.now(), null, List.of(), false, view.allowCopy());
                 saveSnapshot(next, List.of(item));
                 expect(store.update(new Row(next, locked.epoch(), locked.credentialGeneration(), locked.secretDigest(),
                         locked.owner(), locked.follower()), view.version()));
@@ -578,7 +643,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         }
         return new Delivery(delivery.id(), delivery.source(), delivery.kind(), delivery.mode(), delivery.state(),
                 delivery.version(), delivery.contentGeneration(), delivery.expiresAt(), delivery.label(), delivery.updatedAt(), state,
-                items, changed);
+                items, changed, delivery.allowCopy());
     }
 
     private TrustedActor currentActor(String subject, boolean current) {
@@ -698,7 +763,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 Binary original = attachments.requireReference(target, id, item.revisionNo(), null);
                 Binary derivative = raster(original);
                 total += derivative.bytes().length;
-                if (total > 16L * 1024 * 1024) {
+                if (total > ArticleAttachmentService.MAX_PACKAGED_IMAGE_BYTES) {
                     throw new ArticleFailure(LIMIT_EXCEEDED);
                 }
                 store.asset(delivery, item, id, derivative);
@@ -735,7 +800,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     private static void validatePublicContent(JsonNode node) {
         String type = node.path("type").asString("");
-        if (Set.of("youtube", "canvasBlock", "audio", "video").contains(type)
+        if (Set.of("youtube", "canvasBlock", "audio", "video", "fileAttachment").contains(type)
                 || type.equals("image") && node.path("attrs").path("attachmentId").asString(null) == null) {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
         }
@@ -748,7 +813,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                                          boolean current, boolean starting) {
         WorkspaceStateEnum state = (current ? workspaces.lock(scope) : workspaces.find(scope)).map(row -> row.state()).orElse(null);
         boolean reading = !starting && mode == DeliveryMode.FIXED;
-        if ((state != WorkspaceStateEnum.ACTIVE && !(reading && state == WorkspaceStateEnum.ARCHIVED)) || tenants.find(scope.tenantId()).filter(row -> row.state() == TenantStateEnum.ACTIVE).isEmpty()) {
+        if ((state != WorkspaceStateEnum.ACTIVE && !(reading && state == WorkspaceStateEnum.ARCHIVED)) || (current ? tenants.lock(scope.tenantId()) : tenants.find(scope.tenantId())).filter(row -> row.state() == TenantStateEnum.ACTIVE).isEmpty()) {
             throw new ArticleFailure(NOT_FOUND);
         }
         EffectiveRules rules = policies(scope, current).effective();

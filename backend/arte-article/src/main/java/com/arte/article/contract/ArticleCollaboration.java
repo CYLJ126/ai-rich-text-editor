@@ -21,6 +21,7 @@ public final class ArticleCollaboration {
     public static final String ATTACHMENT_RESULT = "article:attachment:v1";
     public static final String DELIVERY_RESULT = "article:delivery:v1";
     public static final String EXPORT_RESULT = "article:export:v1";
+    public static final String IMPORT_BATCH_RESULT = "article:import-batch:v1";
     public static final String POLICY_RESULT = "article:delivery-policy:v1";
 
     private ArticleCollaboration() {
@@ -186,16 +187,17 @@ public final class ArticleCollaboration {
      * @param updateState 交付条目的更新状态
      * @param items 本页或本次操作包含的条目
      * @param hasUnpublishedChanges 是否存在尚未进入交付的正式修订
+     * @param allowCopy 是否允许登录读者另存当前单篇公开快照
      */
     public record Delivery(String id, ArticleOrganization.Container source, DeliveryKind kind, DeliveryMode mode,
                            String state, long version, long contentGeneration, Instant expiresAt, String label,
                            Instant updatedAt, String updateState, List<DeliveredItemStatus> items,
-                           boolean hasUnpublishedChanges) {
+                           boolean hasUnpublishedChanges, boolean allowCopy) {
         public Delivery(String id, ArticleOrganization.Container source, DeliveryKind kind, DeliveryMode mode,
                         String state, long version, long contentGeneration, Instant expiresAt, String label,
                         Instant updatedAt, String updateState) {
             this(id, source, kind, mode, state, version, contentGeneration, expiresAt, label, updatedAt, updateState,
-                    List.of(), false);
+                    List.of(), false, false);
         }
     }
 
@@ -230,8 +232,15 @@ public final class ArticleCollaboration {
      * @param id 当前记录的标识
      * @param contentGeneration 读者可见内容的交付代次
      * @param items 本页或本次操作包含的条目
+     * @param allowCopy 是否允许登录读者另存当前单篇公开快照
      */
-    public record DeliveryContent(String id, long contentGeneration, List<DeliveredArticle> items) {
+    public record DeliveryContent(String id, long contentGeneration, List<DeliveredArticle> items, boolean allowCopy) {
+    }
+
+    public record ImportedArticle(String path, String articleId) {
+    }
+
+    public record ImportBatch(List<ImportedArticle> articles) {
     }
 
     /**

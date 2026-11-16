@@ -24,6 +24,7 @@
     "image",
     "audio",
     "video",
+    "fileAttachment",
     "youtube",
     "blockMath",
     "mermaid",
@@ -38,7 +39,8 @@
     "image",
     "audio",
     "video",
-    "link"
+    "link",
+    "fileAttachment"
   ],
   "nodes": {
     "paragraph": {
@@ -390,6 +392,29 @@
           "default": null,
           "valueType": "string",
           "nullable": true
+        }
+      }
+    },
+    "fileAttachment": {
+      "content": "",
+      "group": "block",
+      "marks": null,
+      "inline": false,
+      "attrs": {
+        "nodeId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "attachmentId": {
+          "default": null,
+          "valueType": "stableId",
+          "nullable": true
+        },
+        "name": {
+          "default": "附件",
+          "valueType": "string",
+          "nullable": false
         }
       }
     },

@@ -52,8 +52,15 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleAttachmentService {
 
     public static final int MAX_BYTES = 8 * 1024 * 1024;
+    static final int MAX_PACKAGED_IMAGE_BYTES = 16 * 1024 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Set<String> MEDIA = Set.of("image/png", "image/jpeg", "image/gif", "audio/wav", "video/mp4");
+    public static final String DOWNLOAD_MEDIA_TYPE = "application/octet-stream";
+    private static final Map<String, String> MEDIA_BY_EXTENSION = Map.ofEntries(
+            Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
+            Map.entry("gif", "image/gif"), Map.entry("wav", "audio/wav"), Map.entry("mp3", "audio/mpeg"),
+            Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"),
+            Map.entry("mov", "video/quicktime"), Map.entry("webm", "video/webm"));
+    private static final Set<String> MEDIA = Set.copyOf(MEDIA_BY_EXTENSION.values());
     private static final long MAX_IMAGE_PIXELS = 16_000_000L;
     private static final String COVER = "COVER";
     private final ArticleAttachmentStore store;
@@ -84,7 +91,12 @@ public final class ArticleAttachmentService {
 
     public CommandReceipt<Attachment> ticket(TrustedActor actor, Scope scope, CommandMeta meta,
                                              String name, String media, long size, String digest) {
-        String safe = validateManifest(name, media, size, digest);
+        return ticket(actor, scope, meta, name, media, size, digest, MAX_BYTES);
+    }
+
+    private CommandReceipt<Attachment> ticket(TrustedActor actor, Scope scope, CommandMeta meta, String name,
+                                              String media, long size, String digest, int maxBytes) {
+        String safe = validateManifest(name, media, size, digest, maxBytes);
         return commands.execute(actor, scope, meta, "article:attachment:ticket", ATTACHMENT_RESULT, Attachment.class,
                 List.of(safe, media, Long.toString(size), digest), List.of(request(scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE)),
                 value -> owned(actor, scope, value.id(), true), operation -> {
@@ -100,9 +112,14 @@ public final class ArticleAttachmentService {
     }
 
     static String validateManifest(String name, String media, long size, String digest) {
+        return validateManifest(name, media, size, digest, MAX_BYTES);
+    }
+
+    static String validateManifest(String name, String media, long size, String digest, int maxBytes) {
         String safe = name == null ? "" : name.strip();
         if (safe.isEmpty() || safe.length() > 200 || safe.chars().anyMatch(c -> Character.isISOControl(c) || c == '/' || c == '\\')
-                || media == null || !MEDIA.contains(media) || size < 1 || size > MAX_BYTES || digest == null
+                || media == null || (!MEDIA.contains(media) && !DOWNLOAD_MEDIA_TYPE.equals(media))
+                || size < 1 || size > maxBytes || digest == null
                 || !digest.matches("[a-f0-9]{64}")) {
             throw new IllegalArgumentException("invalid upload manifest");
         }
@@ -110,7 +127,23 @@ public final class ArticleAttachmentService {
     }
 
     public CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id, byte[] bytes) {
-        if (bytes.length > MAX_BYTES) {
+        return complete(actor, scope, meta, id, bytes, MAX_BYTES);
+    }
+
+    String storePackaged(TrustedActor actor, Scope scope, CommandMeta meta, String name, String media, byte[] bytes) {
+        int limit = packagedLimit(media);
+        Attachment ticket = ticket(actor, scope, meta, name, media, bytes.length, ArticleAnchors.digest(bytes), limit).value();
+        return complete(actor, scope, meta, ticket.id(), bytes, limit).value().id();
+    }
+
+    static int packagedLimit(String media) {
+        // 一张公开派生 PNG 可能比原始图片大。恢复其包或创建副本时保留交付字节。
+        return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : MAX_BYTES;
+    }
+
+    private CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id,
+                                                byte[] bytes, int maxBytes) {
+        if (bytes.length > maxBytes) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
         }
         Row snapshot = transactions.isTransactionActive() ? owned(actor, scope, id, false)
@@ -329,6 +362,7 @@ public final class ArticleAttachmentService {
             case "image" -> media.startsWith("image/");
             case "audio" -> media.startsWith("audio/");
             case "video" -> media.startsWith("video/");
+            case "fileAttachment" -> DOWNLOAD_MEDIA_TYPE.equals(media);
             default -> false;
         };
     }
@@ -359,16 +393,36 @@ public final class ArticleAttachmentService {
             } catch (IOException | IllegalArgumentException failure) {
                 throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
             }
-        } else {
-            String header = new String(bytes, 0, Math.min(bytes.length, 16), StandardCharsets.ISO_8859_1);
-            if (expected.equals("audio/wav") && header.startsWith("RIFF") && header.length() >= 12 && header.substring(8, 12).equals("WAVE")) {
-                return;
-            }
-            if (expected.equals("video/mp4") && header.length() >= 12 && header.substring(4, 8).equals("ftyp")) {
-                return;
-            }
+            return;
+        }
+        if (!DOWNLOAD_MEDIA_TYPE.equals(expected) && !matchesMedia(expected, bytes)) {
             throw new ArticleFailure(INVALID_DOCUMENT);
         }
+    }
+
+    static String mediaTypeForName(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? DOWNLOAD_MEDIA_TYPE
+                : MEDIA_BY_EXTENSION.getOrDefault(name.substring(dot + 1).toLowerCase(Locale.ROOT), DOWNLOAD_MEDIA_TYPE);
+    }
+
+    private static boolean matchesMedia(String media, byte[] bytes) {
+        String header = new String(bytes, 0, Math.min(bytes.length, 16), StandardCharsets.ISO_8859_1);
+        return switch (media) {
+            case "audio/wav" -> header.startsWith("RIFF") && header.startsWith("WAVE", 8);
+            case "audio/mpeg" -> bytes.length >= 4 && (bytes.length >= 10 && header.startsWith("ID3")
+                    || (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xe0) == 0xe0
+                    && (bytes[1] & 0x18) != 0x08 && (bytes[1] & 0x06) != 0
+                    && (bytes[2] & 0xf0) != 0xf0 && (bytes[2] & 0x0c) != 0x0c);
+            case "video/mp4" -> header.length() >= 12 && header.startsWith("ftyp", 4);
+            case "video/quicktime" -> header.length() >= 12 && (header.startsWith("ftyp", 4)
+                    || header.startsWith("moov", 4) || header.startsWith("mdat", 4) || header.startsWith("wide", 4));
+            case "video/webm" -> bytes.length >= 8 && (bytes[0] & 0xff) == 0x1a && (bytes[1] & 0xff) == 0x45
+                    && (bytes[2] & 0xff) == 0xdf && (bytes[3] & 0xff) == 0xa3
+                    && new String(bytes, 4, Math.min(bytes.length - 4, 252), StandardCharsets.ISO_8859_1)
+                    .contains("\u0042\u0082\u0084webm");
+            default -> false;
+        };
     }
 
     private static ResourceRef ref(Scope scope, String id) {

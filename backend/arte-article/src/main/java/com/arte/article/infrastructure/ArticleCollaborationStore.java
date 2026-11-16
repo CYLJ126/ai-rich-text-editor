@@ -44,9 +44,10 @@ public final class ArticleCollaborationStore {
 
     public void verifySchema() {
         for (String table : List.of("comment_thread", "comment", "attachment", "attachment_link", "delivery_policy",
-                "delivery", "delivery_item", "delivery_asset", "link_session", "delivery_candidate", "export")) {
+                "delivery", "delivery_item", "delivery_asset", "link_session", "delivery_candidate", "export", "public_copy_source")) {
             jdbc.queryForList("SELECT * FROM arte_article_" + table + " WHERE 1=0");
         }
+        jdbc.queryForList("SELECT allow_copy FROM arte_article_delivery WHERE 1=0");
     }
 
     public Optional<ThreadView> thread(Target target, String id, boolean current) {
