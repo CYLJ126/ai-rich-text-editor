@@ -1,5 +1,6 @@
 import React from 'react';
-import {act, cleanup, fireEvent, render, screen, waitFor,} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within,} from '@testing-library/react';
+import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import ToolWorkspace from './ToolWorkspace';
 import {detail, scope, tool, toolDetail} from './fixtures.testdata';
@@ -52,15 +53,17 @@ describe('工具工作区接线', () => {
     render(<ToolWorkspace userId="user" workspace={workspace} tabBarExtraContent={<button>选择工作空间</button>}/>);
     expect(screen.getByRole('button', {name: '选择工作空间'}).closest('.ant-tabs-extra-content'))
       .toBeInTheDocument();
-    fireEvent.click(
-      await screen.findByRole('button', {name: '查看并准备配置'}),
-    );
-    fireEvent.click(
-      await screen.findByRole('button', {name: '准备默认配置'}),
-    );
+    const catalog = within(screen.getByRole('region', {name: '工具目录列表'}));
+    const editor = within(screen.getByRole('region', {name: '工具目录详情'}));
+    const prepare = await editor.findByRole('button', {name: '准备默认配置'});
+    expect(catalog.getByRole('button', {name: '查看 文本统计，版本 v1'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(prepare);
     expect(await screen.findByLabelText('配置名称')).toHaveValue(
       detail.binding.name,
     );
+    expect(screen.getByRole('tab', {name: '我的工具配置'})).toHaveAttribute('aria-selected', 'true');
+    expect(within(screen.getByRole('dialog')).getByLabelText('配置名称')).toHaveValue(detail.binding.name);
     expect(vi.mocked(writeToolBinding).mock.calls[0][0]).toBe(
       'prepareDefaultBinding',
     );
@@ -74,6 +77,35 @@ describe('工具工作区接线', () => {
       detail.binding.bindingId,
       expect.anything(),
     );
+  });
+  it('筛选和刷新保留目录配置草稿，切换工具前提示确认', async () => {
+    const alternate = {...tool, title: '文本预览', tool: {...tool.tool, id: 'text.preview'}};
+    vi.mocked(listTools).mockImplementation(async (_scope, _cursor, _options, filters) =>
+      page(filters?.query ? [alternate] : [tool, alternate]));
+    render(<ConfigProvider theme={{token: {motion: false}}}>
+      <ToolWorkspace userId="user" workspace={workspace}/>
+    </ConfigProvider>);
+    const catalog = within(screen.getByRole('region', {name: '工具目录列表'}));
+    const editor = within(screen.getByRole('region', {name: '工具目录详情'}));
+    fireEvent.click(await editor.findByRole('button', {name: '需要补充配置？'}));
+    fireEvent.change(editor.getByLabelText('统计说明'), {target: {value: '待保存的说明'}});
+
+    fireEvent.change(catalog.getByRole('textbox', {name: '搜索工具'}), {target: {value: '预览'}});
+    fireEvent.click(catalog.getByRole('button', {name: '筛选'}));
+    await waitFor(() => expect(catalog.queryByRole('button', {name: '查看 文本统计，版本 v1'})).not.toBeInTheDocument());
+    await catalog.findByRole('button', {name: '查看 文本预览，版本 v1'});
+    fireEvent.click(catalog.getByRole('button', {name: '刷新'}));
+    const nextTool = await catalog.findByRole('button', {name: '查看 文本预览，版本 v1'});
+    expect(editor.getByLabelText('统计说明')).toHaveValue('待保存的说明');
+
+    fireEvent.click(nextTool);
+    fireEvent.click(await screen.findByRole('button', {name: '继续编辑'}));
+    await waitFor(() => expect(screen.queryByRole('button', {name: '继续编辑'})).not.toBeInTheDocument());
+    expect(editor.getByLabelText('统计说明')).toHaveValue('待保存的说明');
+    fireEvent.click(nextTool);
+    fireEvent.click(await screen.findByRole('button', {name: '放弃输入并切换'}));
+    expect(await editor.findByRole('heading', {name: '文本预览'})).toBeInTheDocument();
+    expect(nextTool).toHaveAttribute('aria-pressed', 'true');
   });
   it('同空间元数据刷新不重置未保存输入，账号清除立即隐藏旧内容', async () => {
     const view = render(<ToolWorkspace userId="user" workspace={workspace}/>);

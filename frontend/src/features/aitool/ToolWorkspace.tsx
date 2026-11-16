@@ -19,6 +19,8 @@ import {
   Typography,
 } from 'antd';
 import {ReloadOutlined, ToolOutlined} from '@ant-design/icons';
+import MasterDetailLayout from '@/components/MasterDetailLayout';
+import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import {
   defaultBindingRequest,
@@ -81,6 +83,10 @@ export default function ToolWorkspace({
   );
   const catalog = useToolPage(catalogLoad);
   const bindings = useToolPage(bindingsLoad);
+  useEffect(() => {
+    const firstTool = catalog.records[0];
+    if (tab === 'catalog' && firstTool) setSelectedTool(current => current ?? firstTool);
+  }, [tab, catalog.records]);
   const command = useToolCommand({userId, scope}, (receipt) => {
     setSelectedTool(null);
     setSelectedBinding(receipt.binding);
@@ -135,35 +141,43 @@ export default function ToolWorkspace({
   const disabled = command.busy || !!command.pending || command.blocked;
   if (sessionCleared)
     return <Alert type="info" title="账号会话已变化，请重新登录或刷新页面。"/>;
-  const close = () =>
-    protect(() => {
-      setSelectedTool(null);
-      setSelectedBinding(null);
-    });
+  const selectedToolKey = selectedTool ? toolRefKey(selectedTool.tool) : undefined;
+  const commandFeedback = <>
+    {command.error && <Alert type="warning" showIcon title={command.error}/>}
+    {command.pending && (
+      <Alert
+        type="info"
+        showIcon
+        title="原配置操作尚待确认"
+        description="请确认原操作；重复确认会复用原输入和原命令键。切换空间不会撤销服务器操作，回到原空间可继续确认。"
+        action={
+          <Button
+            loading={command.busy}
+            disabled={command.blocked}
+            onClick={command.retry}
+          >
+            确认原操作
+          </Button>
+        }
+      />
+    )}
+  </>;
   return (
     <section className="tool-workspace" aria-label="当前空间工具">
       {modalContext}
-      {command.error && <Alert type="warning" showIcon title={command.error}/>}
-      {command.pending && (
-        <Alert
-          type="info"
-          showIcon
-          title="原配置操作尚待确认"
-          description="请确认原操作；重复确认会复用原输入和原命令键。切换空间不会撤销服务器操作，回到原空间可继续确认。"
-          action={
-            <Button
-              loading={command.busy}
-              disabled={command.blocked}
-              onClick={command.retry}
-            >
-              确认原操作
-            </Button>
-          }
-        />
-      )}
+      {tab !== 'catalog' && commandFeedback}
       <Tabs
         activeKey={tab}
-        onChange={setTab}
+        onChange={next => {
+          if (tab === 'catalog' && bindingDirty) {
+            protect(() => {
+              setSelectedTool(null);
+              setTab(next);
+            });
+          } else {
+            setTab(next);
+          }
+        }}
         tabBarExtraContent={{right: tabBarExtraContent}}
         items={[
           {
@@ -184,150 +198,97 @@ export default function ToolWorkspace({
             key: 'catalog',
             label: '工具目录',
             children: (
-              <Flex vertical gap={16}>
-                <Form
-                  className="tool-filters"
-                  layout="inline"
-                  onFinish={(values) =>
-                    setFilters(
-                      Object.fromEntries(
-                        Object.entries(values)
-                          .filter(
-                            ([, value]) =>
-                              typeof value === 'string' && value.trim(),
-                          )
-                          .map(([key, value]) => [key, String(value).trim()]),
-                      ),
-                    )
-                  }
-                >
-                  <Form.Item name="query">
-                    <Input
-                      aria-label="搜索工具"
-                      placeholder="名称或用途"
-                      allowClear
-                      maxLength={200}
-                    />
-                  </Form.Item>
-                  <Form.Item name="tag">
-                    <Input
-                      aria-label="工具标签"
-                      placeholder="标签"
-                      allowClear
-                      maxLength={100}
-                    />
-                  </Form.Item>
-                  <Form.Item name="providerId">
-                    <Input
-                      aria-label="提供者"
-                      placeholder="提供者标识"
-                      allowClear
-                      maxLength={256}
-                    />
-                  </Form.Item>
-                  <Form.Item name="state">
-                    <Select
-                      aria-label="发布状态"
-                      placeholder="发布状态"
-                      allowClear
-                      style={{minWidth: 120}}
-                      options={['PUBLISHED', 'DEPRECATED', 'DISABLED'].map(
-                        (value) => ({value, label: releaseName[value]}),
-                      )}
-                    />
-                  </Form.Item>
-                  <Button type="primary" htmlType="submit">
-                    筛选
-                  </Button>
-                  <Button
-                    icon={<ReloadOutlined/>}
-                    onClick={catalog.refresh}
-                    loading={catalog.loading}
-                  >
-                    刷新
-                  </Button>
-                </Form>
-                {catalog.error && (
-                  <Alert
-                    type="warning"
-                    title={catalog.error}
-                    action={<Button onClick={catalog.refresh}>重新读取</Button>}
-                  />
-                )}
-                {!catalog.records.length &&
-                  !catalog.loading &&
-                  !catalog.error && (
-                    <Empty
-                      description={
-                        catalog.exhausted
-                          ? '当前筛选条件下暂无可见工具'
-                          : '本页暂无匹配项，可继续加载目录'
-                      }
-                    />
-                  )}
-                <div className="tool-grid">
-                  {catalog.records.map((tool) => (
-                    <Card
-                      key={toolRefKey(tool.tool)}
-                      size="small"
-                      title={
-                        <Space>
-                          <ToolOutlined/>
-                          {tool.title}
-                        </Space>
-                      }
-                      extra={
-                        <Tag>
-                          {releaseName[tool.release.state] ??
-                            tool.release.state}
-                        </Tag>
+              <ViewportPage as="section" className="tool-catalog" label="工具目录">
+                <MasterDetailLayout
+                  label="工具目录" actions={[]} selectedKey={selectedToolKey}
+                  onSelect={key => {
+                    if (key === selectedToolKey) return;
+                    const tool = catalog.records.find(item => toolRefKey(item.tool) === key);
+                    if (tool) protect(() => setSelectedTool(tool));
+                  }}
+                  emptyText={catalog.loading ? '正在读取工具目录…' : catalog.error ? '无法读取工具目录'
+                    : catalog.exhausted ? '当前筛选条件下暂无可见工具' : '本页暂无匹配项，可继续加载目录'}
+                  listHeader={
+                    <Form
+                      className="tool-catalog-filters"
+                      layout="vertical"
+                      onFinish={(values) =>
+                        setFilters(
+                          Object.fromEntries(
+                            Object.entries(values)
+                              .filter(([, value]) => typeof value === 'string' && value.trim())
+                              .map(([key, value]) => [key, String(value).trim()]),
+                          ),
+                        )
                       }
                     >
-                      <Typography.Paragraph
-                        ellipsis={{rows: 3, expandable: true}}
-                      >
+                      <Form.Item name="query">
+                        <Input aria-label="搜索工具" placeholder="名称或用途" allowClear maxLength={200}/>
+                      </Form.Item>
+                      <Form.Item name="tag">
+                        <Input aria-label="工具标签" placeholder="标签" allowClear maxLength={100}/>
+                      </Form.Item>
+                      <Form.Item name="providerId">
+                        <Input aria-label="提供者" placeholder="提供者标识" allowClear maxLength={256}/>
+                      </Form.Item>
+                      <Form.Item name="state">
+                        <Select
+                          aria-label="发布状态" placeholder="发布状态" allowClear
+                          options={['PUBLISHED', 'DEPRECATED', 'DISABLED'].map(value => ({value, label: releaseName[value]}))}
+                        />
+                      </Form.Item>
+                      <Flex gap={8} wrap className="tool-catalog-filter-actions">
+                        <Button type="primary" htmlType="submit" aria-label="筛选">筛选</Button>
+                        <Button icon={<ReloadOutlined/>} onClick={catalog.refresh} loading={catalog.loading}
+                                aria-label="刷新">刷新</Button>
+                      </Flex>
+                    </Form>
+                  }
+                  items={catalog.records.map(tool => ({
+                    key: toolRefKey(tool.tool),
+                    label: `查看 ${tool.title}，版本 ${tool.tool.version}`,
+                    content: <Flex vertical gap={8}>
+                      <Flex justify="space-between" align="center" gap={8} wrap>
+                        <Space><ToolOutlined/><Typography.Text strong>{tool.title}</Typography.Text></Space>
+                        <Tag>{releaseName[tool.release.state] ?? tool.release.state}</Tag>
+                      </Flex>
+                      <Typography.Paragraph ellipsis={{rows: 3}} style={{margin: 0}}>
                         {tool.description}
                       </Typography.Paragraph>
                       <Flex gap={4} wrap>
-                        {tool.tags.map((tag) => (
-                          <Tag key={tag}>{tag}</Tag>
-                        ))}
-                        <Tag
-                          color={
-                            tool.risk.sideEffect === 'READ_ONLY'
-                              ? 'green'
-                              : 'orange'
-                          }
-                        >
-                          {tool.risk.sideEffect === 'READ_ONLY'
-                            ? '只读'
-                            : '有业务副作用'}
+                        {tool.tags.map(tag => <Tag key={tag}>{tag}</Tag>)}
+                        <Tag color={tool.risk.sideEffect === 'READ_ONLY' ? 'green' : 'orange'}>
+                          {tool.risk.sideEffect === 'READ_ONLY' ? '只读' : '有业务副作用'}
                         </Tag>
                       </Flex>
-                      <Typography.Paragraph type="secondary">
-                        {tool.provider.id} · {tool.tool.version}
-                      </Typography.Paragraph>
-                      <Button
-                        onClick={() =>
-                          protect(() => {
-                            setSelectedBinding(null);
-                            setSelectedTool(tool);
-                          })
-                        }
-                      >
-                        查看并准备配置
-                      </Button>
-                    </Card>
-                  ))}
-                </div>
-                <Button
-                  loading={catalog.loading}
-                  disabled={catalog.exhausted || !!catalog.error}
-                  onClick={catalog.more}
+                      <Typography.Text type="secondary">{tool.provider.id} · {tool.tool.version}</Typography.Text>
+                    </Flex>,
+                  }))}
+                  listFooter={<Flex vertical gap={8} className="tool-catalog-footer">
+                    {catalog.error && <Alert type="warning" title={catalog.error}
+                                             action={<Button onClick={catalog.refresh}>重新读取</Button>}/>}
+                    <Button loading={catalog.loading} disabled={catalog.exhausted || !!catalog.error} onClick={catalog.more}>
+                      {catalog.exhausted ? '目录已加载完毕' : '继续加载目录'}
+                    </Button>
+                  </Flex>}
                 >
-                  {catalog.exhausted ? '目录已加载完毕' : '继续加载目录'}
-                </Button>
-              </Flex>
+                  <Flex vertical gap={16}>
+                    {tab === 'catalog' && commandFeedback}
+                    {selectedTool ? <ToolDetailPanel
+                      key={selectedToolKey}
+                      scope={scope}
+                      tool={selectedTool}
+                      disabled={disabled}
+                      configurationError={command.error?.startsWith('配置不符合')}
+                      onDirty={setDirty}
+                      onPrepare={configuration => command.start(
+                        'prepareDefaultBinding',
+                        defaultBindingRequest(scope, selectedTool.tool, configuration),
+                      )}
+                    /> : !catalog.loading && <Empty description="请从左侧选择工具"/>}
+                  </Flex>
+                </MasterDetailLayout>
+              </ViewportPage>
             ),
           },
           {
@@ -404,9 +365,9 @@ export default function ToolWorkspace({
         ]}
       />
       <Drawer
-        open={!!selectedTool || !!selectedBinding}
-        title={selectedTool ? '工具详情' : '我的工具配置'}
-        onClose={close}
+        open={!!selectedBinding}
+        title="我的工具配置"
+        onClose={() => protect(() => setSelectedBinding(null))}
         size="large"
         destroyOnHidden
         extra={
@@ -426,22 +387,6 @@ export default function ToolWorkspace({
         )}
         {command.pending && (
           <Alert type="info" title="原配置操作尚待确认；请勿新建另一条操作。"/>
-        )}
-        {selectedTool && (
-          <ToolDetailPanel
-            key={toolRefKey(selectedTool.tool)}
-            scope={scope}
-            tool={selectedTool}
-            disabled={disabled}
-            configurationError={command.error?.startsWith('配置不符合')}
-            onDirty={setDirty}
-            onPrepare={(configuration) =>
-              command.start(
-                'prepareDefaultBinding',
-                defaultBindingRequest(scope, selectedTool.tool, configuration),
-              )
-            }
-          />
         )}
         {selectedBinding && (
           <BindingEditor

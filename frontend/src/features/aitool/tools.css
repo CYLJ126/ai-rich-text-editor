@@ -3,12 +3,14 @@
   padding: var(--tool-page-padding);
 }
 
-.tool-action-configuration {
+.tool-action-configuration,
+.tool-catalog {
   --viewport-page-bottom-inset: var(--tool-page-padding, 0px);
 }
 
-.tool-action-configuration .master-detail-editor {
-  padding: 0;
+.tool-action-configuration .master-detail-editor,
+.tool-catalog .master-detail-editor {
+  padding: 0 0 0 12px;
 }
 
 .master-detail-editor > .tool-action-detail-pane {
@@ -116,14 +118,23 @@
   margin-bottom: 12px;
 }
 
-.tool-filters {
+.tool-catalog-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  margin-bottom: 12px;
 }
 
-.tool-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: 16px;
+.tool-catalog-filters .ant-form-item {
+  margin-bottom: 0;
+}
+
+.tool-catalog-filter-actions {
+  grid-column: 1 / -1;
+}
+
+.tool-catalog-footer {
+  margin-top: 12px;
 }
 
 .tool-json {
@@ -145,14 +156,5 @@
 @media (max-width: 600px) {
   .tool-page {
     --tool-page-padding: 8px;
-  }
-
-  .tool-filters .ant-form-item {
-    width: 100%;
-    margin-inline-end: 0;
-  }
-
-  .tool-filters .ant-select {
-    width: 100%;
   }
 }
