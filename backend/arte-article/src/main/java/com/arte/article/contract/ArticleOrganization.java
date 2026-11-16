@@ -52,6 +52,24 @@ public final class ArticleOrganization {
     public record Position(String articleId, String folderId, long rank, long version) {
     }
 
+    public enum DropSide {BEFORE, AFTER, INSIDE}
+
+    /**
+     * 以目标空间和同类相邻项表达拖拽位置。放入目录时追加到同类列表末尾。
+     */
+    public record DropPlacement(Scope scope, DropSide side, String anchorId) {
+        public DropPlacement {
+            Objects.requireNonNull(scope, "target scope");
+            Objects.requireNonNull(side, "drop side");
+            if (side == DropSide.INSIDE && anchorId != null) {
+                throw new IllegalArgumentException("inside placement cannot use an anchor");
+            }
+            if (side != DropSide.INSIDE) {
+                ArticleContracts.resourceId(anchorId);
+            }
+        }
+    }
+
     /**
      * 多篇文章的目录位置。
      *

@@ -8,6 +8,10 @@ export const resourceOptions = [
   {value: 'article', label: '文章'}, {value: 'collection', label: '集合'},
   {value: 'model', label: '模型'}, {value: 'assistant', label: '助手'},
 ];
+export const creationResourceOptions = [
+  ...resourceOptions, {value: 'article-folder', label: '文章目录'},
+  {value: 'article-attachment', label: '文章附件'},
+];
 export const roleOptions = [
   {value: 0, label: '负责人'}, {value: 1, label: '管理员'}, {value: 2, label: '成员'}, {value: 3, label: '访客'},
 ];
@@ -61,7 +65,7 @@ export const policyFieldNames: Record<PolicyField | 'membersMayCreateWorkspace',
   shareTargetKinds: '允许分享的目标',
   membersMayCreateWorkspace: '成员创建空间',
 };
-const resources = (value: string) => resourceOptions.find(option => option.value === value)?.label ?? value;
+const resources = (value: string) => creationResourceOptions.find(option => option.value === value)?.label ?? value;
 
 export function policyValueText(field: string, value: unknown): string {
   if (typeof value === 'boolean') return value ? '允许' : '禁止';

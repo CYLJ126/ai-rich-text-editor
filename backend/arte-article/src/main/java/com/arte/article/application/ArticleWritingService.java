@@ -151,8 +151,13 @@ public final class ArticleWritingService implements ArticleCommandService {
         checkedTitle(title);
         ArticleContracts.version(expected);
         Objects.requireNonNull(metadata);
+        List<String> fields = new ArrayList<>(java.util.Arrays.asList(Long.toString(expected), title, metadata.summary(),
+                metadata.cover(), metadata.articleType()));
+        if (metadata.coverAttachmentId() != null) {
+            fields.add(metadata.coverAttachmentId());
+        }
         return write(actor, meta, target, "article:metadata", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
-                java.util.Arrays.asList(Long.toString(expected), title, metadata.summary(), metadata.cover(), metadata.articleType()),
+                fields,
                 value -> {
                 }, operation -> {
                     Head head = current(target);
@@ -499,6 +504,12 @@ public final class ArticleWritingService implements ArticleCommandService {
         store.addRevision(target, revision, title, metadata, subject(actor), origin, sourceRevision, content, now);
         long inherited = "RESTORE".equals(origin) && sourceRevision != null ? sourceRevision : head.revisionNo();
         bind(actor, target, content, null, revision, inherited, draftId, draftVersion);
+        if (metadata.coverAttachmentId() != null) {
+            if (attachments == null) {
+                throw new ArticleFailure(CAPABILITY_NOT_READY);
+            }
+            attachments.bindCover(actor, target, revision, metadata.coverAttachmentId(), target, inherited);
+        }
         event(actor, target, version, revision, operation, "article:save", now);
         return result(new SaveReceipt(target.articleId(), version, revision, content.digest(), false), version);
     }

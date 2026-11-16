@@ -2,6 +2,7 @@ import {
   AppstoreFilled,
   AppstoreOutlined,
   BookOutlined,
+  CloudDownloadOutlined,
   CommentOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -83,6 +84,8 @@ interface Props {
   onCover?: () => void;
   coverDisabled?: boolean;
   hasCover: boolean;
+  onImportRemoteImage?: () => void;
+  importingImage?: boolean;
   onShare?: () => void;
   onComment?: () => void;
   onTranslate?: (wholeBlock: boolean) => void;
@@ -119,6 +122,8 @@ export function ArticleRichTextLayout({
                                         onCover,
                                         coverDisabled,
                                         hasCover,
+                                        onImportRemoteImage,
+                                        importingImage,
                                         onShare,
                                         onComment,
                                         onTranslate,
@@ -182,6 +187,10 @@ export function ArticleRichTextLayout({
     ...(onCover ? [{
       key: 'cover', label: title(hasCover ? '6efad4b2' : '54070f86'), icon: <PictureOutlined/>,
       disabled: coverDisabled, tooltip: coverDisabled ? '请先保存正文' : undefined, onClick: onCover
+    }] : []),
+    ...(onImportRemoteImage ? [{
+      key: 'remote-image', label: '导入远程图片', icon: <CloudDownloadOutlined/>,
+      disabled: importingImage, onClick: onImportRemoteImage,
     }] : []),
     {
       key: 'view', label: title('00c51681'), renderCustom: () =>

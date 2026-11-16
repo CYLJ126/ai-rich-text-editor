@@ -27,6 +27,13 @@ import {getWorkspace} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
 import {getVisibleFolderPath} from '../../getVisibleFolderPath';
+import {
+  ArticleCatalogActions,
+  CatalogActionMenu,
+  type CatalogChange,
+  type CatalogRequest
+} from './ArticleCatalogActions';
+import {type CatalogDragItem, useArticleCatalogDrag} from './useArticleCatalogDrag';
 import styles from './ArticleCatalogSidebar.module.css';
 
 type SearchFolder = (selection: ArticleSearchFolder, workspace: WorkspaceSelection) => void;
@@ -37,6 +44,10 @@ interface Props {
   currentArticle?: ArticleTarget;
   onOpenArticle: (article: ArticleTarget) => void;
   onSearchFolder?: SearchFolder;
+  collaboration?: boolean;
+  canChangeArticle?: (article: ArticleTarget) => boolean;
+  currentArticleVersion?: (article: ArticleTarget) => number | undefined;
+  onArticleChanged?: (change: CatalogChange) => void;
 }
 
 const homeLabel = (id: string) => i18nText(`app.article.article.articlehome.${id}`);
@@ -50,6 +61,8 @@ const isHidden = (error: unknown) => error instanceof AiApiError &&
 
 export default function ArticleCatalogSidebar(props: Props) {
   const {userId, active, currentArticle} = props;
+  const client = useQueryClient();
+  const [operation, setOperation] = useState<CatalogRequest>();
   const directory = useWorkspaceDirectory(userId);
   const scope = currentArticle?.scope;
   const workspaces = new Map<string, WorkspaceSelection>(directory.records.map(workspace => [scopeKey(workspace.scope), workspace]));
@@ -96,6 +109,19 @@ export default function ArticleCatalogSidebar(props: Props) {
     });
   }, []);
 
+  function refreshCatalog(change?: CatalogChange) {
+    if (change) props.onArticleChanged?.(change);
+    for (const key of ['article-catalog', 'article-catalog-position', 'article-home']) {
+      void client.invalidateQueries({queryKey: [key, userId]});
+    }
+  }
+
+  const drag = useArticleCatalogDrag({
+    canChangeArticle: props.canChangeArticle, currentArticleVersion: props.currentArticleVersion,
+    onChanged: refreshCatalog,
+    onOpenFolder: (scope, folderId) => toggle(branchKey(scope, folderId), true)
+  });
+
   const autoPath = location.isError ? undefined : location.data;
   const workspaceKey = scope && branchKey(scope, null);
   useEffect(() => {
@@ -104,9 +130,16 @@ export default function ArticleCatalogSidebar(props: Props) {
   }, [active, autoPath, workspaceKey]);
 
   return <nav className={styles.catalog} aria-label={i18nText('app.article.basicwriting.373c02f4')}>
+    {drag.holder}
+    {drag.error && <div className={styles.status} role="alert">
+      {drag.error}
+      {drag.pending && <button className={styles.statusButton} type="button" onClick={drag.retry}>重试原操作</button>}
+    </div>}
     <ul className={styles.list}>
       {orderedWorkspaces.map(workspace => <CatalogBranch key={scopeKey(workspace.scope)} {...props}
                                                          scope={workspace.scope} workspace={workspace}
+                                                         dragRow={workspace.state === 0 ? drag.rowProps : undefined}
+                                                         onAction={setOperation}
                                                          path={[]} opened={opened} onToggle={toggle}
                                                          autoPath={sameScope(workspace.scope, scope) ? autoPath : undefined}/>)}
     </ul>
@@ -119,8 +152,11 @@ export default function ArticleCatalogSidebar(props: Props) {
     {!orderedWorkspaces.length && !directory.loading && !directory.error &&
       <div className={styles.status}>{i18nText('app.common.noResults')}</div>}
     <DetachedCatalog {...props} open={detachedOpen} onToggleOpen={() => setDetachedOpen(value => !value)}
-                     opened={opened} onToggle={toggle} autoPath={autoPath}/>
+                     opened={opened} onToggle={toggle} autoPath={autoPath} onAction={setOperation}/>
     <PublicCatalog/>
+    {operation && <ArticleCatalogActions request={operation} close={() => setOperation(undefined)}
+                                         canChangeArticle={props.canChangeArticle} onCopy={props.onOpenArticle}
+                                         onChanged={refreshCatalog}/>}
   </nav>;
 }
 
@@ -130,7 +166,9 @@ interface BranchProps extends Props {
   path: Folder[];
   opened: ReadonlySet<string>;
   onToggle: (key: string, open: boolean) => void;
+  onAction: (request: CatalogRequest) => void;
   autoPath?: Folder[];
+  dragRow?: ReturnType<typeof useArticleCatalogDrag>['rowProps'];
 }
 
 function CatalogGroup({name, open, onToggle, children}: {
@@ -154,6 +192,7 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
   onToggleOpen: () => void;
   opened: ReadonlySet<string>;
   onToggle: BranchProps['onToggle'];
+  onAction: BranchProps['onAction'];
   autoPath?: Folder[];
 }) {
   const client = useQueryClient();
@@ -177,7 +216,9 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
                                                           autoPath={first?.id === folder.id && sameScope(first.scope, folder.scope) ? autoPath : undefined}/>)}
       {[...articles].map(([key, article]) => <CatalogArticleRow key={key} article={article} active={props.active}
                                                                 currentArticle={props.currentArticle}
-                                                                onOpenArticle={props.onOpenArticle}/>)}
+                                                                onOpenArticle={props.onOpenArticle}
+                                                                onAction={props.onAction}
+                                                                collaboration={props.collaboration}/>)}
       {pages.isFetching && !data.length &&
         <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
       {pages.isError && <li>
@@ -254,7 +295,7 @@ function PublicCatalog() {
 
 function CatalogBranch({
                          userId, active, currentArticle, onOpenArticle, onSearchFolder, scope, workspace, path, opened,
-                         onToggle, autoPath
+                         onToggle, autoPath, onAction, collaboration, dragRow
                        }: BranchProps) {
   const folder = path.at(-1);
   const id = folder?.id ?? null;
@@ -290,10 +331,12 @@ function CatalogBranch({
   }, [checkingRoot, selectedId, key, onToggle]);
   const name = folder?.name ?? workspace?.name;
   const fullPath = [workspace?.name ?? detachedLabel(), ...path.map(item => item.name)].join(' / ');
+  const dragItem: CatalogDragItem = folder
+    ? {kind: 'folder', folder, ancestors: path.slice(0, -1).map(branch => branch.id)} : {kind: 'root', scope};
   return <li>
     <div className={styles.row}>
       <button type="button" className={styles.node} aria-expanded={expanded} title={fullPath}
-              onClick={() => onToggle(key, !expanded)}>
+              onClick={() => onToggle(key, !expanded)} {...dragRow?.(dragItem)}>
         <span className={styles.arrow} aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>
         <span className={styles.folderIcon} aria-hidden>{expanded ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
         <span className={styles.name}>{name}</span>
@@ -303,6 +346,8 @@ function CatalogBranch({
                 aria-label={`${homeLabel('searchInFolder')} · ${fullPath}`}
                 onClick={() => onSearchFolder({folder, path: fullPath}, workspace)}><SearchOutlined aria-hidden/>
         </button>}
+      {(folder || workspace) && <CatalogActionMenu item={folder ? {kind: 'folder', folder}
+        : {kind: 'workspace', scope, name: workspace!.name}} open={onAction}/>}
     </div>
     {expanded && <ul className={styles.children}>
       {[...folders.values()].map(child => <CatalogBranch key={child.id} userId={userId} active={active}
@@ -310,11 +355,15 @@ function CatalogBranch({
                                                          onSearchFolder={onSearchFolder} scope={scope}
                                                          workspace={workspace}
                                                          path={[...path, child]} opened={opened} onToggle={onToggle}
+                                                         onAction={onAction} collaboration={collaboration}
+                                                         dragRow={dragRow}
                                                          autoPath={autoChild?.id === child.id ? autoPath : undefined}/>)}
       {[...articles.values()].map(article => <CatalogArticleRow key={article.articleId} article={article}
                                                                 active={active}
                                                                 currentArticle={currentArticle}
-                                                                onOpenArticle={onOpenArticle}/>)}
+                                                                onOpenArticle={onOpenArticle}
+                                                                onAction={onAction} collaboration={collaboration}
+                                                                dragRow={dragRow} parentId={id}/>)}
       {pages.isFetching && !rows.length &&
         <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
       {pages.isError && <li>
@@ -329,14 +378,24 @@ function CatalogBranch({
         </button>
       </li>}
       {pages.isSuccess && !folders.size && !articles.size &&
-        <li className={styles.status}>{i18nText('app.common.noResults')}</li>}
+        <li className={styles.status} {...dragRow?.(dragItem, true)}>{i18nText('app.common.noResults')}</li>}
     </ul>}
   </li>;
 }
 
-function CatalogArticleRow({article, active, currentArticle, onOpenArticle}: {
+function CatalogArticleRow({
+                             article,
+                             active,
+                             currentArticle,
+                             onOpenArticle,
+                             onAction,
+                             collaboration,
+                             dragRow,
+                             parentId = null
+                           }: {
   article: ArticleSummary;
-} & Pick<Props, 'active' | 'currentArticle' | 'onOpenArticle'>) {
+  parentId?: string | null;
+} & Pick<BranchProps, 'active' | 'currentArticle' | 'onOpenArticle' | 'onAction' | 'collaboration' | 'dragRow'>) {
   const selected = currentArticle?.articleId === article.articleId && sameScope(currentArticle.scope, article.scope);
   const row = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -350,10 +409,12 @@ function CatalogArticleRow({article, active, currentArticle, onOpenArticle}: {
     else if (position.bottom > bounds.bottom) scroll.scrollTop += position.bottom - bounds.bottom;
   }, [active, selected]);
   const title = article.title || i18nText('app.article.sidebar.spacetree.f817a1f4');
-  return <li>
+  return <li className={styles.row}>
     <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
-            aria-current={selected ? 'page' : undefined} title={title} onClick={() => onOpenArticle(article)}>
+            aria-current={selected ? 'page' : undefined} title={title} onClick={() => onOpenArticle(article)}
+            {...dragRow?.({kind: 'article', article, parentId})}>
       <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
     </button>
+    <CatalogActionMenu item={{kind: 'article', article}} collaboration={collaboration} open={onAction}/>
   </li>;
 }

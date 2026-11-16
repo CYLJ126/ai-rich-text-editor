@@ -14,7 +14,10 @@ import {
   collaborationWrite,
   deliveryRequest,
   digest,
-  type Discussion
+  type Discussion,
+  readAttachment,
+  readIndependentAttachment,
+  uploadAttachment,
 } from '@/services/arte-article/collaboration';
 import {
   getArticleTagBindings,
@@ -118,6 +121,9 @@ vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   collaborationWrite: vi.fn(),
   deliveryRequest: vi.fn(),
+  readAttachment: vi.fn(),
+  readIndependentAttachment: vi.fn(),
+  uploadAttachment: vi.fn(),
 }));
 vi.mock('@/services/arte-article/governance', async original => ({
   ...await original<typeof import('@/services/arte-article/governance')>(),
@@ -216,6 +222,10 @@ describe('原版文章内容页', () => {
     vi.mocked(getArticleWriteReceipt).mockReset();
     vi.mocked(submitArticleWrite).mockReset();
     vi.mocked(deliveryRequest).mockReset();
+    vi.mocked(collaborationWrite).mockReset();
+    vi.mocked(readAttachment).mockReset();
+    vi.mocked(readIndependentAttachment).mockReset();
+    vi.mocked(uploadAttachment).mockReset();
     diff.failToLoad = false;
   });
 
@@ -834,6 +844,97 @@ describe('原版文章内容页', () => {
     await panel.findByText('R53');
     expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R53');
     expect(panel.getByText('创建文章')).toBeInTheDocument();
+  });
+
+  it('在新版工具栏导入远程图片并把私有附件引用写入正文', async () => {
+    const url = 'https://images.example.test/figure.png';
+    vi.mocked(collaborationWrite)
+      .mockRejectedValueOnce(new Error('来源未获授权'))
+      .mockResolvedValueOnce({value: {id: 'remote-image-1'}} as never);
+    vi.mocked(readIndependentAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openArticle({}, true);
+    const paragraph = await screen.findByText('原来的正文');
+    const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    const before = editor.getJSON();
+    fireEvent.click(screen.getByRole('button', {name: '导入远程图片'}));
+    const modal = await screen.findByRole('dialog', {name: '导入远程图片'});
+    const dialog = within(modal);
+    fireEvent.change(dialog.getByRole('textbox', {name: '远程图片地址'}), {target: {value: url}});
+    const run = dialog.getByRole('button', {name: /^导\s*入$/});
+    fireEvent.click(run);
+    await dialog.findByText('来源未获授权');
+    expect(editor.getJSON()).toEqual(before);
+    fireEvent.click(run);
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '导入远程图片'})).not.toBeInTheDocument());
+    expect(collaborationWrite).toHaveBeenLastCalledWith('attachments/importRemoteImage', {
+      scope: detail.article.scope,
+      url
+    });
+    expect(readIndependentAttachment).toHaveBeenCalledWith(detail.article.scope, 'remote-image-1');
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalled());
+    const saved = vi.mocked(submitArticleWrite).mock.lastCall?.[0].body as { document: { json: object } };
+    const json = JSON.stringify(saved.document.json);
+    expect(json).toContain('"attachmentId":"remote-image-1"');
+    expect(json).not.toContain(url);
+  });
+
+  it('上传封面为私有附件，重新打开可预览并能清除', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:article-cover-preview';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    const id = 'cover-attachment-1';
+    const file = new File(['PNG'], '封面.png', {type: 'image/png'});
+    vi.mocked(uploadAttachment).mockResolvedValue({id, name: file.name, mediaType: file.type, version: 1});
+    vi.mocked(readAttachment).mockResolvedValue(file);
+    vi.mocked(getWritingArticle).mockResolvedValueOnce({
+      ...detail, metadata: {...detail.metadata, coverAttachmentId: id},
+      article: {...detail.article, articleVersion: 6, revisionNo: 4, coverAttachmentId: id},
+    }).mockResolvedValueOnce({...detail, article: {...detail.article, articleVersion: 7, revisionNo: 5}});
+    vi.mocked(submitArticleWrite).mockImplementation(async () => ({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    }));
+    openArticle({}, true);
+    fireEvent.click(await screen.findByRole('button', {name: '设置封面'}));
+    const modal = await screen.findByRole('dialog', {name: '设置文章封面'});
+    const input = modal.querySelector('input[type=file]')!;
+    fireEvent.change(input, {target: {files: [file]}});
+    fireEvent.click(within(modal).getByRole('button', {name: '保存封面'}));
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+    expect(uploadAttachment).toHaveBeenCalledWith(detail.article.scope, file);
+    expect(submitArticleWrite).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: 'articles/updateMetadata', body: {
+        target: expect.objectContaining({scope: detail.article.scope, articleId: 'doc'}), title: detail.article.title,
+        metadata: {...detail.metadata, coverAttachmentId: id}, expectedVersion: 5,
+      }
+    }));
+    fireEvent.click(screen.getByRole('button', {name: '修改封面'}));
+    const reopened = await screen.findByRole('dialog', {name: '设置文章封面'});
+    await within(reopened).findByRole('img', {name: '文章封面'});
+    expect(readAttachment).toHaveBeenCalledWith({scope: detail.article.scope, articleId: 'doc'}, id, 4,
+      undefined, expect.any(AbortSignal));
+    fireEvent.click(within(reopened).getByRole('button', {name: '清除封面'}));
+    fireEvent.click(within(reopened).getByRole('button', {name: '保存封面'}));
+    await waitFor(() => expect(reopened).not.toBeInTheDocument());
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(submitArticleWrite).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: 'articles/updateMetadata', body: {
+        target: expect.objectContaining({scope: detail.article.scope, articleId: 'doc'}), title: detail.article.title,
+        metadata: {...detail.metadata, coverAttachmentId: null}, expectedVersion: 6,
+      }
+    }));
   });
 
   it('从文章路由打开，使用原版工具栏和后端文章范围保存标题及 Markdown 修改', async () => {

@@ -16,12 +16,14 @@ export interface ArticleSummary extends ArticleTarget {
   revisionNo: number;
   updatedAt: string;
   cover: string | null;
+  coverAttachmentId?: string | null;
   summary?: string | null;
 }
 
 export interface ArticleMetadata {
   summary: string;
   cover: string | null;
+  coverAttachmentId?: string | null;
   articleType: 'generic' | 'note' | 'blog' | 'novel' | 'essay';
 }
 
@@ -146,18 +148,6 @@ export const locateWritingArticle = (articleId: string, signal?: AbortSignal) =>
 export const getWritingArticle = (target: ArticleTarget, signal?: AbortSignal) =>
   articlePost<ArticleDetail>('articles/get', target, signal);
 
-export async function uploadWritingCover(target: ArticleTarget, file: File): Promise<string> {
-  const body = new FormData();
-  body.append('file', file);
-  body.append('tenantId', target.scope.tenantId);
-  body.append('workspaceId', target.scope.workspaceId);
-  body.append('articleId', target.articleId);
-  const result = await request<{ success: boolean; data: string; message?: string }>(
-    '/arte/richText/file/uploadArticleCover', {method: 'POST', data: body, requestType: 'form'},
-  );
-  if (!result.success || !result.data) throw new Error(result.message || '上传封面失败');
-  return result.data;
-}
 export const getWritingHistory = (target: ArticleTarget, before?: number, signal?: AbortSignal) =>
   articlePost<RevisionSummary[]>('revisions/list', {target, before}, signal);
 export const getWritingRevision = (target: ArticleTarget, revisionNo: number, signal?: AbortSignal) =>

@@ -77,11 +77,20 @@ create table if not exists arte_article_attachment_link
     tenant_id         varchar(256)                                      not null comment '所属租户 ID',
     workspace_id      varchar(256)                                      not null comment '所属工作空间 ID',
     article_id        varchar(64) character set ascii collate ascii_bin not null comment '关联文章 ID',
-    attachment_id     varchar(64) character set ascii collate ascii_bin not null comment '正文节点引用的私有附件 ID',
-    reference_kind    varchar(16)                                       not null comment '引用类型：REVISION 正式修订、DRAFT 私有草稿',
+    attachment_id varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '正文节点或封面引用的私有附件 ID',
+    reference_kind varchar
+(
+    16
+) not null comment '引用类型：REVISION 正式修订、DRAFT 私有草稿、COVER 正式修订封面',
     reference_id      varchar(64) character set ascii collate ascii_bin not null comment '引用所属文章 ID 或草稿 ID，由引用类型决定',
     reference_version bigint                                            not null comment '引用所在的正式修订号或草稿修订号',
-    node_id           varchar(64) character set ascii collate ascii_bin not null comment '规范正文中引用附件的稳定节点 ID',
+    node_id varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '正文节点 ID 或封面固定标识',
     primary key (article_id, reference_kind, reference_id, reference_version, node_id),
     key idx_article_attachment_ref (attachment_id),
     foreign key (tenant_id, workspace_id, article_id)

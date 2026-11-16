@@ -83,6 +83,26 @@ it('edits personal tenant policy with complete rules and versions from the same 
   expect(saved).toHaveBeenCalledTimes(1);
 });
 
+it.each(['tenant', 'workspace'] as const)('selects and saves the article folder creation type for %s policy', async kind => {
+  render(<PolicyEditor userId="alice" scope={policyScope} kind={kind}/>);
+  const creation = await screen.findByRole('combobox', {name: '允许创建的资源类型'});
+  fireEvent.mouseDown(creation);
+  fireEvent.click(await screen.findByText('文章目录', {selector: '.ant-select-item-option-content'}));
+  const save = screen.getByRole('button', {name: kind === 'tenant' ? '保存租户政策' : '保存空间政策'});
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await screen.findByText('政策已保存，已重新读取当前版本。');
+  expect(api.executePolicyCommand).toHaveBeenCalledWith(expect.objectContaining({
+    kind,
+    request: expect.objectContaining({
+      rules: {
+        ...policyRules,
+        allowedCreationTypes: [...policyRules.allowedCreationTypes, 'article-folder']
+      }
+    }),
+  }), expect.any(String));
+});
+
 it('preserves an uncertain command over remount and retries only its original key and complete request', async () => {
   vi.mocked(api.executePolicyCommand).mockRejectedValueOnce(new TypeError('network'));
   render(<PolicyEditor userId="alice" scope={policyScope} kind="tenant"/>);

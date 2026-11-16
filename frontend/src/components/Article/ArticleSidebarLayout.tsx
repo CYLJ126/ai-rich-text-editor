@@ -63,7 +63,11 @@ const ArticleTagsSlot = createContext<{
 } | null>(null);
 
 export interface ArticleNavigationRef {
-  current: ((navigate: () => void) => void) | null;
+  current: (((navigate: () => void) => void) & {
+    canChangeCatalog: () => boolean;
+    catalogArticleVersion: () => number;
+    moved: (previous: number) => void;
+  }) | null;
 }
 
 export function useArticleAiSlot() {

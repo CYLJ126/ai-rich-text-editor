@@ -18,6 +18,10 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     NOT_FOUND(404, "资源不存在或不可见"),
     // 当前身份缺少所需权限
     ACCESS_DENIED(403, "权限不足"),
+    REMOTE_IMAGE_ATTACHMENT_DENIED(403, "无法创建文章附件，请检查当前账号在文章所在工作空间的附件创建权限"),
+    REMOTE_IMAGE_EGRESS_DENIED(403, "文章外发政策禁止导入远程图片，请检查文章所在租户和工作空间的外发政策"),
+    REMOTE_IMAGE_HOST_DENIED(403, "图片来源或跳转域名未获授权，请检查租户上限和空间政策中的允许远程图片主机"),
+    REMOTE_IMAGE_ADDRESS_DENIED(403, "图片域名解析到了非公网地址，请检查服务器的 DNS 或代理配置"),
     // 空间交付规则需要先配置租户上限
     TENANT_DELIVERY_POLICY_REQUIRED(403, "先切换到租户上限，进行租户政策设置"),
     // 空间交付规则超出当前租户交付政策允许的范围
@@ -30,6 +34,9 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     IDEMPOTENCY_CONFLICT(409, "操作键冲突"),
     // 正文不符合文章结构约束
     INVALID_DOCUMENT(422, "文章正文无效"),
+    ATTACHMENT_UPLOAD_MISMATCH(422, "服务器收到的内容与所选文件不一致，请重新选择文件后上传"),
+    ATTACHMENT_IMAGE_INVALID(422, "图片无法解码或实际格式与文件类型不符，请重新导出为 PNG、JPEG 或 GIF 后上传"),
+    ATTACHMENT_IMAGE_TOO_LARGE(422, "图片超过 1600 万像素，请缩小宽高后上传"),
     // 原选区或正文节点已失效
     STALE_ANCHOR(409, "编辑锚点已失效"),
     // 固定来源与操作基准不一致

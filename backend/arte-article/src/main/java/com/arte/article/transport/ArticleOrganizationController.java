@@ -172,7 +172,7 @@ public class ArticleOrganizationController {
     public ResultContext<?> changeFolder(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                          @RequestBody FolderChange body) {
         return mutate(actor -> organization.changeFolder(actor, body.scope(), meta(key), body.id(), required(body.expectedVersion()),
-                operation, body.name(), body.parentId(), body.rank()));
+                operation, body.name(), body.parentId(), body.rank(), body.placement()));
     }
 
     /** 读取文章的当前目录位置。 */
@@ -186,8 +186,8 @@ public class ArticleOrganizationController {
     public ResultContext<?> move(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
                                  @RequestBody MoveInput body) {
         return mutate(actor -> organization.move(actor, body.target(), meta(key), required(body.expectedArticleVersion()),
-                required(body.expectedPositionVersion()), body.folderId(), required(body.rank()), operation.equals("reorder"),
-                body.sharingConfirmation()));
+                required(body.expectedPositionVersion()), body.folderId(), body.placement() == null ? required(body.rank()) : 0,
+                operation.equals("reorder"), body.sharingConfirmation(), body.placement()));
     }
 
     /** 复制指定文章修订。 */
@@ -518,7 +518,8 @@ public class ArticleOrganizationController {
      * @param parentId 上一级目录标识
      * @param rank 条目在所属列表中的排序值
      */
-    public record FolderChange(Scope scope, String id, Long expectedVersion, String name, String parentId, Long rank) {
+    public record FolderChange(Scope scope, String id, Long expectedVersion, String name, String parentId, Long rank,
+                               DropPlacement placement) {
     }
 
     /**
@@ -546,8 +547,7 @@ public class ArticleOrganizationController {
      * @param sharingConfirmation 对目标位置共享影响的确认凭据
      */
     public record MoveInput(Target target, Long expectedArticleVersion, Long expectedPositionVersion, String folderId,
-                            Long rank,
-                            String sharingConfirmation) {
+                            Long rank, String sharingConfirmation, DropPlacement placement) {
     }
 
     /**

@@ -131,14 +131,14 @@ async function authenticated(path: string, scope: ArticleScope, parameters: Reco
   if (currentAiCredential() !== token) throw new Error('登录账户已切换');
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.message || body?.msg || '文件操作未完成');
+    throw new Error(body?.desc || body?.message || body?.msg || '文件操作未完成');
   }
   return response;
 }
 
 async function result<T>(response: Response): Promise<T> {
   const body = await response.json();
-  if (!body.success) throw new Error(body.message || body.msg || '文件操作未完成');
+  if (!body.success) throw new Error(body.desc || body.message || body.msg || '文件操作未完成');
   return body.data;
 }
 

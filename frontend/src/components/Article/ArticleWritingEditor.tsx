@@ -1,6 +1,7 @@
 import type {Editor, JSONContent} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {EditorContent, useEditor} from '@tiptap/react';
+import {useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
 import {
   type ClipboardEvent,
@@ -56,7 +57,6 @@ import {
   getWritingHistory,
   getWritingRevision,
   type RevisionSummary,
-  uploadWritingCover,
 } from '@/services/arte-article/writing';
 import SearchReplaceBar from './components/editor/SearchReplaceBar';
 import {TableHandle} from './components/editor/menus/table-options-menu';
@@ -94,7 +94,7 @@ import {getSuggestions, SlashCommand} from './extension/slash-command';
 import {exportPdf} from '@/utils/fileUtil';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
-import ArticleCoverModal from './components/article/ArticleCoverModal';
+import {ArticleAttachmentCoverModal} from './ArticleAttachmentCover';
 import editorStyles from './components/editor/RichTextArea.less';
 
 export interface ArticleWritingEditorProps {
@@ -217,6 +217,7 @@ function EditorSession({
                        }:
                          ArticleWritingEditorProps & { recovered?: RecoveryEntry; recoveryConflict: boolean }) {
   const [confirm, modalContext] = Modal.useModal();
+  const queryClient = useQueryClient();
   const editorRef = useRef<Editor | null>(null);
   const [derivedMarkdown, setMarkdown] = useState('');
   const writing = useArticleWritingSession(subjectId, detail, recovered, (json, undoable) => {
@@ -540,7 +541,12 @@ function EditorSession({
       onOk: proceed,
     });
   };
-  useImperativeHandle(navigation, () => proceed => leave(proceed, '切换文章'));
+  useImperativeHandle(navigation, () => Object.assign((proceed: () => void) => leave(proceed, '切换文章'), {
+    canChangeCatalog: () => !model.dirty && !model.draft && !model.pending && !markdownDirty && !writing.blocked
+      && !publicTagWrites.current?.locked(),
+    catalogArticleVersion: () => model.articleVersion,
+    moved: (previous: number) => writing.acceptOrganizationVersion(previous, previous + 1),
+  }));
   const backHome = () => leave(onBackHome, '返回文章主页');
 
   const clean = !model.dirty && !model.pending && !markdownDirty;
@@ -733,6 +739,7 @@ function EditorSession({
   const [uploading, setUploading] = useState(false);
   const uploadInFlight = useRef(false);
   const [remoteUrl, setRemoteUrl] = useState<string>();
+  const [remoteImageError, setRemoteImageError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const localFiles = useRef(new Map<string, { file: Blob; revision: number; draftId?: string }>());
   const {tenantId, workspaceId} = target.scope;
@@ -1137,29 +1144,45 @@ function EditorSession({
   };
   const importRemoteImage = async () => {
     if (!editor || !canWrite || !remoteUrl?.trim() || uploadInFlight.current) return;
+    const url = remoteUrl.trim();
+    if (!/^https:\/\//i.test(url)) {
+      setRemoteImageError('请输入 HTTPS 图片地址。');
+      return;
+    }
+    const {doc, selection} = editor.state;
     uploadInFlight.current = true;
     setUploading(true);
+    setRemoteImageError('');
     try {
       const receipt = await collaborationWrite<{ id: string }>('attachments/importRemoteImage', {
         scope: target.scope,
-        url: remoteUrl.trim()
+        url,
       });
-      if (editor.isDestroyed || !editor.isEditable) return;
+      if (editor.isDestroyed) return;
       const id = receipt.value.id;
       const file = await readIndependentAttachment(target.scope, id);
-      if (editor.isDestroyed || !editor.isEditable) return;
+      if (editor.isDestroyed) return;
+      if (!editor.isEditable || editor.state.doc !== doc) throw new Error('正文已变更，请重新选择插入位置后重试。');
       localFiles.current.set(id, {file, revision: readRevision, draftId});
-      editor.chain().focus().insertContent({
+      const inserted = editor.chain().focus().insertContentAt(selection.from, {
         type: 'image',
         attrs: {nodeId: crypto.randomUUID(), attachmentId: id}
       }).run();
+      if (!inserted) {
+        localFiles.current.delete(id);
+        throw new Error('无法在当前位置插入图片。');
+      }
       setRemoteUrl(undefined);
     } catch (failure) {
-      setUiError(errorText(failure));
+      if (!editor.isDestroyed) setRemoteImageError(errorText(failure));
     } finally {
       uploadInFlight.current = false;
       setUploading(false);
     }
+  };
+  const openRemoteImage = () => {
+    setRemoteImageError('');
+    setRemoteUrl('');
   };
   const captureCommentSelection = () => {
     if (!commentBase) throw new Error('请先保存正文，再选择批注位置。');
@@ -1349,8 +1372,13 @@ function EditorSession({
                              onMarkdown={setMarkdownText} onMarkdownPaste={pasteMarkdownFiles}
                              onApplyMarkdown={applyMarkdown} onResetMarkdown={resetMarkdown}
                              onLeave={backHome} onSave={() => void writing.save()}
-                             hasCover={!!currentDetail.metadata.cover} coverDisabled={!canWrite || !clean}
-                               onCover={editing && currentDetail.editable && !model.draft ? () => setCoverOpen(true) : undefined}
+                               hasCover={!!(currentDetail.metadata.cover || currentDetail.metadata.coverAttachmentId)}
+                               coverDisabled={!canWrite || !clean}
+                               onCover={editing && currentDetail.editable && !model.draft
+                                 ? () => setCoverOpen(true) : undefined}
+                               onImportRemoteImage={collaboration && canWrite && format !== 'markdown' && !versionOpen
+                                 ? openRemoteImage : undefined}
+                               importingImage={uploading}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                                onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
                              onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
@@ -1413,16 +1441,19 @@ function EditorSession({
                              setAction={setVersionAction}
                              onSubmit={action => void submitVersionAction(action)}
                              onRecompare={source => void prepareVersionRestore(source)}/>
-      {coverOpen && <ArticleCoverModal visible cover={currentDetail.metadata.cover} onClose={() => setCoverOpen(false)}
-                                       uploadCover={file => uploadWritingCover(target, file)}
-                                       saveCover={async cover => {
-                                         if (cover === (currentDetail.metadata.cover ?? '')) return;
-                                         const saved = await writing.updateMetadata({
-                                           ...currentDetail.metadata,
-                                           cover: cover || null
-                                         });
-                                         if (!saved) throw new Error('封面未保存，请处理当前保存状态后重试。');
-                                       }} onSuccess={() => setCoverOpen(false)}/>}
+      {coverOpen && <ArticleAttachmentCoverModal article={currentDetail.article} metadata={currentDetail.metadata}
+                                                 disabled={!canWrite || !clean || !!model.draft}
+                                                 uploadEnabled={!!collaboration}
+                                                 onClose={() => setCoverOpen(false)}
+                                                 onSave={async coverAttachmentId => {
+                                                   const saved = await writing.updateMetadata({
+                                                     ...writing.remoteDetail.current.metadata,
+                                                     cover: null,
+                                                     coverAttachmentId,
+                                                   });
+                                                   if (!saved) throw new Error('封面未保存，请处理当前保存状态后重试。');
+                                                   void queryClient.invalidateQueries({queryKey: ['article-home', chatUserId ?? subjectId]});
+                                                 }}/>}
       {sharingOpen && <ArticleSharingPanel target={shareTarget} editorSharing onClose={() => setSharingOpen(false)}/>}
       {discussionSlot?.target && createPortal(collaboration
           ? <ArticleDiscussionPanel {...discussionProps} active={discussionSlot.active}/>
@@ -1602,13 +1633,7 @@ function EditorSession({
                 onClick={() => void openDiscussions()}>批注</Button>
         {canWrite &&
           <Button size="small" loading={uploading} onClick={() => input.current?.click()}>上传私有附件</Button>}
-        {canWrite && <Button size="small" disabled={uploading} onClick={() => setRemoteUrl('')}>导入远程图片</Button>}
-        <Modal open={remoteUrl !== undefined} title="导入远程图片" onCancel={() => setRemoteUrl(undefined)}
-               onOk={() => void importRemoteImage()} confirmLoading={uploading}
-               okButtonProps={{disabled: !remoteUrl?.trim()}}>
-          <Input value={remoteUrl} onChange={event => setRemoteUrl(event.target.value)} maxLength={2048}
-                 placeholder="https://"/>
-        </Modal>
+        {canWrite && <Button size="small" disabled={uploading} onClick={openRemoteImage}>导入远程图片</Button>}
         <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/gif,audio/wav,video/mp4"
                onChange={event => {
                  const file = event.target.files?.[0];
@@ -1804,6 +1829,18 @@ function EditorSession({
         </div>
       </div>
     </Modal>
+    {remoteUrl !== undefined && <Modal open title="导入远程图片" okText="导入"
+                                       onCancel={() => !uploading && setRemoteUrl(undefined)}
+                                       onOk={() => void importRemoteImage()} confirmLoading={uploading}
+                                       closable={!uploading} mask={{closable: !uploading}} keyboard={!uploading}
+                                       okButtonProps={{disabled: !remoteUrl?.trim() || !canWrite}}>
+      <Input aria-label="远程图片地址" value={remoteUrl} disabled={uploading} maxLength={2048} placeholder="https://"
+             onChange={event => {
+               setRemoteUrl(event.target.value);
+               setRemoteImageError('');
+             }}/>
+      {remoteImageError && <Alert className="mt-3" type="error" title={remoteImageError} showIcon/>}
+    </Modal>}
     <Modal open={!!metadata} title="文章属性" onCancel={() => setMetadata(undefined)}
            okButtonProps={{disabled: !clean || !detail.editable || !!model.draft}}
            onOk={() => {
@@ -1818,7 +1855,11 @@ function EditorSession({
                         onChange={event => setMetadata(value => value && {...value, summary: event.target.value})}/>
         <Input aria-label="封面地址" placeholder="HTTPS 封面地址，留空使用默认封面" value={metadata?.cover ?? ''}
                readOnly={!detail.editable}
-               onChange={event => setMetadata(value => value && {...value, cover: event.target.value || null})}/>
+               onChange={event => setMetadata(value => value && {
+                 ...value,
+                 cover: event.target.value || null,
+                 coverAttachmentId: null
+               })}/>
         <Select aria-label="文章类型" value={metadata?.articleType} disabled={!detail.editable} style={{width: '100%'}}
                 onChange={articleType => setMetadata(value => value && {...value, articleType})}
                 options={[{value: 'generic', label: '通用'}, {value: 'note', label: '笔记'}, {

@@ -9,6 +9,7 @@ import ArticleHome, {
 } from '@/components/Article/ArticleHome';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import ArticleCatalogSidebar from '@/components/Article/components/sidebar/ArticleCatalogSidebar';
+import type {CatalogChange} from '@/components/Article/components/sidebar/ArticleCatalogActions';
 import {readAddress} from '@/services/arte-article/collaboration';
 import type {ArticleTarget} from '@/services/arte-article/writing';
 import type {TagSelection} from '@/services/platform/resourceTags';
@@ -26,6 +27,8 @@ export default function ArticlePage() {
 
 function ArticleWorkspace({userId}: { userId: string }) {
   const [params, setParams] = useSearchParams();
+  const latestParams = useRef(params);
+  latestParams.current = params;
   const location = useLocation();
   const articleId = params.get('articleId');
   const publicationId = params.get('publicationId');
@@ -72,6 +75,16 @@ function ArticleWorkspace({userId}: { userId: string }) {
     if (viewingArticle && navigation.current) navigation.current(navigate);
     else navigate();
   };
+  const catalogChanged = ({kind, target, previous}: CatalogChange) => {
+    if (target.articleId !== latestParams.current.get('articleId')) return;
+    if (kind === 'move') {
+      navigation.current?.moved(previous);
+      return;
+    }
+    const next = new URLSearchParams(latestParams.current);
+    for (const key of ['articleId', 'tenantId', 'workspaceId', 'node', 'aiConversation']) next.delete(key);
+    setParams(next, {replace: true});
+  };
   const openPublication = (id: string, item: string) => {
     const next = new URLSearchParams(params);
     next.set('publicationId', id);
@@ -96,6 +109,12 @@ function ArticleWorkspace({userId}: { userId: string }) {
                                catalog={organization ? active => (
                                  <ArticleCatalogSidebar active={active} userId={userId}
                                                         onOpenArticle={openCatalogArticle}
+                                                        collaboration={capabilities.collaboration}
+                                                        canChangeArticle={target => target.articleId !== latestParams.current.get('articleId')
+                                                          || navigation.current?.canChangeCatalog() === true}
+                                                        currentArticleVersion={target => target.articleId === latestParams.current.get('articleId')
+                                                          ? navigation.current?.catalogArticleVersion() : undefined}
+                                                        onArticleChanged={catalogChanged}
                                                         currentArticle={loadedArticle?.articleId === articleId ? loadedArticle : undefined}
                                                         onSearchFolder={!viewingArticle && capabilities.keywordSearch
                                                           ? (selection, workspace) => home.current?.searchInFolder(selection, workspace) : undefined}/>

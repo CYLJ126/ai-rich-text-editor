@@ -1451,6 +1451,43 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
+    void articleCatalogDropUsesActualSiblingOrderAndRejectsInvalidDestinations() throws Exception {
+        OrganizationFixture fixture = organizationFixture();
+        allowFolderCreation();
+        Folder first = fixture.organization().createFolder(alice, scope, meta("drag-first"), "目录一", null, 0).value();
+        Folder second = fixture.organization().createFolder(alice, scope, meta("drag-second"), "目录二", null, 0).value();
+        Folder nested = fixture.organization().createFolder(alice, scope, meta("drag-nested"), "子目录", first.id(), 0).value();
+        var foreign = new Scope(scope.tenantId(), "other-workspace");
+        assertThrows(IllegalArgumentException.class, () -> fixture.organization().changeFolder(alice, scope, meta("drag-cross"),
+                second.id(), second.version(), "move", null, null, null,
+                new DropPlacement(foreign, DropSide.INSIDE, null)));
+
+        Folder liveFirst = fixture.organization().folder(alice, scope, first.id());
+        assertThrows(IllegalArgumentException.class, () -> fixture.organization().changeFolder(alice, scope, meta("drag-cycle"),
+                first.id(), liveFirst.version(), "move", null, nested.id(), null, new DropPlacement(scope, DropSide.INSIDE, null)));
+        var root = fixture.organization().folderContents(alice, scope, null, new PageQuery(1, 20)).folders();
+        Folder leading = root.getFirst();
+        Folder trailing = root.getLast();
+        fixture.organization().changeFolder(alice, scope, meta("drag-reorder"), trailing.id(), trailing.version(), "reorder", null,
+                null, null, new DropPlacement(scope, DropSide.BEFORE, leading.id()));
+        assertEquals(List.of(trailing.id(), leading.id()), fixture.organization().folderContents(alice, scope, null, new PageQuery(1, 20))
+                .folders().stream().map(Folder::id).toList());
+
+        var one = new ArticleWriting.Target(scope, createArticle(fixture, "文章一").resourceId());
+        var two = new ArticleWriting.Target(scope, createArticle(fixture, "文章二").resourceId());
+        var moved = fixture.organization().move(alice, one, meta("drag-article-in"), 1, 0, first.id(), 0, false,
+                null, new DropPlacement(scope, DropSide.INSIDE, null)).value();
+        assertEquals(first.id(), moved.folderId());
+        assertThrows(ArticleFailure.class, () -> fixture.organization().move(alice, two, meta("drag-stale-anchor"), 1, 0,
+                null, 0, true, null, new DropPlacement(scope, DropSide.BEFORE, one.articleId())));
+        assertNull(fixture.organization().position(alice, two).folderId());
+        fixture.organization().move(alice, two, meta("drag-article-before"), 1, 0, first.id(), 0, false,
+                null, new DropPlacement(scope, DropSide.BEFORE, one.articleId()));
+        assertEquals(List.of(two.articleId(), one.articleId()), fixture.organization()
+                .folderContents(alice, scope, first.id(), new PageQuery(1, 20)).articles().stream().map(ArticleWriting.Summary::articleId).toList());
+    }
+
+    @Test
     void detachedCatalogListsOnlyReadableRootsAndRedactsTheirParents() throws Exception {
         OrganizationFixture fixture = organizationFixture();
         allowFolderCreation();

@@ -359,6 +359,12 @@ public final class ArticleOrganizationService {
 
     public CommandReceipt<Folder> changeFolder(TrustedActor actor, Scope scope, CommandMeta meta, String id,
                                                long expected, String kind, String name, String parent, Long rank) {
+        return changeFolder(actor, scope, meta, id, expected, kind, name, parent, rank, null);
+    }
+
+    public CommandReceipt<Folder> changeFolder(TrustedActor actor, Scope scope, CommandMeta meta, String id,
+                                               long expected, String kind, String name, String parent, Long rank,
+                                               DropPlacement placement) {
         ArticleContracts.version(expected);
         if (rank != null) {
             ArticleContracts.version(rank);
@@ -371,19 +377,26 @@ public final class ArticleOrganizationService {
             default -> throw new IllegalArgumentException("unknown folder operation");
         };
         List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, ref, permission)));
-        if (kind.equals("move") || kind.equals("restore")) {
+        if (placement != null) {
+            PlatformChecks.require(kind.equals("move") || kind.equals("reorder"), "invalid drop operation");
+            validateDrop(scope, placement, checks, ARTICLE_FOLDER, ARTICLE_FOLDER_READ);
+        }
+        if (kind.equals("move") || kind.equals("restore") || placement != null) {
             folderDestination(scope, parent, checks);
         }
         String label = kind.equals("rename") ? PlatformChecks.name(name) : null;
         String type = "article:folder:" + kind;
         return commands.execute(actor, scope, meta, type, FOLDER_RESULT, Folder.class,
-                Arrays.asList(id, Long.toString(expected), label, parent, Objects.toString(rank, "")), checks,
+                dropFields(Arrays.asList(id, Long.toString(expected), label, parent, Objects.toString(rank, "")), placement), checks,
                 value -> verifyParentReceipt(actor, value), operation -> {
                     FolderRow row = folder(scope, id, true);
                     Folder old = row.view();
                     expect(old.version() == expected);
                     boolean relocating = kind.equals("move") || kind.equals("restore");
                     String destination = relocating ? parent : old.parentId();
+                    if (placement != null) {
+                        expect(Objects.equals(destination, parent));
+                    }
                     if (relocating) {
                         checkDepth(scope, destination, id, subtreeHeight(scope, id, new HashSet<>()));
                     }
@@ -395,7 +408,8 @@ public final class ArticleOrganizationService {
                         sharing.retireAutomaticRules(actor, new Container(scope, ref), operation);
                     }
                     String nextName = label == null ? old.name() : label;
-                    long nextRank = rank == null ? old.rank() : rank;
+                    long nextRank = placement != null ? dropRank(scope, destination, id, placement, true)
+                            : rank == null ? old.rank() : rank;
                     if (old.name().equals(nextName) && Objects.equals(destination, old.parentId())
                             && old.rank() == nextRank && state.equals(row.state())) {
                         return new Result<>(old, expected);
@@ -423,18 +437,27 @@ public final class ArticleOrganizationService {
     public CommandReceipt<Position> move(TrustedActor actor, Target target, CommandMeta meta, long articleVersion,
                                          long positionVersion, String destination, long rank, boolean reorder,
                                          String sharingConfirmation) {
+        return move(actor, target, meta, articleVersion, positionVersion, destination, rank, reorder, sharingConfirmation, null);
+    }
+
+    public CommandReceipt<Position> move(TrustedActor actor, Target target, CommandMeta meta, long articleVersion,
+                                         long positionVersion, String destination, long rank, boolean reorder,
+                                         String sharingConfirmation, DropPlacement placement) {
         ArticleContracts.version(rank);
         ArticleContracts.version(articleVersion);
         ArticleContracts.version(positionVersion);
         Scope scope = target.scope();
         ResourceRef ref = article(scope, target.articleId());
         List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, ref, ARTICLE_EDIT), request(scope, ref, ARTICLE_READ)));
-        if (!reorder) {
+        if (placement != null) {
+            validateDrop(scope, placement, checks, ARTICLE, ARTICLE_READ);
+        }
+        if (!reorder || placement != null) {
             folderDestination(scope, destination, checks);
         }
         return commands.execute(actor, scope, meta, reorder ? "article:reorder" : "article:move", POSITION_RESULT,
-                Position.class, Arrays.asList(ref.resourceId(), Long.toString(articleVersion), Long.toString(positionVersion),
-                        destination, Long.toString(rank), sharingConfirmation), checks, value -> {
+                Position.class, dropFields(Arrays.asList(ref.resourceId(), Long.toString(articleVersion), Long.toString(positionVersion),
+                        destination, Long.toString(rank), sharingConfirmation), placement), checks, value -> {
                     if (value.folderId() != null) {
                         commands.requireCurrent(actor, scope, folderRef(scope, value.folderId()), ARTICLE_FOLDER_READ);
                     }
@@ -443,18 +466,21 @@ public final class ArticleOrganizationService {
                     Position old = store.position(target, true).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     expect(old.version() == positionVersion);
                     String folder = reorder ? old.folderId() : destination;
-                    if (reorder && folder != null) {
+                    if (placement != null) {
+                        expect(Objects.equals(folder, destination));
+                    } else if (reorder && folder != null) {
                         commands.requireCurrent(actor, scope, folderRef(scope, folder), ARTICLE_FOLDER_READ);
                         commands.requireCurrent(actor, scope, folderRef(scope, folder), ARTICLE_FOLDER_EDIT);
-                    }
-                    if (old.rank() == rank && Objects.equals(old.folderId(), folder)) {
-                        return new Result<>(old, positionVersion);
                     }
                     if (folder != null && !Objects.equals(old.folderId(), folder)) {
                         sharing.verifyJoin(actor, scope, ARTICLE_FOLDER, folder, sharingConfirmation);
                     }
+                    long nextRank = placement == null ? rank : dropRank(scope, folder, target.articleId(), placement, false);
+                    if (old.rank() == nextRank && Objects.equals(old.folderId(), folder)) {
+                        return new Result<>(old, positionVersion);
+                    }
                     ArticleContracts.version(positionVersion + 1);
-                    Position next = new Position(target.articleId(), folder, rank, positionVersion + 1);
+                    Position next = new Position(target.articleId(), folder, nextRank, positionVersion + 1);
                     expect(store.move(target, next, positionVersion, commands.now()));
                     if (!Objects.equals(old.folderId(), folder)) {
                         ArticleContracts.version(articleVersion + 1);
@@ -468,7 +494,7 @@ public final class ArticleOrganizationService {
                         if (folder != null) {
                             store.advanceFolder(scope, folder);
                             sharing.onJoin(actor, new Container(scope, folderRef(scope, folder)),
-                                    new Relation(target.articleId(), generation, rank));
+                                    new Relation(target.articleId(), generation, nextRank));
                         }
                     }
                     commands.changed(actor, scope, "article:position:changed", operation, target.articleId(), next.version());
@@ -554,11 +580,18 @@ public final class ArticleOrganizationService {
                             actor.principal().subjectId(), content, now);
                     registration.registerCreated(actor, descriptors.findCurrent(article(scope, target.articleId())).orElseThrow(),
                             new CommandMeta(operation, meta.traceId()));
-                    if (attachments != null && !ArticleAttachmentService.references(content.json()).isEmpty()) {
+                    String cover = original.view().metadata().coverAttachmentId();
+                    if (cover != null && attachments == null) {
+                        throw new ArticleFailure(CAPABILITY_NOT_READY);
+                    }
+                    if (attachments != null && (cover != null || !ArticleAttachmentService.references(content.json()).isEmpty())) {
                         if (governance == null) {
                             commands.requireCurrent(actor, scope, article(scope, source.articleId()), ARTICLE_EXPORT);
                         }
                         attachments.bind(actor, target, content, null, 1, 0, null, null);
+                        if (cover != null) {
+                            attachments.bindCover(actor, target, 1, cover, source, revision);
+                        }
                     }
                     // Explicit placement in a folder with automatic sharing is handled by the same join path as create.
                     sharing.articleCreated(actor, target, destination);
@@ -795,6 +828,36 @@ public final class ArticleOrganizationService {
 
     private static ResourceRef workspace(Scope scope) {
         return new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId());
+    }
+
+    private static void validateDrop(Scope scope, DropPlacement placement, List<AccessRequest> checks,
+                                     ResourceType kind, Action read) {
+        PlatformChecks.require(scope.equals(placement.scope()), "cannot move entries across workspaces");
+        if (placement.anchorId() != null) {
+            checks.add(request(scope, new ResourceRef(scope.tenantId(), kind, placement.anchorId()), read));
+        }
+    }
+
+    private static List<String> dropFields(List<String> fields, DropPlacement placement) {
+        if (placement == null) {
+            return fields;
+        }
+        List<String> result = new ArrayList<>(fields);
+        result.add(placement.side().name());
+        result.add(placement.anchorId());
+        return result;
+    }
+
+    private long dropRank(Scope scope, String parent, String source, DropPlacement placement, boolean folders) {
+        if (parent != null && !folder(scope, parent, true).state().equals("ACTIVE")) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        ArticleCatalogOrder.Placement order = ArticleCatalogOrder.place(store.catalogRanks(scope, parent, folders),
+                source, placement.side(), placement.anchorId());
+        if (!order.relabel().isEmpty()) {
+            store.relabelCatalog(scope, folders, order.relabel());
+        }
+        return order.rank();
     }
 
     private static void folderDestination(Scope scope, String parent, List<AccessRequest> checks) {

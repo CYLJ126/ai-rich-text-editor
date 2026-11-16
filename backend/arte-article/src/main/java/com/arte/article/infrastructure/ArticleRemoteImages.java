@@ -136,7 +136,7 @@ public final class ArticleRemoteImages implements AutoCloseable {
 
     private static void checkHost(HttpUrl url, Set<String> allowed) {
         if (!allowed.contains(url.host())) {
-            throw new ArticleFailure(ACCESS_DENIED);
+            throw new ArticleFailure(REMOTE_IMAGE_HOST_DENIED);
         }
     }
 
@@ -147,7 +147,7 @@ public final class ArticleRemoteImages implements AutoCloseable {
                 continue;
             }
             if (!publicAddress(address.getAddress())) {
-                throw new ArticleFailure(ACCESS_DENIED);
+                throw new ArticleFailure(REMOTE_IMAGE_ADDRESS_DENIED);
             }
             checked.add(address);
         }

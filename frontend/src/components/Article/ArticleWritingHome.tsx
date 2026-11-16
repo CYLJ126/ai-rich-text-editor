@@ -20,7 +20,7 @@ import {type ArticleMatch, searchArticles, type SearchMode} from '@/services/art
 import {ArticleProjectionPanel} from './ArticleProjectionPanel';
 import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
 import {describeRecipient} from './ArticleSharingPanel';
-import {renderCover} from './components/article/ArticleCard';
+import {ArticleAttachmentCover} from './ArticleAttachmentCover';
 
 interface Creation {
   key: string;
@@ -439,7 +439,7 @@ export function ArticleWritingHome({
     <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto">
       <div className="flex flex-wrap gap-4">
         {items.map(article => <Card key={article.articleId} hoverable style={{width: 240}}
-                                    cover={renderCover(article.cover ?? undefined, article.title)}>
+                                    cover={<ArticleAttachmentCover article={article}/>}>
           <Button type="link"
                   onClick={() => openArticle(article.articleId, matches[article.articleId]?.nodeId ?? undefined)}>{article.title || '未命名文章'}</Button>
           <div className="text-xs text-gray-500">

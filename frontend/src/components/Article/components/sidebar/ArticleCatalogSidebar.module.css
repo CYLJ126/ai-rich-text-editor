@@ -81,6 +81,19 @@
   background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.05));
 }
 
+.node[data-drop-side='BEFORE'] {
+  box-shadow: inset 0 2px var(--ant-color-primary, #1677ff);
+}
+
+.node[data-drop-side='AFTER'] {
+  box-shadow: inset 0 -2px var(--ant-color-primary, #1677ff);
+}
+
+.node[data-drop-side='INSIDE'],
+.status[data-drop-side='INSIDE'] {
+  box-shadow: inset 0 0 0 2px var(--ant-color-primary, #1677ff);
+}
+
 .arrow {
   flex: 0 0 12px;
   font-size: 9px;

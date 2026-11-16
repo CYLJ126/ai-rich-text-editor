@@ -21,7 +21,7 @@ import java.util.Set;
 
 import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -52,7 +52,7 @@ public final class ArticleRemoteImageService {
 
     public Image fetch(TrustedActor actor, Scope scope, String url) {
         if (!commands.allows(actor, scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE)) {
-            throw new ArticleFailure(ACCESS_DENIED);
+            throw new ArticleFailure(REMOTE_IMAGE_ATTACHMENT_DENIED);
         }
         return download.fetch(url, hosts(scope, false));
     }
@@ -79,7 +79,7 @@ public final class ArticleRemoteImageService {
 
     private void requireHosts(Scope scope, Image image) {
         if (!hosts(scope, true).containsAll(image.hosts())) {
-            throw new ArticleFailure(ACCESS_DENIED);
+            throw new ArticleFailure(REMOTE_IMAGE_HOST_DENIED);
         }
     }
 
@@ -88,7 +88,7 @@ public final class ArticleRemoteImageService {
         Optional<WorkspacePolicy> workspace = current ? policies.findCurrentWorkspacePolicy(scope) : policies.findWorkspacePolicy(scope);
         if (tenant.filter(policy -> policy.rules().egressTypes().contains(ARTICLE)).isEmpty()
                 || workspace.filter(policy -> policy.rules().egressTypes().contains(ARTICLE)).isEmpty()) {
-            throw new ArticleFailure(ACCESS_DENIED);
+            throw new ArticleFailure(REMOTE_IMAGE_EGRESS_DENIED);
         }
         return delivery.current(scope, current).remoteImageHosts();
     }

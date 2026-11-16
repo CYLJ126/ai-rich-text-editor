@@ -42,8 +42,9 @@ public final class ArticleWriting {
      * @param summary     供文章列表和检索展示的摘要
      * @param cover       文章封面
      * @param articleType 文章类型
+     * @param coverAttachmentId 受控封面附件 ID
      */
-    public record Metadata(String summary, String cover, String articleType) {
+    public record Metadata(String summary, String cover, String articleType, String coverAttachmentId) {
         private static final Set<String> TYPES = Set.of("generic", "note", "blog", "novel", "essay");
         private static final Pattern LOCAL_COVER = Pattern.compile(
                 "/(?:[a-zA-Z0-9_-]+/)*richText/file/local/image/[0-9]{4}/[0-9]{2}/[0-9a-f]{32}\\.(?:png|jpe?g|gif)",
@@ -62,6 +63,12 @@ public final class ArticleWriting {
             if (!TYPES.contains(articleType)) {
                 throw new IllegalArgumentException("invalid article type");
             }
+            if (coverAttachmentId != null) {
+                ArticleContracts.resourceId(coverAttachmentId);
+                if (cover != null) {
+                    throw new IllegalArgumentException("multiple article covers");
+                }
+            }
             if (cover != null) {
                 URI uri = java.net.URI.create(cover);
                 boolean https = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
@@ -73,6 +80,10 @@ public final class ArticleWriting {
 
         public Metadata(String summary, String cover) {
             this(summary, cover, null);
+        }
+
+        public Metadata(String summary, String cover, String articleType) {
+            this(summary, cover, articleType, null);
         }
     }
 
@@ -89,9 +100,16 @@ public final class ArticleWriting {
      * @param updatedAt      最近更新时间
      * @param cover          文章封面
      * @param summary        作者填写的摘要
+     * @param coverAttachmentId 受控封面附件 ID
      */
     public record Summary(Scope scope, String articleId, String title, String author, String updatedBy,
-                          long articleVersion, long revisionNo, Instant updatedAt, String cover, String summary) {
+                          long articleVersion, long revisionNo, Instant updatedAt, String cover, String summary,
+                          String coverAttachmentId) {
+        public Summary(Scope scope, String articleId, String title, String author, String updatedBy,
+                       long articleVersion, long revisionNo, Instant updatedAt, String cover, String summary) {
+            this(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt, cover, summary, null);
+        }
+
         public Summary(Scope scope, String articleId, String title, String author, String updatedBy,
                        long articleVersion, long revisionNo, Instant updatedAt, String cover) {
             this(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt, cover, null);
@@ -99,7 +117,7 @@ public final class ArticleWriting {
 
         public Summary withMetadata(Metadata metadata) {
             return new Summary(scope, articleId, title, author, updatedBy, articleVersion, revisionNo, updatedAt,
-                    metadata.cover(), metadata.summary());
+                    metadata.cover(), metadata.summary(), metadata.coverAttachmentId());
         }
     }
 

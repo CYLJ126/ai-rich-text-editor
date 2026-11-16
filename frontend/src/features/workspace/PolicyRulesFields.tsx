@@ -1,7 +1,13 @@
 import React from 'react';
 import {Button, Card, Checkbox, Flex, Form, type FormInstance, Select, Switch, Typography} from 'antd';
 import type {PolicyConnectionOptions} from '@/services/platform/policy';
-import {type PolicyFormValues, resourceOptions, roleOptions, targetOptions} from './policyForm';
+import {
+  creationResourceOptions,
+  type PolicyFormValues,
+  resourceOptions,
+  roleOptions,
+  targetOptions
+} from './policyForm';
 
 export default function PolicyRulesFields({form, directory, tenant, example}: {
   form: FormInstance<PolicyFormValues>;
@@ -10,8 +16,11 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
   example?: () => void;
 }) {
   const creationTypes = Form.useWatch('allowedCreationTypes', form) ?? [];
-  const types = [...new Set([...resourceOptions.map(option => option.value), ...creationTypes])]
-    .map(value => ({value, label: resourceOptions.find(option => option.value === value)?.label ?? value}));
+  const customTypes = [...new Set<string>(creationTypes)]
+    .filter(value => !creationResourceOptions.some(option => option.value === value))
+    .map(value => ({value, label: value}));
+  const creationOptions = [...creationResourceOptions, ...customTypes];
+  const deliveryOptions = [...resourceOptions, ...customTypes];
   const options = (values: string[] | undefined) => values?.map(value => ({value}));
   return <Flex vertical gap={12}>
     <Card size="small" title="AI 与外部连接">
@@ -52,7 +61,7 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
         <Switch aria-label="允许成员创建工作空间"/>
       </Form.Item>}
       <Form.Item name="allowedCreationTypes" label="允许创建的资源类型">
-        <Select aria-label="允许创建的资源类型" mode="tags" options={types}/>
+        <Select aria-label="允许创建的资源类型" mode="tags" options={creationOptions}/>
       </Form.Item>
       <Typography.Paragraph>额外创建角色补充基础角色规则，只能关联已允许创建的资源类型。</Typography.Paragraph>
 
@@ -62,7 +71,8 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
             <Flex key={field.key} gap={8} wrap align="start">
 
               <Form.Item name={[field.name, 'resourceType']} label="资源类型" rules={[{required: true}]}>
-                <Select aria-label={`额外创建资源 ${field.name + 1}`} options={types} style={{minWidth: 150}}/>
+                <Select aria-label={`额外创建资源 ${field.name + 1}`} options={creationOptions}
+                        style={{minWidth: 150}}/>
               </Form.Item>
 
               <Form.Item name={[field.name, 'roles']} label="额外角色"><Checkbox.Group
@@ -78,11 +88,11 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
     </Card>
     <Card size="small" title="导出与分享">
       <Form.Item name="exportTypes" label="允许导出的资源类型">
-        <Select aria-label="允许导出的资源类型" mode="tags" options={types}/>
+        <Select aria-label="允许导出的资源类型" mode="tags" options={deliveryOptions}/>
       </Form.Item>
 
       <Form.Item name="egressTypes" label="允许外发的资源类型">
-        <Select aria-label="允许外发的资源类型" mode="tags" options={types}/>
+        <Select aria-label="允许外发的资源类型" mode="tags" options={deliveryOptions}/>
       </Form.Item>
 
       <Form.Item name="shareTargetKinds" label="允许分享的目标类型">

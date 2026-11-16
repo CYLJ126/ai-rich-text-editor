@@ -146,7 +146,7 @@ export function ArticlePropertiesPanel({
         <dt>类型</dt>
         <dd className="m-0">{articleTypes[metadata.articleType]}</dd>
         <dt>封面</dt>
-        <dd className="m-0">{metadata.cover ? '已设置' : '默认封面'}</dd>
+        <dd className="m-0">{metadata.cover || metadata.coverAttachmentId ? '已设置' : '默认封面'}</dd>
       </dl>
       <Input.TextArea aria-label="文章摘要" placeholder={i18nText('app.article.article.articlesummary.60f5f0c8')}
                       rows={7} maxLength={1000}

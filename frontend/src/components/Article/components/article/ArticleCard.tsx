@@ -137,6 +137,7 @@ export const renderHighlightedText = (highlights?: string[], chunkId?: string) =
 type ArticleCardPreviewProps = Pick<ArticleCardProps,
   'chunkId' | 'breadcrumb' | 'content' | 'cover' | 'title' | 'highlights' | 'summary'> & {
   showType: 'card' | 'list';
+  coverContent?: React.ReactNode;
   keyword?: string;
   onClick?: () => void;
 };
@@ -153,7 +154,19 @@ function highlightExcerpt(content: string, keyword?: string) {
   });
 }
 
-export function ArticleCardPreview({showType, chunkId, breadcrumb, content, cover, title, highlights, summary, keyword, onClick}: ArticleCardPreviewProps) {
+export function ArticleCardPreview({
+                                     showType,
+                                     chunkId,
+                                     breadcrumb,
+                                     content,
+                                     cover,
+                                     coverContent,
+                                     title,
+                                     highlights,
+                                     summary,
+                                     keyword,
+                                     onClick
+                                   }: ArticleCardPreviewProps) {
   const {styles} = useStyles();
 
   if (showType === 'card') {
@@ -161,7 +174,7 @@ export function ArticleCardPreview({showType, chunkId, breadcrumb, content, cove
       <Card
         hoverable
         className={`${styles.cardCard} w-[calc(25%-11.25px)] min-w-[200px] flex-shrink-0`}
-        cover={renderCover(cover, title)}
+        cover={coverContent ?? renderCover(cover, title)}
         onClick={onClick}
       >
         <Title level={5} ellipsis>{title || i18nText("app.article.article.articlecard.90c2ecec")}</Title>
@@ -175,7 +188,7 @@ export function ArticleCardPreview({showType, chunkId, breadcrumb, content, cove
 
   return (
     <Card hoverable onClick={onClick} className={`${styles.listCard} w-[80%] mb-4`}>
-      {renderCover(cover, title)}
+      {coverContent ?? renderCover(cover, title)}
       <div className="min-w-0">
         <Title level={5} ellipsis className="!mb-2">
           {breadcrumb || title || i18nText("app.article.article.articlecard.90c2ecec")}

@@ -246,6 +246,30 @@ public final class ArticleOrganizationStore {
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), expected) == 1;
     }
 
+    public record CatalogRank(String id, long rank) {
+    }
+
+    public List<CatalogRank> catalogRanks(Scope scope, String parent, boolean folders) {
+        String query = folders
+                ? "SELECT id,sort_rank FROM arte_article_folder WHERE " + SCOPE + "state='ACTIVE' AND "
+                + nullable("parent_id", parent) + " ORDER BY sort_rank,id FOR UPDATE"
+                : """
+                SELECT l.article_id,l.sort_rank FROM arte_article_location l
+                WHERE l.tenant_id=? AND l.workspace_id=? AND EXISTS (
+                    SELECT 1 FROM arte_article_document d WHERE d.tenant_id=l.tenant_id
+                        AND d.workspace_id=l.workspace_id AND d.id=l.article_id AND d.state='ACTIVE') AND
+                """ + nullable("l.folder_id", parent) + " ORDER BY l.sort_rank,l.article_id FOR UPDATE";
+        return jdbc.query(query, (row, index) -> new CatalogRank(row.getString(1), row.getLong(2)),
+                parentArgs(scope, parent).toArray());
+    }
+
+    public void relabelCatalog(Scope scope, boolean folders, List<CatalogRank> ranks) {
+        String table = folders ? "arte_article_folder" : "arte_article_location";
+        String id = folders ? "id" : "article_id";
+        jdbc.batchUpdate("UPDATE " + table + " SET sort_rank=?,version=version+1 WHERE " + SCOPE + id + "=?",
+                ranks.stream().map(rank -> new Object[]{rank.rank(), scope.tenantId(), scope.workspaceId(), rank.id()}).toList());
+    }
+
     public long folderGeneration(Target target, boolean current) {
         return jdbc.query("SELECT generation FROM arte_article_folder_membership WHERE " + SCOPE + "article_id=?" + lock(current),
                 (row, index) -> row.getLong(1), target.scope().tenantId(), target.scope().workspaceId(),

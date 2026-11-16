@@ -503,7 +503,8 @@ public final class ArticleAiAdoptionService {
             Metadata existing = articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata();
             SaveReceipt summary = writing.updateMetadata(actor, meta, target, base.articleVersion(),
                     proposal.task() == Task.TITLE ? text : head.title(),
-                    proposal.task() == Task.TITLE ? existing : new Metadata(text, existing.cover(), existing.articleType())).value();
+                    proposal.task() == Task.TITLE ? existing : new Metadata(text, existing.cover(), existing.articleType(),
+                            existing.coverAttachmentId())).value();
             return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
         }
         Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;

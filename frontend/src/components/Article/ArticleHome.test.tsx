@@ -1,7 +1,7 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useImperativeHandle, useState, useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
@@ -9,10 +9,12 @@ import ArticlePage from '@/pages/Article';
 import {commitImport, previewImport} from '@/services/arte-article/collaboration';
 import {
   getFolder,
+  getJoinPreview,
   getPosition,
   listDetachedCatalog,
   listFolders,
-  listOrganizedArticles
+  listOrganizedArticles,
+  organizationWrite,
 } from '@/services/arte-article/organization';
 import {listArticleAuthors, searchArticles} from '@/services/arte-article/search';
 import {
@@ -28,7 +30,7 @@ import type {WorkspaceScope} from '@/services/platform/workspace';
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 import {getTagNode} from '@/services/platform/resourceTags';
-import {useArticleTagsSlot} from './ArticleSidebarLayout';
+import {useArticleNavigation, useArticleTagsSlot} from './ArticleSidebarLayout';
 import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
 
 vi.mock('@umijs/max', () => ({
@@ -39,6 +41,7 @@ vi.mock('@umijs/max', () => ({
   Navigate: ({to, replace}: {to: {pathname: string; search: string; hash: string}; replace: boolean}) =>
     <output data-replace={replace}>{to.pathname}{to.search}{to.hash}</output>,
 }));
+const catalogEditor = vi.hoisted(() => ({version: undefined as number | undefined, moved: vi.fn()}));
 vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
   default: ({router: {params, setParams}, onArticleLoaded}: {
     router: { params: URLSearchParams; setParams: (value: URLSearchParams) => void };
@@ -46,6 +49,12 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
   }) => {
     const articleId = params.get('articleId');
     const tags = useArticleTagsSlot();
+    const navigation = useArticleNavigation();
+    useImperativeHandle(navigation, () => Object.assign((proceed: () => void) => proceed(), {
+      canChangeCatalog: () => true,
+      catalogArticleVersion: () => catalogEditor.version ?? article.articleVersion,
+      moved: catalogEditor.moved,
+    }));
     useEffect(() => {
       const loaded = [article, otherArticle].find(item => item.articleId === articleId);
       if (loaded) onArticleLoaded(loaded);
@@ -60,9 +69,11 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
 vi.mock('@/services/platform/resourceTags', async original => ({
   ...await original<typeof import('@/services/platform/resourceTags')>(), getTagNode: vi.fn(),
 }));
-vi.mock('@/services/arte-article/organization', () => ({
+vi.mock('@/services/arte-article/organization', async original => ({
+  ...await original<typeof import('@/services/arte-article/organization')>(),
   articleFolderPageSize: 30, getFolder: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
   listOrganizedArticles: vi.fn(), listFolders: vi.fn(),
+  organizationWrite: vi.fn(), getJoinPreview: vi.fn(),
 }));
 vi.mock('@/services/arte-article/search', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/search')>(),
@@ -165,6 +176,7 @@ describe('Article home', () => {
   let visible: (() => void) | undefined;
   beforeEach(() => {
     vi.resetAllMocks();
+    catalogEditor.version = undefined;
     sessionStorage.clear();
     currentWorkspace = null;
     visible = undefined;
@@ -305,6 +317,152 @@ describe('Article home', () => {
     expect(catalogTab).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(sidebar).getByRole('button', {name: '章节'}));
     expect(within(sidebar).getByText('请先选择一篇文章')).toBeVisible();
+  });
+
+  it('adjusts a folder rank and moves an article from the new directory sidebar', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const folder = {scope: article.scope, id: 'project', parentId: null, name: '项目文档', rank: 0, version: 1};
+    let moved = false;
+    const loadFolders = vi.mocked(listFolders);
+    loadFolders.mockImplementation(async (scope, parent) => ({
+      folders: !parent && scope.workspaceId === article.scope.workspaceId ? [folder] : [],
+      articles: (moved ? !parent && scope.workspaceId === article.scope.workspaceId : parent === folder.id) ? [article] : [],
+    }));
+    vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: folder.id, rank: 2, version: 3});
+    vi.mocked(articlePost).mockResolvedValue({items: [{id: folder.id, name: folder.name}], nextCursor: null});
+    const write = vi.mocked(organizationWrite);
+    write.mockImplementation(async path => {
+      if (path === 'articles/move') moved = true;
+      return {value: {folderId: null, version: 4}} as never;
+    });
+
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    fireEvent.click(await catalog.findByRole('button', {name: '操作 · 项目文档'}));
+    fireEvent.click(await screen.findByRole('menuitem', {name: '调整排序'}));
+    const reorder = await screen.findByRole('dialog', {name: '调整排序 · 项目文档'});
+    const rank = within(reorder).getByRole('spinbutton', {name: '排序位置'});
+    fireEvent.change(rank, {target: {value: '7'}});
+    fireEvent.click(within(reorder).getByRole('button', {name: /^确\s*认$/}));
+    await waitFor(() => expect(write).toHaveBeenCalledWith('folders/reorder', {
+      scope: article.scope, id: folder.id, expectedVersion: 1, rank: 7,
+    }, expect.any(String)));
+    await waitFor(() => expect(reorder).not.toBeInTheDocument());
+
+    const folderRow = catalog.getByRole('button', {name: folder.name});
+    fireEvent.click(folderRow);
+    fireEvent.click(await catalog.findByRole('button', {name: '操作 · Alpha'}));
+    const actions = within(await screen.findByRole('menu', {name: '操作 · Alpha'}));
+    fireEvent.click(actions.getByRole('menuitem', {name: '移动'}));
+    const move = within(await screen.findByRole('dialog', {name: '移动 · Alpha'}));
+    const destination = await move.findByRole('combobox', {name: '目标目录'});
+    fireEvent.mouseDown(destination);
+    fireEvent.click(await screen.findByText('根目录', {selector: '.ant-select-item-option-content'}));
+    fireEvent.click(move.getByRole('button', {name: /^确\s*认$/}));
+    await waitFor(() => expect(write).toHaveBeenCalledWith('articles/move', expect.objectContaining({
+      target: {scope: article.scope, articleId: article.articleId}, expectedArticleVersion: article.articleVersion,
+      expectedPositionVersion: 3, folderId: null, rank: 2,
+    }), expect.any(String)));
+    await waitFor(() => expect(within(folderRow.closest('li')!).queryByRole('button', {name: 'Alpha'})).not.toBeInTheDocument());
+    expect(catalog.getByRole('button', {name: 'Alpha'})).toBeVisible();
+  });
+
+  it('drags within the workspace and rejects a foreign space or a descendant folder', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const parent = {scope: article.scope, id: 'parent', parentId: null, name: '父目录', rank: 0, version: 1};
+    const child = {...parent, id: 'child', parentId: parent.id, name: '子目录'};
+    const sibling = {...parent, id: 'sibling', name: '同级目录'};
+    vi.mocked(listFolders).mockImplementation(async (scope, parentId) => {
+      if (scope.workspaceId !== article.scope.workspaceId) return {folders: [], articles: []};
+      if (!parentId) return {folders: [parent, sibling], articles: [article]};
+      return {folders: parentId === parent.id ? [child] : [], articles: []};
+    });
+    vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: null, rank: 0, version: 3});
+    vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'preview'});
+    const write = vi.mocked(organizationWrite);
+    write.mockResolvedValue({value: {folderId: parent.id, version: 4}} as never);
+
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    const parentRow = await catalog.findByRole('button', {name: parent.name});
+    const articleRow = catalog.getByRole('button', {name: article.title});
+    fireEvent.click(parentRow);
+    const childRow = await catalog.findByRole('button', {name: child.name});
+    const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
+    const foreign = catalog.getByRole('button', {name: '空间 B'});
+    for (const [source, target] of [[articleRow, foreign], [parentRow, childRow]]) {
+      fireEvent.dragStart(source, {dataTransfer});
+      fireEvent.dragOver(target, {dataTransfer});
+      expect(target).not.toHaveAttribute('data-drop-side');
+      expect(dataTransfer.dropEffect).toBe('none');
+      fireEvent.drop(target, {dataTransfer});
+    }
+    expect(write).not.toHaveBeenCalled();
+
+    fireEvent.dragStart(articleRow, {dataTransfer});
+    fireEvent.dragOver(parentRow, {dataTransfer});
+    expect(parentRow).toHaveAttribute('data-drop-side', 'INSIDE');
+    fireEvent.drop(parentRow, {dataTransfer});
+    await waitFor(() => expect(write).toHaveBeenCalledWith('articles/move', expect.objectContaining({
+      target: {scope: article.scope, articleId: article.articleId}, folderId: parent.id,
+      expectedPositionVersion: 3, placement: {scope: article.scope, side: 'INSIDE'}, sharingConfirmation: 'preview',
+    }), expect.any(String)));
+  });
+
+  it('moves the open article into the empty area of a nested folder using the saved editor version', async () => {
+    currentWorkspace = workspaces[0];
+    catalogEditor.version = article.articleVersion + 1;
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const literature = {scope: article.scope, id: 'literature', parentId: null, name: '文学', rank: 0, version: 1};
+    const calligraphy = {...literature, id: 'calligraphy', parentId: literature.id, name: '书法'};
+    let moved = false;
+    vi.mocked(listFolders).mockImplementation(async (_scope, parentId) => {
+      if (!parentId) return {folders: [literature], articles: moved ? [] : [article]};
+      if (parentId === literature.id) return {folders: [calligraphy], articles: []};
+      return {folders: [], articles: moved ? [article] : []};
+    });
+    vi.mocked(getPosition).mockImplementation(async () => ({
+      articleId: article.articleId, folderId: moved ? calligraphy.id : null, rank: 0, version: moved ? 4 : 3,
+    }));
+    vi.mocked(getFolder).mockImplementation(async (_scope, id) => id === calligraphy.id ? calligraphy : literature);
+    vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'preview'});
+    const write = vi.mocked(organizationWrite);
+    write.mockImplementation(async () => {
+      moved = true;
+      return {value: {folderId: calligraphy.id, version: 4}} as never;
+    });
+
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText(article.title);
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    const articleRow = await catalog.findByRole('button', {name: article.title});
+    fireEvent.click(articleRow);
+    await screen.findByRole('region', {name: '文章详情'});
+    fireEvent.click(catalog.getByRole('button', {name: '文学'}));
+    const folder = await catalog.findByRole('button', {name: '书法'});
+    fireEvent.click(folder);
+    const contents = within(folder.closest('li')!);
+    const empty = await contents.findByText('暂无结果');
+    const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
+    fireEvent.dragStart(articleRow, {dataTransfer});
+    fireEvent.dragOver(empty, {dataTransfer});
+    expect(empty).toHaveAttribute('data-drop-side', 'INSIDE');
+    fireEvent.drop(empty, {dataTransfer});
+    await contents.findByRole('button', {name: article.title});
+    expect(write).toHaveBeenCalledWith('articles/move', expect.objectContaining({
+      expectedArticleVersion: catalogEditor.version, folderId: calligraphy.id,
+    }), expect.any(String));
+    expect(catalogEditor.moved).toHaveBeenCalledWith(catalogEditor.version);
   });
 
   it('browses a different workspace without filtering, then applies a folder search and keeps the tree when opening articles', async () => {

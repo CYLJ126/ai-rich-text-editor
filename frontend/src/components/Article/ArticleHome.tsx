@@ -29,6 +29,7 @@ import {
   listWritingArticles
 } from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
+import {ArticleAttachmentCover} from './ArticleAttachmentCover';
 import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
 import ArticleHomeManagement from './ArticleHomeManagement';
@@ -632,6 +633,7 @@ export default function ArticleHome({
                 showType={showCards ? 'card' : 'list'}
                 title={article.title}
                 cover={article.cover ?? undefined}
+                coverContent={article.coverAttachmentId ? <ArticleAttachmentCover article={article}/> : undefined}
                 summary={article.summary ?? undefined}
                 content={excerpt || article.summary || undefined}
                 keyword={keyword}

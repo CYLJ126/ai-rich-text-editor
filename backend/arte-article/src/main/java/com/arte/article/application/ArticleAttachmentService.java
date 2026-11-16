@@ -54,6 +54,8 @@ public final class ArticleAttachmentService {
     public static final int MAX_BYTES = 8 * 1024 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> MEDIA = Set.of("image/png", "image/jpeg", "image/gif", "audio/wav", "video/mp4");
+    private static final long MAX_IMAGE_PIXELS = 16_000_000L;
+    private static final String COVER = "COVER";
     private final ArticleAttachmentStore store;
     private final ArticleJdbcStore articles;
     private final ArticleOrganizationCommands commands;
@@ -108,14 +110,14 @@ public final class ArticleAttachmentService {
     }
 
     public CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id, byte[] bytes) {
-        if (bytes.length == 0 || bytes.length > MAX_BYTES) {
+        if (bytes.length > MAX_BYTES) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
         }
         Row snapshot = transactions.isTransactionActive() ? owned(actor, scope, id, false)
                 : transactions.readOnly(() -> owned(actor, scope, id, false));
         String digest = ArticleAnchors.digest(bytes);
         if (snapshot.view().size() != bytes.length || !snapshot.view().digest().equals(digest)) {
-            throw new ArticleFailure(INVALID_DOCUMENT);
+            throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         }
         inspect(snapshot.view().mediaType(), bytes);
         return commands.execute(actor, scope, meta, "article:attachment:complete", ATTACHMENT_RESULT, Attachment.class,
@@ -166,6 +168,9 @@ public final class ArticleAttachmentService {
                     throw new ArticleFailure(NOT_FOUND);
                 }
             }
+            if (draftId == null && store.contains(target, COVER, target.articleId(), revision, id, false)) {
+                return bytes(target.scope(), id);
+            }
             return requireReference(target, id, revision, draftId);
         });
     }
@@ -176,6 +181,19 @@ public final class ArticleAttachmentService {
             throw new ArticleFailure(NOT_FOUND);
         }
         return bytes(target.scope(), id);
+    }
+
+    void bindCover(TrustedActor actor, Target target, long revision, String attachmentId, Target source, long sourceRevision) {
+        Row row = get(target.scope(), attachmentId, true);
+        if (!row.view().state().equals("READY") || !compatible("image", row.view().mediaType())) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+        boolean inherited = sourceRevision > 0 && store.contains(source, COVER, source.articleId(), sourceRevision,
+                attachmentId, true);
+        if (!inherited) {
+            commands.requireCurrent(actor, target.scope(), ref(target.scope(), attachmentId), ARTICLE_ATTACHMENT_ATTACH);
+        }
+        store.link(target, COVER, target.articleId(), revision, new Reference("cover", attachmentId, "image"));
     }
 
     void bind(TrustedActor actor, Target target, ArticleDocumentCodec.Document content, String draftId, long version,
@@ -320,21 +338,26 @@ public final class ArticleAttachmentService {
             try (MemoryCacheImageInputStream input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
                 Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
                 if (!readers.hasNext()) {
-                    throw new ArticleFailure(INVALID_DOCUMENT);
+                    throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
                 }
                 ImageReader reader = readers.next();
                 try {
                     reader.setInput(input, true, true);
                     String detected = "image/" + reader.getFormatName().toLowerCase(Locale.ROOT);
-                    if (!detected.equals(expected) || (long) reader.getWidth(0) * reader.getHeight(0) > 16_000_000L
-                            || reader.read(0) == null) {
-                        throw new ArticleFailure(INVALID_DOCUMENT);
+                    if (!detected.equals(expected)) {
+                        throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
+                    }
+                    if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) {
+                        throw new ArticleFailure(ATTACHMENT_IMAGE_TOO_LARGE);
+                    }
+                    if (reader.read(0) == null) {
+                        throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
                     }
                 } finally {
                     reader.dispose();
                 }
             } catch (IOException | IllegalArgumentException failure) {
-                throw new ArticleFailure(INVALID_DOCUMENT);
+                throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
             }
         } else {
             String header = new String(bytes, 0, Math.min(bytes.length, 16), StandardCharsets.ISO_8859_1);
