@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, expect, it, vi} from 'vitest';
 import {storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleAiPanel from './ArticleAiPanel';
@@ -195,6 +195,8 @@ it('固定选区和前文，编辑预览期间不采纳，确认后提交最终�
   expect(screen.queryByText('已采纳并同步')).not.toBeInTheDocument();
   synchronized();
   expect(await screen.findByText('已采纳并同步')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '关闭采纳提示'}));
+  expect(screen.queryByText('已采纳并同步')).not.toBeInTheDocument();
   expect(mocks.adopt).toHaveBeenCalledWith(
     expect.objectContaining({
       invocationId: 'invoke',
@@ -272,7 +274,7 @@ it('摘要任务使用属性选择的模型，确认候选后才采纳为正式�
   }), expect.any(String), expect.any(Object));
 });
 
-it('预填侧栏的正式摘要，点击一次直接执行并把摘要回执交还编辑器', async () => {
+it('侧栏写作提交后持续禁用按钮，直到结果可读再允许提交', async () => {
   const full = {material: 'FULL', base};
   mocks.proposal.mockResolvedValue({
     body: {
@@ -282,6 +284,12 @@ it('预填侧栏的正式摘要，点击一次直接执行并把摘要回执交�
       }
     }
   });
+  let acceptSubmission!: () => void;
+  mocks.submit.mockImplementationOnce((_input, key: string) => new Promise(resolve => {
+    acceptSubmission = () => resolve({body: {data: {key, invocationId: 'invoke', task: 'SUMMARIZE', selection: full}}});
+  }));
+  mocks.snapshot.mockResolvedValueOnce({status: {state: 'RUNNING', budgetState: 'RESERVED'}, result: null})
+    .mockResolvedValueOnce({status: {state: 'SUCCEEDED', budgetState: 'SETTLED'}, result: null});
   render(<ArticleAiPanel open inlineTasks close={() => undefined} target={target} subjectId="owner" title="测试文章"
                          taskPreset={{task: 'SUMMARIZE', revision: 1}} currentSummary="当前正式摘要" sharedConfig={{
     ...scope, bindingId: 'model', bindingVersion: '1', capabilityId: 'text', capabilityVersion: '1',
@@ -292,10 +300,29 @@ it('预填侧栏的正式摘要，点击一次直接执行并把摘要回执交�
                          }} onAdopt={onAdopt}/>);
   expect(screen.queryByRole('tab', {name: '对话'})).toBeNull();
   expect(mocks.submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', {name: '确认资料并执行'}));
-  await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith(
+  const submit = screen.getByRole('button', {name: '确认资料并执行'});
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+  try {
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    await act(async () => acceptSubmission());
+    expect(screen.getByText('RUNNING')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByText('SUCCEEDED')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole('button', {name: '查看提案'})).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(mocks.submit).toHaveBeenCalledWith(
     expect.objectContaining({task: 'SUMMARIZE', selection: full}), expect.any(String), expect.any(Object),
-  ));
+  );
   expect(mocks.submit).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('dialog', {name: '确认本次写作任务'})).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', {name: '查看提案'}));

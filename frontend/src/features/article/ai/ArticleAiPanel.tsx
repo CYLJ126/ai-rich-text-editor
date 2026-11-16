@@ -154,6 +154,7 @@ export interface ArticleAiPanelProps {
 }
 
 type Pending<T> = { key: string; input: T; base?: ArticleAiBase; metadataOnly?: boolean };
+const adoptionSyncedNotice = '已采纳并同步';
 const description = (failure: unknown) =>
   failure instanceof Error ? failure.message : '操作暂不可用';
 const explicitRejection = (failure: unknown) =>
@@ -229,6 +230,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   );
   const [selectedOperation, setSelectedOperation] =
     useState<ArticleAiOperation>();
+  const [submittedInvocationId, setSubmittedInvocationId] = useState<string>();
+  const submittedExecution = useArticleExecution(context, submittedInvocationId, open);
+  const waitingForTaskResult = !!submittedInvocationId && submittedExecution.waitingForResult;
   const [preview, setPreview] = useState<ArticleAiProposal>();
   const [edited, setEdited] = useState<string>();
   const [destination, setDestination] =
@@ -587,6 +591,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   }
 
   function runTask() {
+    if (waitingForTaskResult) return;
     if (!pendingTask) {
       if (!config || !taskReady) return;
       const input: ArticleAiSubmit = {
@@ -636,6 +641,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           ...items.filter((item) => item.key !== operation.key),
         ]);
         if (operation.invocationId) {
+          setSubmittedInvocationId(operation.invocationId);
           removeValue(key('task'));
           setPendingTask(null);
         }
@@ -753,7 +759,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           ? '已保存为私有草稿'
           : value.destination === 'NEW_ARTICLE'
             ? '已另存文章'
-            : '已采纳并同步',
+            : adoptionSyncedNotice,
       );
     }, true);
   }
@@ -834,7 +840,10 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           />
         )}
         {error && <Alert type="error" title={error} showIcon/>}
-        {notice && <Alert type="success" title={notice} showIcon/>}
+      {notice && <Alert type="success" title={notice} showIcon
+                        closable={notice === adoptionSyncedNotice && {
+                          'aria-label': '关闭采纳提示', onClose: () => setNotice(''),
+                        }}/>}
         {settingsError && <Alert type="warning" title="暂时无法读取写作偏好。"/>}
         {settings?.terms.enabled && settings.terms.sensitivityNotice &&
           <Alert type="info" title={settings.terms.sensitivityNotice} showIcon/>}
@@ -1228,9 +1237,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                   {taskRow('article-ai-task-row', <>
                     <Button
                       type="primary"
-                      loading={working && !!pendingTask}
+                      loading={waitingForTaskResult || working && !!pendingTask}
                       disabled={
-                        !pendingTask &&
+                        working || waitingForTaskResult || !pendingTask &&
                         (!taskReady ||
                           (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
                             ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
@@ -1292,6 +1301,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       key={selectedOperation.invocationId}
                       context={context}
                       invocationId={selectedOperation.invocationId}
+                      execution={selectedOperation.invocationId === submittedInvocationId ? submittedExecution : undefined}
                       open={open}
                       onProposal={propose}
                       onRepeat={(id) =>
@@ -1922,25 +1932,22 @@ function ArticleChat({
   );
 }
 
-function ArticleExecution({
-                            context,
-                            invocationId,
-                            open,
-                            onProposal,
-                            onRepeat,
-                          }: {
-  context: BrowserContext;
-  invocationId: string;
-  open: boolean;
-  onProposal(id: string): void;
-  onRepeat(id: string): void;
-}) {
-  const [snapshot, setSnapshot] = useState<InvocationSnapshotResponse>();
-  const [error, setError] = useState('');
+function waitsForArticleResult(snapshot?: InvocationSnapshotResponse) {
+  const status = snapshot?.status;
+  return !snapshot?.missing && (!status || isActive(status) || status.state === 'SUCCEEDED' && !snapshot?.result);
+}
+
+function useArticleExecution(context: BrowserContext, invocationId: string | undefined, open: boolean) {
+  const [view, setView] = useState<{
+    invocationId: string;
+    snapshot?: InvocationSnapshotResponse;
+    error: string;
+    unavailable?: boolean;
+  }>();
   const [reload, setReload] = useState(0);
-  const stopKey = storageKey(context, 'article-ai-stop', invocationId);
+  const current = view?.invocationId === invocationId ? view : undefined;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !invocationId) return;
     const controller = new AbortController();
     let timer: number | undefined;
     const read = () => {
@@ -1950,18 +1957,20 @@ function ArticleExecution({
       )
         .then((value) => {
           if (controller.signal.aborted) return;
-          setSnapshot(value);
-          setError(value.missing ? '当前结果不可读' : '');
-          if (
-            value.status &&
-            (isActive(value.status) || value.status.budgetState === 'RESERVED')
-          )
+          setView({invocationId, snapshot: value, error: value.missing ? '当前结果不可读' : ''});
+          if (waitsForArticleResult(value) || value.status?.budgetState === 'RESERVED') {
             timer = window.setTimeout(read, 3000);
+          }
         })
         .catch((failure) => {
-          if (!controller.signal.aborted) {
-            setSnapshot(undefined);
-            setError(description(failure));
+          if (controller.signal.aborted) return;
+          const unavailable = failure instanceof AiApiError && [401, 403, 404, 410].includes(failure.httpStatus);
+          setView(previous => ({
+            invocationId, error: description(failure), unavailable,
+            snapshot: previous?.invocationId === invocationId ? previous.snapshot : undefined,
+          }));
+          if (!unavailable) {
+            timer = window.setTimeout(read, 3000);
           }
         });
     };
@@ -1971,6 +1980,26 @@ function ArticleExecution({
       window.clearTimeout(timer);
     };
   }, [context, invocationId, open, reload]);
+  return {
+    snapshot: current?.snapshot,
+    error: current?.error,
+    waitingForResult: !current?.unavailable && waitsForArticleResult(current?.snapshot),
+    refresh: () => setReload(value => value + 1),
+  };
+}
+
+function ArticleExecution({context, invocationId, open, execution, onProposal, onRepeat}: {
+  context: BrowserContext;
+  invocationId: string;
+  open: boolean;
+  execution?: ReturnType<typeof useArticleExecution>;
+  onProposal(id: string): void;
+  onRepeat(id: string): void;
+}) {
+  const historicalExecution = useArticleExecution(context, execution ? undefined : invocationId, open);
+  const {snapshot, error, refresh} = execution ?? historicalExecution;
+  const [stopError, setStopError] = useState('');
+  const stopKey = storageKey(context, 'article-ai-stop', invocationId);
   const status = snapshot?.status;
   const result =
     snapshot?.result?.kind === 'GENERATION'
@@ -1982,7 +2011,7 @@ function ArticleExecution({
     .join('\n');
   return (
     <div className="space-y-2 rounded border p-3">
-      {error && <Alert type="warning" title={error}/>}
+      {(stopError || error) && <Alert type="warning" title={stopError || error}/>}
       <Space wrap className="article-ai-task-result-actions">
         <Tag>{status?.state ?? '读取执行状态'}</Tag>
         {status?.budgetState && (
@@ -1992,7 +2021,10 @@ function ArticleExecution({
               : status.budgetState}
           </Tag>
         )}
-        <Button size="small" onClick={() => setReload((value) => value + 1)}>
+        <Button size="small" onClick={() => {
+          setStopError('');
+          refresh();
+        }}>
           刷新
         </Button>
         {status && isActive(status) && (
@@ -2002,10 +2034,11 @@ function ArticleExecution({
               const key =
                 readValue<string>(stopKey).value ?? crypto.randomUUID();
               if (!writeValue(stopKey, key))
-                return setError('浏览器无法记录原停止键');
+                return setStopError('浏览器无法记录原停止键');
+              setStopError('');
               void cancelInvocation({scope: context.scope, invocationId}, key)
-                .then(() => setReload((value) => value + 1))
-                .catch((failure) => setError(description(failure)));
+                .then(refresh)
+                .catch((failure) => setStopError(description(failure)));
             }}
           >
             请求停止
