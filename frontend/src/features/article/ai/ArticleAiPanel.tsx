@@ -53,6 +53,7 @@ import {
   getArticleSection,
   listArticleAi,
   listArticleAiTasks,
+  createArticleTemplateTrialSource,
   listArticleConversations,
   prepareArticleAi,
   prepareArticleAiRepeat,
@@ -675,6 +676,23 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     } catch (failure) {
       setError(description(failure));
     }
+  }
+
+  function trialWithArticle() {
+    if (!currentRange) return;
+    const selection: ArticleAiSelection = {
+      material: 'RANGE', base, range: currentRange.range, before, after,
+    };
+    void run(async signal => {
+      const {body} = await createArticleTemplateTrialSource({
+        entryId: 'continue', target, selection, references,
+      }, {signal});
+      signal.throwIfAborted();
+      const params = new URLSearchParams({...body.data.scope, task: 'continue', trialSource: body.data.sourceId});
+      const navigate = () => history.push(`/AI/Tools?${params}`);
+      if (props.onNavigate) props.onNavigate(navigate, '打开模板试跑');
+      else navigate();
+    });
   }
 
   function runTask() {
@@ -1409,6 +1427,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       if (props.onNavigate) props.onNavigate(navigate, '打开任务配置');
                       else navigate();
                     }}>管理任务配置</Button>
+                    {taskKind === 'CONTINUE' && configuredTask.templateTrialAvailable &&
+                      <Button type="link" size="small" disabled={working || !currentRange}
+                              onClick={trialWithArticle}>用所选资料试跑模板</Button>}
                   </div>}
                   {confirmedPreparation && preparationMaterials(confirmedPreparation.value, `${preparedLabel}资料预览`)}
                   {taskRow('article-ai-task-row', <>

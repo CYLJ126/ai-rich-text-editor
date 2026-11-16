@@ -1,5 +1,7 @@
 package com.arte.article.transport;
 
+import com.arte.ainew.api.entry.ActionMessageTemplate.Validation;
+import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
@@ -30,6 +32,12 @@ public class ArticleWritingErrors {
     @ExceptionHandler(ArticleFailure.class)
     public ResponseEntity<?> failure(ArticleFailure error) {
         return response(error.code());
+    }
+
+    @ExceptionHandler(InvalidTemplate.class)
+    public ResponseEntity<?> invalidTemplate(InvalidTemplate invalid, java.util.Locale locale) {
+        return ResponseEntity.status(422).body(ResultContext.<Validation>fail(invalid.getResultCode(), locale)
+                .setData(new Validation(invalid.issues())));
     }
 
     @ExceptionHandler(AdmissionException.class)

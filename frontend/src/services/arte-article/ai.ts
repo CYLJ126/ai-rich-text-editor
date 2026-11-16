@@ -86,6 +86,7 @@ export interface ArticleAiTaskAvailability {
   action: ArticleAiActiveAction | null;
   includeBefore: boolean;
   includeAfter: boolean;
+  templateTrialAvailable?: boolean;
 }
 
 export interface ArticleAiTaskPreview {
@@ -307,3 +308,8 @@ export const adoptArticleChatProposal = (data: ArticleChatConfirm, key: string, 
   call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/adopt', data, options, key);
 export const articleChatAdoptionReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
   call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/receipt', {target, key}, options);
+
+export const createArticleTemplateTrialSource = (input: {
+  entryId: string; target: ArticleTarget; selection: ArticleAiSelection; references?: ArticleChatContext['references'];
+}, options?: AiRequestOptions) =>
+  call<{sourceId: string; scope: AiScope; title: string; expiresAt: string}>('templateTrialSource', input, options);

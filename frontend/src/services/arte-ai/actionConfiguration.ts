@@ -16,10 +16,43 @@ export interface ActionRevisionRef {
   presetRevision: string;
 }
 
+export type MessageRole = 'SYSTEM' | 'USER';
+export type MessageField = 'system' | 'user';
+
+export interface PersonalMessageTemplate {
+  languageVersion: string;
+  system?: string;
+  user?: string;
+}
+
+export interface TemplateIssue {
+  code: string;
+  field: string;
+  role?: MessageRole | null;
+  variable?: string | null;
+  start?: number | null;
+  end?: number | null;
+}
+
+export interface TemplateEditorContract {
+  languageVersion: string;
+  editableRoles: MessageRole[];
+  defaultMessages: Record<MessageField, string>;
+  fixedSystemSuffix: string;
+  variables: {
+    key: string; label: string; description: string; valueType: string; allowedRoles: MessageRole[];
+    encoding: 'TEXT' | 'JSON'; requiredWhen: 'ALWAYS' | 'NEVER' | 'CONTEXT_ENABLED' | 'INPUT_PRESENT';
+    emptyValue: unknown; maxOccurrences: number;
+  }[];
+  maxCharactersPerMessage: number;
+  maxPlaceholdersPerMessage: number;
+}
+
 export interface ActionRevision {
   ref: ActionRevisionRef;
   definitionRef: DefinitionRef;
   overrides: Record<string, ActionOverride>;
+  messageTemplate?: PersonalMessageTemplate;
 }
 
 export type ActionSelection = 'SYSTEM_DEFAULT' | 'PERSONAL';
@@ -54,6 +87,7 @@ export interface ActionConfiguration {
   active: ActionActive;
   history: ActionPage<ActionRevision>;
   activeRevision?: ActionRevision | null;
+  templateEditor?: TemplateEditorContract;
 }
 
 export interface ActionConfigurationReceipt {
@@ -79,4 +113,11 @@ export function actionConfigurationReceipt(scope: AiScope, entryId: string, oper
 export function writeActionConfiguration(path: 'saveRevision' | 'setActiveRevision', input: object,
                                          key: string, options?: AiRequestOptions) {
   return postResult<ActionConfigurationReceipt>(`action/${path}`, input, options, requireIdempotencyKey(key));
+}
+
+export function validateActionTemplate(input: {
+  scope: AiScope; entryId: string; definitionRef: DefinitionRef;
+  overrides: Record<string, ActionOverride>; messageTemplate?: PersonalMessageTemplate;
+}, options?: AiRequestOptions) {
+  return postResult<{valid: boolean; issues: TemplateIssue[]}>('action/validateTemplate', input, options);
 }

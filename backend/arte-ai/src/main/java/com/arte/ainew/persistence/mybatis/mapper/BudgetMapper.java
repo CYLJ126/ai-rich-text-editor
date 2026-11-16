@@ -29,6 +29,8 @@ public interface BudgetMapper {
             @Param("attemptKey") String attemptKey,
             @Param("workspaceSnapshot") String workspaceSnapshot);
 
+    List<String> settlementSnapshots(@Param("reservationKey") String reservationKey);
+
     List<SettlementRow> settlement(@Param("reservationKey") String reservationKey, @Param("settlementKey") String settlementKey);
 
     int insertSettlement(

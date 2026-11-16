@@ -1,5 +1,6 @@
 package com.arte.ainew.application.entry;
 
+import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.api.entry.PreparedActionService.Intent;
 import com.arte.ainew.api.entry.PreparedActionService.Material;
 import com.arte.ainew.api.entry.WritingActionDefinition;
@@ -26,6 +27,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.function.Function;
 import java.util.Map;
 import java.util.UUID;
 
@@ -55,8 +58,10 @@ final class PreparedWritingContext {
         this.resources = resources;
     }
 
-    Mono<ContextSnapshot> assemble(Intent intent, WritingActionDefinition definition, Map<String, JsonNode> values,
-                                   ContextBudget budget, ExecutionContext context, Instant now, Instant expiry) {
+    Mono<List<ContextSnapshot>> assemble(Intent intent, WritingActionDefinition definition,
+                                         ActionConfigurationService.Effective effective, boolean compareWithDefault,
+                                         ContextBudget budget, ExecutionContext context, Instant now, Instant expiry) {
+        var values = effective.values();
         var selections = new ArrayList<Selection>();
         selections.add(new Selection(Origin.TARGET, intent.target()));
         if (intent.before() != null && values.getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean())
@@ -64,44 +69,106 @@ final class PreparedWritingContext {
         if (intent.after() != null && values.getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean())
             selections.add(new Selection(Origin.AFTER, intent.after()));
         for (var ref : intent.references()) selections.add(new Selection(Origin.USER_SELECTED, ref));
-        return Flux.fromIterable(selections)
-                .concatMap(selection -> resources.resolve(selection.resource(), budget, context)
-                        .map(fragment -> new MaterialInput(selection.role(), fragment)))
-                .collectList().map(materials -> snapshot(intent, definition, values, budget, materials, now, expiry));
+        return Mono.defer(() -> {
+            var render = messages(intent, definition, effective);
+            Function<List<Fragment>, List<ChatMessage>> baseline = compareWithDefault ? legacy(intent, definition, values) : null;
+            return Flux.fromIterable(selections)
+                    .concatMap(selection -> resources.resolve(selection.resource(), budget, context)
+                            .map(fragment -> new MaterialInput(selection.role(), fragment)))
+                    .collectList().map(materials -> snapshots(intent, definition, effective, budget, materials, render, baseline, now, expiry));
+        });
     }
 
-    private static ContextSnapshot snapshot(Intent intent, WritingActionDefinition definition, Map<String, JsonNode> values,
-                                            ContextBudget budget, List<MaterialInput> materials, Instant now, Instant expiry) {
+    private static Function<List<Fragment>, List<ChatMessage>> legacy(Intent intent, WritingActionDefinition definition,
+                                                                    Map<String, JsonNode> values) {
         var system = message(ChatMessage.Role.SYSTEM, definition.systemMessage(values));
         var preference = values.get("instruction").asString();
         var style = values.get("style");
-        if (style != null && !style.asString().isBlank()) preference = "风格：" + style.asString() + "\n" + preference;
+        String writingPreference = style != null && !style.asString().isBlank()
+                ? "风格：" + style.asString() + "\n" + preference : preference;
+        return fragments -> List.of(system, message(ChatMessage.Role.USER,
+                ActionMessageInputs.userText(fragments, writingPreference, intent.instruction())));
+    }
+
+    private static Function<List<Fragment>, List<ChatMessage>> messages(Intent intent, WritingActionDefinition definition,
+                                                                        ActionConfigurationService.Effective effective) {
+        var values = effective.values();
+        if (effective.messageTemplate() == null) return legacy(intent, definition, values);
+        definition.systemMessage(values); // 复核任务定义约束的字数范围。
+        var editor = effective.editor();
+        var inputsPresent = new java.util.HashSet<String>();
+        if (!intent.references().isEmpty()) inputsPresent.add("article.references");
+        if (!intent.instruction().isEmpty()) inputsPresent.add("request.instruction");
+        var compiled = ActionTemplateRenderer.compile(editor, effective.messageTemplate(), values, inputsPresent);
+        return fragments -> {
+            ActionMessageTemplate.Messages rendered = compiled.render(editor, variables(values, intent, fragments));
+            return List.of(message(ChatMessage.Role.SYSTEM, rendered.system()), message(ChatMessage.Role.USER, rendered.user()));
+        };
+    }
+
+    static Map<String, Object> variables(Map<String, JsonNode> values, Intent intent, List<Fragment> fragments) {
+        var inputs = new HashMap<String, Object>();
+        inputs.put("task.target_chars", values.get("minCharacters").asInt() + "–" + values.get("maxCharacters").asInt());
+        inputs.put("preset.instruction", values.get("instruction").asString());
+        inputs.put("request.instruction", intent.instruction());
+        inputs.put("article.before", null);
+        inputs.put("article.after", null);
+        var references = new ArrayList<Map<String, Object>>();
+        for (var fragment : fragments) {
+            var source = ActionMessageInputs.source(fragment);
+            switch (fragment.origin()) {
+                case TARGET -> inputs.put("article.target", source);
+                case BEFORE -> inputs.put("article.before", source);
+                case AFTER -> inputs.put("article.after", source);
+                case USER_SELECTED -> references.add(source);
+                default -> throw new IllegalArgumentException("Unsupported writing material");
+            }
+        }
+        inputs.put("article.references", references);
+        return inputs;
+    }
+
+    private static List<ContextSnapshot> snapshots(Intent intent, WritingActionDefinition definition,
+                                                     ActionConfigurationService.Effective effective, ContextBudget budget,
+                                                     List<MaterialInput> materials, Function<List<Fragment>, List<ChatMessage>> render,
+                                                     Function<List<Fragment>, List<ChatMessage>> baseline, Instant now, Instant expiry) {
         var fixed = new ArrayList<Fragment>();
         var truncations = new ArrayList<Truncation>();
         for (var material : materials) {
             if (material.role() != Origin.BEFORE && material.role() != Origin.AFTER)
                 fixed.add(fragment(material, material.fragment().text()));
         }
-        // 先为固定目标和显式参考资料留足空间，再划分相邻资料的额度。
-        var base = List.of(system, message(ChatMessage.Role.USER, ActionMessageInputs.userText(fixed, preference, intent.instruction())));
-        long remaining = Math.min(definition.adjacentTokenLimit(), budget.maxInputTokens() - TextInputs.estimatedTokens(base));
+        // 对比复用同一次资料读取，并按两组消息中较小的剩余额度分配前后文。
+        long used = TextInputs.estimatedTokens(render.apply(fixed));
+        if (baseline != null) used = Math.max(used, TextInputs.estimatedTokens(baseline.apply(fixed)));
+        long remaining = Math.min(definition.adjacentTokenLimit(), budget.maxInputTokens() - used);
         if (remaining < 0) throw new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED);
         var before = materials.stream().filter(item -> item.role() == Origin.BEFORE).findFirst();
         var after = materials.stream().filter(item -> item.role() == Origin.AFTER).findFirst();
-        long beforeBudget = after.isEmpty() ? remaining : before.isEmpty() ? 0 : remaining * values.get("beforePercent").asInt() / 100;
+        long beforeBudget = after.isEmpty() ? remaining : before.isEmpty() ? 0 : remaining * effective.values().get("beforePercent").asInt() / 100;
         var preceding = before.map(material -> excerpt(material, beforeBudget)).orElse(Excerpt.EMPTY);
         var following = after.map(material -> excerpt(material, remaining - preceding.cost())).orElse(Excerpt.EMPTY);
-        // 任一侧用不完的额度可补给另一侧，仍保持实际发送的总字节上限。
         var finalPreceding = before.map(material -> excerpt(material, remaining - following.cost())).orElse(Excerpt.EMPTY);
+        if ((effective.messageTemplate() != null || baseline != null)
+                && (before.isPresent() && finalPreceding.text().isEmpty() || after.isPresent() && following.text().isEmpty()))
+            throw new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED);
         before.ifPresent(material -> addAdjacent(fixed, truncations, material, finalPreceding));
         after.ifPresent(material -> addAdjacent(fixed, truncations, material, following));
-        var messages = List.of(system, message(ChatMessage.Role.USER, ActionMessageInputs.userText(fixed, preference, intent.instruction())));
+        var candidate = snapshot(intent, definition, budget, fixed, truncations, render.apply(fixed), now, expiry,
+                effective.messageTemplate() == null ? null : CanonicalJson.digest(effective.messageTemplate()));
+        return baseline == null ? List.of(candidate)
+                : List.of(candidate, snapshot(intent, definition, budget, fixed, truncations, baseline.apply(fixed), now, expiry, null));
+    }
+
+    private static ContextSnapshot snapshot(Intent intent, WritingActionDefinition definition, ContextBudget budget,
+                                            List<Fragment> fixed, List<Truncation> truncations, List<ChatMessage> messages,
+                                            Instant now, Instant expiry, String templateDigest) {
         long tokens = TextInputs.estimatedTokens(messages);
         if (tokens > budget.maxInputTokens() || messages.stream().mapToLong(ChatMessage::characterCount).sum() > ContractChecks.MAX_TEXT_CHARS)
             throw new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED);
         return new ContextSnapshot(UUID.randomUUID().toString(), null, intent.binding(), messages, fixed, budget, tokens, true,
-                TextInputs.TOKENIZER, truncations, TextInputs.preparedDigest(messages, fixed, truncations, definition.action()),
-                now, expiry, null, List.of(), null, definition.action());
+                TextInputs.TOKENIZER, truncations, TextInputs.preparedDigest(messages, fixed, truncations, definition.action(), templateDigest),
+                now, expiry, null, List.of(), null, definition.action(), templateDigest);
     }
 
     static List<Material> preview(ContextSnapshot snapshot) {

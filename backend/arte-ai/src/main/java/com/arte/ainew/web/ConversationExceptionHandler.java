@@ -1,5 +1,7 @@
 package com.arte.ainew.web;
 
+import com.arte.ainew.api.entry.ActionMessageTemplate.Validation;
+import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
 import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.web.controller.*;
@@ -36,6 +38,7 @@ import java.util.Locale;
  * @since 2026/10/7 15:38 ✾
  */
 @RestControllerAdvice(assignableTypes = {NewAiConversationController.class, NewAiChatController.class, NewAiActionConfigurationController.class,
+        NewAiActionTemplateTrialController.class,
         com.arte.ainew.web.controller.NewAiChatCommandController.class, NewAiInvocationController.class, NewAiToolInvocationController.class, NewAiToolChatController.class, com.arte.ainew.web.controller.NewAiToolChatCommandController.class, NewAiConversationSearchController.class, NewAiBudgetController.class, NewAiReconciliationController.class, NewAiConfigurationController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
@@ -47,6 +50,10 @@ public class ConversationExceptionHandler {
     }
 
     public static ResponseEntity<IResult> handleNewAiFailure(Exception exception, HttpServletRequest request, Locale locale) {
+        if (exception instanceof InvalidTemplate invalid) {
+            return ResponseEntity.status(422).body(ResultContext.<Validation>fail(invalid.getResultCode(), locale)
+                    .setData(new Validation(invalid.issues())));
+        }
         if (exception instanceof DispatchSchedulingException scheduling) {
             boolean full = scheduling.reason() == DispatchSchedulingException.Reason.QUEUE_FULL;
             var code = full ? ResultCodeEnum.AI_DISPATCH_QUEUE_FULL : ResultCodeEnum.AI_DISPATCH_UNAVAILABLE;

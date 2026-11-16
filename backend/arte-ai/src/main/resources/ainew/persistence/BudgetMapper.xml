@@ -25,6 +25,9 @@
         INSERT INTO arte_ai_reservation(id_key,account_key,invocation_key,attempt_key,workspace_snapshot) VALUES
         (#{idKey},#{accountKey},#{invocationKey},#{attemptKey},#{workspaceSnapshot})
     </insert>
+    <select id="settlementSnapshots" resultType="java.lang.String" useCache="false">
+        SELECT workspace_snapshot FROM arte_ai_settlement WHERE reservation_key=#{reservationKey}
+    </select>
     <select id="settlement" resultMap="SettlementRow" useCache="false">
         SELECT digest,result_snapshot FROM arte_ai_settlement WHERE reservation_key=#{reservationKey} AND settlement_key=#{settlementKey}
     </select>

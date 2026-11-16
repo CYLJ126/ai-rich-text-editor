@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS arte_ai_action_revision
     preset_revision       BIGINT       NOT NULL COMMENT '预设的不可变修订号，从 1 开始递增',
     definition_version    VARCHAR(128) NOT NULL COMMENT '保存时固定的系统任务定义版本',
     overrides_json        MEDIUMTEXT   NOT NULL COMMENT '个人预设覆盖参数的 JSON 对象',
+    message_template_json MEDIUMTEXT COMMENT '个人消息模板覆盖 JSON，空值沿用原模板',
     configuration_version BIGINT       NOT NULL COMMENT '创建该修订时的配置版本，用于历史记录排序与分页',
     PRIMARY KEY (configuration_id, preset_id, preset_revision),
     UNIQUE (configuration_id, configuration_version)

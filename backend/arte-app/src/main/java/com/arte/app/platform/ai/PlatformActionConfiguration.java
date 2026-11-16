@@ -40,6 +40,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.scheduler.Scheduler;
+import com.arte.ainew.api.entry.ActionTemplateSample;
+import com.arte.ainew.application.entry.ActionTemplateSamples;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -59,14 +61,21 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
 public class PlatformActionConfiguration {
 
     @Bean
+    ActionTemplateSamples actionTemplateSamples(ObjectProvider<ActionTemplateSample> samples) {
+        return new ActionTemplateSamples(samples.orderedStream().toList());
+    }
+
+    @Bean
     ActionConfigurationService actionConfigurationService(ObjectProvider<ActionPresetDefinition> definitions,
                                                           @Qualifier("appDataSource") DataSource source,
                                                           @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                          NewAiProperties properties) {
+                                                          NewAiProperties properties,
+                                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-new-action-template.enabled:false}")
+                                                          boolean templatesEnabled) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Action configuration requires appDataSource");
-        return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler);
+        return new ActionConfigurationService(definitions.orderedStream().toList(), new JdbcActionConfigurationStore(source), transactions, scheduler, templatesEnabled);
     }
 
     @Bean

@@ -50,6 +50,14 @@ public final class ActionMessageInputs {
         }
     }
 
+    static void verifyTemplate(ContextSnapshot snapshot, ChatMessage message) {
+        if (snapshot.fragments().stream().filter(fragment -> fragment.origin() == Origin.TARGET).count() != 1
+                || message.content().size() != 1 || !(message.content().getFirst() instanceof ChatMessage.Text text)
+                || snapshot.fragments().stream().anyMatch(fragment -> !text.text().contains(CanonicalJson.encode(source(fragment))))) {
+            throw invalid();
+        }
+    }
+
     public static Map<String, Object> source(Fragment fragment) {
         return CanonicalJson.fields("citationId", fragment.source().citationId(), "text", fragment.text());
     }

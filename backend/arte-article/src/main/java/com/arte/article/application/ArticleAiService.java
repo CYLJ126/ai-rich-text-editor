@@ -7,6 +7,9 @@ import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.entry.PreparedActionService;
+import com.arte.ainew.api.entry.ActionTemplateTrial;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.application.entry.ChatCommandService;
@@ -99,6 +102,12 @@ public final class ArticleAiService {
     private final NewAiProperties properties;
     private final Clock clock;
     private PreparedActionService preparedActions;
+    private ArticleAiContextAdapter templateSources;
+
+    public ArticleAiService templateTrials(ArticleAiContextAdapter sources) {
+        this.templateSources = Objects.requireNonNull(sources);
+        return this;
+    }
 
     public ArticleAiService preparedActions(PreparedActionService service) {
         operations.verifyActionPreparationSchema();
@@ -114,7 +123,8 @@ public final class ArticleAiService {
                 return Flux.fromIterable(PREPARED_TASKS).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
                         .map(value -> new TaskAvailability(task, true, null, value.action(),
                                 task == Task.CONTINUE && value.values().get("includeBefore").asBoolean(),
-                                task == Task.CONTINUE && value.values().get("includeAfter").asBoolean()))
+                                task == Task.CONTINUE && value.values().get("includeAfter").asBoolean(),
+                                task == Task.CONTINUE && templateSources != null))
                         .onErrorResume(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_VERSION_CONFLICT
                                 ? Mono.just(new TaskAvailability(task, false, "生效版本需重新配置", null, false, false))
                                 : Mono.error(error))).collectList();
@@ -160,6 +170,78 @@ public final class ArticleAiService {
                         });
             });
         });
+    }
+
+    public record TemplateSourceRequest(String entryId, Target target, Selection selection, List<Reference> references) {
+        public TemplateSourceRequest {
+            if (!"continue".equals(entryId) || target == null || selection == null || selection.material() != Material.RANGE)
+                throw new ArticleFailure(STALE_ANCHOR);
+            references = references == null ? List.of() : ContractChecks.list(references, "references", 0, 8);
+            ContractChecks.unique(references, "references");
+        }
+    }
+
+    public record TrialSourceView(String sourceId, Scope scope, String title, Selection selection, Instant expiresAt) {
+    }
+
+    public record PrepareTemplateTrial(String sourceId, ActionTemplateTrial.Options options) {
+    }
+
+    public Mono<TrialSourceView> templateTrialSource(TrustedActor actor, Authentication auth, TemplateSourceRequest body) {
+        requireTemplateTrials();
+        return database(() -> selections(actor, body.target(), body.selection(), null, null, body.references(), Task.CONTINUE, true))
+                .flatMap(fixed -> contexts.prepare(auth, body.target(), ArticleAiExecutionContext.Operation.ACTION,
+                        READ_TIMEOUT, null, properties.releaseRef(), null, current -> {
+                            sameActor(actor, current);
+                            return database(() -> tx.required(() -> {
+                                var now = clock.instant();
+                                var id = UUID.randomUUID().toString();
+                                var title = articles.revision(body.target(), body.selection().base().revisionNo())
+                                        .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().summary().title();
+                                var source = new TemplateSource(body.target(), body.selection(), fixed.target(), fixed.before(),
+                                        fixed.after(), fixed.references(), title, now.plus(Duration.ofMinutes(5)));
+                                templateSources.requireInCurrentTransaction(trialReferences(source), Purpose.PREPARE, current);
+                                operations.saveTemplateSource(subject(actor), id, source, now);
+                                return new TrialSourceView(id, body.target().scope(), title, body.selection(), source.expiresAt());
+                            }));
+                        }));
+    }
+
+    public Mono<ActionTemplateTrial.Comparison> prepareTemplateTrial(TrustedActor actor, Authentication auth, PrepareTemplateTrial body) {
+        requireTemplateTrials();
+        ContractChecks.id(body.sourceId(), "sourceId");
+        var options = Objects.requireNonNull(body.options());
+        if (options.timeoutSeconds() < 1 || Duration.ofSeconds(options.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0)
+            throw new IllegalArgumentException("Invalid trial timeout");
+        return database(() -> operations.templateSource(subject(actor), body.sourceId(), clock.instant())
+                .orElseThrow(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
+                .flatMap(source -> contexts.prepare(auth, source.target(), ArticleAiExecutionContext.Operation.ACTION,
+                        Duration.ofSeconds(options.timeoutSeconds()), options.budgetRef(), properties.releaseRef(), null, current -> {
+                            sameActor(actor, current);
+                            var nodes = JsonNodeFactory.instance;
+                            var intent = new PreparedActionService.Intent("continue", source.selected(), source.before(), source.after(),
+                                    source.references(), Map.of("includeBefore", nodes.booleanNode(source.selection().before()),
+                                    "includeAfter", nodes.booleanNode(source.selection().after())), options.instruction(),
+                                    options.capability(), options.binding(), options.maxInputTokens(), options.maxOutputTokens());
+                            return templateSources.authorize(trialReferences(source), Purpose.PREPARE, current)
+                                    .then(preparedActions.prepareTemplateTrial(intent, options.variant(), options.compareWithDefault(), source.expiresAt(), current))
+                                    .map(value -> value.withSource(new ActionTemplateTrial.Source("ARTICLE", source.title(),
+                                            source.selection().base().draftId() == null ? source.selected().version()
+                                                    : "草稿 " + source.selected().draftRevision(),
+                                            source.selection().range().from() + "–" + source.selection().range().to())));
+                        }));
+    }
+
+    private void requireTemplateTrials() {
+        if (templateSources == null || preparedActions == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
+    }
+
+    private static List<ResourceVersionRef> trialReferences(TemplateSource source) {
+        var refs = new ArrayList<>(source.references());
+        refs.add(source.selected());
+        if (source.before() != null) refs.add(source.before());
+        if (source.after() != null) refs.add(source.after());
+        return refs.stream().distinct().toList();
     }
 
     public Mono<TaskPreview> prepareRepeat(TrustedActor actor, Authentication auth, Target target, String invocationId) {
@@ -567,22 +649,26 @@ public final class ArticleAiService {
     }
 
     private Fixed selections(TrustedActor actor, Submit request, boolean prepared) {
+        return selections(actor, request.target(), request.selection(), request.conversationId(), request.collection(),
+                request.references(), request.task(), prepared);
+    }
+
+    private Fixed selections(TrustedActor actor, Target target, Selection selection, String conversationId,
+                             CollectionInput collection, List<Reference> references, Task task, boolean prepared) {
         return tx.readOnly(() -> {
-            Target target = request.target();
             authorization.require(actor, read(target));
-            if (request.conversationId() != null && operations.linkedArticle(subject(actor), target.scope(), request.conversationId(), false)
+            if (conversationId != null && operations.linkedArticle(subject(actor), target.scope(), conversationId, false)
                     .filter(target.articleId()::equals).isEmpty()) {
                 throw new ArticleFailure(NOT_FOUND);
             }
-            Selection selection = request.selection();
-            if (request.collection() != null) {
+            if (collection != null) {
                 if (collections == null) {
                     throw new ArticleFailure(CAPABILITY_NOT_READY);
                 }
-                return new Fixed(null, ArticleCollectionQa.select(actor, target.scope(), request.collection(), collections, articles, authorization));
+                return new Fixed(null, ArticleCollectionQa.select(actor, target.scope(), collection, collections, articles, authorization));
             }
             ArrayList<ResourceVersionRef> refs = new ArrayList<>();
-            for (Reference reference : request.references()) {
+            for (Reference reference : references) {
                 Target other = new Target(target.scope(), reference.articleId());
                 if (target.articleId().equals(other.articleId()) && selection.material() == Material.NONE) {
                     throw new ArticleFailure(SOURCE_UNAVAILABLE);
@@ -609,7 +695,7 @@ public final class ArticleAiService {
                 ResourceVersionRef fixed = reference(target, selection.base(), null, digest);
                 return new Fixed(fixed, refs.stream().filter(ref -> !fixed.equals(ref)).toList());
             }
-            if (request.task() != null && request.task().editsRange() && !ArticleAiDocument.supportsRange(canonical, range.nodeId())) {
+            if (task != null && task.editsRange() && !ArticleAiDocument.supportsRange(canonical, range.nodeId())) {
                 throw new ArticleFailure(STALE_ANCHOR);
             }
             String text = ArticleAnchors.nodeText(canonical, range.nodeId());

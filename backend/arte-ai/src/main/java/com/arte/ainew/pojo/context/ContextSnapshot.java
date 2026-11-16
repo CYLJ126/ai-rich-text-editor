@@ -44,7 +44,19 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
                               Instant expiresAt, AssistantSource assistant,
                               @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources,
                               @JsonInclude(JsonInclude.Include.NON_NULL) ChatLineage lineage,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef preparedAction) implements Serializable {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef preparedAction,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String actionTemplateDigest) implements Serializable {
+
+    public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history,
+                           DefinitionRef modelBinding, List<ChatMessage> messages, List<Fragment> fragments,
+                           ContextBudget budget, long inputTokens, boolean estimatedTokens, String tokenizerVersion,
+                           List<Truncation> truncations, String contentDigest, Instant createdAt,
+                           Instant expiresAt, AssistantSource assistant,
+                           List<SourceRef> historySources, ChatLineage lineage, DefinitionRef preparedAction) {
+        this(snapshotId, history, modelBinding, messages, fragments, budget, inputTokens, estimatedTokens,
+                tokenizerVersion, truncations, contentDigest, createdAt, expiresAt, assistant, historySources,
+                lineage, preparedAction, null);
+    }
 
     public ContextSnapshot(String snapshotId, ContextRequest.HistorySelection history, DefinitionRef modelBinding,
                            List<ChatMessage> messages, List<Fragment> fragments, ContextBudget budget, long inputTokens,
@@ -182,6 +194,10 @@ public record ContextSnapshot(String snapshotId, ContextRequest.HistorySelection
         ContractChecks.id(snapshotId, "snapshotId");
         historySources = historySources == null ? List.of() : ContractChecks.list(historySources, "historySources", 0, ContractChecks.MAX_ITEMS);
         ContractChecks.unique(historySources, "historySources");
+        if (actionTemplateDigest != null) {
+            ContractChecks.require(preparedAction != null, "Action template requires a prepared action");
+            ContractChecks.digest(actionTemplateDigest, "actionTemplateDigest");
+        }
         if (preparedAction != null) {
             preparedAction.requireType("action");
             ContractChecks.require(history == null && assistant == null && lineage == null && historySources.isEmpty(),

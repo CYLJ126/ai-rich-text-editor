@@ -28,6 +28,16 @@ public interface PreparedActionService {
 
     Mono<Preview> prepare(Intent intent, ExecutionContext context);
 
+    Mono<ActionTemplateTrial.Comparison> prepareTemplateTrial(Intent intent, ActionTemplateTrial.Variant variant,
+                                                             boolean compareWithDefault, Instant sourceExpiry,
+                                                             ExecutionContext context);
+
+    Mono<AcceptedExecution> submitTemplateTrial(String prepareId, ExecutionContext context);
+
+    Mono<AcceptedExecution> templateTrialReceipt(String prepareId, ExecutionContext context);
+
+    Mono<ActionTemplateTrial.Result> templateTrialResult(String invocationId, ExecutionContext context);
+
     Mono<Preview> prepareRepeat(String invocationId, ExecutionContext context);
 
     default Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context) {

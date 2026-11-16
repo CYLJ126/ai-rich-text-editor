@@ -111,6 +111,22 @@ public class ArticleAiController {
         return service.tasks(actors.currentActor(), auth, target).map(ResultContext::success);
     }
 
+    @PostMapping("/templateTrialSource")
+    public Mono<ResultContext<ArticleAiService.TrialSourceView>> templateSource(
+            Authentication auth, @RequestBody ArticleAiService.TemplateSourceRequest body,
+            jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return service.templateTrialSource(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
+    @PostMapping("/prepareTemplateTrial")
+    public Mono<ResultContext<com.arte.ainew.api.entry.ActionTemplateTrial.Comparison>> prepareTemplateTrial(
+            Authentication auth, @RequestBody ArticleAiService.PrepareTemplateTrial body,
+            jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return service.prepareTemplateTrial(actors.currentActor(), auth, body).map(ResultContext::success);
+    }
+
     @PostMapping("/prepare")
     public Mono<ResultContext<TaskPreview>> prepare(Authentication auth, @RequestBody Submit body) {
         return service.prepareTask(actors.currentActor(), auth, body).map(ResultContext::success);

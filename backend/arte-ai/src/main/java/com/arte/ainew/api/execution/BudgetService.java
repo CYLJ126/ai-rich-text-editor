@@ -43,4 +43,8 @@ public interface BudgetService {
      * 当前权威快照，用于断线恢复及核对 CAS；不存在或归属不符返回空 Mono。
      */
     Mono<BudgetReservation> reservation(ExecutionOwner owner, String reservationId);
+
+    default Mono<com.arte.ainew.pojo.budget.BudgetSettlement> finalSettlement(ExecutionOwner owner, String reservationId) {
+        return Mono.empty();
+    }
 }

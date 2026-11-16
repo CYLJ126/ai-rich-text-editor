@@ -1,6 +1,7 @@
 package com.arte.ainew.persistence.jdbc;
 
 import com.arte.ainew.api.entry.ActionConfigurations.Receipt;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.api.entry.ActionConfigurations.Revision;
 import com.arte.ainew.api.entry.ActionConfigurations.RevisionRef;
 import com.arte.ainew.serialization.CanonicalJson;
@@ -67,11 +68,11 @@ public final class JdbcActionConfigurationStore {
 
     public List<History> history(String id, String entryId, Long before, int limit) {
         return jdbc.query("""
-                        SELECT preset_id, preset_revision, definition_version, overrides_json, configuration_version
+                        SELECT preset_id, preset_revision, definition_version, overrides_json, message_template_json, configuration_version
                         FROM arte_ai_action_revision WHERE configuration_id = ?
                         """ + (before == null ? "" : " AND configuration_version < ?") + " ORDER BY configuration_version DESC LIMIT ?",
                 (rs, row) -> new History(rs.getLong("configuration_version"), revision(entryId, rs.getString("preset_id"),
-                        rs.getString("preset_revision"), rs.getString("definition_version"), rs.getString("overrides_json"))),
+                        rs.getString("preset_revision"), rs.getString("definition_version"), rs.getString("overrides_json"), rs.getString("message_template_json"))),
                 before == null ? new Object[]{id, limit} : new Object[]{id, before, limit});
     }
 
@@ -82,24 +83,26 @@ public final class JdbcActionConfigurationStore {
 
     public Revision revision(String id, String entryId, RevisionRef ref) {
         var rows = jdbc.query("""
-                        SELECT definition_version, overrides_json FROM arte_ai_action_revision
+                        SELECT definition_version, overrides_json, message_template_json FROM arte_ai_action_revision
                         WHERE configuration_id = ? AND preset_id = ? AND preset_revision = ?
                         """, (rs, row) -> revision(entryId, ref.presetId(), ref.presetRevision(),
-                        rs.getString("definition_version"), rs.getString("overrides_json")),
+                        rs.getString("definition_version"), rs.getString("overrides_json"), rs.getString("message_template_json")),
                 id, ref.presetId(), Long.parseLong(ref.presetRevision()));
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    private Revision revision(String entryId, String presetId, String revision, String version, String json) {
-        return new Revision(new RevisionRef(presetId, revision), new DefinitionRef("action", entryId, version), JSON.readValue(json, OVERRIDES));
+    private Revision revision(String entryId, String presetId, String revision, String version, String json, String template) {
+        return new Revision(new RevisionRef(presetId, revision), new DefinitionRef("action", entryId, version),
+                JSON.readValue(json, OVERRIDES), template == null ? null : JSON.readValue(template, ActionMessageTemplate.Personal.class));
     }
 
     public void append(String id, long version, Revision revision) {
         jdbc.update("""
-                        INSERT INTO arte_ai_action_revision (configuration_id, preset_id, preset_revision, definition_version, overrides_json, configuration_version)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO arte_ai_action_revision (configuration_id, preset_id, preset_revision, definition_version, overrides_json, message_template_json, configuration_version)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """, id, revision.ref().presetId(), Long.parseLong(revision.ref().presetRevision()), revision.definitionRef().version(),
-                CanonicalJson.encode(revision.overrides()), version);
+                CanonicalJson.encode(revision.overrides()),
+                revision.messageTemplate() == null ? null : CanonicalJson.encode(revision.messageTemplate()), version);
     }
 
     public void update(String id, State state) {

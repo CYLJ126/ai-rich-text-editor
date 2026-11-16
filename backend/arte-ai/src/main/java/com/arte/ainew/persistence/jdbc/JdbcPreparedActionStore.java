@@ -30,11 +30,26 @@ public final class JdbcPreparedActionStore {
     private final JdbcTemplate jdbc;
     private final ExecutionRecordCodec codec;
 
+    public enum Purpose {TEMPLATE_TRIAL}
+
     public record Plan(Active action, DefinitionRef capability, DefinitionRef binding, String budgetRef,
                        String releaseRef,
                        ExecutionOptions options, String contentDigest, DefinitionRef schema, int maxCharacters,
                        boolean repeat,
-                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer candidateCount) {
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer candidateCount,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Purpose purpose,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String variantDigest) {
+
+        public Plan(Active action, DefinitionRef capability, DefinitionRef binding, String budgetRef, String releaseRef,
+                    ExecutionOptions options, String contentDigest, DefinitionRef schema, int maxCharacters, boolean repeat,
+                    Integer candidateCount) {
+            this(action, capability, binding, budgetRef, releaseRef, options, contentDigest, schema, maxCharacters, repeat,
+                    candidateCount, null, null);
+        }
+
+        public boolean trial() {
+            return purpose == Purpose.TEMPLATE_TRIAL;
+        }
     }
 
     public record Ticket(Plan plan, Instant expiry, String operationHash, ContextSnapshot snapshot) {

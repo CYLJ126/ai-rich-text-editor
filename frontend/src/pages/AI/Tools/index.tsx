@@ -24,7 +24,9 @@ export default function ToolsPage() {
       workspaceId: params.get('workspaceId')
     });
     const task = params.get('task');
-    return (task === 'continue' || task === 'title') && scope.success ? {scope: scope.data, task} : undefined;
+    const sourceId = params.get('trialSource');
+    const trialSourceId = task === 'continue' && sourceId && /^[0-9a-f-]{36}$/.test(sourceId) ? sourceId : undefined;
+    return (task === 'continue' || task === 'title') && scope.success ? {scope: scope.data, task, trialSourceId} : undefined;
   }, [search]);
   const [linked, setLinked] = useState<{ scope: string; userId: string; workspace?: WorkspaceView; error?: boolean }>();
   const scopeKey = deepLink && JSON.stringify(deepLink.scope);
@@ -69,14 +71,14 @@ export default function ToolsPage() {
           : '请从上方选择工作空间。'}</Typography.Paragraph></>
       ) : (
         <WorkspaceAiPreparation
-          key={JSON.stringify([userId, workspace.scope, deepLink?.task])}
+          key={JSON.stringify([userId, workspace.scope, deepLink?.task, deepLink?.trialSourceId])}
           scope={workspace.scope}
           context={{userId, scope: workspace.scope}}
           legacy={false}
           fallback={workspaceFallback}
         >
           <ToolWorkspace userId={userId} workspace={workspace} tabBarExtraContent={workspaceSelect}
-                         initialAction={deepLink?.task}/>
+                         initialAction={deepLink?.task} trialSourceId={deepLink?.trialSourceId}/>
         </WorkspaceAiPreparation>
       )}
     </main>

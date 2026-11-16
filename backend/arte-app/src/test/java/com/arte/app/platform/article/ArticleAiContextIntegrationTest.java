@@ -506,7 +506,7 @@ class ArticleAiContextIntegrationTest {
                 new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), oldActions,
                 mock(BindingManager.class), mock(ExecutionReceiptService.class), status, events, snapshots,
                 new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
-                .preparedActions(prepared);
+                .preparedActions(prepared).templateTrials(adapter);
         when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
             var definition = new DefinitionRef("action", call.getArgument(0), "2");
             var activeTask = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition, null, true);
@@ -528,6 +528,32 @@ class ArticleAiContextIntegrationTest {
         var options = new GenerationOptions(128, null, null, List.of());
         var request = new ArticleAi.Submit(ARTICLE, null, null, task, "", selection, List.of(),
                 cap, binding, "budget", 2048, options, 30);
+        if (!title && !manual) {
+            var pinned = ai.templateTrialSource(actor, auth, new ArticleAiService.TemplateSourceRequest(
+                    "continue", ARTICLE, selection, List.of())).block(WAIT);
+            assertEquals(SCOPE, pinned.scope());
+            assertEquals(selection, pinned.selection());
+            assertTrue(pinned.expiresAt().isAfter(clock.instant()));
+            var variant = new ActionTemplateTrial.Variant(ActionTemplateTrial.Kind.SYSTEM_DEFAULT, action, null, null, null, null);
+            var trialRequest = new ArticleAiService.PrepareTemplateTrial(pinned.sourceId(),
+                    new ActionTemplateTrial.Options(variant, false, "", cap, binding, "budget", 2048, 128, 30));
+            when(prepared.prepareTemplateTrial(any(), eq(variant), eq(false), eq(pinned.expiresAt()), any())).thenAnswer(call -> {
+                PreparedActionService.Intent input = call.getArgument(0);
+                assertEquals("paragraph-a:2:4", input.target().rangeRef());
+                assertEquals("paragraph-a:0:2", input.before().rangeRef());
+                assertEquals("paragraph-a:4:6", input.after().rangeRef());
+                assertEquals(document.digest(), input.target().contentDigest());
+                return Mono.just(new ActionTemplateTrial.Comparison(null, null, null));
+            });
+            assertEquals("2–4", ai.prepareTemplateTrial(actor, auth, trialRequest).block(WAIT).source().range());
+            var bob = new TrustedActor(new Principal("bob", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+            assertEquals(ArticleErrorCode.AI_OPERATION_EXPIRED, assertThrows(ArticleFailure.class,
+                    () -> ai.prepareTemplateTrial(bob, auth, trialRequest).block(WAIT)).code());
+            egress = false;
+            assertThrows(AccessDeniedException.class, () -> ai.prepareTemplateTrial(actor, auth, trialRequest).block(WAIT));
+            egress = true;
+            assertTrue(aiStore.invocation("alice", ARTICLE, pinned.sourceId()).isEmpty());
+        }
         String prepareDigest = "a".repeat(64);
         var targetRef = new AtomicReference<ResourceVersionRef>();
         when(prepared.prepare(any(), any())).thenAnswer(call -> {

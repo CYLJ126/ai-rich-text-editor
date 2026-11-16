@@ -158,3 +158,20 @@
     --tool-page-padding: 8px;
   }
 }
+
+.tool-action-template-text {
+  margin: 4px 0;
+  max-height: 18rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.tool-action-trial-preview {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+.tool-action-message-editor {
+  margin-block-end: 12px;
+}

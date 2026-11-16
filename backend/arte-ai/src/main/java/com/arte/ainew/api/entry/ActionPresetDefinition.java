@@ -15,7 +15,12 @@ import java.util.Objects;
  * @since 2026/11/16 11:14 ✾
  */
 public record ActionPresetDefinition(DefinitionRef definitionRef, String title, Map<String, Field> fields,
-                                     List<Range> ranges) {
+                                     List<Range> ranges,
+                                     @com.fasterxml.jackson.annotation.JsonIgnore ActionMessageTemplate.Editor templateEditor) {
+
+    public ActionPresetDefinition(DefinitionRef definitionRef, String title, Map<String, Field> fields, List<Range> ranges) {
+        this(definitionRef, title, fields, ranges, null);
+    }
 
     public ActionPresetDefinition {
         Objects.requireNonNull(definitionRef).requireType("action");

@@ -4,6 +4,7 @@ import com.arte.ainew.api.entry.ActionConfigurations.Activate;
 import com.arte.ainew.api.entry.ActionConfigurations.Save;
 import com.arte.ainew.api.entry.ActionConfigurations.Selection;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.application.entry.ActionConfigurationService;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
@@ -152,6 +153,33 @@ class ActionConfigurationIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void upgradedRowsAndCommandsRemainReadableAndTemplateErrorsLocateTheirField() throws Exception {
+        var legacy = new Save("0", BASE, null, null, Map.of("instruction", NODES.stringNode("原写作要求")));
+        var saved = service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT);
+        new org.springframework.jdbc.core.JdbcTemplate(source).execute("ALTER TABLE arte_ai_action_revision DROP COLUMN message_template_json");
+        new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-action-message-template-upgrade-mysql.sql"))
+                .execute(source);
+        assertEquals(saved, service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT));
+        assertNull(service.detail(ALICE, SPACE, "continue", null).block(WAIT).history().records().getFirst().messageTemplate());
+
+        MockMvc mvc = standaloneSetup(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
+                .setControllerAdvice(new ConversationExceptionHandler()).build();
+        String command = """
+                {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue","expectedVersion":"1",
+                 "definitionRef":{"type":"action","id":"continue","version":"2"},"overrides":{},
+                 "templateMode":"OVERRIDE","messageTemplate":{"languageVersion":"1","system":"{{@article.target|json@}}"}}
+                """;
+        mvc.perform(asyncDispatch(mvc.perform(request("validateTemplate", "alice", command.replace("\"templateMode\":\"OVERRIDE\",", "")))
+                        .andReturn()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.valid").value(false));
+        mvc.perform(asyncDispatch(mvc.perform(request("saveRevision", "alice", command).header("Idempotency-Key", "bad-template"))
+                        .andReturn()))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.data.issues[0].field").value("messageTemplate.system"))
+                .andExpect(jsonPath("$.data.issues[0].code").value("WRONG_ROLE"));
+    }
+
     private static MockHttpServletRequestBuilder request(String path, String subject, String content) {
         return post("/ai-new/action/" + path).contentType("application/json").content(content)
                 .principal(UsernamePasswordAuthenticationToken.authenticated(subject, null, List.of()));
@@ -159,13 +187,17 @@ class ActionConfigurationIntegrationTest {
 
     private ActionConfigurationService service() {
         var integer = ActionPresetDefinition.Kind.INTEGER;
+        var roles = java.util.Set.of(ActionMessageTemplate.Role.USER);
+        var editor = new ActionMessageTemplate.Editor(new ActionMessageTemplate.Messages("续写", "{{@article.target|json@}}"),
+                "只输出正文 JSON", List.of(new ActionMessageTemplate.Variable("article.target", "原文", "固定原文", "Material",
+                roles, ActionMessageTemplate.Encoding.JSON, ActionMessageTemplate.RequiredWhen.ALWAYS, null, 1)));
         var definition = new ActionPresetDefinition(BASE, "续写", Map.of(
                 "minCharacters", new ActionPresetDefinition.Field("最少字数", integer, NODES.numberNode(300), 1, 800),
                 "maxCharacters", new ActionPresetDefinition.Field("最多字数", integer, NODES.numberNode(500), 1, 800),
                 "instruction", new ActionPresetDefinition.Field("个人写作要求", ActionPresetDefinition.Kind.TEXT, NODES.stringNode(""), 0, 4096)),
-                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")));
+                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")), editor);
         return new ActionConfigurationService(List.of(definition), new JdbcActionConfigurationStore(source),
-                new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 10), scheduler);
+                new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 10), scheduler, true);
     }
 
     private static Session owner(String subject) {

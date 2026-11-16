@@ -2,6 +2,11 @@ package com.arte.ainew.application.entry;
 
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.entry.PreparedActionService;
+import com.arte.ainew.api.entry.ActionConfigurations;
+import com.arte.ainew.api.entry.ActionTemplateTrial;
+import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.api.entry.WritingActionDefinition;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.ExecutionControl;
@@ -20,6 +25,7 @@ import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Plan;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Ticket;
+import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Purpose;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.AiExecutionPolicy;
@@ -39,6 +45,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import reactor.core.publisher.Mono;
+import org.springframework.security.access.AccessDeniedException;
 import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
@@ -135,12 +142,35 @@ public final class DefaultPreparedActionService implements PreparedActionService
                     configurations.effective(ExecutionOwners.from(current), intent.entryId(), intent.overrides())
                             .flatMap(effective -> policies.current(current).map(policy -> policy.intersect(ceiling))
                                     .flatMap(policy -> bindings.resolve(intent.binding(), intent.capability(), current)
-                                            .flatMap(binding -> prepare(intent, current, effective, policy, binding)))));
+                                            .flatMap(binding -> prepare(intent, current, effective, policy, binding, null).map(ActionTemplateTrial.Comparison::candidate).map(ActionTemplateTrial.Candidate::preview)))));
         });
     }
 
-    private Mono<Preview> prepare(Intent intent, ExecutionContext current, ActionConfigurationService.Effective effective,
-                                  AiExecutionPolicy policy, ResolvedBinding binding) {
+    private record Trial(ActionTemplateTrial.Variant variant, boolean compareWithDefault, Instant sourceExpiry) {
+    }
+
+    @Override
+    public Mono<ActionTemplateTrial.Comparison> prepareTemplateTrial(Intent intent, ActionTemplateTrial.Variant variant,
+                                                                     boolean compareWithDefault, Instant sourceExpiry,
+                                                                     ExecutionContext context) {
+        return Mono.defer(() -> {
+            if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
+            if (context.parentExecutionId() != null || context.budgetRef() == null)
+                throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+            var preview = new ExecutionContext(context.executionId(), context.traceId(), context.authorization(), context.deadline(),
+                    null, context.budgetRef(), context.releaseRef(), UUID.randomUUID().toString());
+            return authorization.prepare(preview, Set.of(AdmissionAuthorization.INVOKE), true, current ->
+                    configurations.trial(ExecutionOwners.from(current), intent.entryId(), variant, intent.overrides())
+                            .flatMap(effective -> policies.current(current).map(policy -> policy.intersect(ceiling))
+                                    .flatMap(policy -> bindings.resolve(intent.binding(), intent.capability(), current)
+                                            .flatMap(binding -> prepare(intent, current, effective, policy, binding,
+                                                    new Trial(variant, compareWithDefault, sourceExpiry))))));
+        });
+    }
+
+    private Mono<ActionTemplateTrial.Comparison> prepare(Intent intent, ExecutionContext current,
+                                                        ActionConfigurationService.Effective effective,
+                                                        AiExecutionPolicy policy, ResolvedBinding binding, Trial trial) {
         var definition = definitions.get(effective.active().definitionRef());
         if (definition == null) throw new AdmissionException(AI_ACTION_NOT_FOUND);
         var now = clock.instant();
@@ -153,19 +183,62 @@ public final class DefaultPreparedActionService implements PreparedActionService
         if (inputLimit < 1) throw new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED);
 
         var budget = new ContextBudget(binding.contextWindowTokens(), inputLimit, intent.maxOutputTokens(), 0);
-        var expiry = earlier(deadline, now.plus(PREVIEW_TTL)).truncatedTo(ChronoUnit.MILLIS);
+        var ttl = earlier(deadline, now.plus(PREVIEW_TTL)).truncatedTo(ChronoUnit.MILLIS);
+        var expiry = trial == null || trial.sourceExpiry() == null ? ttl : earlier(ttl, trial.sourceExpiry());
+        boolean compare = trial != null && trial.compareWithDefault();
         var maxCharacters = effective.values().get("maxCharacters").asInt();
-        return quote(binding, current, policy, budget).flatMap(spend -> requireBudget(current, spend)
-                .then(contexts.assemble(intent, definition, effective.values(), budget, current, now, now.plus(policy.snapshotRetention())))
-                .flatMap(snapshot -> {
-                    var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
-                    var plan = new Plan(effective.active(), intent.capability(), binding.definition(), current.budgetRef(),
-                            current.releaseRef(), options, snapshot.contentDigest(), definition.schema().reference(), maxCharacters, false, definition.candidateCount(effective.values()));
-                    var request = submission(plan, snapshot, current).request();
-                    return guard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
-                                    AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
-                            .then(savePreview(current, expiry, snapshot, plan));
-                }));
+        var candidateCount = definition.candidateCount(effective.values());
+        return quote(binding, current, policy, budget).flatMap(spend -> {
+            var maximum = compare ? new Money(spend.maximum().amount().add(spend.maximum().amount()), spend.maximum().currency())
+                    : spend.maximum();
+            var total = new ExecutionOptions.SpendLimit(spend.destinationDigest(), spend.policyDigest(), spend.egressRevision(), spend.rate(), maximum);
+            return requireBudget(current, total)
+                    .then(contexts.assemble(intent, definition, effective, compare, budget, current, now, now.plus(policy.snapshotRetention())))
+                    .flatMap(assembled -> {
+                        var options = new ExecutionOptions(deadline, 1, policy.maxOutputBytes(), 0, 0, null, spend);
+                        var purpose = trial == null ? null : Purpose.TEMPLATE_TRIAL;
+                        var candidate = assembled.getFirst();
+                        var plan = new Plan(effective.active(), intent.capability(), binding.definition(), current.budgetRef(),
+                                current.releaseRef(), options, candidate.contentDigest(), definition.schema().reference(),
+                                maxCharacters, false, candidateCount, purpose, trial == null ? null
+                                        : variantDigest(trial.variant().kind(), effective.active(), candidate, effective));
+                        var guarded = guardPreview(plan, candidate, current, binding);
+                        if (!compare) return guarded.then(savePreview(current, expiry, candidate, plan))
+                                .map(preview -> new ActionTemplateTrial.Comparison(candidate(preview, candidate, plan.variantDigest(), effective, intent), null, maximum));
+                        var baseline = assembled.getLast();
+                        var system = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition.action(), null, true);
+                        var basePlan = new Plan(system, intent.capability(), binding.definition(), current.budgetRef(), current.releaseRef(),
+                                options, baseline.contentDigest(), definition.schema().reference(), maxCharacters, false, candidateCount, purpose,
+                                variantDigest(ActionTemplateTrial.Kind.SYSTEM_DEFAULT, system, baseline, effective));
+                        return guarded.then(guardPreview(basePlan, baseline, current, binding)).then(Mono.fromCallable(() ->
+                                transactions.required(() -> {
+                                    var candidatePreview = insertPreview(current, expiry, candidate, plan);
+                                    var baselinePreview = insertPreview(current, expiry, baseline, basePlan);
+                                    return new ActionTemplateTrial.Comparison(candidate(candidatePreview, candidate, plan.variantDigest(), effective, intent),
+                                            candidate(baselinePreview, baseline, basePlan.variantDigest(), effective, intent), maximum);
+                                })).subscribeOn(scheduler));
+                    });
+        });
+    }
+
+    private Mono<Void> guardPreview(Plan plan, ContextSnapshot snapshot, ExecutionContext context, ResolvedBinding binding) {
+        return guard.authorize(new AiAdmissionAuthorizationGuard.Check(submission(plan, snapshot, context).request(), binding, snapshot, null,
+                AiAdmissionAuthorizationGuard.Boundary.ADMISSION)).then();
+    }
+
+    private static ActionTemplateTrial.Candidate candidate(Preview preview, ContextSnapshot snapshot, String variantDigest,
+                                                            ActionConfigurationService.Effective effective, Intent intent) {
+        if (variantDigest == null) return new ActionTemplateTrial.Candidate(preview, null, List.of(), Map.of());
+        var variables = PreparedWritingContext.variables(effective.values(), intent, snapshot.fragments());
+        var messages = snapshot.messages().stream().map(message -> new ActionTemplateTrial.Message(message.role().name(),
+                ((ChatMessage.Text) message.content().getFirst()).text())).toList();
+        return new ActionTemplateTrial.Candidate(preview, variantDigest, messages, variables);
+    }
+
+    private static String variantDigest(ActionTemplateTrial.Kind kind, ActionConfigurations.Active action, ContextSnapshot snapshot,
+                                        ActionConfigurationService.Effective effective) {
+        return CanonicalJson.digest(CanonicalJson.fields("variant", kind, "action", action,
+                "template", snapshot.actionTemplateDigest(), "values", effective.values()));
     }
 
     @Override
@@ -184,7 +257,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                             .flatMap(pair -> {
                                 TextInputs.requireActualSnapshot(value, pair.getT2());
                                 var plan = pair.getT1().plan();
-                                if (pair.getT1().operationHash() == null || !Objects.equals(plan.budgetRef(), current.budgetRef())
+                                if (plan.trial() || pair.getT1().operationHash() == null || !Objects.equals(plan.budgetRef(), current.budgetRef())
                                         || !plan.action().definitionRef().equals(pair.getT2().preparedAction())) {
                                     throw new AdmissionException(AI_INVALID_ACTION_INPUT);
                                 }
@@ -203,7 +276,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
         var snapshot = new ContextSnapshot(UUID.randomUUID().toString(), null, previous.modelBinding(), previous.messages(),
                 previous.fragments(), previous.budget(), previous.inputTokens(), previous.estimatedTokens(), previous.tokenizerVersion(),
                 previous.truncations(), previous.contentDigest(), now, now.plus(policy.snapshotRetention()), null, List.of(), null,
-                previous.preparedAction());
+                previous.preparedAction(), previous.actionTemplateDigest());
         return authorization.resourceContexts().verifyForAdmission(snapshot, current)
                 .then(quote(binding, current, policy, snapshot.budget())).flatMap(spend ->
                         requireBudget(current, spend).then(Mono.defer(() -> {
@@ -247,30 +320,52 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<Preview> savePreview(ExecutionContext context, Instant expiry, ContextSnapshot snapshot, Plan plan) {
-        return Mono.fromCallable(() -> transactions.required(() -> {
-            var now = clock.instant();
-            if (!expiry.isAfter(now)) throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
-            var owner = ExecutionOwners.from(context);
-            tickets.pruneExpired(now);
-            tickets.insert(owner, snapshot, expiry, plan);
-            return new Preview(snapshot.snapshotId(), expiry, plan.action(), plan.contentDigest(), PreparedWritingContext.preview(snapshot),
-                    snapshot.truncations(), snapshot.inputTokens(), plan.options().spendLimit().maximum());
-        })).subscribeOn(scheduler);
+        return Mono.fromCallable(() -> transactions.required(() -> insertPreview(context, expiry, snapshot, plan))).subscribeOn(scheduler);
+    }
+
+    private Preview insertPreview(ExecutionContext context, Instant expiry, ContextSnapshot snapshot, Plan plan) {
+        var now = clock.instant();
+        if (!expiry.isAfter(now)) throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
+        var owner = ExecutionOwners.from(context);
+        tickets.pruneExpired(now);
+        tickets.insert(owner, snapshot, expiry, plan);
+        return new Preview(snapshot.snapshotId(), expiry, plan.action(), plan.contentDigest(), PreparedWritingContext.preview(snapshot),
+                snapshot.truncations(), snapshot.inputTokens(), plan.options().spendLimit().maximum());
     }
 
     @Override
     public Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget) {
-        return withTicket(prepareId, context, (current, ticket) -> accepted(prepareId, current, ticket)
+        return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket)
                 .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, Objects.requireNonNull(requireCurrentTarget)))
                         .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)))));
     }
 
     @Override
     public Mono<AcceptedExecution> receipt(String prepareId, ExecutionContext context) {
-        return withTicket(prepareId, context, (current, ticket) -> accepted(prepareId, current, ticket));
+        return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket));
     }
 
-    private Mono<AcceptedExecution> withTicket(String prepareId, ExecutionContext context,
+    @Override
+    public Mono<AcceptedExecution> submitTemplateTrial(String prepareId, ExecutionContext context) {
+        return withTicket(prepareId, context, true, (current, ticket) -> accepted(prepareId, current, ticket)
+                .switchIfEmpty(Mono.defer(() -> {
+                    if (!configurations.templatesEnabled()) throw new AdmissionException(AI_ACTION_NOT_FOUND);
+                    var plan = ticket.plan();
+                    var fixed = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), plan.options().deadline(),
+                            null, plan.budgetRef(), current.releaseRef(), current.idempotencyKey());
+                    return submitNew(prepareId, fixed, ticket, () -> {})
+                            .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)));
+                })));
+    }
+
+    @Override
+    public Mono<AcceptedExecution> templateTrialReceipt(String prepareId, ExecutionContext context) {
+        return withTicket(prepareId, context, true, (current, ticket) -> accepted(prepareId, current, ticket)
+                .switchIfEmpty(Mono.defer(() -> ticket.operationHash() == null && ticket.expiry().isAfter(clock.instant())
+                        ? Mono.empty() : Mono.error(new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID)))));
+    }
+
+    private Mono<AcceptedExecution> withTicket(String prepareId, ExecutionContext context, boolean trial,
                                                BiFunction<ExecutionContext, Ticket, Mono<AcceptedExecution>> work) {
         return Mono.defer(() -> {
             ContractChecks.id(prepareId, "prepareId");
@@ -279,7 +374,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
             return authorization.requireFreshRead(context, AdmissionAuthorization.INVOKE)
                     .flatMap(current -> ticket(ExecutionOwners.from(current), prepareId)
                             .switchIfEmpty(Mono.error(new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID)))
-                            .flatMap(ticket -> work.apply(current, ticket)));
+                            .flatMap(ticket -> ticket.plan().trial() == trial ? work.apply(current, ticket)
+                                    : Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND))));
         });
     }
 
@@ -296,8 +392,9 @@ public final class DefaultPreparedActionService implements PreparedActionService
                     || !(invocation.request().input() instanceof GenerationRequest generation)
                     || !ticket.plan().action().definitionRef().equals(generation.action()))
                 return Mono.error(new AdmissionException(AI_IDEMPOTENCY_CONFLICT));
-            return authorization.readInvocation(invocation, context).map(value ->
-                    new AcceptedExecution(value.request().context().executionId(), AcceptedExecution.Kind.INVOCATION, value.acceptedAt()));
+            var receipt = new AcceptedExecution(invocation.request().context().executionId(),
+                    AcceptedExecution.Kind.INVOCATION, invocation.acceptedAt());
+            return ticket.plan().trial() ? Mono.just(receipt) : authorization.readInvocation(invocation, context).thenReturn(receipt);
         });
     }
 
@@ -318,7 +415,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         return coordinator.submitPreparedAction(submission(plan, snapshot, fixed), () -> {
             requireCurrentTarget.run();
-            if (!plan.repeat()) configurations.requireActiveInCurrentTransaction(owner, plan.action());
+            if (!plan.repeat() && !plan.trial()) configurations.requireActiveInCurrentTransaction(owner, plan.action());
             tickets.claim(owner, prepareId, fixed.idempotencyKey(), clock.instant());
         });
     }
@@ -338,8 +435,69 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 return Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND));
             var owner = ExecutionOwners.from(invocation.request().context());
             return ticket(owner, invocation.contextSnapshotId()).switchIfEmpty(Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND)))
-                    .flatMap(ticket -> result(invocationId, invocation, generation, owner, ticket));
+                    .flatMap(ticket -> ticket.plan().trial() ? Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND))
+                            : result(invocationId, invocation, generation, owner, ticket));
         });
+    }
+
+    @Override
+    public Mono<ActionTemplateTrial.Result> templateTrialResult(String invocationId, ExecutionContext context) {
+        ContractChecks.id(invocationId, "invocationId");
+        return authorization.requireFreshRead(context, AdmissionAuthorization.READ).flatMap(current -> {
+            var owner = ExecutionOwners.from(current);
+            return executions.find(owner, invocationId).switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)))
+                    .flatMap(invocation -> {
+                        if (!(invocation.request().input() instanceof GenerationRequest generation) || generation.action() == null)
+                            return Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND));
+                        return ticket(owner, invocation.contextSnapshotId()).filter(value -> value.plan().trial() && value.operationHash() != null)
+                                .switchIfEmpty(Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND)))
+                                .flatMap(value -> trialOutput(invocationId, invocation, generation, owner, value, current)
+                                        .zipWith(trialFee(invocationId, invocation, owner), (output, fee) ->
+                                                new ActionTemplateTrial.Result(output.accessible(), output.result(), invocation.state(),
+                                                        invocation.error(), value.plan().options().spendLimit().maximum(),
+                                                        fee.charge(), fee.state(), output.raw(), output.originalText())));
+                    });
+        });
+    }
+
+    private Mono<TrialOutput> trialOutput(String id, Invocation invocation, GenerationRequest generation, ExecutionOwner owner,
+                                          Ticket ticket, ExecutionContext context) {
+        return authorization.readInvocation(invocation, context)
+                .then(result(id, invocation, generation, owner, ticket)).flatMap(output -> {
+                    if (output.status() == Status.VALID) {
+                        return snapshots.find(owner, invocation.contextSnapshotId())
+                                .flatMap(snapshot -> Mono.justOrEmpty(snapshot.fragments().stream()
+                                        .filter(fragment -> fragment.origin() == ContextSnapshot.Origin.TARGET).findFirst()))
+                                .map(target -> new TrialOutput(true, output, null, target.text()))
+                                .defaultIfEmpty(new TrialOutput(true, output, null, null));
+                    }
+                    if (output.status() != Status.INVALID_OUTPUT || invocation.result() == null)
+                        return Mono.just(new TrialOutput(true, output, null, null));
+                    return results.find(owner, id, invocation.result()).ofType(InvocationResult.Generation.class)
+                            .map(value -> value.value().outputs().stream().flatMap(message -> message.content().stream())
+                                    .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
+                                    .map(ChatMessage.Text::text).collect(Collectors.joining("\n")))
+                            .map(raw -> new TrialOutput(true, output, raw.isEmpty() ? null : raw, null))
+                            .defaultIfEmpty(new TrialOutput(true, output, null, null));
+                })
+                .onErrorResume(AccessDeniedException.class, denied -> Mono.just(new TrialOutput(false, null, null, null)));
+    }
+
+    private Mono<TrialFee> trialFee(String id, Invocation invocation, ExecutionOwner owner) {
+        if (invocation.activeAttemptId() == null) return Mono.just(new TrialFee("NOT_RESERVED", null));
+        return executions.findAttempt(owner, id, invocation.activeAttemptId())
+                .flatMap(attempt -> attempt.budgetReservationId() == null ? Mono.<BudgetReservation>empty()
+                        : budgets.reservation(owner, attempt.budgetReservationId()))
+                .flatMap(found -> budgets.finalSettlement(owner, found.reservationId())
+                        .map(settlement -> new TrialFee(settlement.state().name(), settlement.charge()))
+                        .defaultIfEmpty(new TrialFee(found.state().name(), null)))
+                .defaultIfEmpty(new TrialFee("NOT_RESERVED", null));
+    }
+
+    private record TrialOutput(boolean accessible, Result result, String raw, String originalText) {
+    }
+
+    private record TrialFee(String state, Money charge) {
     }
 
     private Mono<Result> result(String id, Invocation invocation, GenerationRequest generation, ExecutionOwner owner, Ticket ticket) {

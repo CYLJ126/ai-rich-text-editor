@@ -1909,6 +1909,15 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
         });
     }
 
+    @Override
+    public Mono<BudgetSettlement> finalSettlement(ExecutionOwner owner, String reservationId) {
+        return reservation(owner, reservationId).filter(value -> value.state() == BudgetReservation.State.SETTLED
+                || value.state() == BudgetReservation.State.RELEASED).flatMap(value -> tx(() ->
+                budget.settlementSnapshots(hash(value.reservationId())).stream().map(row -> codec.decode(row, BudgetSettlement.class))
+                        .filter(settlement -> settlement.state() != BudgetSettlement.State.PENDING_RECONCILIATION)
+                        .findFirst().orElseThrow()));
+    }
+
     private void save(BudgetCommands.Account account) {
         budget.saveAccount(codec.encode(account), hash(account.budgetRef()));
     }

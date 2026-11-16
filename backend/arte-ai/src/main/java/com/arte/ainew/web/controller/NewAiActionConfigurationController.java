@@ -1,6 +1,7 @@
 package com.arte.ainew.web.controller;
 
 import com.arte.ainew.api.entry.ActionConfigurations.*;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.application.entry.ActionConfigurationService;
 import com.arte.ainew.spi.auth.ActionConfigurationAccess;
 import com.arte.core.enums.ResultCodeEnum;
@@ -50,7 +51,20 @@ public class NewAiActionConfigurationController {
 
     public record SaveRequest(@NotNull Scope scope, @NotBlank String entryId, @NotBlank String expectedVersion,
                               @NotNull DefinitionRef definitionRef, String presetId, String fromPresetRevision,
-                              @NotNull Map<String, JsonNode> overrides) {
+                              @NotNull Map<String, JsonNode> overrides, ActionMessageTemplate.Mode templateMode,
+                              ActionMessageTemplate.Personal messageTemplate) {
+    }
+
+    public record ValidateRequest(@NotNull Scope scope, @NotBlank String entryId, @NotNull DefinitionRef definitionRef,
+                                  @NotNull @Size(max = 16) Map<String, JsonNode> overrides,
+                                  ActionMessageTemplate.Personal messageTemplate) {
+    }
+
+    @PostMapping("/validateTemplate")
+    public Mono<ResultContext<ActionMessageTemplate.Validation>> validate(Authentication authentication,
+                       @Valid @RequestBody ValidateRequest request, Locale locale) {
+        return configurations.validateTemplate(access.capture(authentication), request.scope(), request.entryId(),
+                request.definitionRef(), request.overrides(), request.messageTemplate()).map(value -> success(value, locale));
     }
 
     public record ActivateRequest(@NotNull Scope scope, @NotBlank String entryId, @NotBlank String expectedVersion,
@@ -75,7 +89,8 @@ public class NewAiActionConfigurationController {
     @PostMapping("/saveRevision")
     public Mono<ResultContext<Receipt>> save(Authentication authentication, @Valid @RequestBody SaveRequest request,
                                              @RequestHeader("Idempotency-Key") String key, Locale locale) {
-        var command = new Save(request.expectedVersion(), request.definitionRef(), request.presetId(), request.fromPresetRevision(), request.overrides());
+        var command = new Save(request.expectedVersion(), request.definitionRef(), request.presetId(), request.fromPresetRevision(), request.overrides(),
+                request.templateMode(), request.messageTemplate());
         return configurations.save(access.capture(authentication), request.scope(), request.entryId(), key, command)
                 .map(value -> success(value, locale));
     }

@@ -2,6 +2,8 @@ package com.arte.ainew.application.entry;
 
 import com.arte.ainew.api.entry.ActionConfigurations.*;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
+import com.arte.ainew.api.entry.ActionTemplateTrial;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
@@ -40,9 +42,15 @@ public final class ActionConfigurationService {
     private final JdbcActionConfigurationStore store;
     private final PublicTransactionRunner transactions;
     private final Scheduler scheduler;
+    private final boolean templatesEnabled;
 
     public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
                                       PublicTransactionRunner transactions, Scheduler scheduler) {
+        this(published, store, transactions, scheduler, false);
+    }
+
+    public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
+                                      PublicTransactionRunner transactions, Scheduler scheduler, boolean templatesEnabled) {
         for (var definition : published) {
             if (definitions.putIfAbsent(definition.definitionRef().id(), definition) != null)
                 throw new IllegalArgumentException("Duplicate configurable action");
@@ -50,6 +58,7 @@ public final class ActionConfigurationService {
         this.store = store;
         this.transactions = transactions;
         this.scheduler = scheduler;
+        this.templatesEnabled = templatesEnabled;
     }
 
     public Mono<Page<Summary>> list(Session session, Scope scope, String cursor, String keyword, VersionFilter versionFilter) {
@@ -92,8 +101,30 @@ public final class ActionConfigurationService {
                     ? page.stream().filter(revision -> active.ref().equals(revision.ref())).findFirst()
                             .orElseGet(() -> store.revision(id, entryId, active.ref()))
                     : null;
-            return new Detail(definition, Long.toString(state.version()), active, new Page<>(page, next), activeRevision);
+            return new Detail(definition, Long.toString(state.version()), active, new Page<>(page, next), activeRevision,
+                    templatesEnabled ? definition.templateEditor() : null);
         });
+    }
+
+    public Mono<ActionMessageTemplate.Validation> validateTemplate(Session session, Scope scope, String entryId,
+                                                                    DefinitionRef base, Map<String, JsonNode> overrides,
+                                                                    ActionMessageTemplate.Personal template) {
+        return inScope(session, scope, owner -> {
+            var definition = templateDefinition(entryId, base);
+            return ActionTemplateRenderer.validate(definition.templateEditor(), template, values(definition, overrides));
+        });
+    }
+
+    public boolean templatesEnabled() {
+        return templatesEnabled;
+    }
+
+    private ActionPresetDefinition templateDefinition(String entryId, DefinitionRef base) {
+        var definition = definition(entryId);
+        if (!templatesEnabled || definition.templateEditor() == null)
+            throw new AdmissionException(AI_ACTION_NOT_FOUND);
+        if (!definition.definitionRef().equals(base)) throw new AdmissionException(AI_VERSION_CONFLICT);
+        return definition;
     }
 
     public Mono<Receipt> save(Session session, Scope scope, String entryId, String key, Save command) {
@@ -122,12 +153,23 @@ public final class ActionConfigurationService {
                     presetId = UUID.randomUUID().toString();
                 } else {
                     Long latest = store.latestRevision(id, presetId);
-                    if (latest == null || command.fromPresetRevision() != null
-                            && store.revision(id, entryId, new RevisionRef(presetId, command.fromPresetRevision())) == null)
-                        throw new AdmissionException(AI_NOT_FOUND);
+                    if (latest == null) throw new AdmissionException(AI_NOT_FOUND);
+                    var baseRevision = command.fromPresetRevision() == null ? Long.toString(latest) : command.fromPresetRevision();
+                    var base = store.revision(id, entryId, new RevisionRef(presetId, baseRevision));
+                    if (base == null) throw new AdmissionException(AI_NOT_FOUND);
+                    if (base.messageTemplate() != null && command.templateMode() == null)
+                        throw new AdmissionException(AI_VERSION_CONFLICT);
                     next = Math.incrementExact(latest);
                 }
-                var revision = new Revision(new RevisionRef(presetId, Long.toString(next)), definition.definitionRef(), command.overrides());
+                if ((command.templateMode() == ActionMessageTemplate.Mode.OVERRIDE) != (command.messageTemplate() != null))
+                    throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+                if (command.templateMode() != null) {
+                    templateDefinition(entryId, command.definitionRef());
+                    ActionTemplateRenderer.require(ActionTemplateRenderer.validate(definition.templateEditor(), command.messageTemplate(),
+                            values(definition, command.overrides())));
+                }
+                var revision = new Revision(new RevisionRef(presetId, Long.toString(next)), definition.definitionRef(),
+                        command.overrides(), command.messageTemplate());
                 var updated = new State(Math.incrementExact(state.version()), state.active(), state.definitionVersion());
                 store.append(id, updated.version(), revision);
                 store.update(id, updated);
@@ -153,6 +195,11 @@ public final class ActionConfigurationService {
                     if (revision == null) throw new AdmissionException(AI_NOT_FOUND);
                     if (!revision.definitionRef().equals(definition.definitionRef()))
                         throw new AdmissionException(AI_VERSION_CONFLICT);
+                    if (revision.messageTemplate() != null) {
+                        templateDefinition(entryId, revision.definitionRef());
+                        ActionTemplateRenderer.require(ActionTemplateRenderer.validate(definition.templateEditor(),
+                                revision.messageTemplate(), values(definition, revision.overrides())));
+                    }
                 }
                 var updated = new State(Math.incrementExact(state.version()), ref, ref == null ? null : definition.definitionRef().version());
                 store.update(id, updated);
@@ -171,7 +218,8 @@ public final class ActionConfigurationService {
         });
     }
 
-    public record Effective(Active active, Map<String, JsonNode> values) {
+    public record Effective(Active active, Map<String, JsonNode> values, ActionMessageTemplate.Editor editor,
+                            ActionMessageTemplate.Personal messageTemplate) {
     }
 
     public Mono<Effective> effective(ExecutionOwner owner, String entryId, Map<String, JsonNode> overrides) {
@@ -181,16 +229,53 @@ public final class ActionConfigurationService {
             var active = active(definition, store.state(id));
             if (!active.available()) throw new AdmissionException(AI_VERSION_CONFLICT);
             var values = new TreeMap<String, JsonNode>();
+            ActionMessageTemplate.Personal template = null;
             if (active.ref() != null) {
                 var revision = store.revision(id, entryId, active.ref());
                 if (revision == null || !revision.definitionRef().equals(active.definitionRef()))
                     throw new AdmissionException(AI_VERSION_CONFLICT);
                 values.putAll(revision.overrides());
+                template = revision.messageTemplate();
             }
             values.putAll(overrides);
-            validateOverrides(definition, values);
-            definition.fields().forEach((name, field) -> values.putIfAbsent(name, field.defaultValue()));
-            return new Effective(active, Map.copyOf(values));
+            return new Effective(active, values(definition, values), definition.templateEditor(), template);
+        }).subscribeOn(scheduler);
+    }
+
+    Mono<Effective> trial(ExecutionOwner owner, String entryId, ActionTemplateTrial.Variant variant,
+                          Map<String, JsonNode> contextOverrides) {
+        return Mono.fromCallable(() -> {
+            if (variant == null || variant.kind() == null) throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+            var definition = templateDefinition(entryId, variant.definitionRef());
+            var ref = variant.revision();
+            var overrides = new TreeMap<String, JsonNode>();
+            ActionMessageTemplate.Personal template = null;
+            switch (variant.kind()) {
+                case SYSTEM_DEFAULT -> {
+                    if (ref != null || variant.messageTemplate() != null || variant.overrides() != null)
+                        throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+                }
+                case PERSONAL -> {
+                    if (ref == null || variant.messageTemplate() != null || variant.overrides() != null)
+                        throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+                    ContractChecks.id(ref.presetId(), "presetId");
+                    version(ref.presetRevision(), false);
+                    var revision = store.revision(id(owner, entryId), entryId, ref);
+                    if (revision == null) throw new AdmissionException(AI_NOT_FOUND);
+                    if (!revision.definitionRef().equals(variant.definitionRef())) throw new AdmissionException(AI_VERSION_CONFLICT);
+                    overrides.putAll(revision.overrides());
+                    template = revision.messageTemplate();
+                }
+                case DRAFT -> {
+                    if (ref != null || variant.overrides() == null || variant.overrides().size() > 16)
+                        throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+                    overrides.putAll(variant.overrides());
+                    template = variant.messageTemplate() == null ? null : variant.messageTemplate().normalized();
+                }
+            }
+            overrides.putAll(contextOverrides);
+            return new Effective(new Active(ref == null ? Selection.SYSTEM_DEFAULT : Selection.PERSONAL,
+                    definition.definitionRef(), ref, true), values(definition, overrides), definition.templateEditor(), template);
         }).subscribeOn(scheduler);
     }
 
@@ -224,6 +309,14 @@ public final class ActionConfigurationService {
         return definition;
     }
 
+    private static Map<String, JsonNode> values(ActionPresetDefinition definition, Map<String, JsonNode> overrides) {
+        validateOverrides(definition, overrides);
+        var values = new TreeMap<String, JsonNode>();
+        definition.fields().forEach((name, field) -> values.put(name, field.defaultValue()));
+        values.putAll(overrides);
+        return Map.copyOf(values);
+    }
+
     private static void validateOverrides(ActionPresetDefinition definition, Map<String, JsonNode> overrides) {
         overrides.forEach((name, value) -> {
             var field = definition.fields().get(name);
@@ -249,7 +342,12 @@ public final class ActionConfigurationService {
 
     private static long version(String text, boolean initial) {
         if (text == null || !text.matches("0|[1-9][0-9]{0,18}")) throw new AdmissionException(AI_INVALID_ACTION_INPUT);
-        long version = Long.parseLong(text);
+        long version;
+        try {
+            version = Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+        }
         if (version == 0 && !initial) throw new AdmissionException(AI_INVALID_ACTION_INPUT);
         return version;
     }

@@ -330,7 +330,12 @@ public final class ArticleAi {
     }
 
     public record TaskAvailability(Task task, boolean available, String reason, ActionConfigurations.Active action,
-                                   boolean includeBefore, boolean includeAfter) {
+                                   boolean includeBefore, boolean includeAfter,
+                                   @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean templateTrialAvailable) {
+        public TaskAvailability(Task task, boolean available, String reason, ActionConfigurations.Active action,
+                                boolean includeBefore, boolean includeAfter) {
+            this(task, available, reason, action, includeBefore, includeAfter, false);
+        }
     }
 
     public record TaskPreview(Selection selection, PreparedActionService.Preview preparation,

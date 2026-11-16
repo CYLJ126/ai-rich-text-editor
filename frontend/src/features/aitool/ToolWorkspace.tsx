@@ -45,11 +45,13 @@ export default function ToolWorkspace({
                                         workspace,
                                         tabBarExtraContent,
                                         initialAction,
+                                        trialSourceId,
                                       }: {
   userId: string;
   workspace: WorkspaceView;
   tabBarExtraContent?: React.ReactNode;
   initialAction?: string;
+  trialSourceId?: string;
 }) {
   const {tenantId, workspaceId} = workspace.scope;
   // 同空间元数据刷新不重置编辑器；真正切换由页面的账号／Scope key 隔离。
@@ -184,7 +186,7 @@ export default function ToolWorkspace({
             key: 'actions',
             label: 'AI 任务配置',
             children: <ActionConfigurationPanel userId={userId} scope={scope} initialEntry={initialAction}
-                                                onDirty={setActionDirty}/>
+                                                trialSourceId={trialSourceId} onDirty={setActionDirty}/>
           },
           {key: 'observation', label: '执行记录与统计', children: <ToolObservationPanel context={{userId, scope}}/>},
           {key: 'reconciliations', label: '结果核对', children: <ToolReconciliationInbox context={{userId, scope}}/>},

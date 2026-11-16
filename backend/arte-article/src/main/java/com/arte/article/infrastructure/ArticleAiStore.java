@@ -96,7 +96,30 @@ public final class ArticleAiStore {
     }
 
     public void savePreparation(String subject, Plan plan, Instant now) {
-        Target target = plan.request().target();
+        insertPreparation(preparationKey(subject, plan.request().target(), plan.prepared().prepareId()),
+                plan.prepared().expiresAt(), plan, now);
+    }
+
+    public record TemplateSource(Target target, com.arte.article.contract.ArticleAi.Selection selection,
+                                 ResourceVersionRef selected, ResourceVersionRef before, ResourceVersionRef after,
+                                 List<ResourceVersionRef> references, String title, Instant expiresAt) {
+    }
+
+    public void saveTemplateSource(String subject, String sourceId, TemplateSource source, Instant now) {
+        insertPreparation(templateSourceKey(subject, sourceId), source.expiresAt(), source, now);
+    }
+
+    public Optional<TemplateSource> templateSource(String subject, String sourceId, Instant now) {
+        return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ? AND expires_ms > ?",
+                (r, n) -> json.readValue(r.getString(1), TemplateSource.class), templateSourceKey(subject, sourceId), now.toEpochMilli())
+                .stream().findFirst();
+    }
+
+    private static String templateSourceKey(String subject, String sourceId) {
+        return ContentDigests.key("article-ai-template-source", subject, sourceId);
+    }
+
+    private void insertPreparation(String key, Instant expiry, Object plan, Instant now) {
         var expired = jdbc.queryForList("""
                 SELECT id FROM arte_article_ai_preparation WHERE expires_ms <= ? ORDER BY expires_ms, id LIMIT 32
                 """, String.class, now.toEpochMilli());
@@ -105,7 +128,7 @@ public final class ArticleAiStore {
                     expired.stream().map(id -> new Object[]{id, now.toEpochMilli()}).toList());
         }
         jdbc.update("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (?,?,?)",
-                preparationKey(subject, target, plan.prepared().prepareId()), plan.prepared().expiresAt().toEpochMilli(),
+                key, expiry.toEpochMilli(),
                 json.writeValueAsString(plan));
     }
 

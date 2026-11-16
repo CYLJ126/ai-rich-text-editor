@@ -2,6 +2,11 @@ import React from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {discoverChatOptions} from '@/services/arte-ai/configuration';
+import {
+  listTrialSamples, previewTemplateTrial, submitTemplateTrial, templateTrialReceipt, templateTrialResult, type TrialCandidate,
+} from '@/services/arte-ai/actionTemplateTrial';
+import ActionTemplateTrialPanel from './ActionTemplateTrialPanel';
 import ActionConfigurationPanel from './ActionConfigurationPanel';
 import {
   type ActionConfiguration,
@@ -9,14 +14,21 @@ import {
   getActionConfiguration,
   listActionConfigurations,
   writeActionConfiguration,
+  validateActionTemplate,
 } from '@/services/arte-ai/actionConfiguration';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
+vi.mock('@/services/arte-ai/configuration', () => ({discoverChatOptions: vi.fn()}));
+vi.mock('@/services/arte-ai/actionTemplateTrial', () => ({
+  listTrialSamples: vi.fn(), previewTemplateTrial: vi.fn(), submitTemplateTrial: vi.fn(),
+  templateTrialReceipt: vi.fn(), templateTrialResult: vi.fn(),
+}));
 vi.mock('@/services/arte-ai/actionConfiguration', () => ({
   actionConfigurationReceipt: vi.fn(),
   getActionConfiguration: vi.fn(),
   listActionConfigurations: vi.fn(),
   writeActionConfiguration: vi.fn(),
+  validateActionTemplate: vi.fn(),
 }));
 
 const scope = {tenantId: 'tenant', workspaceId: 'workspace'};
@@ -217,4 +229,91 @@ it('刷新后按原键查询丢失的保存回执', async () => {
   expect(feedback.closest('.ant-message-notice')).toBeInTheDocument();
   expect(actionConfigurationReceipt).toHaveBeenCalledWith(scope, 'continue', key, expect.anything());
   expect(writeActionConfiguration).toHaveBeenCalledTimes(1);
+});
+
+it('在个人版本中校验并保存 System message，支持单独恢复继承', async () => {
+  const systemText = '沿用前文的语气。';
+  configuration.templateEditor = {
+    languageVersion: '1', editableRoles: ['SYSTEM', 'USER'],
+    defaultMessages: {system: systemText, user: '{{@article.target|json@}}'},
+    fixedSystemSuffix: '返回正文 JSON。', variables: [], maxCharactersPerMessage: 8192, maxPlaceholdersPerMessage: 64,
+  };
+  vi.mocked(validateActionTemplate).mockResolvedValue(response({valid: true, issues: []}));
+  vi.mocked(writeActionConfiguration).mockImplementation(async (_path, input, key) => {
+    const revision = {
+      ref: {presetId: 'preset', presetRevision: '1'}, definitionRef, overrides: {},
+      messageTemplate: (input as {messageTemplate?: unknown}).messageTemplate,
+    };
+    return response({operationKey: key, configurationVersion: '1', active: system, savedRevision: revision});
+  });
+  display();
+  fireEvent.click(await screen.findByText('消息模板 · 继承系统默认'));
+  const systemInput = await screen.findByLabelText('System message');
+  expect(systemInput).toHaveValue(systemText);
+  expect(systemInput).toHaveAttribute('readonly');
+  fireEvent.click(screen.getAllByRole('checkbox', {name: '自定义'})[0]);
+  fireEvent.change(systemInput, {target: {value: '续写时补一个具体例子。'}});
+  fireEvent.click(screen.getByRole('button', {name: '校验模板'}));
+  await screen.findByText('模板校验通过');
+  expect(validateActionTemplate).toHaveBeenCalledWith(expect.objectContaining({
+    messageTemplate: {languageVersion: '1', system: '续写时补一个具体例子。'},
+  }), expect.anything());
+  fireEvent.click(screen.getByRole('button', {name: '保存为新版本'}));
+  await screen.findByText('个人版本已保存');
+  expect(writeActionConfiguration).toHaveBeenCalledWith('saveRevision', expect.objectContaining({
+    templateMode: 'OVERRIDE', messageTemplate: {languageVersion: '1', system: '续写时补一个具体例子。'},
+  }), expect.any(String), expect.anything());
+  fireEvent.click(screen.getByRole('button', {name: '恢复默认模板'}));
+  expect(systemInput).toHaveValue(systemText);
+});
+
+it('预览不受理试跑，确认后按原键恢复丢失的回执', async () => {
+  const prepareId = crypto.randomUUID();
+  const maximumFee = {amount: '0.01', currency: 'CNY'};
+  const candidate: TrialCandidate = {
+    preview: {
+      prepareId, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      action: {...system, definitionRef: {...definitionRef, type: 'action'}},
+      contentDigest: 'digest', materials: [], truncations: [], estimatedInputTokens: 120, maximumFee,
+    },
+    variantDigest: 'variant', messages: [{role: 'SYSTEM', text: '生成示例续写'}], variables: {},
+  };
+  vi.mocked(listTrialSamples).mockResolvedValue(response([{sampleId: 'sample', title: '示例', version: '1'}]));
+  vi.mocked(discoverChatOptions).mockResolvedValue(response({modelOptions: [{
+    binding: {type: 'binding', id: 'model', version: '1'},
+    capability: {type: 'capability', id: 'generation', version: '1'},
+    displayName: '已授权模型', budgetRefs: ['budget'],
+    defaults: {maxInputTokens: 2048, maxOutputTokens: 128, timeoutSeconds: 30},
+  }]}));
+  vi.mocked(previewTemplateTrial).mockResolvedValue(response({
+    candidate, maximumFee, source: {kind: 'SAMPLE', title: '示例', version: '1'},
+  }));
+  vi.mocked(submitTemplateTrial).mockRejectedValue(new TypeError('lost response'));
+  const open = (readOnly = false) => render(<ConfigProvider theme={{token: {motion: false}}}>
+    <ActionTemplateTrialPanel scope={scope} userId="alice" configuration={configuration}
+                             overrides={{}} invalid={false} readOnly={readOnly}/>
+  </ConfigProvider>);
+  const page = open();
+  const preview = screen.getByRole('button', {name: '预览消息'});
+  await waitFor(() => expect(preview).toBeEnabled());
+  fireEvent.click(preview);
+  const submit = await screen.findByRole('button', {name: '执行试跑'});
+  expect(submit).toBeDisabled();
+  expect(submitTemplateTrial).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox', {name: '确认费用上限 0.01 CNY'}));
+  fireEvent.click(submit);
+  await screen.findByText('候选版本 · 操作未完成，请重试。');
+  const key = vi.mocked(submitTemplateTrial).mock.calls[0][2];
+  page.unmount();
+
+  vi.mocked(templateTrialReceipt).mockResolvedValue(response({accepted: true, execution: {executionId: 'trial-1'}}));
+  vi.mocked(templateTrialResult).mockResolvedValue(response({resultAccessible: true, state: 'SUCCEEDED',
+    settlementState: 'SETTLED', maximumFee, actualFee: maximumFee,
+    output: {status: 'VALID', value: {text: '试跑正文'}}}));
+  open(true);
+  fireEvent.click(await screen.findByRole('button', {name: '核对原试跑'}));
+  await screen.findByText('试跑正文');
+  expect(templateTrialReceipt).toHaveBeenCalledWith(scope, prepareId, key, expect.anything());
+  expect(submitTemplateTrial).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', {name: '采纳'})).not.toBeInTheDocument();
 });

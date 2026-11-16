@@ -15,12 +15,17 @@ import {
   type ActionRevisionRef,
   type ActionSummary,
   type ActionVersionFilter,
+  type PersonalMessageTemplate,
+  type TemplateIssue,
+  validateActionTemplate,
   getActionConfiguration,
   listActionConfigurations,
   writeActionConfiguration,
 } from '@/services/arte-ai/actionConfiguration';
 import type {AiScope} from '@/services/arte-ai/types';
 import {useToolPage} from './useToolPage';
+import ActionMessageTemplateEditor from './ActionMessageTemplateEditor';
+import ActionTemplateTrialPanel, {hasTrialRecords} from './ActionTemplateTrialPanel';
 
 const pendingSchema = z.object({
   key: z.string().uuid(), entryId: z.string().min(1).max(256),
@@ -62,10 +67,11 @@ function failure(error: unknown) {
   return error.desc || '暂时无法处理 AI 任务配置。';
 }
 
-export default function ActionConfigurationPanel({userId, scope, initialEntry, onDirty}: {
+export default function ActionConfigurationPanel({userId, scope, initialEntry, trialSourceId, onDirty}: {
   userId: string;
   scope: AiScope;
   initialEntry?: string;
+  trialSourceId?: string;
   onDirty(dirty: boolean): void;
 }) {
   const storage = storageKey({userId, scope}, 'action-configuration-command');
@@ -88,6 +94,11 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
   const [detail, setDetail] = useState<ActionConfiguration>();
   const [base, setBase] = useState<ActionRevision | null>(null);
   const [draft, setDraft] = useState<Draft>({});
+  const [messageTemplate, setMessageTemplate] = useState<PersonalMessageTemplate>();
+  const [issues, setIssues] = useState<TemplateIssue[]>([]);
+  const [validating, setValidating] = useState(false);
+  const [trialOpen, setTrialOpen] = useState(!!trialSourceId);
+  const validation = useRef<AbortController | null>(null);
   const [dirty, setDirty] = useState(false);
   const [reload, setReload] = useState(0);
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -121,6 +132,7 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
   useEffect(() => () => {
     run.current?.abort();
     historyRead.current?.abort();
+    validation.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -212,7 +224,12 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     } catch (reason) {
       if (!current()) return;
       setError(failure(reason));
-      if (reason instanceof AiApiError && reason.httpStatus >= 400 && reason.httpStatus < 500 && reason.httpStatus !== 408) {
+      if (reason instanceof AiApiError) {
+        const payload = reason.body as {data?: {issues?: TemplateIssue[]}} | null;
+        if (Array.isArray(payload?.data?.issues)) setIssues(payload.data.issues);
+      }
+      if (reason instanceof AiApiError && (reason.httpStatus >= 400 && reason.httpStatus < 500 && reason.httpStatus !== 408
+          || reason.code === '205060' || reason.code === '205030' || reason.code === '205028')) {
         clearPending();
         refresh();
       }
@@ -238,13 +255,29 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     return true;
   }
 
+  function clearValidation() {
+    validation.current?.abort();
+    validation.current = null;
+    setValidating(false);
+    setIssues([]);
+  }
+
   function edit(revision: ActionRevision | null) {
+    clearValidation();
     setBase(revision);
     setDraft(revision?.overrides ?? {});
+    setMessageTemplate(revision?.messageTemplate);
     setDirty(false);
   }
 
+  function editTemplate(value?: PersonalMessageTemplate) {
+    clearValidation();
+    setMessageTemplate(value);
+    setDirty(true);
+  }
+
   function change(name: string, value: ActionOverride | null) {
+    clearValidation();
     setDraft(previous => ({...previous, [name]: value}));
     setDirty(true);
   }
@@ -255,12 +288,44 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
     setError('');
     setNotice('');
     setEntry(value);
+    setTrialOpen(value === initialEntry && !!trialSourceId);
     edit(null);
   }
 
   const valueFor = (name: string) => Object.hasOwn(draft, name) ? draft[name] : action?.definition.fields[name]?.defaultValue;
   const invalid = !!action && (Object.keys(action.definition.fields).some(name => valueFor(name) == null) ||
     action.definition.ranges.some(({lower, upper}) => Number(valueFor(lower)) > Number(valueFor(upper))));
+  const overrides = Object.fromEntries(Object.entries(action?.definition.fields ?? {}).flatMap(([name, field]) => {
+    const value = valueFor(name);
+    return value != null && value !== field.defaultValue ? [[name, value]] : [];
+  }));
+  const editor = action?.templateEditor;
+  const canOpenTrials = editor || (action && hasTrialRecords(userId, scope, entry));
+
+  async function validate() {
+    if (!action || !editor || invalid || validation.current) return;
+    const controller = new AbortController();
+    const credential = currentAiCredential();
+    const current = () => !controller.signal.aborted && credential === currentAiCredential();
+    validation.current = controller;
+    setValidating(true);
+    setIssues([]);
+    try {
+      const {body} = await validateActionTemplate({scope, entryId: entry, definitionRef: action.definition.definitionRef,
+        overrides, messageTemplate}, {signal: controller.signal});
+      if (!current()) return;
+      setIssues(body.data.issues);
+      if (body.data.valid) void messageApi.success('模板校验通过');
+    } catch (reason) {
+      if (current()) setError(failure(reason));
+    } finally {
+      if (validation.current === controller) {
+        validation.current = null;
+        if (current()) setValidating(false);
+      }
+    }
+  }
+
   const disabled = !!pending || busy || blocked || !loaded;
   const detailPane = <Flex vertical gap={16} className="tool-action-detail-pane">
     {action && <Card size="small" title="个人版本历史" className="tool-action-history"
@@ -300,8 +365,8 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
       <Form layout="vertical" onFinish={() => start('saveRevision', {
         definitionRef: action.definition.definitionRef, presetId: (base ?? action.history.records[0])?.ref.presetId,
         fromPresetRevision: base?.ref.presetRevision,
-        overrides: Object.fromEntries(Object.entries(action.definition.fields)
-          .map(([name]) => [name, valueFor(name)]).filter(([name, value]) => value !== action.definition.fields[String(name)].defaultValue)),
+        overrides,
+        ...(editor && {templateMode: messageTemplate ? 'OVERRIDE' : 'INHERIT', messageTemplate}),
       })}>
         {Object.entries(action.definition.fields).map(([name, field]) => {
           const label = `action-field-${name}`;
@@ -320,12 +385,21 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, o
           </Form.Item>;
         })}
         {invalid && <Typography.Text type="danger">请填写有效的数值范围，最小值不能大于最大值。</Typography.Text>}
+        {editor && <div className="tool-action-message-editor">
+          <ActionMessageTemplateEditor contract={editor} value={messageTemplate} onChange={editTemplate}
+                                       disabled={disabled || invalid} issues={issues} onValidate={() => void validate()}
+                                       validating={validating}/>
+        </div>}
         <Flex gap={8} wrap>
           <Button type="primary" htmlType="submit" disabled={disabled || invalid}>保存为新版本</Button>
           {dirty && <Button disabled={disabled} onClick={() => edit(base)}>放弃修改</Button>}
+          {canOpenTrials && <Button onClick={() => setTrialOpen(open => !open)}>{trialOpen ? '收起试跑面板' : editor ? '预览试跑' : '查看试跑记录'}</Button>}
         </Flex>
       </Form>
     </Card>}
+    {action && canOpenTrials && trialOpen && <ActionTemplateTrialPanel key={entry} userId={userId} scope={scope}
+      configuration={action} sourceId={entry === initialEntry ? trialSourceId : undefined}
+      invalid={invalid} overrides={overrides} messageTemplate={messageTemplate} readOnly={!editor}/>}
   </Flex>;
 
   return <ViewportPage as="section" className="tool-action-configuration" label="AI 任务配置">

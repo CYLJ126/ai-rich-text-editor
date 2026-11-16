@@ -154,7 +154,8 @@ public final class TextInputs {
     public static ChatMessage userMessage(ContextSnapshot snapshot) {
         ChatMessage message = snapshot.messages().getLast();
         if (snapshot.preparedAction() != null) {
-            ActionMessageInputs.verify(snapshot, message);
+            if (snapshot.actionTemplateDigest() == null) ActionMessageInputs.verify(snapshot, message);
+            else ActionMessageInputs.verifyTemplate(snapshot, message);
             return message;
         }
         int userParts = message.content().size() - snapshot.fragments().size();
@@ -186,14 +187,20 @@ public final class TextInputs {
 
     public static String preparedDigest(List<ChatMessage> messages, List<ContextSnapshot.Fragment> fragments,
                                         List<ContextSnapshot.Truncation> truncations, DefinitionRef action) {
-        return CanonicalJson.digest(CanonicalJson.fields("input", snapshotDigest(messages, fragments, truncations, List.of()),
-                "action", action));
+        return preparedDigest(messages, fragments, truncations, action, null);
+    }
+
+    public static String preparedDigest(List<ChatMessage> messages, List<ContextSnapshot.Fragment> fragments,
+                                        List<ContextSnapshot.Truncation> truncations, DefinitionRef action, String templateDigest) {
+        String input = snapshotDigest(messages, fragments, truncations, List.of());
+        return CanonicalJson.digest(templateDigest == null ? CanonicalJson.fields("input", input, "action", action)
+                : CanonicalJson.fields("input", input, "action", action, "template", templateDigest));
     }
 
     private static String snapshotDigest(ContextSnapshot snapshot) {
         return snapshot.preparedAction() == null
                 ? snapshotDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.historySources(), snapshot.lineage())
-                : preparedDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.preparedAction());
+                : preparedDigest(snapshot.messages(), snapshot.fragments(), snapshot.truncations(), snapshot.preparedAction(), snapshot.actionTemplateDigest());
     }
 
     public static void verify(ContextSnapshot snapshot, ResolvedBinding binding, NewAiProperties.Limits limits) {

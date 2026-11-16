@@ -6,6 +6,11 @@ import com.arte.ainew.api.entry.ActionConfigurations.Selection;
 import com.arte.ainew.api.entry.ActionConfigurations.Summary;
 import com.arte.ainew.api.entry.ActionConfigurations.VersionFilter;
 import com.arte.ainew.api.entry.ActionPresetDefinition;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
+import com.arte.ainew.api.entry.ActionTemplateSample;
+import com.arte.ainew.api.entry.ActionTemplateTrial;
+import com.arte.ainew.application.entry.ActionTemplateSamples;
+import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.api.entry.WritingActionDefinition;
@@ -583,6 +588,155 @@ public class ResourceContextIntegrationTest {
         }
     }
 
+    @Test
+    public void templateDraftAndFormalContinuationShareMessagesWithoutSharingAdoption() {
+        var features = preparedActions();
+        var context = fixture.context("alice", "trial-original");
+        var scope = new Scope("tenant", "workspace");
+        var overrides = Map.<String, tools.jackson.databind.JsonNode>of();
+        var template = new ActionMessageTemplate.Personal("1", "续写 {{@task.target_chars@}} 字。\r\n结束。", null);
+        var draft = new ActionTemplateTrial.Variant(ActionTemplateTrial.Kind.DRAFT, CONTINUE, null, null, overrides, template);
+
+        var trial = features.service().prepareTemplateTrial(continuation(), draft, true, null, context).block(WAIT);
+        assertEquals(0, count("arte_ai_invocation"));
+        assertNotEquals(trial.candidate().preview().prepareId(), trial.baseline().preview().prepareId());
+        assertEquals(trial.candidate().preview().materials(), trial.baseline().preview().materials());
+        assertEquals(trial.candidate().preview().truncations(), trial.baseline().preview().truncations());
+        assertTrue(trial.candidate().messages().getFirst().text().startsWith("续写 3–8 字。\n结束。\n\n"));
+        assertTrue(trial.candidate().messages().getLast().text().contains("原样 {{@task.target_chars@}}"));
+        var id = trial.candidate().preview().prepareId();
+        assertRejected(ResultCodeEnum.AI_ACTION_NOT_FOUND, features.service().submitPrepared(id, context));
+        assertRejected(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID,
+                features.service().templateTrialReceipt(id, fixture.context("bob", "trial-original")));
+
+        var saved = features.configurations().save(ALICE_CONFIG, scope, "continue", "save-template", new Save(
+                "0", CONTINUE, null, null, overrides, ActionMessageTemplate.Mode.OVERRIDE, template)).block(WAIT);
+        assertEquals(Selection.SYSTEM_DEFAULT, saved.active().selection());
+        assertEquals(saved, features.configurations().receipt(ALICE_CONFIG, scope, "continue", "save-template").block(WAIT));
+        var ref = saved.savedRevision().ref();
+        assertRejected(ResultCodeEnum.AI_VERSION_CONFLICT, features.configurations().save(ALICE_CONFIG, scope, "continue", "legacy-edit",
+                new Save("1", CONTINUE, ref.presetId(), ref.presetRevision(), overrides)));
+        features.configurations().activate(ALICE_CONFIG, scope, "continue", "active-template",
+                new Activate("1", Selection.PERSONAL, ref)).block(WAIT);
+
+        var both = Mono.zip(features.service().submitTemplateTrial(id, context),
+                features.service().submitTemplateTrial(id, fixture.context("alice", "trial-original"))).block(WAIT);
+        assertEquals(both.getT1(), both.getT2());
+        var accepted = both.getT1();
+        assertEquals(accepted, features.service().templateTrialReceipt(id, context).block(WAIT));
+        assertEquals(1, count("arte_ai_invocation"));
+        dispatch(accepted, call -> {
+            var actual = call.request().input().messages().stream().map(message ->
+                    ((ChatMessage.Text) message.content().getFirst()).text()).toList();
+            assertEquals(trial.candidate().messages().stream().map(ActionTemplateTrial.Message::text).toList(), actual);
+            return Flux.just(writingResult("{\"text\":\"试跑正文\"}"));
+        });
+        var result = features.service().templateTrialResult(accepted.executionId(), context).block(WAIT);
+        assertEquals(new PreparedActionService.WritingText("试跑正文"), result.output().value());
+        assertEquals("SETTLED", result.settlementState());
+        assertNotNull(result.actualFee());
+        assertRejected(ResultCodeEnum.AI_ACTION_NOT_FOUND, features.service().result(accepted.executionId(), context));
+        source.denied = ResourceContextAdapter.Purpose.REPLAY;
+        var restricted = features.service().templateTrialResult(accepted.executionId(), context).block(WAIT);
+        assertFalse(restricted.resultAccessible());
+        assertNull(restricted.output());
+        assertEquals(result.actualFee(), restricted.actualFee());
+        assertEquals(accepted, features.service().templateTrialReceipt(id, context).block(WAIT));
+        source.denied = null;
+
+        var formalContext = fixture.context("alice", "formal-template");
+        var formal = features.service().prepare(continuation(), formalContext).block(WAIT);
+        assertEquals(ref, formal.action().ref());
+        var before = features.tickets().find(AdmissionFixture.owner("alice-id"), formal.prepareId()).orElseThrow().snapshot();
+        assertNotNull(before.actionTemplateDigest());
+        var formalReceipt = features.service().submitPrepared(formal.prepareId(), formalContext).block(WAIT);
+        dispatch(formalReceipt, call -> {
+            assertEquals(before.messages(), call.request().input().messages());
+            return Flux.just(writingResult("{\"text\":\"正式续写\"}"));
+        });
+        assertEquals(new PreparedActionService.WritingText("正式续写"),
+                features.service().result(formalReceipt.executionId(), formalContext).block(WAIT).value());
+        assertRejected(ResultCodeEnum.AI_ACTION_NOT_FOUND, features.service().templateTrialResult(formalReceipt.executionId(), formalContext));
+    }
+
+    @Test
+    public void validatesTemplateRolesAndKeepsSampleTextWithinTheSelectedMessage() {
+        var example = new ActionTemplateSample("continue", "sample-v1", "例文", "1", "引号：\"A\"\n{{@task.target_chars@}}", null, null);
+        var samples = new ActionTemplateSamples(List.of(example));
+        fixture.authorization.resourceContexts(new ResourceContexts(List.of(samples, source)));
+        var features = preparedActions();
+        var scope = new Scope("tenant", "workspace");
+        var configurations = features.configurations();
+        var invalid = new ActionMessageTemplate.Personal("1", "🙂\r\n{{@article.target|json@}}", "{{@article.target|json@}}");
+        var issues = configurations.validateTemplate(ALICE_CONFIG, scope, "continue", CONTINUE, Map.of(), invalid).block(WAIT).issues();
+        assertEquals(1, issues.size());
+        assertEquals("WRONG_ROLE", issues.getFirst().code());
+        assertEquals(Integer.valueOf(3), issues.getFirst().start());
+        assertThrows(InvalidTemplate.class, () -> configurations.save(ALICE_CONFIG, scope, "continue", "wrong-role",
+                new Save("0", CONTINUE, null, null, Map.of(), ActionMessageTemplate.Mode.OVERRIDE, invalid)).block(WAIT));
+        assertEquals("0", configurations.detail(ALICE_CONFIG, scope, "continue", null).block(WAIT).configurationVersion());
+
+        var context = fixture.context("alice", "sample");
+        var intent = new PreparedActionService.Intent("continue", samples.reference(example, "target"), null, null,
+                List.of(), Map.of(), "", AdmissionFixture.CAP, AdmissionFixture.BINDING, 768, 128);
+        var personal = new ActionMessageTemplate.Personal("1", "字数 {{@task.target_chars@}}", "前缀：\\{{@未定义@}}\n{{@article.target|json@}}");
+        var variant = new ActionTemplateTrial.Variant(ActionTemplateTrial.Kind.DRAFT, CONTINUE, null, null, Map.of(), personal);
+        var prepared = features.service().prepareTemplateTrial(intent, variant, false, null, context).block(WAIT);
+        var message = prepared.candidate().messages().getLast().text();
+        assertTrue(message.startsWith("前缀：{{@未定义@}}\n"));
+        assertTrue(message.contains(CanonicalJson.encode(example.target())));
+        assertFalse(prepared.candidate().messages().getFirst().text().contains("引号"));
+        var accepted = features.service().submitTemplateTrial(prepared.candidate().preview().prepareId(), context).block(WAIT);
+        dispatch(accepted, call -> Flux.just(writingResult("未返回 JSON")));
+        var result = features.service().templateTrialResult(accepted.executionId(), context).block(WAIT);
+        assertEquals("未返回 JSON", result.rawResult());
+        assertEquals(PreparedActionService.Status.INVALID_OUTPUT, result.output().status());
+        assertNull(result.output().value());
+    }
+
+    @Test
+    public void validatesOneHundredShortTemplatesWithinLocalLatencyTarget() {
+        var features = preparedActions();
+        var scope = new Scope("tenant", "workspace");
+        var template = new ActionMessageTemplate.Personal("1", "续写 {{@task.target_chars@}} 字。", null);
+        var validation = features.configurations().validateTemplate(ALICE_CONFIG, scope, "continue", CONTINUE, Map.of(), template);
+        for (int i = 0; i < 10; i++) assertTrue(validation.block(WAIT).valid());
+        long[] nanos = new long[100];
+        for (int i = 0; i < nanos.length; i++) {
+            long start = System.nanoTime();
+            assertTrue(validation.block(WAIT).valid());
+            nanos[i] = System.nanoTime() - start;
+        }
+        java.util.Arrays.sort(nanos);
+        double p95 = nanos[94] / 1_000_000.0;
+        System.out.printf(java.util.Locale.ROOT, "Local template validation p95 = %.3f ms (n=100)%n", p95);
+        assertTrue("Local validation p95 should be within 100 ms", p95 <= 100);
+    }
+
+    private static ActionMessageTemplate.Editor templateEditor() {
+        var roles = java.util.Set.of(ActionMessageTemplate.Role.USER);
+        var system = "正文续写 {{@task.target_chars@}} 字。";
+        var user = "{{@article.target|json@}}\n{{@article.before|json@}}\n{{@article.after|json@}}\n{{@request.instruction|json@}}";
+        var keys = List.of("article.target", "article.before", "article.after", "request.instruction");
+        var variables = new java.util.ArrayList<ActionMessageTemplate.Variable>();
+        variables.add(new ActionMessageTemplate.Variable("task.target_chars", "字数", "范围", "string",
+                java.util.Set.of(ActionMessageTemplate.Role.SYSTEM, ActionMessageTemplate.Role.USER),
+                ActionMessageTemplate.Encoding.TEXT, ActionMessageTemplate.RequiredWhen.NEVER, "", 64));
+        for (var key : keys) {
+            variables.add(new ActionMessageTemplate.Variable(key, key, key, "json", roles, ActionMessageTemplate.Encoding.JSON,
+                    switch (key) {
+                        case "article.target" -> ActionMessageTemplate.RequiredWhen.ALWAYS;
+                        case "request.instruction" -> ActionMessageTemplate.RequiredWhen.INPUT_PRESENT;
+                        default -> ActionMessageTemplate.RequiredWhen.CONTEXT_ENABLED;
+                    }, null, 1, switch (key) {
+                        case "article.before" -> "includeBefore";
+                        case "article.after" -> "includeAfter";
+                        default -> null;
+                    }));
+        }
+        return new ActionMessageTemplate.Editor(new ActionMessageTemplate.Messages(system, user), "只返回正文 JSON。", variables);
+    }
+
     private PreparedFeatures preparedActions(ActionPresetDefinition... additional) {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-action-configuration-migration.sql"),
                 new ClassPathResource("arte-ai-action-preparation-migration.sql")).execute(db);
@@ -596,7 +750,7 @@ public class ResourceContextIntegrationTest {
                 "includeAfter", new ActionPresetDefinition.Field("附后文", bool, nodes.booleanNode(false), 0, 0),
                 "beforePercent", new ActionPresetDefinition.Field("前文比例", integer, nodes.numberNode(75), 0, 100),
                 "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096)),
-                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")));
+                List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")), templateEditor());
 
         var jdbcTransaction = new TransactionTemplate(new DataSourceTransactionManager(db));
         var transactions = new PublicTransactionRunner() {
@@ -648,7 +802,7 @@ public class ResourceContextIntegrationTest {
                 "instruction", new ActionPresetDefinition.Field("个人要求", ActionPresetDefinition.Kind.TEXT, nodes.stringNode(""), 0, 4096),
                 "style", new ActionPresetDefinition.Field("风格", ActionPresetDefinition.Kind.TEXT, nodes.stringNode("简洁"), 0, 120)), List.of());
         var definitions = Stream.concat(Stream.of(definition, list), Stream.of(additional)).toList();
-        var configs = new ActionConfigurationService(definitions, new JdbcActionConfigurationStore(db), transactions, scheduler);
+        var configs = new ActionConfigurationService(definitions, new JdbcActionConfigurationStore(db), transactions, scheduler, true);
         var tickets = new JdbcPreparedActionStore(db, fixture.codec);
         var service = new DefaultPreparedActionService(List.of(
                         new WritingActionDefinition(CONTINUE, "字数 {{@task.target_chars@}}", 800, 512),
