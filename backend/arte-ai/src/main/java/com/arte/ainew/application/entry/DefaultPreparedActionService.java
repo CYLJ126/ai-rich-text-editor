@@ -1,12 +1,9 @@
 package com.arte.ainew.application.entry;
 
 import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.api.entry.ActionConfigurations;
 import com.arte.ainew.api.entry.ActionTemplateTrial;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.budget.BudgetReservation;
-import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.api.entry.WritingActionDefinition;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.ExecutionControl;
@@ -24,13 +21,16 @@ import com.arte.ainew.infrastructure.control.ExecutionPolicies;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Plan;
-import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Ticket;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Purpose;
+import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Ticket;
+import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.AiExecutionPolicy;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
+import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.serialization.CanonicalJson;
@@ -44,8 +44,8 @@ import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import reactor.core.publisher.Mono;
 import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
@@ -123,11 +123,14 @@ public final class DefaultPreparedActionService implements PreparedActionService
     @Override
     public Mono<ActiveTask> activeTask(String entryId, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
-                configurations.effective(ExecutionOwners.from(current), entryId, Map.of()).map(effective -> {
-                    if (!definitions.containsKey(effective.active().definitionRef()))
-                        throw new AdmissionException(AI_ACTION_NOT_FOUND);
-                    return new ActiveTask(effective.active(), effective.values());
-                }));
+                configurations.effective(ExecutionOwners.from(current), entryId, Map.of())
+                        .map(effective -> new ActiveTask(effective.active(), effective.values())));
+    }
+
+    @Override
+    public Mono<Void> requireEnabled(String entryId, ExecutionContext context) {
+        return authorization.require(context, AdmissionAuthorization.INVOKE).flatMap(current ->
+                configurations.requireEnabled(ExecutionOwners.from(current), entryId));
     }
 
     @Override
@@ -170,6 +173,9 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private Mono<ActionTemplateTrial.Comparison> prepare(Intent intent, ExecutionContext current,
                                                         ActionConfigurationService.Effective effective,
                                                         AiExecutionPolicy policy, ResolvedBinding binding, Trial trial) {
+        if (!effective.active().enabledForUse()) {
+            throw new AdmissionException(AI_CAPABILITY_DISABLED);
+        }
         var definition = definitions.get(effective.active().definitionRef());
         if (definition == null) throw new AdmissionException(AI_ACTION_NOT_FOUND);
         var now = clock.instant();
@@ -260,7 +266,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         || !plan.action().definitionRef().equals(pair.getT2().preparedAction())) {
                                     throw new AdmissionException(AI_INVALID_ACTION_INPUT);
                                 }
-                                return policies.current(current).map(policy -> policy.intersect(ceiling)).flatMap(policy ->
+                                return configurations.requireEnabled(ExecutionOwners.from(current), plan.action().definitionRef().id())
+                                        .then(policies.current(current)).map(policy -> policy.intersect(ceiling)).flatMap(policy ->
                                         bindings.resolve(plan.binding(), plan.capability(), current).flatMap(binding ->
                                                 prepareRepeat(plan, pair.getT2(), current, policy, binding)));
                             }));
@@ -413,7 +420,11 @@ public final class DefaultPreparedActionService implements PreparedActionService
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         return coordinator.submitPreparedAction(submission(plan, snapshot, fixed), () -> {
             requireCurrentTarget.run();
-            if (!plan.repeat() && !plan.trial()) configurations.requireActiveInCurrentTransaction(owner, plan.action());
+            if (!plan.repeat() && !plan.trial()) {
+                configurations.requireActiveInCurrentTransaction(owner, plan.action());
+            } else {
+                configurations.requireEnabledInCurrentTransaction(owner, plan.action().definitionRef().id());
+            }
             tickets.claim(owner, prepareId, fixed.idempotencyKey(), clock.instant());
         });
     }

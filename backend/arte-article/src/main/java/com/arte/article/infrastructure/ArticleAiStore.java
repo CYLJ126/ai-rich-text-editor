@@ -45,17 +45,31 @@ public final class ArticleAiStore {
      * @param preparedExecutionId 准备阶段绑定的 AI 执行标识
      * @param deadline            操作的截止时间
      * @param writingGuidance     原调用固定的写作约定
+     * @param prepared           结构化任务的准备信息
+     * @param selectedAction     新操作固定的动作版本，旧操作从请求任务恢复原版本
      */
     public record Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
                        String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Prepared prepared) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Prepared prepared,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef selectedAction) {
+        public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
+                    String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance, Prepared prepared) {
+            this(request, target, references, requestDigest, preparedExecutionId, deadline, writingGuidance, prepared, null);
+        }
+
         public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,
                     String requestDigest, String preparedExecutionId, Instant deadline, String writingGuidance) {
             this(request, target, references, requestDigest, preparedExecutionId, deadline, writingGuidance, null);
         }
 
         public DefinitionRef action() {
-            return prepared != null ? prepared.action().definitionRef() : request.task() == null ? null : request.task().action();
+            if (prepared != null) {
+                return prepared.action().definitionRef();
+            }
+            if (selectedAction != null) {
+                return selectedAction;
+            }
+            return request.task() == null ? null : request.task().action();
         }
 
         public Plan(Submit request, ResourceVersionRef target, List<ResourceVersionRef> references,

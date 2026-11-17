@@ -86,7 +86,7 @@ it('only offers space selection when no space is selected and never renders a ma
   expect(getWorkspaceAi).not.toHaveBeenCalled();
 });
 
-it.each(['continue', 'title'])('opens the %s settings in the article workspace without changing the current workspace', async task => {
+it.each(['continue', 'title', 'polish', 'section-summary'])('opens the %s settings in the article workspace without changing the current workspace', async task => {
   state.search = `?task=${task}&tenantId=tenant&workspaceId=article-space`;
   const articleScope = {tenantId: 'tenant', workspaceId: 'article-space'};
   vi.mocked(getWorkspace).mockResolvedValue({body: {data: {...state.workspace!, scope: articleScope}}} as never);

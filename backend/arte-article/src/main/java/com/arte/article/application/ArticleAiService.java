@@ -3,13 +3,7 @@ package com.arte.article.application;
 import com.arte.ainew.api.context.ContextService;
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.AiActionService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.entry.ExecutionReceiptService;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.entry.ActionTemplateTrial;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
+import com.arte.ainew.api.entry.*;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.application.entry.ChatCommandService;
@@ -31,6 +25,7 @@ import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatDirectory;
@@ -41,6 +36,7 @@ import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Prepared;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
+import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.enums.ResultCodeEnum;
@@ -48,6 +44,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
@@ -68,6 +65,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
@@ -80,7 +78,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 public final class ArticleAiService {
 
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(12);
-    private static final List<Task> PREPARED_TASKS = Arrays.stream(Task.values()).filter(Task::supportsPreparation).toList();
+    private static final DefinitionRef EXPLAIN_SELECTED_TEXT = new DefinitionRef("action", "explain", "2");
 
     private final ArticleAiStore operations;
     private final ArticleJdbcStore articles;
@@ -120,8 +118,9 @@ public final class ArticleAiService {
             if (preparedActions == null) return Mono.just(List.of());
             return readContext(auth, target, false, current -> {
                 sameActor(actor, current);
-                return Flux.fromIterable(PREPARED_TASKS).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
-                        .map(value -> new TaskAvailability(task, true, null, value.action(),
+                return Flux.fromArray(Task.values()).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
+                        .map(value -> new TaskAvailability(task, value.action().enabledForUse(),
+                                value.action().enabledForUse() ? null : "任务已停用，请在 AI 任务配置中启用。", value.action(),
                                 task.editsRange() && value.values().getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
                                 task.editsRange() && value.values().getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
                                 task == Task.CONTINUE && templateSources != null))
@@ -137,8 +136,8 @@ public final class ArticleAiService {
             requireNewPreparation(request.task());
             if (request.prepareId() != null
                     || (request.task() == Task.TITLE || request.task() == Task.SUMMARIZE) && request.selection().base().draftId() != null
-                    || !request.task().editsRange() && (request.selection().before() || request.selection().after())
-                    || (request.task() == Task.REWRITE || request.task() == Task.TRANSLATE) && request.text().isBlank()
+                    || !request.task().editsRange() && request.task() != Task.WRITE_AT_CURSOR && (request.selection().before() || request.selection().after())
+                    || (request.task() == Task.REWRITE || request.task() == Task.TRANSLATE || request.task() == Task.WRITE_AT_CURSOR) && request.text().isBlank()
                     || request.generation().temperature() != null || request.generation().topP() != null
                     || !request.generation().stopSequences().isEmpty()
                     || Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
@@ -152,7 +151,7 @@ public final class ArticleAiService {
                 var nodes = JsonNodeFactory.instance;
                 String instruction = guidance == null || guidance.isBlank() ? request.text()
                         : String.join("\n", guidance, request.text()).strip();
-                var overrides = request.task().editsRange() ? Map.<String, tools.jackson.databind.JsonNode>of(
+                var overrides = (request.task().editsRange() || request.task() == Task.WRITE_AT_CURSOR) ? Map.<String, tools.jackson.databind.JsonNode>of(
                         "includeBefore", nodes.booleanNode(request.selection().before()), "includeAfter", nodes.booleanNode(request.selection().after())) : Map.<String, tools.jackson.databind.JsonNode>of();
                 var intent = new PreparedActionService.Intent(request.task().action().id(), fixed.target(), fixed.before(), fixed.after(), fixed.references(),
                         overrides, instruction, request.capability(), request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens());
@@ -160,7 +159,7 @@ public final class ArticleAiService {
                         request.budgetRef(), properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
                             return preparedActions.prepare(intent, current).flatMap(preview -> database(() -> tx.required(() ->
-                                    guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
+                                    guard.inCurrentTransaction(actor, taskAccess(request), () -> {
                                         var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
                                         var plan = new Plan(request.withPrepareId(preview.prepareId()), fixed.target(), fixed.references(),
                                                 preview.contentDigest(), current.executionId(), current.deadline(), guidance, prepared);
@@ -418,6 +417,9 @@ public final class ArticleAiService {
 
     public Mono<Operation> submit(TrustedActor actor, Authentication auth, Submit request, String key) {
         ContractChecks.id(key, "operationKey");
+        if (request.task() != null && request.task().insertsAtCursor() && request.prepareId() == null) {
+            throw new ArticleFailure(CAPABILITY_NOT_READY);
+        }
         if (Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
             throw new IllegalArgumentException("Invalid timeout");
         }
@@ -441,7 +443,7 @@ public final class ArticleAiService {
 
     private Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
         requireNewPreparation(request.task());
-        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, taskAccess(request), () -> {
             var existing = operations.operation(subject(actor), request.target().scope(), key, true);
             if (existing.isPresent()) {
                 if (!existing.get().digest().equals(digest)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
@@ -464,8 +466,12 @@ public final class ArticleAiService {
         }).flatMap(fixed ->
                 executionContext(auth, request, key, null, current -> {
                     sameActor(actor, current);
-                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null, current.executionId(), current.deadline(), fixed.guidance());
-                    return requestDigest(plan, current).flatMap(hash ->
+                    DefinitionRef action = request.task() == Task.EXPLAIN ? EXPLAIN_SELECTED_TEXT : null;
+                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null,
+                            current.executionId(), current.deadline(), fixed.guidance(), null, action);
+                    Mono<Void> enabled = request.task() != null && preparedActions != null
+                            ? preparedActions.requireEnabled(request.task().action().id(), current) : Mono.empty();
+                    return enabled.then(Mono.defer(() -> requestDigest(plan, current))).flatMap(hash ->
                             database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
                                 Optional<Row> existing = operations.operation(subject(actor), request.target().scope(), key, true);
                                 if (existing.isPresent()) {
@@ -474,7 +480,8 @@ public final class ArticleAiService {
                                     }
                                     return existing.get();
                                 }
-                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash, current.executionId(), current.deadline(), plan.writingGuidance());
+                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash,
+                                        current.executionId(), current.deadline(), plan.writingGuidance(), null, plan.selectedAction());
                                 operations.insert(subject(actor), key, digest, recorded, clock.instant());
                                 return new Row(key, digest, recorded, null, null);
                             }))).flatMap(row -> current.executionId().equals(row.plan().preparedExecutionId())
@@ -531,7 +538,7 @@ public final class ArticleAiService {
         }
         return readContext(auth, target, request.conversationId() != null, current -> {
             sameActor(actor, current);
-            return receipts.find(new ExecutionReceiptService.Query(request.capability(), request.task() == null ? null : request.task().action(),
+            return receipts.find(new ExecutionReceiptService.Query(request.capability(), row.plan().action(),
                             request.conversationId(), aiKey(row.key()), row.plan().requestDigest()), current)
                     .flatMap(accepted -> associate(actor, row, accepted));
         });
@@ -554,7 +561,7 @@ public final class ArticleAiService {
             requirePreparedActions();
             return preparedActions.submitPrepared(plan.prepared().prepareId(), current, () -> {
                 tx.requireWritable();
-                guard.inCurrentTransaction(actor, List.of(read(plan.request().target())), () -> {
+                guard.inCurrentTransaction(actor, taskAccess(plan.request()), () -> {
                     requireBase(actor, plan, true);
                     return null;
                 });
@@ -610,7 +617,7 @@ public final class ArticleAiService {
         }
         StructuredValue.ObjectValue input = new StructuredValue.ObjectValue(instruction.isEmpty() ? Map.of()
                 : Map.of("instruction", new StructuredValue.StringValue(instruction)));
-        return new EntryRequests.Action(request.task().action(), input, plan.target(), plan.references(), request.capability(),
+        return new EntryRequests.Action(plan.action(), input, plan.target(), plan.references(), request.capability(),
                 request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens(), options(request, current));
     }
 
@@ -684,6 +691,22 @@ public final class ArticleAiService {
             String canonical = base(actor, target, selection.base(), false);
             String digest = ContentDigests.sha256(canonical);
             Range range = selection.range();
+            if (selection.material() == Material.INSERTION) {
+                var insert = selection.insertion();
+                boolean inline = task == Task.INLINE_COMPLETE;
+                ArticleAiDocument.insertionMaterial(canonical, insert, inline);
+                var fixed = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
+                        selection.base().draftId(), (inline ? "complete:" : "insert:") + insert.nodeId() + ":" + insert.offset(), digest);
+                var adjacent = ArticleAiDocument.adjacentRanges(canonical, insert.nodeId());
+                String text = ArticleAnchors.nodeText(canonical, insert.nodeId());
+                Range before = insert.offset() > 0 && !text.substring(0, insert.offset()).isBlank()
+                        ? new Range(insert.nodeId(), 0, insert.offset()) : adjacent.before();
+                Range after = insert.offset() < text.length() && !text.substring(insert.offset()).isBlank()
+                        ? new Range(insert.nodeId(), insert.offset(), text.length()) : adjacent.after();
+                return new Fixed(fixed, List.copyOf(refs), null,
+                        selection.before() && before != null ? reference(target, selection.base(), before, digest) : null,
+                        selection.after() && after != null ? reference(target, selection.base(), after, digest) : null);
+            }
             if (selection.material() == Material.CHAPTER) {
                 if (ArticleSections.canonical(canonical, selection.headingId()) == null) {
                     throw new ArticleFailure(STALE_ANCHOR);
@@ -858,6 +881,10 @@ public final class ArticleAiService {
                 case PreparedActionService.WritingOutline outline when request.task() == Task.OUTLINE -> ArticleAiDocument.outlineText(outline);
                 case null, default -> null;
             };
+            if (result.status() == PreparedActionService.Status.VALID && request.task() == Task.INLINE_COMPLETE
+                    && !ArticleAiDocument.validInlineCompletion(text)) {
+                return Mono.error(new ArticleFailure(AI_PROPOSAL_NOT_READY));
+            }
             var titles = result.value() instanceof PreparedActionService.WritingTitles candidates ? candidates.titles() : List.<String>of();
             var sections = result.value() instanceof PreparedActionService.WritingOutline outline ? outline.sections() : List.<PreparedActionService.OutlineSection>of();
             if (result.status() == PreparedActionService.Status.VALID && (request.task() == Task.TITLE ? titles.isEmpty() : text == null))
@@ -926,6 +953,13 @@ public final class ArticleAiService {
                     request.task(), snapshot.sources(), snapshot.truncations(), coverage);
             return new Evidence(proposal, row, current);
         });
+    }
+
+    private static List<AccessRequest> taskAccess(Submit request) {
+        var target = request.target();
+        return request.task().insertsAtCursor() ? List.of(read(target), new AccessRequest(target.scope(),
+                new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()), ARTICLE_EDIT, "article-ai-writing"))
+                : List.of(read(target));
     }
 
     static AccessRequest read(Target target) {

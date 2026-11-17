@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.contract.ArticleAi.Insertion;
 import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
@@ -170,9 +171,10 @@ final class ArticleAiDocument {
 
     static Adjacent adjacentRanges(String canonical, String nodeId) {
         var ranges = new ArrayList<Range>();
-        collectTextRanges(JSON.readTree(canonical), ranges);
+        collectTextRanges(JSON.readTree(canonical), ranges, nodeId);
         for (int i = 0; i < ranges.size(); i++) {
-            if (ranges.get(i).nodeId().equals(nodeId)) {
+            var current = ranges.get(i);
+            if (current == null || current.nodeId().equals(nodeId)) {
                 return new Adjacent(i > 0 ? ranges.get(i - 1) : null,
                         i + 1 < ranges.size() ? ranges.get(i + 1) : null);
             }
@@ -180,7 +182,7 @@ final class ArticleAiDocument {
         return new Adjacent(null, null);
     }
 
-    private static void collectTextRanges(JsonNode node, List<Range> ranges) {
+    private static void collectTextRanges(JsonNode node, List<Range> ranges, String anchor) {
         var children = node.path("content");
         String id = node.path("attrs").path("nodeId").asString(null);
         if (id != null && Set.of("paragraph", "heading").contains(node.path("type").asString())) {
@@ -195,9 +197,64 @@ final class ArticleAiDocument {
                 }
             }
             if (!text.toString().isBlank()) ranges.add(new Range(id, 0, text.length()));
+            else if (id.equals(anchor)) ranges.add(null);
         } else {
-            for (var child : children) collectTextRanges(child, ranges);
+            for (var child : children) collectTextRanges(child, ranges, anchor);
         }
+    }
+
+    static String insertionMaterial(String canonical, Insertion anchor, boolean inline) {
+        String text = ArticleAnchors.nodeText(canonical, anchor.nodeId());
+        int at = anchor.offset();
+        if (text == null || !supportsRange(canonical, anchor.nodeId()) || at > text.length()
+                || at > 0 && at < text.length() && Character.isLowSurrogate(text.charAt(at))
+                || inline && (at != text.length() || text.isBlank())) throw new ArticleFailure(STALE_ANCHOR);
+        JsonNode doc = JSON.readTree(canonical);
+        ObjectNode node = textBlock(doc, anchor.nodeId());
+        if (node == null || !"paragraph".equals(node.path("type").asString())) throw new ArticleFailure(STALE_ANCHOR);
+        if (!inline) {
+            boolean topLevel = doc.path("content").values().stream()
+                    .anyMatch(block -> anchor.nodeId().equals(block.path("attrs").path("nodeId").asString()));
+            if (!topLevel || at != 0 && at != text.length()) throw new ArticleFailure(STALE_ANCHOR);
+            return "请在文章指定位置生成正文。";
+        }
+        int start = Math.max(0, at - 1200);
+        if (Character.isLowSurrogate(text.charAt(start))) start++;
+        return text.substring(start, at);
+    }
+
+    static boolean validInlineCompletion(String text) {
+        return text != null && !text.isBlank() && text.codePointCount(0, text.length()) <= 160 && !text.contains("\n") && !text.contains("\r");
+    }
+
+    static DocumentInput insertAtCursor(String canonical, Insertion anchor, boolean inline, String fragment) {
+        insertionMaterial(canonical, anchor, inline);
+        ObjectNode document = (ObjectNode) JSON.readTree(canonical);
+        if (inline) {
+            if (!validInlineCompletion(fragment))
+                throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT);
+            ObjectNode paragraph = textBlock(document, anchor.nodeId());
+            appendInline((ArrayNode) paragraph.path("content"), fragment);
+            return input(document);
+        }
+        ArrayNode blocks = (ArrayNode) document.path("content");
+        for (int i = 0; i < blocks.size(); i++) {
+            JsonNode node = blocks.get(i);
+            if (!anchor.nodeId().equals(node.path("attrs").path("nodeId").asString())) continue;
+            String text = ArticleAnchors.nodeText(canonical, anchor.nodeId());
+            var generated = JSON.createArrayNode();
+            addBlocks(generated, fragment, ArticleAiDocument::nodeId);
+            if (text.isBlank()) {
+                blocks.remove(i);
+            } else if (anchor.offset() == text.length()) {
+                i++;
+            } else if (anchor.offset() != 0) {
+                throw new ArticleFailure(STALE_ANCHOR);
+            }
+            for (var block : generated) blocks.insert(i++, block);
+            return input(document);
+        }
+        throw new ArticleFailure(STALE_ANCHOR);
     }
 
     static DocumentInput replace(String canonical, Range range, boolean insert, String fragment) {

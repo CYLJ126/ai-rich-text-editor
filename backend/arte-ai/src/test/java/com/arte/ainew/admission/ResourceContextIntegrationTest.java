@@ -1,24 +1,10 @@
 package com.arte.ainew.admission;
 
-import com.arte.ainew.api.entry.ActionConfigurations.Activate;
-import com.arte.ainew.api.entry.ActionConfigurations.Save;
-import com.arte.ainew.api.entry.ActionConfigurations.Selection;
-import com.arte.ainew.api.entry.ActionConfigurations.Summary;
-import com.arte.ainew.api.entry.ActionConfigurations.VersionFilter;
-import com.arte.ainew.api.entry.ActionPresetDefinition;
-import com.arte.ainew.api.entry.ActionMessageTemplate;
-import com.arte.ainew.api.entry.ActionTemplateSample;
-import com.arte.ainew.api.entry.ActionTemplateTrial;
-import com.arte.ainew.application.entry.ActionTemplateSamples;
-import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
-import com.arte.ainew.api.entry.ExecutionReceiptService;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.entry.WritingActionDefinition;
+import com.arte.ainew.api.entry.ActionConfigurations.*;
+import com.arte.ainew.api.entry.*;
 import com.arte.ainew.application.context.ResourceContexts;
-import com.arte.ainew.application.entry.ActionConfigurationService;
-import com.arte.ainew.application.entry.DefaultAiActionService;
-import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
-import com.arte.ainew.application.entry.DefaultPreparedActionService;
+import com.arte.ainew.application.entry.*;
+import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
 import com.arte.ainew.application.execution.DefaultExecutionControl;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.execution.GenerationDispatcher;
@@ -89,6 +75,7 @@ public class ResourceContextIntegrationTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
     private static final ResourceVersionRef TARGET = reference("target", "node:0:4");
+    private static final ResourceVersionRef EXPLAIN_TARGET = reference("explain-target", "node:0:3");
     private static final ResourceVersionRef REFERENCE = reference("reference", "node:0:700");
     private static final ResourceVersionRef WHOLE = reference("reference", null);
 
@@ -148,6 +135,29 @@ public class ResourceContextIntegrationTest {
                 assertThrows(AdmissionException.class, () -> fixture.contexts.assemble(full, binding, current).block(WAIT)).getResultCode());
         fixture.authorization.resourceContexts(ResourceContexts.EMPTY);
         assertThrows(AccessDeniedException.class, () -> fixture.contexts.assemble(request, binding, current).block(WAIT));
+    }
+
+    @Test
+    public void explainSendsTheSelectedNameAndExplicitlyIdentifiesTheTextField() {
+        var current = fixture.context("alice", "explain-selection");
+        var base = action(current);
+        var explanation = new DefinitionRef("action", "explain", "2");
+        var request = new EntryRequests.Action(explanation, new StructuredValue.ObjectValue(Map.of()),
+                EXPLAIN_TARGET, List.of(), base.capability(), base.binding(), base.maxInputTokens(),
+                base.maxOutputTokens(), base.options());
+        var actions = new DefaultAiActionService(fixture.authorization, fixture.catalog, fixture.contexts, fixture.coordinator);
+        var accepted = actions.execute(request, current).block(WAIT);
+
+        dispatch(accepted, call -> {
+            var input = call.request().input();
+            var parts = input.messages().getLast().content();
+            assertEquals(explanation, input.action());
+            assertEquals(2, parts.size());
+            assertTrue(((ChatMessage.Text) parts.getFirst()).text().contains("以该条目的 text 文字为解读对象"));
+            assertTrue(((ChatMessage.Text) parts.getLast()).text().contains("\"text\":\"吴昌硕\""));
+            return Flux.just(result(input.sources().getFirst()));
+        });
+        assertEquals(Invocation.State.SUCCEEDED, invocation(accepted).state());
     }
 
     @Test
@@ -495,6 +505,30 @@ public class ResourceContextIntegrationTest {
         var none = features.service().result(denied.executionId(), next).block(WAIT);
         assertEquals(PreparedActionService.Status.NO_RESULT, none.status());
         assertNull(none.resultDigest());
+    }
+
+    @Test
+    public void disabledTaskRejectsNewExecutionAndKeepsItsSelectedRevision() {
+        var features = preparedActions();
+        var configs = features.configurations();
+        var scope = new Scope("tenant", "workspace");
+        var saved = configs.save(ALICE_CONFIG, scope, CONTINUE.id(), "save", new Save("0", CONTINUE, null, null, Map.of())).block(WAIT);
+        var activated = configs.activate(ALICE_CONFIG, scope, CONTINUE.id(), "select",
+                new Activate(saved.configurationVersion(), Selection.PERSONAL, saved.savedRevision().ref())).block(WAIT);
+        var current = fixture.context("alice", "toggle-continue");
+        var preview = features.service().prepare(continuation(), current).block(WAIT);
+        var command = new Enable(activated.configurationVersion(), false);
+        var disabled = configs.enable(ALICE_CONFIG, scope, CONTINUE.id(), "disable", command).block(WAIT);
+        assertEquals(disabled, configs.enable(ALICE_CONFIG, scope, CONTINUE.id(), "disable", command).block(WAIT));
+        assertFalse(features.service().activeTask(CONTINUE.id(), current).block(WAIT).action().enabledForUse());
+        assertEquals(saved.savedRevision().ref(), disabled.active().ref());
+        assertEquals(ResultCodeEnum.AI_CAPABILITY_DISABLED, assertThrows(AdmissionException.class,
+                () -> features.service().prepare(continuation(), current).block(WAIT)).getResultCode());
+        assertThrows(AdmissionException.class, () -> features.service().submitPrepared(preview.prepareId(), current).block(WAIT));
+        var enabled = configs.enable(ALICE_CONFIG, scope, CONTINUE.id(), "enable", new Enable(disabled.configurationVersion(), true)).block(WAIT);
+        assertTrue(enabled.active().enabledForUse());
+        assertEquals(saved.savedRevision().ref(), enabled.active().ref());
+        assertNotNull(features.service().prepare(continuation(), current).block(WAIT));
     }
 
     private record PreparedFeatures(PreparedActionService service, ActionConfigurationService configurations,
@@ -907,6 +941,9 @@ public class ResourceContextIntegrationTest {
         String text(ResourceVersionRef resource) {
             if (resource.equals(NOTE)) return "一份独立笔记";
             if (resource.equals(TARGET)) return "目标🙂";
+            if (resource.equals(EXPLAIN_TARGET)) {
+                return "吴昌硕";
+            }
             if (resource.equals(BEFORE)) return "远处" + "前文🙂".repeat(175) + "最近";
             if (resource.equals(AFTER)) return "最近" + "后文🙂".repeat(175) + "远处";
             return "参考🙂".repeat(175);

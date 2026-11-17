@@ -24,9 +24,10 @@ export interface ArticleAiRange {
 }
 
 export interface ArticleAiSelection {
-  material: 'NONE' | 'FULL' | 'RANGE' | 'CHAPTER';
+  material: 'NONE' | 'FULL' | 'RANGE' | 'CHAPTER' | 'INSERTION';
   base?: ArticleAiBase;
   range?: ArticleAiRange;
+  insertion?: { nodeId: string; offset: number };
   headingId?: string;
   before?: boolean;
   after?: boolean;
@@ -48,7 +49,9 @@ export type ArticleAiTask =
   | 'REVIEW'
   | 'FORMULA_SUGGESTION'
   | 'DIAGRAM_SUGGESTION'
-  | 'SECTION_SUMMARY';
+  | 'SECTION_SUMMARY'
+  | 'WRITE_AT_CURSOR'
+  | 'INLINE_COMPLETE';
 export type ArticleAiDestination = 'EDITOR' | 'PRIVATE_DRAFT' | 'FORMAL' | 'NEW_ARTICLE' | 'EXISTING_ARTICLE';
 
 export interface ArticleChatContext {
@@ -80,7 +83,7 @@ export interface ArticleAiActiveAction {
 }
 
 export interface ArticleAiTaskAvailability {
-  task: ArticleAiTask;
+  task: ArticleAiTask | 'QUESTION';
   available: boolean;
   reason: string | null;
   action: ArticleAiActiveAction | null;

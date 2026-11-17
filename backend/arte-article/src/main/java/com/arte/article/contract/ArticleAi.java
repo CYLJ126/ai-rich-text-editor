@@ -36,7 +36,8 @@ public final class ArticleAi {
         // 使用节点选区及可选的相邻文字
         RANGE,
         // 使用指定章节
-        CHAPTER
+        CHAPTER,
+        INSERTION
     }
 
     /**
@@ -74,7 +75,10 @@ public final class ArticleAi {
         // 给出公式改写建议
         FORMULA_SUGGESTION("formula-suggestion"),
         // 给出图表表达建议
-        DIAGRAM_SUGGESTION("diagram-suggestion");
+        DIAGRAM_SUGGESTION("diagram-suggestion"),
+        WRITE_AT_CURSOR("write-at-cursor"),
+        INLINE_COMPLETE("inline-complete"),
+        QUESTION("question");
 
         private final DefinitionRef action;
 
@@ -87,7 +91,11 @@ public final class ArticleAi {
         }
 
         public boolean supportsPreparation() {
-            return editsRange() || this == TITLE || this == SUMMARIZE || this == SECTION_SUMMARY || this == OUTLINE;
+            return editsRange() || insertsAtCursor() || this == TITLE || this == SUMMARIZE || this == SECTION_SUMMARY || this == OUTLINE;
+        }
+
+        public boolean insertsAtCursor() {
+            return this == WRITE_AT_CURSOR || this == INLINE_COMPLETE;
         }
 
         public boolean editsRange() {
@@ -163,16 +171,29 @@ public final class ArticleAi {
      * @param headingId 章节标题节点标识
      */
     public record Selection(Material material, Base base, Range range, boolean before, boolean after,
-                            String headingId) {
+                            String headingId, @JsonInclude(JsonInclude.Include.NON_NULL) Insertion insertion) {
+        public Selection(Material material, Base base, Range range, boolean before, boolean after, String headingId) {
+            this(material, base, range, before, after, headingId, null);
+        }
+
         public Selection {
             Objects.requireNonNull(material);
             if (material != Material.NONE && base == null || (material == Material.RANGE) != (range != null)
-                    || material != Material.RANGE && (before || after) || (material == Material.CHAPTER) != (headingId != null)) {
+                    || material != Material.RANGE && material != Material.INSERTION && (before || after)
+                    || (material == Material.INSERTION) != (insertion != null)
+                    || (material == Material.CHAPTER) != (headingId != null)) {
                 throw new IllegalArgumentException("Invalid material selection");
             }
             if (headingId != null) {
                 ArticleContracts.resourceId(headingId);
             }
+        }
+    }
+
+    public record Insertion(String nodeId, int offset) {
+        public Insertion {
+            ArticleContracts.resourceId(nodeId);
+            if (offset < 0) throw new IllegalArgumentException("Invalid insertion offset");
         }
     }
 
@@ -267,8 +288,10 @@ public final class ArticleAi {
             ContractChecks.optionalId(conversationId, "conversationId");
             if ((task == null) == (conversationId == null) || (conversationId == null) != (expectedVersion == null)
                     || collection != null && (task != null || selection.material() != Material.NONE || !references.isEmpty())
-                    || task != null && selection.material() == Material.NONE
+                    || task == Task.QUESTION || task != null && selection.material() == Material.NONE
                     || task != null && task.editsRange() && selection.material() != Material.RANGE
+                    || (task != null && task.insertsAtCursor()) != (selection.material() == Material.INSERTION)
+                    || task == Task.INLINE_COMPLETE && (selection.before() || selection.after() || !references.isEmpty())
                     || task == Task.COMPARE && references.isEmpty()
                     || task == Task.SECTION_SUMMARY && (selection.material() != Material.CHAPTER || selection.base().draftId() != null)) {
                 throw new IllegalArgumentException("Invalid article AI task");

@@ -24,9 +24,10 @@ export default function ToolsPage() {
       workspaceId: params.get('workspaceId')
     });
     const task = params.get('task');
+    if (!scope.success || !task?.trim() || task.length > 256) return undefined;
     const sourceId = params.get('trialSource');
     const trialSourceId = task === 'continue' && sourceId && /^[0-9a-f-]{36}$/.test(sourceId) ? sourceId : undefined;
-    return (task === 'continue' || task === 'title') && scope.success ? {scope: scope.data, task, trialSourceId} : undefined;
+    return {scope: scope.data, task, trialSourceId};
   }, [search]);
   const [linked, setLinked] = useState<{ scope: string; userId: string; workspace?: WorkspaceView; error?: boolean }>();
   const scopeKey = deepLink && JSON.stringify(deepLink.scope);

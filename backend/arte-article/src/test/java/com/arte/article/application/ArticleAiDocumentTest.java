@@ -1,8 +1,8 @@
 package com.arte.article.application;
 
-import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.Material;
+import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -11,6 +11,8 @@ import com.arte.article.pojo.ArticleContentLimits;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,6 +35,30 @@ class ArticleAiDocumentTest {
               {"type":"heading","attrs":{"nodeId":"other","level":1},"content":[{"type":"text","text":"第二章"}]}
             ]}
             """;
+
+    @Test
+    void editorQuickTasksKeepAnEmptyInsertionPointAndInlineSpacing() {
+        String document = """
+                {"type":"doc","content":[
+                  {"type":"paragraph","attrs":{"nodeId":"p-one"},"content":[{"type":"text","text":"Before"}]},
+                  {"type":"paragraph","attrs":{"nodeId":"p-empty"}},
+                  {"type":"paragraph","attrs":{"nodeId":"p-two"},"content":[{"type":"text","text":"After"}]}
+                ]}
+                """;
+        var blank = new com.arte.article.contract.ArticleAi.Insertion("p-empty", 0);
+        var end = new com.arte.article.contract.ArticleAi.Insertion("p-one", 6);
+        assertEquals("Before", ArticleAiDocument.insertionMaterial(document, end, true));
+        assertEquals("p-one", ArticleAiDocument.adjacentRanges(document, blank.nodeId()).before().nodeId());
+        assertEquals("p-two", ArticleAiDocument.adjacentRanges(document, blank.nodeId()).after().nodeId());
+        var written = codec.validate(ArticleAiDocument.insertAtCursor(document, blank, false, "中间新段"));
+        assertEquals(List.of("Before", "中间新段", "After"), json.readTree(written.json()).path("content").values().stream()
+                .map(block -> block.path("content").path(0).path("text").asString()).toList());
+        var completed = codec.validate(ArticleAiDocument.insertAtCursor(document, end, true, " more"));
+        assertEquals("Before more", ArticleAnchors.nodeText(completed.json(), "p-one"));
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.insertAtCursor(document, end, true, "a\nb"));
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.insertAtCursor(document,
+                new com.arte.article.contract.ArticleAi.Insertion("p-one", 3), true, "oops"));
+    }
 
     @Test
     void replacesOnlyTheConfirmedUtf16RangeAndRetainsSurroundingNodesAndMarks() {

@@ -537,12 +537,19 @@ it('版本冲突可重试刷新，刷新后按新版本重新选取并预览翻�
                     capture={() => ({base: currentBase, range, text, before: '', after: ''})}
                     onAdopt={onAdopt} onRefreshArticle={refresh}/>;
   const view = render(panel(base, selection.range, '旧版本选区'));
-  fireEvent.change(screen.getByPlaceholderText('例如英语、日语'), {target: {value: '日语'}});
+  const language = screen.getByRole('combobox', {name: '翻译目标语言'});
+  expect(language).toHaveValue('英文');
+  fireEvent.mouseDown(language);
+  expect(within(await screen.findByRole('listbox')).getAllByRole('option')).toHaveLength(10);
+  fireEvent.click(await screen.findByText('中文（繁体）', {selector: '.ant-select-item-option-content'}));
   fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
   const preview = await screen.findByRole('button', {name: '预览翻译资料'});
   await waitFor(() => expect(preview).toBeEnabled());
   fireEvent.click(preview);
   const conflict = within(await screen.findByRole('alert'));
+  expect(mocks.prepare).toHaveBeenLastCalledWith(expect.objectContaining({
+    text: '目标语言：中文（繁体）',
+  }), expect.any(Object));
   expect(conflict.getByText('文章版本冲突')).toBeVisible();
   const refreshButton = conflict.getByRole('button', {name: '刷新文章'});
   fireEvent.click(refreshButton);
@@ -550,17 +557,23 @@ it('版本冲突可重试刷新，刷新后按新版本重新选取并预览翻�
   expect(screen.getByRole('button', {name: '使用当前选区'})).toBeDisabled();
   expect(await conflict.findByText('暂未读到最新文章版本，请重试。')).toBeVisible();
   expect(screen.queryByText('文章内容有变化，请重新选择')).not.toBeInTheDocument();
+  await waitFor(() => expect(refreshButton).toBeEnabled());
   fireEvent.click(refreshButton);
   await waitFor(() => expect(screen.getByText('文章内容有变化，请重新选择')).toBeVisible());
   await waitFor(() => expect(screen.queryByText('文章版本冲突')).not.toBeInTheDocument());
   expect(screen.queryByText('旧版本选区')).not.toBeInTheDocument();
   expect(screen.getByRole('button', {name: '预览翻译资料'})).toBeDisabled();
-  expect(screen.getByPlaceholderText('例如英语、日语')).toHaveValue('日语');
+  const customLanguage = screen.getByRole('combobox', {name: '翻译目标语言'});
+  expect(customLanguage).toHaveValue('中文（繁体）');
+  fireEvent.change(customLanguage, {target: {value: ' 葡萄牙语 '}});
+  fireEvent.blur(customLanguage);
+  expect(customLanguage).toHaveValue('葡萄牙语');
   fireEvent.click(screen.getByRole('button', {name: '使用当前选区'}));
   expect(screen.getByText('新版本选区')).toBeVisible();
   fireEvent.click(screen.getByRole('button', {name: '预览翻译资料'}));
   expect(await screen.findByRole('region', {name: '翻译资料预览'})).toBeVisible();
   expect(mocks.prepare).toHaveBeenLastCalledWith(expect.objectContaining({
+    text: '目标语言：葡萄牙语',
     selection: expect.objectContaining({base: newerBase, range: newSelection.range}),
   }), expect.any(Object));
   expect(mocks.submit).not.toHaveBeenCalled();

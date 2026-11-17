@@ -4,7 +4,15 @@ import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import ToolWorkspace from './ToolWorkspace';
 import {detail, scope, tool, toolDetail} from './fixtures.testdata';
-import {activateToolBinding, getTool, getToolBinding, listActiveToolBindings, listToolBindings, listTools, writeToolBinding,} from '@/services/arte-ai/tool';
+import {
+  activateToolBinding,
+  getTool,
+  getToolBinding,
+  listActiveToolBindings,
+  listToolBindings,
+  listTools,
+  writeToolBinding,
+} from '@/services/arte-ai/tool';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/tool', async (original) => ({
@@ -43,6 +51,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe('工具工作区接线', () => {
+  it('从润色配置链接进入时直接选中 AI 任务配置 Tab', () => {
+    render(<ToolWorkspace userId="user" workspace={workspace} initialAction="polish"/>);
+    expect(screen.getByRole('tab', {name: 'AI 任务配置'})).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('配置中启用一个修订，调用入口只选择工具', async () => {
     const revision = {type: 'binding', id: detail.binding.bindingId, version: `r${detail.binding.version}`};
     vi.mocked(activateToolBinding).mockResolvedValue(response({

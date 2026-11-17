@@ -1,6 +1,6 @@
 import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/utils/observerUtil';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {Editor} from '@tiptap/core';
+import {Editor, type JSONContent} from '@tiptap/core';
 import {request} from '@umijs/max';
 import {App, ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -57,6 +57,7 @@ import {ArticleWritingEditor} from './ArticleWritingEditor';
 import {ArticleAttachmentClipboard} from './extension/articleAttachmentClipboard';
 import {articleV1Extensions} from './extension/articleV1Extensions';
 import {toggleLink} from './extension/MyLink';
+import {slashCommandPluginKey} from './extension/slash-command';
 import {articleRecoveryEntries} from './useArticleWritingSession';
 
 const diff = vi.hoisted(() => ({
@@ -977,7 +978,7 @@ describe('原版文章内容页', () => {
     const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
     const {editor} = area;
     act(() => {
-      editor.commands.insertContentAt(1, '/image');
+      editor.commands.insertContentAt(4, '/image');
     });
     await screen.findByText('通过链接插入图片。');
     fireEvent.keyDown(area, {key: 'Enter'});
@@ -989,8 +990,7 @@ describe('原版文章内容页', () => {
     fireEvent.change(dialog.getByRole('textbox', {name: '图片地址'}), {target: {value: external}});
     fireEvent.click(dialog.getByRole('button', {name: /^插\s*入$/}));
     await waitFor(() => expect(screen.queryByRole('dialog', {name: '插入图片'})).not.toBeInTheDocument());
-    expect(editor.getText()).toContain('原来的正文');
-    expect(editor.getText()).not.toContain('/image');
+    expect(editor.getText({blockSeparator: ''})).toBe('原来的正文');
     expect(editor.getJSON().content).toContainEqual(expect.objectContaining({
       type: 'image', attrs: expect.objectContaining({src: external, attachmentId: null}),
     }));
@@ -1224,7 +1224,7 @@ describe('原版文章内容页', () => {
     expect(area.querySelectorAll('table tr')).toHaveLength(3);
   });
 
-  it('块级公式支持原位和弹窗编辑，修订和阅读模式只允许复制与收起', async () => {
+  it('块级公式支持原位和弹窗编辑、删除，修订和阅读模式只允许复制与收起', async () => {
     const document = JSON.parse(detail.document.canonicalJson);
     document.content.push(
       {type: 'blockMath', attrs: {nodeId: 'block-formula', latex: 'x^2'}},
@@ -1294,6 +1294,7 @@ describe('原版文章内容页', () => {
         fireEvent.click(await screen.findByText(nextMode));
         const collapse = formula.getByRole('button', {name: '收起公式'});
         expect(formula.getAllByRole('button')).toHaveLength(2);
+        expect(formula.queryByRole('button', {name: '删除公式'})).not.toBeInTheDocument();
         expect(fenced.getAllByRole('button')).toHaveLength(2);
         expect(fenced.getByRole('button', {name: '复制代码'})).toBeInTheDocument();
         expect(fenced.getByRole('button', {name: '折叠代码块'})).toBeInTheDocument();
@@ -1313,6 +1314,14 @@ describe('原版文章内容页', () => {
         currentMode = nextMode;
       }
       expect(copy.mock.calls).toEqual([['x^4'], ['x^4'], ['x^4']]);
+      fireEvent.click(screen.getByRole('button', {name: currentMode}));
+      fireEvent.click(await screen.findByText('编辑模式'));
+      fireEvent.click(formula.getByRole('button', {name: '删除公式'}));
+      expect(formulaElement).not.toBeInTheDocument();
+      expect(area.editor.getJSON()).toEqual({
+        ...savedDocument,
+        content: savedDocument.content?.filter(node => node.attrs?.nodeId !== 'block-formula'),
+      });
     } finally {
       copy.mockRestore();
     }
@@ -1649,24 +1658,195 @@ describe('原版文章内容页', () => {
     expect(setParams.mock.calls[0]?.[0].has('articleId')).toBe(false);
   });
 
-  it('保存后清除 AI 续写的待同步提示，下次编辑时不重新显示', async () => {
-    vi.mocked(submitArticleWrite).mockResolvedValueOnce({
-      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
-      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
-      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
-    });
+  it('扳手菜单列出当前 AI 任务，续写缺少模型时就地提示配置', async () => {
     openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
     const title = await screen.findByRole('textbox', {name: '文章标题'});
-    const continueWriting = await screen.findByRole('button', {name: 'AI 续写'});
     fireEvent.change(title, {target: {value: '待同步的标题'}});
-    fireEvent.click(continueWriting);
-    const warning = await screen.findByText('请在已同步的富文本正文中选取资料');
-    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    act(() => {
+      area.focus();
+      area.editor.commands.setTextSelection({from: 1, to: 6});
+    });
+    expect(screen.queryByRole('button', {name: 'AI 续写'})).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('button', {name: '选区 AI 任务'})).toHaveLength(2));
+    fireEvent.mouseEnter(screen.getAllByRole('button', {name: '选区 AI 任务'})[1]);
+    const menu = within(await screen.findByRole('menu', {name: '选区 AI 任务'}));
+    expect(menu.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '解读', '翻译', '续写', '改写', '润色', '纠错', '扩写', '缩写',
+    ]);
+    fireEvent.click(menu.getByRole('menuitem', {name: '续写'}));
+    const dialog = within(await screen.findByRole('dialog', {name: '续写'}));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    expect(dialog.getByRole('button', {name: '打开 AI 侧栏'})).toBeVisible();
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
 
-    await screen.findByText(/保存成功/);
-    expect(warning).not.toBeInTheDocument();
-    fireEvent.change(title, {target: {value: '下次修改'}});
-    expect(screen.queryByText(/请在已同步的富文本正文中选取资料/)).not.toBeInTheDocument();
+  it.each<[string, JSONContent]>([
+    ['图片', {type: 'image', attrs: {src: 'https://example.test/article.png'}}],
+    ['块级公式', {type: 'blockMath', attrs: {latex: 'x^2'}}],
+    ['Mermaid', {type: 'mermaid'}],
+    ['代码块', {type: 'codeBlock', content: [{type: 'text', text: 'const total = 1'}]}],
+    ['音频', {type: 'audio', attrs: {src: 'https://example.test/article.mp3'}}],
+    ['视频', {type: 'video', attrs: {src: 'https://example.test/article.mp4'}}],
+  ])('斜杠 AI 卡片放在%s后面的输入段落下方', async (_label, mediaNode) => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    let from = 0;
+    act(() => {
+      editor.commands.setContent({
+        type: 'doc', content: [
+          mediaNode,
+          {type: 'paragraph', attrs: {nodeId: 'slash-target'}, content: [{type: 'text', text: '/'}]},
+          {type: 'paragraph', attrs: {nodeId: 'after-slash'}, content: [{type: 'text', text: '下面正文'}]},
+        ]
+      });
+      from = editor.state.doc.firstChild!.nodeSize + 1;
+      editor.commands.setTextSelection(from + 1);
+    });
+    const slash = editor.extensionManager.extensions.find(extension => extension.name === 'slashCommand')!;
+    const choices = await slash.options.suggestion.items({query: '', editor});
+    expect(choices[0].title).toBe('AI 任务');
+    act(() => choices[0].command({editor, range: {from, to: from + 1}}));
+    const card = await screen.findByRole('dialog', {name: 'AI 任务'});
+    const dialog = within(card);
+    const paragraph = editor.view.nodeDOM(from - 1) as HTMLElement;
+    expect(paragraph.previousElementSibling).toBe(editor.view.nodeDOM(0));
+    expect(card.parentElement).toBe(paragraph.nextElementSibling);
+    expect(card.parentElement?.nextElementSibling).toHaveTextContent('下面正文');
+    expect(card).not.toHaveClass('fixed');
+    expect(card).toHaveClass('w-full');
+    expect(dialog.getByRole('button', {name: '打开 AI 侧栏'}).closest('header')).toBeInTheDocument();
+    expect(dialog.getByRole('textbox', {name: '本次要求'})).toBeVisible();
+    expect(dialog.getByRole('button', {name: '生成（Mod + Enter）'})).toBeDisabled();
+    expect(editor.state.doc.child(1).textContent).toBe('');
+    fireEvent.change(dialog.getByRole('textbox', {name: '本次要求'}), {target: {value: '写一段总结'}});
+    expect(editor.state.doc.textContent).not.toContain('写一段总结');
+    fireEvent.click(dialog.getByRole('button', {name: '关闭正文 AI'}));
+    expect(screen.queryByRole('dialog', {name: 'AI 任务'})).not.toBeInTheDocument();
+    expect(paragraph.nextElementSibling).toHaveTextContent('下面正文');
+  });
+
+  it('斜杠 AI 卡片切换生成与提问，使用 Mod + Enter 提交表单', async () => {
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    render(articlePage('doc', false, undefined, undefined, false, false, undefined, true));
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    act(() => {
+      editor.commands.setTextSelection(6);
+      editor.commands.insertContent('/');
+    });
+    const slash = editor.extensionManager.extensions.find(extension => extension.name === 'slashCommand')!;
+    const choices = await slash.options.suggestion.items({query: '', editor});
+    act(() => choices[0].command({editor, range: {from: 6, to: 7}}));
+
+    const dialog = within(await screen.findByRole('dialog', {name: 'AI 任务'}));
+    const modes = within(dialog.getByRole('radiogroup', {name: 'AI 任务模式'}));
+    expect(modes.getByRole('radio', {name: '生成正文'})).toBeChecked();
+    const input = dialog.getByRole('textbox', {name: '本次要求'});
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true});
+    expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(modes.getByRole('radio', {name: '提问'}));
+    expect(dialog.getByRole('button', {name: '提交问题（Mod + Enter）'})).toBeDisabled();
+    fireEvent.change(input, {target: {value: '解释这段'}});
+    expect(fireEvent.keyDown(input, {key: 'Enter'})).toBe(true);
+    expect(fireEvent.keyDown(input, {key: 'Enter', metaKey: true, isComposing: true})).toBe(true);
+    expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(input, {key: 'Enter', metaKey: true})).toBe(false);
+    expect(await dialog.findByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    expect(fireEvent.keyDown(input, {key: 'Escape', metaKey: true})).toBe(false);
+    await waitFor(() => expect(area).toHaveFocus());
+    expect(screen.queryByRole('dialog', {name: 'AI 任务'})).not.toBeInTheDocument();
+    expect(editor.getText()).toBe('原来的正文');
+  });
+
+  it.each<[string, string, number?]>([['段尾', ''], ['尾随半角空格', ' '], ['尾随全角空格', '\u3000'], ['段中', '', 2]])(
+    '在已有正文的%s输入斜杠打开命令列表，点击退出后回到原文', async (_label, whitespace, position) => {
+      openArticle();
+      const text = '原来的正文';
+      const area = (await screen.findByText(text)).closest('.tiptap') as HTMLElement & { editor: Editor };
+      const {editor} = area;
+      const slashFrom = position ?? text.length + 1;
+      act(() => {
+        if (whitespace) editor.commands.insertContentAt(slashFrom, whitespace, {parseOptions: {preserveWhitespace: 'full'}});
+        editor.commands.setTextSelection(slashFrom);
+        editor.commands.insertContent('/');
+      });
+      await screen.findByText('在正文中提问或生成内容');
+      act(() => {
+        editor.commands.insertContent('ai');
+      });
+      expect(slashCommandPluginKey.getState(editor.state)?.range).toEqual({from: slashFrom, to: slashFrom + 3});
+      fireEvent.keyDown(area, {key: 'Enter'});
+      const dialog = within(await screen.findByRole('dialog', {name: 'AI 任务'}));
+      expect(dialog.getByText('生成内容将插入到本段之后')).toBeVisible();
+      fireEvent.change(dialog.getByRole('textbox', {name: '本次要求'}), {target: {value: '临时生成要求'}});
+      fireEvent.click(dialog.getByRole('button', {name: '退出（Mod + Esc）'}));
+      await waitFor(() => expect(area).toHaveFocus());
+      expect(screen.queryByRole('dialog', {name: 'AI 任务'})).not.toBeInTheDocument();
+      expect(editor.getText()).toBe(text + whitespace);
+      expect(editor.state.selection.from).toBe(slashFrom);
+    });
+
+  it('在段中按 Esc 或移动到右侧原文可关闭斜杠菜单并保留斜杠', async () => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    act(() => {
+      editor.commands.setTextSelection(4);
+      editor.commands.insertContent('/');
+    });
+    await screen.findByText('在正文中提问或生成内容');
+    fireEvent.keyDown(area, {key: 'Escape'});
+    expect(screen.queryByText('在正文中提问或生成内容')).not.toBeInTheDocument();
+    expect(editor.getText()).toBe('原来的/正文');
+
+    act(() => {
+      editor.commands.deleteRange({from: 4, to: 5});
+      editor.commands.insertContent('/');
+    });
+    await screen.findByText('在正文中提问或生成内容');
+    act(() => {
+      editor.commands.setTextSelection(6);
+    });
+    expect(slashCommandPluginKey.getState(editor.state)?.active).toBe(false);
+    expect(editor.getText()).toBe('原来的/正文');
+  });
+
+  it.each(['code', 'link'])('在 %s 中输入斜杠保留普通输入行为', async kind => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    act(() => {
+      editor.chain().setTextSelection({from: 1, to: 6}).setMark(kind, {href: 'https://example.test'}).run();
+      editor.commands.setTextSelection(4);
+      editor.commands.insertContent('/');
+    });
+    expect(editor.getText()).toBe('原来的/正文');
+    expect(slashCommandPluginKey.getState(editor.state)?.active).toBe(false);
+  });
+
+  it('手动键入第二个斜杠触发补全，链接中的第二个斜杠保留普通按键行为', async () => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    act(() => {
+      editor.commands.setTextSelection(6);
+      editor.commands.insertContent('/');
+    });
+    expect(editor.getText()).toBe('原来的正文/');
+    expect(fireEvent.keyDown(area, {key: '/'})).toBe(false);
+    expect(editor.getText()).toBe('原来的正文');
+    const panel = within(await screen.findByRole('dialog', {name: '行内补全'}));
+    expect(panel.getByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    fireEvent.keyDown(area, {key: 'Escape'});
+    expect(screen.queryByRole('dialog', {name: '行内补全'})).not.toBeInTheDocument();
+    act(() => {
+      editor.commands.insertContent(' https:/');
+    });
+    expect(slashCommandPluginKey.getState(editor.state)?.active).toBe(false);
+    expect(fireEvent.keyDown(area, {key: '/'})).toBe(true);
+    expect(editor.getText()).toContain('https:/');
   });
 
   it('拒绝缺少主机名的链接，并能原样保存站内文章路径', async () => {
@@ -1930,6 +2110,9 @@ describe('原版文章内容页', () => {
       await screen.findByRole('textbox', {name: '文章标题'});
       const sidebar = within(screen.getByRole('complementary'));
       fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      expect(sidebar.queryByRole('checkbox', {name: '正文 AI 快捷入口'})).not.toBeInTheDocument();
+      expect(sidebar.queryByRole('textbox', {name: '快捷翻译目标语言'})).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', {name: '选区 AI 任务'})).toBeInTheDocument();
       const select = await sidebar.findByRole('combobox', {name: '文章 AI 可用模型'});
       const choose = async (name: string) => {
         await waitFor(() => expect(select).toBeEnabled());

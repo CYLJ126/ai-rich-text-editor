@@ -11,13 +11,11 @@ import {
   LineHeightOutlined,
   NodeExpandOutlined,
   StrikethroughOutlined,
-  ToolOutlined,
   TranslationOutlined,
   UnderlineOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {message} from 'antd';
 import React, {
   createContext,
   type ReactNode,
@@ -60,7 +58,7 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
 }
 
 export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, openComment?: () => void,
-                                   openTranslation?: (wholeBlock: boolean) => void) {
+                                   textTools?: ToolbarButtonItem) {
   const [fontColor, setFontColor] = useState<string | undefined>(
     localStorage.getItem('editor-font-color') || '#ce2416',
   );
@@ -261,10 +259,7 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
         renderCustom: () => (
           <DropdownToolbarButton
             icon={<TranslationOutlined />}
-            options={openTranslation ? [
-              {label: i18nText('app.article.editor.richtextcontext.e63a45fc'), value: 'translateSelection'},
-              {label: i18nText('app.article.editor.richtextcontext.6ee668d6'), value: 'translateParagraphs'},
-            ] : [
+            options={[
               { label: i18nText("app.article.editor.richtextcontext.e63a45fc"), value: 'translateSelection' },
               {
                 label: i18nText("app.article.editor.richtextcontext.8d0fb29e"),
@@ -282,10 +277,6 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
               { label: i18nText("app.article.editor.richtextcontext.386caa53"), value: 'translateAndInsertAsQuote' },
             ]}
             onSelect={(val) => {
-              if (openTranslation) {
-                openTranslation(val === 'translateParagraphs');
-                return;
-              }
               switch (val) {
                 case 'translateSelection':
                   editorRef.current?.chain().focus().translateSelection().run();
@@ -333,25 +324,7 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
           />
         ),
       },
-      {
-        key: 'text-tools',
-        label: i18nText("app.article.editor.richtextcontext.26ce764b"),
-        renderCustom: () => (
-          <DropdownToolbarButton
-            icon={<ToolOutlined />}
-            options={[{ label: i18nText("app.article.editor.richtextcontext.904d0278"), value: 'interpret' }]}
-            onSelect={(val) => {
-              switch (val) {
-                case 'interpret':
-                  message.info(i18nText("app.article.editor.richtextcontext.d70cb7fd")).then();
-                  return;
-                default:
-                  break;
-              }
-            }}
-          />
-        ),
-      },
+      ...(textTools ? [textTools] : []),
       {
         key: 'text-font-size',
         label: i18nText("app.article.editor.richtextcontext.6e52f611"),
@@ -417,7 +390,7 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
       currentFontFamily,
       currentLineHeight,
       openComment,
-      openTranslation,
+      textTools,
       editorRef,
     ],
   );

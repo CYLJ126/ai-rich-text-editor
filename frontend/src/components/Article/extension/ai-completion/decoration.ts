@@ -10,7 +10,7 @@ export const TRIGGER_MARK_CLASS = 'ai-completion-trigger-mark';
 /**
  * 在光标位置插入三点加载动画
  */
-export function createLoadingDecoration(pos: number, doc: EditorState['doc']): DecorationSet {
+export function createLoadingDecoration(pos: number, doc: EditorState['doc'], triggerText?: string): DecorationSet {
   const widget = Decoration.widget(pos, () => {
     const span = document.createElement('span');
     span.className = LOADING_DECORATION_CLASS;
@@ -21,7 +21,12 @@ export function createLoadingDecoration(pos: number, doc: EditorState['doc']): D
       dot.className = 'ai-completion-loading-dot';
       span.appendChild(dot);
     }
-    return span;
+    if (!triggerText) return span;
+    const indicator = document.createElement('span');
+    indicator.setAttribute('role', 'status');
+    indicator.setAttribute('aria-label', '等待行内补全');
+    indicator.append(triggerText, span);
+    return indicator;
   }, {side: 1, key: 'ai-loading'});
 
   return DecorationSet.create(doc, [widget]);

@@ -1,18 +1,10 @@
 package com.arte.ainew.application.entry;
 
-import com.arte.ainew.api.entry.PreparedActionService.InvalidReason;
-import com.arte.ainew.api.entry.PreparedActionService.Output;
-import com.arte.ainew.api.entry.PreparedActionService.OutlineSection;
-import com.arte.ainew.api.entry.PreparedActionService.WritingOutline;
-import com.arte.ainew.api.entry.PreparedActionService.WritingTitles;
+import com.arte.ainew.api.entry.PreparedActionService.*;
 import com.arte.ainew.api.entry.WritingActionDefinition.Schema;
-import com.arte.core.pojo.reference.DefinitionRef;
-import java.util.LinkedHashSet;
-import java.util.ArrayList;
-import java.util.List;
-import com.arte.ainew.api.entry.PreparedActionService.WritingText;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.core.pojo.reference.DefinitionRef;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
@@ -20,6 +12,11 @@ import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.regex.Pattern;
 
 import static com.arte.ainew.api.entry.PreparedActionService.InvalidReason.*;
 
@@ -32,6 +29,7 @@ import static com.arte.ainew.api.entry.PreparedActionService.InvalidReason.*;
 final class PreparedActionResults {
 
     private static final int MAX_JSON_CHARACTERS = 64 * 1024;
+    private static final Pattern JSON_FENCE = Pattern.compile("(?is)^\\s*```(?:json)?[ \\t]*\\R(.*?)\\R```\\s*$");
     private static final JsonMapper STRICT_JSON = JsonMapper.builder(JsonFactory.builder()
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).build())
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
@@ -60,15 +58,28 @@ final class PreparedActionResults {
                 return Checked.invalid(LIMIT_EXCEEDED);
             json.append(text.text());
         }
-        if (json.toString().isBlank()) return Checked.invalid(INVALID_JSON);
+        String raw = json.toString();
+        if (raw.isBlank()) return Checked.invalid(INVALID_JSON);
+        boolean inline = Schema.INLINE_COMPLETION.reference().equals(schema);
+        if (inline) {
+            var fence = JSON_FENCE.matcher(raw);
+            if (fence.matches()) {
+                raw = fence.group(1);
+            } else if ("{}[]\"`".indexOf(raw.stripLeading().charAt(0)) < 0) {
+                return inlineText(raw, maxCharacters);
+            }
+        }
         try {
-            JsonNode root = STRICT_JSON.readTree(json.toString());
+            JsonNode root = STRICT_JSON.readTree(raw);
             if (root == null || !root.isObject() || root.size() != 1) return Checked.invalid(SCHEMA_MISMATCH);
             if (Schema.TITLES.reference().equals(schema)) return titles(root.path("titles"), maxCharacters, candidateCount);
             if (Schema.OUTLINE.reference().equals(schema)) return outline(root.path("sections"), maxCharacters, candidateCount);
-            if (!Schema.TEXT.reference().equals(schema) || !root.path("text").isString())
+            if ((!inline && !Schema.TEXT.reference().equals(schema)) || !root.path("text").isString())
                 return Checked.invalid(SCHEMA_MISMATCH);
             String text = root.path("text").asString();
+            if (inline) {
+                return inlineText(text, maxCharacters);
+            }
             if (!validText(text))
                 return Checked.invalid(SCHEMA_MISMATCH);
             if (text.codePointCount(0, text.length()) > maxCharacters) return Checked.invalid(LIMIT_EXCEEDED);
@@ -76,6 +87,14 @@ final class PreparedActionResults {
         } catch (JacksonException error) {
             return Checked.invalid(INVALID_JSON);
         }
+    }
+
+    private static Checked inlineText(String text, int maxCharacters) {
+        if (!validLine(text)) {
+            return Checked.invalid(SCHEMA_MISMATCH);
+        }
+        return text.codePointCount(0, text.length()) > maxCharacters
+                ? Checked.invalid(LIMIT_EXCEEDED) : new Checked(new WritingText(text), null);
     }
 
     private static Checked titles(JsonNode array, int limit, Integer count) {

@@ -245,6 +245,12 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     private static String rangeText(String canonical, String range) {
+        if (range.startsWith("insert:") || range.startsWith("complete:")) {
+            String[] anchor = range.split(":", -1);
+            if (anchor.length != 3) throw unavailable();
+            return ArticleAiDocument.insertionMaterial(canonical,
+                    new ArticleAi.Insertion(anchor[1], Integer.parseInt(anchor[2])), anchor[0].equals("complete"));
+        }
         String chapter = ArticleSections.heading(range);
         if (chapter != null) {
             return ArticleSections.canonical(canonical, chapter);

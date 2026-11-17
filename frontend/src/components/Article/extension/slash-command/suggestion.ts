@@ -351,17 +351,23 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
   element.style.width = 'max-content';
 };
 
-const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void): SuggestionType => {
+const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void,
+                        articleAi?: { enabled: () => boolean; open: (range: Range) => void }): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
+      const items = articleAi?.enabled() ? [{
+        ...list[0], title: 'AI 任务', keywords: ['ai', '写作', '提问'],
+        description: '在正文中提问或生成内容',
+        command: ({range}: { range: Range }) => articleAi.open(range),
+      }, ...list.slice(1)] : list;
       const filterFun = (item: CommandSuggestionItem) => {
-        if (!includeAiWriter && item.id === 'aiWriter') return false;
+        if (!includeAiWriter && item.id === 'aiWriter' && items === list) return false;
         return [item.title, ...item.keywords].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );
       };
-      return list.filter(filterFun);
+      return items.filter(filterFun);
     },
     render: () => {
       let component: ReactRenderer<SuggestionListHandle, SuggestionListProps>;

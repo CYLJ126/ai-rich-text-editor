@@ -1,8 +1,8 @@
 package com.arte.ainew.application.entry;
 
 import com.arte.ainew.api.entry.ActionConfigurations.*;
-import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.ActionMessageTemplate;
+import com.arte.ainew.api.entry.ActionPresetDefinition;
 import com.arte.ainew.api.entry.ActionTemplateTrial;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.validation.ContractChecks;
@@ -19,11 +19,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
 
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Function;
 
 import static com.arte.core.enums.ResultCodeEnum.*;
@@ -61,8 +57,11 @@ public final class ActionConfigurationService {
             var matches = (cursor == null ? definitions : definitions.tailMap(cursor, false)).entrySet().stream()
                     .filter(item -> item.getKey().toLowerCase(Locale.ROOT).contains(query)
                             || item.getValue().title().toLowerCase(Locale.ROOT).contains(query))
-                    .map(item -> new Summary(item.getKey(), item.getValue().title(),
-                            active(item.getValue(), store.state(id(owner, item.getKey())))))
+                    .map(item -> {
+                        State state = store.state(id(owner, item.getKey()));
+                        return new Summary(item.getKey(), item.getValue().title(), active(item.getValue(), state),
+                                Long.toString(state.version()));
+                    })
                     .filter(summary -> matchesVersion(summary.active(), versionFilter))
                     .limit(PAGE_SIZE + 1).toList();
             if (matches.size() <= PAGE_SIZE) return new Page<>(matches, null);
@@ -159,7 +158,7 @@ public final class ActionConfigurationService {
                 }
                 var revision = new Revision(new RevisionRef(presetId, Long.toString(next)), definition.definitionRef(),
                         command.overrides(), command.messageTemplate());
-                var updated = new State(Math.incrementExact(state.version()), state.active(), state.definitionVersion());
+                var updated = new State(Math.incrementExact(state.version()), state.active(), state.definitionVersion(), state.enabled());
                 store.append(id, updated.version(), revision);
                 store.update(id, updated);
                 return new Receipt(key, Long.toString(updated.version()), active(definition, updated), revision);
@@ -190,7 +189,8 @@ public final class ActionConfigurationService {
                                 revision.messageTemplate(), values(definition, revision.overrides())));
                     }
                 }
-                var updated = new State(Math.incrementExact(state.version()), ref, ref == null ? null : definition.definitionRef().version());
+                var updated = new State(Math.incrementExact(state.version()), ref,
+                        ref == null ? null : definition.definitionRef().version(), state.enabled());
                 store.update(id, updated);
                 return new Receipt(key, Long.toString(updated.version()), active(definition, updated), null);
             });
@@ -205,6 +205,33 @@ public final class ActionConfigurationService {
             if (previous == null) throw new AdmissionException(AI_NOT_FOUND);
             return previous.receipt();
         });
+    }
+
+    public Mono<Receipt> enable(Session session, Scope scope, String entryId, String key, Enable command) {
+        long expected = version(command.expectedVersion(), true);
+        return inScope(session, scope, owner -> {
+            var definition = definition(entryId);
+            return write(id(owner, entryId), key, "enable", command, expected, (id, state) -> {
+                var updated = new State(Math.incrementExact(state.version()), state.active(), state.definitionVersion(), command.enabled());
+                store.update(id, updated);
+                return new Receipt(key, Long.toString(updated.version()), active(definition, updated), null);
+            });
+        });
+    }
+
+    public Mono<Void> requireEnabled(ExecutionOwner owner, String entryId) {
+        return Mono.fromRunnable(() -> checkEnabled(store.state(id(owner, entryId)))).subscribeOn(scheduler).then();
+    }
+
+    public void requireEnabledInCurrentTransaction(ExecutionOwner owner, String entryId) {
+        transactions.requireWritable();
+        checkEnabled(store.lock(id(owner, entryId)));
+    }
+
+    private static void checkEnabled(State state) {
+        if (!state.enabled()) {
+            throw new AdmissionException(AI_CAPABILITY_DISABLED);
+        }
     }
 
     public record Effective(Active active, Map<String, JsonNode> values, ActionMessageTemplate.Editor editor,
@@ -271,7 +298,9 @@ public final class ActionConfigurationService {
     public void requireActiveInCurrentTransaction(ExecutionOwner owner, Active expected) {
         transactions.requireWritable();
         String entryId = expected.definitionRef().id();
-        if (!active(definition(entryId), store.lock(id(owner, entryId))).equals(expected))
+        State state = store.lock(id(owner, entryId));
+        checkEnabled(state);
+        if (!active(definition(entryId), state).equals(expected))
             throw new AdmissionException(AI_VERSION_CONFLICT);
     }
 
@@ -320,9 +349,10 @@ public final class ActionConfigurationService {
 
     private static Active active(ActionPresetDefinition definition, State state) {
         var system = definition.definitionRef();
-        if (state.active() == null) return new Active(Selection.SYSTEM_DEFAULT, system, null, true);
+        Boolean enabled = state.enabled() ? null : false;
+        if (state.active() == null) return new Active(Selection.SYSTEM_DEFAULT, system, null, true, enabled);
         var base = new DefinitionRef("action", system.id(), state.definitionVersion());
-        return new Active(Selection.PERSONAL, base, state.active(), system.equals(base));
+        return new Active(Selection.PERSONAL, base, state.active(), system.equals(base), enabled);
     }
 
     private static String id(ExecutionOwner owner, String entryId) {

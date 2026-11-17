@@ -74,6 +74,17 @@ public class NewAiActionConfigurationController {
     public record ReceiptRequest(@NotNull Scope scope, @NotBlank String entryId, @NotBlank String operationKey) {
     }
 
+    public record EnableRequest(@NotNull Scope scope, @NotBlank String entryId, @NotBlank String expectedVersion,
+                                @NotNull Boolean enabled) {
+    }
+
+    @PostMapping("/setEnabled")
+    public Mono<ResultContext<Receipt>> enable(Authentication authentication, @Valid @RequestBody EnableRequest request,
+                                               @RequestHeader("Idempotency-Key") String key, Locale locale) {
+        return configurations.enable(access.capture(authentication), request.scope(), request.entryId(), key,
+                new Enable(request.expectedVersion(), request.enabled())).map(value -> success(value, locale));
+    }
+
     @PostMapping("/listConfigurations")
     public Mono<ResultContext<Page<Summary>>> list(Authentication authentication, @Valid @RequestBody ListRequest request, Locale locale) {
         return configurations.list(access.capture(authentication), request.scope(), request.cursor(),

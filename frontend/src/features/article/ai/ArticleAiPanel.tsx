@@ -1,5 +1,19 @@
+import {DownOutlined} from '@ant-design/icons';
 import {history} from '@umijs/max';
-import {Alert, Button, ConfigProvider, Drawer, Input, message, Select, Space, Tabs, Tag, Typography} from 'antd';
+import {
+  Alert,
+  AutoComplete,
+  Button,
+  ConfigProvider,
+  Drawer,
+  Input,
+  message,
+  Select,
+  Space,
+  Tabs,
+  Tag,
+  Typography
+} from 'antd';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   type ChatTestConfig,
@@ -72,6 +86,13 @@ import {
   listWritingArticles,
 } from '@/services/arte-article/writing';
 import ArticleSources from './ArticleSources';
+import {articleAiResultProblems} from './articleAiResultProblems';
+import {
+  defaultTranslationLanguage,
+  translationLanguage,
+  translationLanguages,
+  useActionConfigurationRevision
+} from './articleAiPreferences';
 
 export const articleAiCompactControlsTheme = {
   components: {
@@ -86,6 +107,8 @@ const writingTaskSelectScroll = {
 };
 
 const tasks: Record<ArticleAiTask, string> = {
+  WRITE_AT_CURSOR: '正文写作',
+  INLINE_COMPLETE: '行内补全',
   POLISH: '润色',
   PROOFREAD: '纠错',
   TRANSLATE: '翻译',
@@ -133,6 +156,10 @@ export interface ArticleAiPanelProps {
   inlineTasks?: boolean;
   sharedConfig?: ChatTestConfig | null;
   taskPreset?: { task: ArticleAiTask; range?: CapturedRange; revision: number };
+  quickOperation?: ArticleAiOperation;
+  onQuickModel?: (config: ChatTestConfig | null | undefined, label?: string) => void;
+  translationLanguage?: string;
+  onTranslationLanguage?: (value: string) => void;
   currentSummary?: string;
 
   close(): void;
@@ -173,12 +200,6 @@ export interface ArticleAiPanelProps {
 type Pending<T> = { key: string; input: T; base?: ArticleAiBase; metadataOnly?: boolean };
 const adoptionSyncedNotice = '已采纳并同步';
 const reselectArticleNotice = '文章内容有变化，请重新选择';
-const resultProblems = {
-  INCOMPLETE: '模型只返回了部分内容。',
-  INVALID_JSON: '模型返回的内容无法解析为 JSON。',
-  SCHEMA_MISMATCH: '模型返回的字段不符合任务要求。',
-  LIMIT_EXCEEDED: '生成结果超出任务的字数或条数限制。',
-};
 const materialLabels = {TARGET: '目标正文', BEFORE: '附前文', AFTER: '附后文', USER_SELECTED: '参考资料'};
 const preparedSelectionLabel = (action: NonNullable<ArticleAiTaskAvailability['action']>) =>
   action.ref ? `个人修订 ${action.ref.presetRevision}` : '系统默认';
@@ -255,12 +276,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   }>();
   const [reversibleAdoption, setReversibleAdoption] = useState<string>();
   const [summaryMode, setSummaryMode] = useState<'formal' | 'section' | 'general'>('formal');
-  const [language, setLanguage] = useState('');
+  const [localLanguage, setLocalLanguage] = useState(defaultTranslationLanguage);
+  const language = props.translationLanguage ?? localLanguage;
+  const setLanguage = props.onTranslationLanguage ?? setLocalLanguage;
+  const configurationRevision = useActionConfigurationRevision(target.scope);
   useEffect(() => {
     if (!props.taskPreset) return;
     setTask(props.taskPreset.task);
     setSummaryMode('formal');
-    setLanguage('');
     setRange(props.taskPreset.range);
     setMaterial(props.taskPreset.range ? 'RANGE' : 'FULL');
     setBefore(false);
@@ -273,6 +296,13 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   );
   const [selectedOperation, setSelectedOperation] =
     useState<ArticleAiOperation>();
+  useEffect(() => {
+    const operation = props.quickOperation;
+    if (!operation) return;
+    setRecent(items => [operation, ...items.filter(item => item.key !== operation.key)]);
+    setSelectedOperation(operation);
+    setPreview(undefined);
+  }, [props.quickOperation]);
   const [submittedInvocationId, setSubmittedInvocationId] = useState<string>();
   const submittedExecution = useArticleExecution(context, submittedInvocationId, open);
   const waitingForTaskResult = !!submittedInvocationId && submittedExecution.waitingForResult;
@@ -343,6 +373,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     selectedChatConfigSchema(appliedModel).safeParse(applied).success
       ? applied
       : null;
+  useEffect(() => {
+    if (!props.inlineTasks && open && props.onQuickModel)
+      props.onQuickModel(config, appliedModel?.displayName);
+  }, [props.inlineTasks, open, props.onQuickModel, config, appliedModel?.displayName]);
+
   const currentRange =
     range && sameArticleBase(range.base, base)
       ? range
@@ -359,13 +394,19 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const summaryChoice = props.inlineTasks && task === 'SUMMARIZE';
   const taskKind = summaryChoice && summaryMode === 'section' ? 'SECTION_SUMMARY'
     : summaryChoice && summaryMode === 'general' ? 'EXPLAIN' : task;
-  const taskInstruction = props.inlineTasks && taskKind === 'TRANSLATE'
-    ? [language.trim() && `目标语言：${language.trim()}`, instruction.trim()].filter(Boolean).join('\n')
+  const taskInstruction = taskKind === 'TRANSLATE'
+    ? [`目标语言：${translationLanguage(language)}`, instruction.trim()].filter(Boolean).join('\n')
     : summaryChoice && summaryMode === 'general'
       ? ['总结所选资料的要点。', instruction.trim()].filter(Boolean).join('\n') : instruction.trim();
   const isConfigurableTask = configurableTasks.has(taskKind);
   const configuredTask = taskAvailability.find(item => item.task === taskKind);
-  const isPreparedTask = !!configuredTask?.available;
+  const defaultBefore = configuredTask?.includeBefore;
+  const defaultAfter = configuredTask?.includeAfter;
+  const configuredVersion = configuredTask?.action?.definitionRef.version;
+  const configuredPreset = configuredTask?.action?.ref?.presetId;
+  const configuredRevision = configuredTask?.action?.ref?.presetRevision;
+  const configuredAvailable = configuredTask?.available;
+  const isPreparedTask = isConfigurableTask && !!configuredTask?.available;
   const isPreparedContinuation = isPreparedTask && taskKind === 'CONTINUE';
   const isPreparedTitle = isPreparedTask && taskKind === 'TITLE';
   const preparedLabel = tasks[taskKind];
@@ -390,7 +431,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     (!(summaryAction || (props.inlineTasks || isPreparedTask) && taskKind === 'SUMMARIZE') || (props.editable && !base.draftId)) &&
     !!config &&
     (taskSelection.material !== 'RANGE' || !!currentRange || isPreparedContinuation) &&
-    (!isConfigurableTask || taskDiscovery === 'ready' && (!configuredTask || configuredTask.available)) &&
+    (!isConfigurableTask || taskDiscovery === 'ready') && (!configuredTask || configuredTask.available) &&
     (!isPreparedTitle || props.editable && !base.draftId) &&
     (taskSelection.material !== 'CHAPTER' || !!chosenHeading) &&
     (taskKind !== 'SECTION_SUMMARY' || !base.draftId) &&
@@ -588,7 +629,6 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     }
     const controller = new AbortController();
     setTaskDiscovery('loading');
-    setTaskAvailability([]);
     void listArticleAiTasks(target, {signal: controller.signal})
       .then(({body}) => {
         if (controller.signal.aborted) return;
@@ -600,14 +640,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         setTaskDiscovery(failure instanceof AiApiError && failure.httpStatus === 404 ? 'ready' : 'error');
       });
     return () => controller.abort();
-  }, [open, target.articleId, target.scope.tenantId, target.scope.workspaceId, subjectId]);
+  }, [open, target.articleId, target.scope.tenantId, target.scope.workspaceId, subjectId, configurationRevision]);
 
   useEffect(() => {
-    if (!configuredTask || !rangeTasks.has(taskKind)) return;
-    setBefore(configuredTask.includeBefore);
-    setAfter(configuredTask.includeAfter);
+    if (defaultBefore === undefined || defaultAfter === undefined || !rangeTasks.has(taskKind)) return;
+    setBefore(defaultBefore);
+    setAfter(defaultAfter);
     setPreparation(undefined);
-  }, [taskKind, configuredTask]);
+  }, [taskKind, defaultBefore, defaultAfter, configuredVersion, configuredPreset, configuredRevision, configuredAvailable]);
 
   function applyConfig() {
     if (!selectedModel?.budgetRefs.includes(budget)) return;
@@ -1327,9 +1367,10 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                         setPreview(undefined);
                         if (props.inlineTasks) setSelectedOperation(undefined);
                       }}
-                      options={Object.entries(tasks).map(([value, label]) => ({
+                      options={Object.entries(tasks).filter(([value]) => value !== 'WRITE_AT_CURSOR' && value !== 'INLINE_COMPLETE').map(([value, label]) => ({
                         value,
                         label,
+                        disabled: taskAvailability.some(item => item.task === value && !item.available),
                       }))}
                     />}
                     {summaryChoice && <Select aria-label="摘要用途" value={summaryMode} onChange={setSummaryMode}
@@ -1464,14 +1505,17 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       </Button>
                     </div>
                   )}
-                  {props.inlineTasks && taskKind === 'TRANSLATE' && <Input aria-label="翻译目标语言" maxLength={80}
-                                                                           placeholder="例如英语、日语" value={language}
-                                                                           onChange={event => setLanguage(event.target.value)}/>}
+                  {taskKind === 'TRANSLATE' && <AutoComplete<string> {...taskSelectScroll}
+                                                                     aria-label="翻译目标语言"
+                                                                     placeholder="选择或输入目标语言" value={language}
+                                                                     suffixIcon={<DownOutlined/>}
+                                                                     showSearch={{filterOption: false}}
+                                                                     onChange={setLanguage}
+                                                                     onBlur={() => setLanguage(translationLanguage(language))}
+                                                                     options={translationLanguages.map(value => ({value}))}/>}
                   <Input.TextArea
                     aria-label="任务要求"
-                    placeholder={
-                      task === 'TRANSLATE' && !props.inlineTasks ? '填写目标语言' : '补充写作要求'
-                    }
+                    placeholder="补充写作要求"
                     maxLength={4096}
                     value={instruction}
                     onChange={(event) => {
@@ -1479,11 +1523,11 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       writeValue(key('instruction'), event.target.value);
                     }}
                   />
-                  {isConfigurableTask && (taskDiscovery === 'error' || configuredTask && !configuredTask.available) && (
+                  {(isConfigurableTask && taskDiscovery === 'error' || configuredTask && !configuredTask.available) && (
                     <Alert type="warning" title={configuredTask?.reason ?? '无法读取任务配置，请重新打开面板。'}/>
                   )}
                   {isPreparedTitle && base.draftId && <Alert type="info" title="请打开正式文章后生成并采纳标题。"/>}
-                  {configuredTask && <div className="flex items-center justify-between gap-2 text-xs">
+                  {configuredTask && <div className="flex items-center justify-between gap-2 text-sm">
                     <span>{configuredTask.action && preparedSelectionLabel(configuredTask.action)}</span>
                     <Button type="link" size="small" onClick={() => {
                       const params = new URLSearchParams({...target.scope, task: taskKind.toLowerCase().replaceAll('_', '-')});
@@ -1492,7 +1536,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       else navigate();
                     }}>管理任务配置</Button>
                     {taskKind === 'CONTINUE' && configuredTask.templateTrialAvailable &&
-                      <Button type="link" size="small" disabled={working || !canUseArticle || !currentRange}
+                      <Button type="link" size="small"
+                              disabled={working || !configuredTask.available || !canUseArticle || !currentRange}
                               onClick={trialWithArticle}>用所选资料试跑模板</Button>}
                   </div>}
                   {confirmedPreparation && preparationMaterials(confirmedPreparation.value, `${preparedLabel}资料预览`)}
@@ -1502,9 +1547,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       loading={waitingForTaskResult || working && !!pendingTask}
                       disabled={
                         working || waitingForTaskResult || !pendingTask &&
-                        (!taskReady ||
-                          (taskKind === 'TRANSLATE' && props.inlineTasks ? !language.trim() :
-                            ['TRANSLATE', 'REWRITE'].includes(taskKind) && !instruction.trim()))
+                        (!taskReady || taskKind === 'REWRITE' && !instruction.trim())
                       }
                       onMouseDown={event => {
                         if (isPreparedContinuation && !currentRange) event.preventDefault();
@@ -1695,7 +1738,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
             )}
             {preview.resultStatus === 'INVALID_OUTPUT' && (
               <Alert type="warning"
-                     title={preview.invalidReason ? resultProblems[preview.invalidReason] : '生成结果无法采纳。'}/>
+                     title={preview.invalidReason ? articleAiResultProblems[preview.invalidReason] : '生成结果无法采纳。'}/>
             )}
             {preview.resultStatus === 'PENDING' && <Alert type="info" title="任务仍在执行。"/>}
             {preview.resultStatus === 'NO_RESULT' && <Alert type="warning" title="这次调用没有生成结果。"/>}

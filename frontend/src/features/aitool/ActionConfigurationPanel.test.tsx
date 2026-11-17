@@ -4,7 +4,12 @@ import {ConfigProvider} from 'antd';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {discoverChatOptions} from '@/services/arte-ai/configuration';
 import {
-  listTrialSamples, previewTemplateTrial, submitTemplateTrial, templateTrialReceipt, templateTrialResult, type TrialCandidate,
+  listTrialSamples,
+  previewTemplateTrial,
+  submitTemplateTrial,
+  templateTrialReceipt,
+  templateTrialResult,
+  type TrialCandidate,
 } from '@/services/arte-ai/actionTemplateTrial';
 import ActionTemplateTrialPanel from './ActionTemplateTrialPanel';
 import ActionConfigurationPanel from './ActionConfigurationPanel';
@@ -13,8 +18,8 @@ import {
   actionConfigurationReceipt,
   getActionConfiguration,
   listActionConfigurations,
-  writeActionConfiguration,
   validateActionTemplate,
+  writeActionConfiguration,
 } from '@/services/arte-ai/actionConfiguration';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
@@ -23,7 +28,8 @@ vi.mock('@/services/arte-ai/actionTemplateTrial', () => ({
   listTrialSamples: vi.fn(), previewTemplateTrial: vi.fn(), submitTemplateTrial: vi.fn(),
   templateTrialReceipt: vi.fn(), templateTrialResult: vi.fn(),
 }));
-vi.mock('@/services/arte-ai/actionConfiguration', () => ({
+vi.mock('@/services/arte-ai/actionConfiguration', async original => ({
+  ...await original<typeof import('@/services/arte-ai/actionConfiguration')>(),
   actionConfigurationReceipt: vi.fn(),
   getActionConfiguration: vi.fn(),
   listActionConfigurations: vi.fn(),
@@ -57,6 +63,27 @@ beforeEach(() => {
   vi.mocked(getActionConfiguration).mockImplementation(async () => response(configuration));
 });
 afterEach(cleanup);
+
+it('卡片可以停用任务并保留当前版本', async () => {
+  vi.mocked(listActionConfigurations).mockImplementation(async () => response({
+    records: [{
+      entryId: 'continue', title: '续写', active: configuration.active,
+      configurationVersion: configuration.configurationVersion
+    }], nextCursor: null,
+  }));
+  vi.mocked(writeActionConfiguration).mockImplementation(async (_path, _input, key) => {
+    configuration = {...configuration, configurationVersion: '1', active: {...system, enabled: false}};
+    return response({operationKey: key, configurationVersion: '1', active: configuration.active});
+  });
+  display();
+  const toggle = await screen.findByRole('switch', {name: '启用 续写'});
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(writeActionConfiguration).toHaveBeenCalledWith('setEnabled',
+    {scope, entryId: 'continue', expectedVersion: '0', enabled: false}, expect.any(String), expect.any(Object));
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(screen.getByRole('button', {name: '选择 续写 的使用版本'})).toHaveTextContent('系统默认');
+});
 
 it('保存与启用分开，启用后展示唯一使用版本', async () => {
   const revision = {

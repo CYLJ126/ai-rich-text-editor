@@ -127,8 +127,9 @@ export const SuggestionList = forwardRef<
       return;
     }
     if (item.id === 'image') {
-      if (props.onImage) {
-        props.onImage(props.range);
+      const onImage = props.onImage;
+      if (onImage) {
+        commandRef.current({command: ({range}) => onImage(range)});
         exitSuggestion(props.editor.view, slashCommandPluginKey);
       } else setOpenImageInputDialog(true);
       return;
@@ -145,6 +146,7 @@ export const SuggestionList = forwardRef<
     ref,
     () => ({
       onKeyDown: ({ event }) => {
+        if (!itemsRef.current.length) return false;
         if (event.key === 'ArrowUp') {
           const next =
             (selectedIndexRef.current + itemsRef.current.length - 1) %
@@ -177,6 +179,7 @@ export const SuggestionList = forwardRef<
   return (
     <>
       <div
+        className="tiny-scrollbar"
         style={{
           zIndex: 50,
           display: 'flex',
@@ -190,7 +193,6 @@ export const SuggestionList = forwardRef<
           border: '1px solid #cbd5e1',
           backgroundColor: '#ffffff',
           boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-          scrollbarWidth: 'thin',
         }}
       >
         {props.items.length > 0 ? (

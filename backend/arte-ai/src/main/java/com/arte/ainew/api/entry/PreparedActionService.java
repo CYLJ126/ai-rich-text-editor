@@ -26,6 +26,8 @@ public interface PreparedActionService {
 
     Mono<ActiveTask> activeTask(String entryId, ExecutionContext context);
 
+    Mono<Void> requireEnabled(String entryId, ExecutionContext context);
+
     Mono<Preview> prepare(Intent intent, ExecutionContext context);
 
     Mono<ActionTemplateTrial.Comparison> prepareTemplateTrial(Intent intent, ActionTemplateTrial.Variant variant,

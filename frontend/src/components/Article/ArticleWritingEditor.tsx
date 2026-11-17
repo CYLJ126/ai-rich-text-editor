@@ -31,6 +31,10 @@ import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiSidebar from '@/features/article/ai/ArticleAiSidebar';
+import ArticleQuickAiCard from '@/features/article/ai/ArticleQuickAiCard';
+import {type QuickSelectionTask, quickTaskLabels} from '@/features/article/ai/articleQuickAi';
+import {translationLanguage} from '@/features/article/ai/articleAiPreferences';
+import {type QuickAiEntry, useArticleQuickAi} from '@/features/article/ai/useArticleQuickAi';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import {type ChatTestConfig} from '@/features/ainew/config';
 import {currentAiCredential} from '@/services/arte-ai/request';
@@ -107,6 +111,8 @@ import {ArticleVersionsPanel, useArticleVersionHistory} from './ArticleVersionsP
 import {ArticleTagsPanel} from './ArticleTagsPanel';
 import {ArticlePublicTagsPanel, type ArticleTagWrites} from './ArticlePublicTagsPanel';
 import {getSuggestions, SlashCommand} from './extension/slash-command';
+import {ArticleInlineAiPreview, showArticleInlineAiPreview} from './extension/articleInlineAiPreview';
+import {ArticleSlashAiCard, setArticleSlashAiAnchor} from './extension/articleSlashAiCard';
 import {exportPdf} from '@/utils/fileUtil';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
@@ -235,6 +241,7 @@ function EditorSession({
   const [confirm, modalContext] = Modal.useModal();
   const queryClient = useQueryClient();
   const editorRef = useRef<Editor | null>(null);
+  const articlePageRef = useRef<HTMLDivElement>(null);
   const [derivedMarkdown, setMarkdown] = useState('');
   const writing = useArticleWritingSession(subjectId, detail, recovered, (json, undoable) => {
     const instance = editorRef.current;
@@ -251,6 +258,18 @@ function EditorSession({
   }, loginName, recoveryConflict);
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
+  const quickContext = {userId: chatUserId ?? subjectId, scope: target.scope};
+  const quickLanguageKey = storageKey(quickContext, 'article-quick-ai-language', target.scope.workspaceId);
+  const [quickLanguage, setQuickLanguage] = useState(() => translationLanguage(readValue(quickLanguageKey).value));
+  const quickTranslationLanguage = translationLanguage(quickLanguage);
+  const [quickSidebar, setQuickSidebar] = useState<{
+    conversationId?: string;
+    operation?: import('@/services/arte-article/ai').ArticleAiOperation
+  }>();
+  const slashAi = useRef<(range: Range) => void>(() => undefined);
+  const slashAiEnabled = useRef(false);
+  const quickKey = useRef<(event: KeyboardEvent) => boolean>(() => false);
+
   const currentDetail = writing.remoteDetail.current;
   const editable = currentDetail.editable && !writing.blocked;
   const canRevise = !!collaboration && currentDetail.commentable === true;
@@ -285,11 +304,13 @@ function EditorSession({
   const extensions = useMemo(() => {
     const base = articleV1Extensions(!!classicLayout);
     if (collaboration) base.push(ArticleAttachmentClipboard.configure({source: target.scope}));
-    return classicLayout ? [...base, MyKeyboardShortcuts.configure({
+    return classicLayout ? [...base, ArticleInlineAiPreview, ArticleSlashAiCard, MyKeyboardShortcuts.configure({
       article: true,
       save: () => void saveRef.current()
     }), SlashCommand.configure({
-      suggestion: getSuggestions(false, range => openImageAt.current(range)),
+      suggestion: getSuggestions(false, range => openImageAt.current(range), {
+        enabled: () => slashAiEnabled.current, open: range => slashAi.current(range),
+      }),
     })] : base;
   }, [classicLayout, !!collaboration, target.scope.tenantId, target.scope.workspaceId]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
@@ -343,6 +364,7 @@ function EditorSession({
         },
       },
       handleKeyDown: (_view, event) => {
+        if (quickKey.current(event)) return true;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
           event.preventDefault();
           if (editable && editing && !markdownDirty) void saveRef.current();
@@ -652,12 +674,8 @@ function EditorSession({
     ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
   };
   const canCaptureAiRange = !!editor && clean && format !== 'markdown';
-  const [showAiRangeSyncHint, setShowAiRangeSyncHint] = useState(false);
-  useEffect(() => {
-    if (canCaptureAiRange) setShowAiRangeSyncHint(false);
-  }, [canCaptureAiRange]);
-  const captureAiRange = (wholeBlock = false, atInsertPoint = false): CapturedRange => {
-    if (!canCaptureAiRange) throw new Error(aiRangeSyncHint);
+  const captureAiRange = (wholeBlock = false, atInsertPoint = false, synchronized = true): CapturedRange => {
+    if (!editor || synchronized && !canCaptureAiRange) throw new Error(aiRangeSyncHint);
     const {$from, $to} = editor.state.selection;
     const node = $from.parent;
     if (!$from.sameParent($to) || !['paragraph', 'heading'].includes(node.type.name) || typeof node.attrs.nodeId !== 'string') {
@@ -746,22 +764,182 @@ function EditorSession({
   const [editorAction, setEditorAction] = useState<
     { task: EditorAiTask; range: CapturedRange } | { task: 'SUMMARIZE'; modelKey: string }
   >();
-  const openEditorAction = (task: EditorAiTask, wholeBlock = false) => {
-    if (!canCaptureAiRange) {
-      setShowAiRangeSyncHint(true);
+  const quickAllowed = !!classicLayout && !!aiWriting && canWrite && !versionOpen && format !== 'markdown';
+  const quick = useArticleQuickAi({
+    target,
+    context: quickContext,
+    instance: model.instance,
+    title: model.title,
+    shared: sharedArticleAi,
+    enabled: quickAllowed,
+    savedBase: () => quickAllowed ? writing.savedAiBase() : undefined,
+    async synchronize(entry, signal) {
+      if (!quickAllowed || !editor || editor.isDestroyed) throw new Error('当前正文无法执行 AI 任务。');
+      if (entry.selection.material === 'NONE') return entry.selection;
+      const doc = editor.state.doc;
+      if (!writing.savedAiBase() && !await writing.syncForAi(signal))
+        throw new Error('正文尚未同步，请核对保存状态后重试。');
+      const base = writing.savedAiBase();
+      if (!base || editor.isDestroyed || !editor.isEditable || editor.state.doc !== doc || base.draftId !== entry.draftId)
+        throw new Error('正文或写作分支已变化，请重新选择目标。');
+      const nodeId = entry.selection.range?.nodeId ?? entry.selection.insertion?.nodeId;
+      const nodeText = entry.nodeText;
+      if (nodeId && nodeText !== undefined) {
+        let unchanged = false;
+        doc.descendants(node => {
+          if (node.attrs.nodeId === nodeId)
+            unchanged = node.textBetween(0, node.content.size, '', '\n') === nodeText;
+        });
+        if (!unchanged) throw new Error('原选区或插入位置已变化，请重新选择。');
+      }
+      return {...entry.selection, base};
+    },
+    onAdopt: applyAiAdoption,
+    onAdopting: onAiAdoptionPendingChange,
+  });
+  const canQuickAsk = sharedArticleAi && !quick.unavailableTasks.includes('QUESTION');
+  const canQuickWrite = !quick.unavailableTasks.includes('WRITE_AT_CURSOR');
+  slashAiEnabled.current = quickAllowed && (canQuickWrite || canQuickAsk);
+  const slashAnchorId = quickAllowed && quick.entry?.task === 'WRITE_AT_CURSOR' ? quick.entry.selection.insertion?.nodeId : undefined;
+  const [slashCardHost, setSlashCardHost] = useState<HTMLElement>();
+  useLayoutEffect(() => {
+    if (!editor || !slashAnchorId) {
+      setSlashCardHost(undefined);
       return;
     }
+    const host = document.createElement('div');
+    setArticleSlashAiAnchor(editor, {nodeId: slashAnchorId, host});
+    setSlashCardHost(host);
+    return () => setArticleSlashAiAnchor(editor, null);
+  }, [editor, slashAnchorId]);
+
+  function quickRect() {
+    if (!editor) return {top: 80, left: 16};
     try {
-      const range = captureAiRange(wholeBlock, task === 'CONTINUE');
-      if (sharedArticleAi) {
-        setTaskPreset(previous => ({task, range, revision: (previous?.revision ?? 0) + 1}));
-        openArticleAi?.();
-      } else setEditorAction({task, range});
-      setUiError('');
+      const coords = editor.view.coordsAtPos(editor.state.selection.to);
+      return {top: coords.bottom + 8, left: coords.left};
+    } catch {
+      return {top: 80, left: 16};
+    }
+  }
+
+  function openQuickSelection(task: QuickSelectionTask | 'QUESTION') {
+    if (!quickAllowed || quick.unavailableTasks.includes(task)) return;
+    try {
+      const selection = captureAiRange(false, task === 'CONTINUE', false);
+      const entry: QuickAiEntry = {
+        task, rect: quickRect(), draftId: model.draft?.draftId, excerpt: selection.text,
+        nodeText: selection.before + selection.text + selection.after,
+        selection: {material: 'RANGE', range: selection.range},
+        questionRange: selection.range,
+      };
+      if (task === 'QUESTION') quick.open(entry);
+      else void quick.execute(entry, task === 'TRANSLATE' ? '目标语言：' + quickTranslationLanguage
+        : task === 'REWRITE' ? '保留原意和事实，使文字表达清楚自然。' : '');
     } catch (failure) {
       setUiError(errorText(failure));
     }
+  }
+
+  function captureQuickInsertion(task: 'WRITE_AT_CURSOR' | 'INLINE_COMPLETE'): QuickAiEntry | undefined {
+    if (!editor?.isEditable || !quickAllowed) return;
+    const {selection} = editor.state;
+    const {$from} = selection;
+    const node = $from.parent;
+    if (!selection.empty || node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' ||
+      Array.from({length: node.childCount}, (_, index) => node.child(index))
+        .some(child => !child.isText && child.type.name !== 'hardBreak')) return;
+    if (task === 'WRITE_AT_CURSOR' && $from.depth !== 1) return;
+    const text = node.textBetween(0, node.content.size, '', '\n');
+    if (task === 'INLINE_COMPLETE' && ($from.parentOffset !== node.content.size || !text.trim())) return;
+    // 生成正文插入到本段之后，编辑光标仍停在输入斜杠的位置。
+    const offset = text.length;
+    return {
+      task, rect: quickRect(), draftId: model.draft?.draftId, excerpt: text, nodeText: text,
+      selection: {
+        material: 'INSERTION', insertion: {nodeId: node.attrs.nodeId, offset},
+        ...(task === 'INLINE_COMPLETE' ? {before: false, after: false} : {})
+      },
+      ...(text.trim() ? {questionRange: {nodeId: node.attrs.nodeId, from: 0, to: text.length}} : {}),
+    };
+  }
+
+  slashAi.current = range => {
+    if (!editor?.isEditable || !slashAiEnabled.current) return;
+    const {$from} = editor.state.selection;
+    const node = $from.parent;
+    if ($from.depth !== 1 || node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' ||
+      Array.from({length: node.childCount}, (_, index) => node.child(index))
+        .some(child => !child.isText && child.type.name !== 'hardBreak')) {
+      setUiError('请在正文的普通段落中使用 AI 任务。');
+      return;
+    }
+    editor.chain().deleteRange(range).setTextSelection(range.from).run();
+    const entry = captureQuickInsertion('WRITE_AT_CURSOR');
+    if (entry) quick.open(entry);
   };
+  const inlinePosition = useRef<{ doc: Editor['state']['doc']; pos: number } | undefined>(undefined);
+  quickKey.current = event => {
+    if (!quickAllowed || !editor?.isEditable || editor.view.composing || event.isComposing ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    if (quick.entry?.task === 'INLINE_COMPLETE') {
+      if (event.key === 'Escape') {
+        quick.close(true);
+        return true;
+      }
+      if ((event.key === 'Tab' || event.key === 'Enter') && quick.result && !quick.busy &&
+        inlinePosition.current?.doc === editor.state.doc && inlinePosition.current.pos === editor.state.selection.from) {
+        void quick.apply();
+        return true;
+      }
+    }
+    if (event.key !== '/' || event.repeat || !editor.state.selection.empty || quick.unavailableTasks.includes('INLINE_COMPLETE')) return false;
+    const {$from} = editor.state.selection;
+    const node = $from.parent;
+    if (node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' || $from.parentOffset !== node.content.size ||
+      Array.from({length: node.childCount}, (_, index) => node.child(index))
+        .some(child => !child.isText && child.type.name !== 'hardBreak')) return false;
+    const prefix = node.textBetween(0, $from.parentOffset, '', '\n');
+    if (!prefix.endsWith('/') || /[:/]\/$/.test(prefix) || !prefix.slice(0, -1).trim() ||
+      $from.marks().some(mark => mark.type.name === 'link' || mark.type.name === 'code')) return false;
+    editor.commands.deleteRange({from: $from.pos - 1, to: $from.pos});
+    const entry = captureQuickInsertion('INLINE_COMPLETE');
+    if (!entry) return false;
+    inlinePosition.current = {doc: editor.state.doc, pos: editor.state.selection.from};
+    void quick.execute(entry, '');
+    return true;
+  };
+  useEffect(() => {
+    if (!editor) return;
+    const inline = quick.entry?.task === 'INLINE_COMPLETE';
+    const atAnchor = () => inlinePosition.current?.doc === editor.state.doc &&
+      inlinePosition.current.pos === editor.state.selection.from && editor.state.selection.empty;
+    if (classicLayout) {
+      const visible = inline && atAnchor();
+      showArticleInlineAiPreview(editor, visible ? quick.result?.text ?? quick.preview : '',
+        !!quick.result, visible && quick.busy);
+    }
+    if (!inline) return;
+    const clear = () => {
+      if (!atAnchor()) quick.close();
+    };
+    clear();
+    editor.on('transaction', clear);
+    return () => {
+      editor.off('transaction', clear);
+    };
+  }, [editor, classicLayout, quick.entry?.task, quick.preview, quick.result, quick.busy]);
+
+  function openQuickSidebar() {
+    setQuickSidebar(quick.handoff);
+    if (sharedArticleAi) openArticleAi?.();
+    else setAiOpen(true);
+  }
+
+  function rememberQuickLanguage(value: string) {
+    setQuickLanguage(value);
+    writeValue(quickLanguageKey, translationLanguage(value));
+  }
   const [panel, setPanel] = useState<'discussion' | 'export' | 'publication' | 'sharing/links'>();
   const [commentSelection, setCommentSelection] = useState<CommentSelection>();
   const [selectedThreadId, setSelectedThreadId] = useState('');
@@ -804,7 +982,6 @@ function EditorSession({
   const refreshAiArticle = async (signal: AbortSignal) => {
     await writing.refreshArticle(signal);
     setUiError('');
-    setShowAiRangeSyncHint(false);
     const refreshedRevision = writing.remoteDetail.current.article.revisionNo;
     setRemoteRevision(previous => previous !== undefined && previous > refreshedRevision ? previous : undefined);
   };
@@ -1398,7 +1575,8 @@ function EditorSession({
 
   const renderEditorBody = (showScrollbar: boolean) => <div
     className={`h-full min-h-0 min-w-0 flex-1 ${editorStyles.richTextArea}`}>
-    <div className={showScrollbar ? 'tiptap-editor-content tiny-scrollbar' : 'tiptap-editor-content'}
+    <div ref={articlePageRef}
+         className={showScrollbar ? 'tiptap-editor-content tiny-scrollbar' : 'tiptap-editor-content'}
          onClick={event => {
       if (!(event.target instanceof Element) || !editor?.state.selection.empty) return;
       const threadId = event.target.closest('[data-comment-thread]')?.getAttribute('data-comment-thread');
@@ -1418,7 +1596,7 @@ function EditorSession({
       {editor && <TableHandle editor={editor} editable={canWrite}/>}
     </div>
   </div>;
-  const warning = uiError || writing.error || (showAiRangeSyncHint && !canCaptureAiRange ? aiRangeSyncHint : '');
+  const warning = uiError || writing.error;
   const canLocateIssue = !uiError && !!writing.documentIssuePath && !!editor && format !== 'markdown' && !versionOpen;
   const locateDocumentIssue = () => {
     if (!editor || editor.isDestroyed || !writing.documentIssuePath) return;
@@ -1474,6 +1652,16 @@ function EditorSession({
       }
     }}>
     {modalContext}
+    {quickAllowed && quick.entry && (quick.entry.task !== 'WRITE_AT_CURSOR' || slashCardHost) &&
+      <ArticleQuickAiCard key={JSON.stringify(quick.entry)} ai={quick}
+                          container={slashAnchorId ? slashCardHost : undefined}
+                          articlePage={articlePageRef.current} language={quickTranslationLanguage}
+                          openSidebar={openQuickSidebar}
+                          onExit={() => {
+                            quick.close(true);
+                            editor?.commands.focus();
+                          }}
+                          canAsk={canQuickAsk} canWriteAtCursor={canQuickWrite}/>}
     {classicLayout ? <>
       <div className={versionOpen ? 'contents invisible' : 'contents'} inert={versionOpen} aria-hidden={versionOpen}>
         <ArticleRichTextLayout editor={editor} editorRef={editorRef} articleTitle={model.title}
@@ -1490,9 +1678,13 @@ function EditorSession({
                                onInsertImage={canInsertImage ? () => openImageAt.current() : undefined}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                                onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
-                             onTranslate={aiWriting ? wholeBlock => openEditorAction('TRANSLATE', wholeBlock) : undefined}
-                             onContinue={aiWriting ? () => openEditorAction('CONTINUE') : undefined}
-                             onPolish={aiWriting ? () => openEditorAction('POLISH') : undefined}
+                               quickTasks={quickAllowed ? Object.entries(quickTaskLabels)
+                                 .filter(([key]) => !quick.unavailableTasks.includes(key)).map<{
+                                   key: string;
+                                   label: string
+                                 }>(([key, label]) => ({key, label}))
+                                 .concat(canQuickAsk ? [{key: 'QUESTION', label: '提问'}] : []) : undefined}
+                               onQuickTask={key => openQuickSelection(key as QuickSelectionTask | 'QUESTION')}
                                onExport={currentDetail.exportable && !model.draft ? value => void exportArticle(value) : undefined}
                              markdownExportable={!!collaboration}
                              editable={editable} canWrite={canWrite} saving={status === 'saving'}
@@ -1773,6 +1965,8 @@ function EditorSession({
                               onClose={() => setGovernanceOpen(false)} onOpenArticle={onOpenArticle}/>}
       {aiWriting && aiVisited && !sharedArticleAi &&
       <ArticleAiPanel governance={governance} automation={automation} automationAgent={automationAgent}
+                      quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}
+                      translationLanguage={quickLanguage} onTranslationLanguage={rememberQuickLanguage}
                       open={aiOpen} close={() => setAiOpen(false)} target={target}
                                                subjectId={subjectId} chatUserId={chatUserId} title={model.title}
                                                initialConversationId={aiConversationId} base={aiBase}
@@ -1892,7 +2086,10 @@ function EditorSession({
     </>}
     {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
       <ArticleAiSidebar active={aiSlot.active} target={target} subjectId={subjectId} chatUserId={chatUserId}
-                        title={model.title} initialConversationId={aiConversationId} base={aiBase}
+                        title={model.title} initialConversationId={quickSidebar?.conversationId ?? aiConversationId}
+                        base={aiBase}
+                        quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}
+                        translationLanguage={quickLanguage} onTranslationLanguage={rememberQuickLanguage}
                         instance={model.instance}
                         taskPreset={taskPreset} currentSummary={currentDetail.metadata.summary}
                         clean={clean && status !== 'conflict'} editable={editable} capture={captureAiRange}

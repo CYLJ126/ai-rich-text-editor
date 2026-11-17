@@ -63,6 +63,7 @@ export interface ActionActive {
   definitionRef: DefinitionRef;
   ref: ActionRevisionRef | null;
   available: boolean;
+  enabled?: boolean;
 }
 
 interface ActionPage<T> {
@@ -74,6 +75,7 @@ export interface ActionSummary {
   entryId: string;
   title: string;
   active: ActionActive;
+  configurationVersion?: string;
 }
 
 export interface ActionConfiguration {
@@ -110,7 +112,9 @@ export function actionConfigurationReceipt(scope: AiScope, entryId: string, oper
   return postResult<ActionConfigurationReceipt>('action/configurationReceipt', {scope, entryId, operationKey}, options);
 }
 
-export function writeActionConfiguration(path: 'saveRevision' | 'setActiveRevision', input: object,
+export const ACTION_CONFIGURATION_CHANGED = 'arte-action-configuration-changed';
+
+export function writeActionConfiguration(path: 'saveRevision' | 'setActiveRevision' | 'setEnabled', input: object,
                                          key: string, options?: AiRequestOptions) {
   return postResult<ActionConfigurationReceipt>(`action/${path}`, input, options, requireIdempotencyKey(key));
 }

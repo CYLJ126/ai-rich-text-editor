@@ -55,7 +55,8 @@
   gap: 8px;
 }
 
-.article-ai-task-options > :last-child:nth-child(odd) {
+/* Select 聚焦时会渲染读屏播报节点，跨列规则只统计下拉框。 */
+.article-ai-task-options > :nth-child(odd of .ant-select):nth-last-child(1 of .ant-select) {
   grid-column: 1 / -1;
 }
 

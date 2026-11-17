@@ -1,9 +1,9 @@
 package com.arte.ainew.persistence.jdbc;
 
 import com.arte.ainew.api.entry.ActionConfigurations.Receipt;
-import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.api.entry.ActionConfigurations.Revision;
 import com.arte.ainew.api.entry.ActionConfigurations.RevisionRef;
+import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,7 +28,7 @@ public final class JdbcActionConfigurationStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final TypeReference<Map<String, JsonNode>> OVERRIDES = new TypeReference<>() {
     };
-    public static final State EMPTY = new State(0, null, null);
+    public static final State EMPTY = new State(0, null, null, true);
 
     private final JdbcTemplate jdbc;
 
@@ -36,7 +36,7 @@ public final class JdbcActionConfigurationStore {
         jdbc = new JdbcTemplate(source);
     }
 
-    public record State(long version, RevisionRef active, String definitionVersion) {
+    public record State(long version, RevisionRef active, String definitionVersion, boolean enabled) {
     }
 
     public record History(long position, Revision revision) {
@@ -55,13 +55,13 @@ public final class JdbcActionConfigurationStore {
     }
 
     private State state(String id, boolean lock) {
-        var rows = jdbc.query("SELECT configuration_version, active_preset_id, active_revision, active_definition_version "
+        var rows = jdbc.query("SELECT configuration_version, active_preset_id, active_revision, active_definition_version, enabled "
                         + "FROM arte_ai_action_configuration WHERE id = ?" + (lock ? " FOR UPDATE" : ""),
                 (rs, row) -> {
                     String preset = rs.getString("active_preset_id");
                     return new State(rs.getLong("configuration_version"),
                             preset == null ? null : new RevisionRef(preset, rs.getString("active_revision")),
-                            rs.getString("active_definition_version"));
+                            rs.getString("active_definition_version"), rs.getBoolean("enabled"));
                 }, id);
         return rows.isEmpty() ? EMPTY : rows.getFirst();
     }
@@ -107,10 +107,10 @@ public final class JdbcActionConfigurationStore {
 
     public void update(String id, State state) {
         jdbc.update("""
-                        UPDATE arte_ai_action_configuration SET configuration_version = ?, active_preset_id = ?, active_revision = ?, active_definition_version = ?
+                        UPDATE arte_ai_action_configuration SET configuration_version = ?, active_preset_id = ?, active_revision = ?, active_definition_version = ?, enabled = ?
                         WHERE id = ?
                         """, state.version(), state.active() == null ? null : state.active().presetId(),
-                state.active() == null ? null : Long.parseLong(state.active().presetRevision()), state.definitionVersion(), id);
+                state.active() == null ? null : Long.parseLong(state.active().presetRevision()), state.definitionVersion(), state.enabled(), id);
     }
 
     public Command command(String id, String key) {

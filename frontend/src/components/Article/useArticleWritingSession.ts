@@ -155,6 +155,7 @@ export function useArticleWritingSession(
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
   const inFlight = useRef(false);
+  const writeSettled = useRef<Promise<boolean> | undefined>(undefined);
   const tagWriteInFlight = useRef(false);
   const mounted = useRef(true);
   const lastAttempt = useRef(0);
@@ -276,6 +277,11 @@ export function useArticleWritingSession(
     }
     state.pending = pending;
     inFlight.current = true;
+    let complete: (succeeded: boolean) => void = () => undefined;
+    writeSettled.current = new Promise(resolve => {
+      complete = resolve;
+    });
+    let succeeded = false;
     lastAttempt.current = Date.now();
     setStatus('saving');
     setError('');
@@ -295,7 +301,8 @@ export function useArticleWritingSession(
       receipt ??= await submitArticleWrite<WriteResult>(pending);
       accepted = true;
       await finish(pending, receipt.value, receipt.completedAt);
-      return isCurrent();
+      succeeded = isCurrent();
+      return succeeded;
     } catch (failure) {
       if (!isCurrent()) return false;
       const business = !accepted && failure instanceof AiApiError && failure.httpStatus >= 400 && failure.httpStatus < 500
@@ -314,6 +321,8 @@ export function useArticleWritingSession(
       return false;
     } finally {
       inFlight.current = false;
+      writeSettled.current = undefined;
+      complete(succeeded);
     }
   };
 
@@ -648,6 +657,17 @@ export function useArticleWritingSession(
   }
 
   return {
+    async syncForAi(signal: AbortSignal) {
+      const pending = writeSettled.current;
+      if (pending && !await pending) return false;
+      signal.throwIfAborted();
+      return isCurrent() && await save(false);
+    },
+    savedAiBase: () => isCurrent() && !state.dirty && !state.pending && !state.markdown
+      ? {
+        articleVersion: state.articleVersion, revisionNo: state.revisionNo,
+        ...(state.draft ? {draftId: state.draft.draftId, draftRevision: state.draft.draftRevision} : {})
+      } : undefined,
     savedFormalRevision: () => isCurrent() && !state.draft && !state.dirty && !state.pending && !state.markdown
       ? state.revisionNo : undefined,
     model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,

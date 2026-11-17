@@ -5,7 +5,6 @@ import {
   CommentOutlined,
   DownloadOutlined,
   EditOutlined,
-  EditTwoTone,
   FileImageOutlined,
   FileUnknownOutlined,
   HomeOutlined,
@@ -17,10 +16,10 @@ import {
   ShareAltOutlined,
   SplitCellsOutlined,
   TableOutlined,
-  ThunderboltOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {Button, Checkbox, Input, Popover, Slider, Splitter} from 'antd';
+import {Button, Checkbox, Dropdown, Input, Popover, Slider, Splitter} from 'antd';
 import {type ClipboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import MyColorPicker from '@/components/MyColorPicker';
@@ -88,9 +87,8 @@ interface Props {
   onInsertImage?: () => void;
   onShare?: () => void;
   onComment?: () => void;
-  onTranslate?: (wholeBlock: boolean) => void;
-  onContinue?: () => void;
-  onPolish?: () => void;
+  quickTasks?: { key: string; label: string }[];
+  onQuickTask?: (key: string) => void;
   onExport?: (value: 'markdown' | 'pdf') => void;
   markdownExportable: boolean;
   editable: boolean;
@@ -125,9 +123,8 @@ export function ArticleRichTextLayout({
                                         onInsertImage,
                                         onShare,
                                         onComment,
-                                        onTranslate,
-                                        onContinue,
-                                        onPolish,
+                                        quickTasks,
+                                        onQuickTask,
                                         onExport,
                                         markdownExportable,
                                         editable,
@@ -150,15 +147,21 @@ export function ArticleRichTextLayout({
   const [pasteStyles, setPasteStyles] = useState<string[]>(() => readPreference('paste-style-on-paste', []));
   const [splitSizes, setSplitSizes] = useState<(number | string)[]>(['50%', '50%']);
   const {insertTableModal, handleOpenInsertModal} = useInsertTable(editorRef);
-  const editorButtons = useRichTextToolbar(editorRef, onComment, onTranslate);
+  const aiTools: ToolbarButtonItem | undefined = quickTasks?.length && onQuickTask ? {
+    key: 'text-tools', label: 'AI 任务', renderCustom: () =>
+      <Dropdown trigger={['hover', 'click']}
+                menu={{'aria-label': '选区 AI 任务', items: quickTasks, onClick: ({key}) => onQuickTask(key)}}
+                popupRender={menu => <div onMouseDown={event => event.preventDefault()}>{menu}</div>}>
+        <Button size="small" aria-label="选区 AI 任务" icon={<ToolOutlined/>}
+                onMouseDown={event => event.preventDefault()}/>
+      </Dropdown>,
+  } : undefined;
+  const editorButtons = useRichTextToolbar(editorRef, onComment, aiTools);
   const richEditable = canWrite && format !== 'markdown';
-  const formatting = editorButtons.filter(({key}) => (key !== 'text-translate' || !!onTranslate)
+  const formatting = editorButtons.filter(({key}) => key !== 'text-translate'
     && (key !== 'add-comment' || !!onComment));
   const commentButtons = formatting.filter(({key}) => key === 'add-comment');
-  const bubbleButtons = richEditable ? [
-    ...formatting,
-    ...(onPolish ? [{key: 'polish', label: 'AI 润色选区', icon: <EditTwoTone/>, onClick: onPolish}] : []),
-  ] : commentButtons;
+  const bubbleButtons = richEditable ? formatting : commentButtons;
   const modeOptions = [
     {value: 'edit', label: title('1a3b2c4c'), icon: <EditOutlined/>, disabled: !editable},
     {value: 'revise', label: title('4c5df57d'), icon: <CommentOutlined/>, disabled: !onComment},
@@ -312,12 +315,6 @@ export function ArticleRichTextLayout({
       <Splitter.Panel min="20%" className={styles.classicToolbarPanel}>
         <ToolbarButtonGroup justify="safe flex-end" buttons={richEditable ? [
           {key: 'table', icon: <TableOutlined/>, label: title('bae6dd75'), onClick: handleOpenInsertModal},
-          ...(onContinue ? [{
-            key: 'continue',
-            icon: <ThunderboltOutlined/>,
-            label: 'AI 续写',
-            onClick: onContinue
-          }] : []),
           ...formatting,
         ] : mode === 'revise' ? commentButtons : []}/>
       </Splitter.Panel>
@@ -342,7 +339,7 @@ export function ArticleRichTextLayout({
       </Splitter.Panel>
       <Splitter.Panel size={format === 'split' ? splitSizes[1] : format === 'rich' ? '100%' : '0%'}
                       resizable={format === 'split'} style={{overflow: 'hidden'}}>
-        <div className={styles.classicPane} hidden={format === 'markdown'}>
+        <div className={styles.classicPane} data-article-paper-pane hidden={format === 'markdown'}>
           <div className={styles.classicPaper} style={paperStyle}>
             {renderRichContent(showScrollbar)}
           </div>

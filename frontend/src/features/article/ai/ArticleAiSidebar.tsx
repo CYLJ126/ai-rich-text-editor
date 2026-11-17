@@ -124,6 +124,9 @@ export default function ArticleAiSidebar(props: Props) {
   const editedParameters = !!(limits && applied && (Number(limits.maxInputTokens) !== applied.maxInputTokens ||
     Number(limits.maxOutputTokens) !== applied.maxOutputTokens || Number(limits.timeoutSeconds) !== applied.timeoutSeconds));
   const dirty = !!requestedModel || editedParameters;
+  useEffect(() => {
+    props.onQuickModel?.(dirty || modelError || budgetUnsafe ? null : config ?? (active ? null : undefined), appliedOption?.displayName);
+  }, [props.onQuickModel, config, appliedOption?.displayName, active, dirty, modelError, budgetUnsafe]);
   const writable = workspace?.writable === true;
   useEffect(() => {
     const error = directory.listError;
@@ -140,6 +143,9 @@ export default function ArticleAiSidebar(props: Props) {
   useEffect(() => {
     if (props.taskPreset) setTab('tasks');
   }, [props.taskPreset]);
+  useEffect(() => {
+    if (props.quickOperation) setTab('tasks');
+  }, [props.quickOperation]);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();

@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MIT
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
 
-import {Editor, Extension, Range} from "@tiptap/core";
-import {PluginKey} from "@tiptap/pm/state";
-import Suggestion, {SuggestionOptions} from "@tiptap/suggestion";
+import {type Editor, Extension, type Range} from "@tiptap/core";
+import {PluginKey, type Transaction} from "@tiptap/pm/state";
+import Suggestion, {type SuggestionOptions} from "@tiptap/suggestion";
 
 type OnCommandSelect = (props: { editor: Editor; range: Range }) => void;
 
@@ -33,7 +33,7 @@ export interface SlashCommandOptions<Item extends SuggestionItem = any> {
 /**
  * 斜杠命令扩展 key。
  */
-export const slashCommandPluginKey = new PluginKey("slashCommand");
+export const slashCommandPluginKey = new PluginKey<{ active: boolean; range: Range }>("slashCommand");
 
 /**
  * 斜杠命令扩展，输入 / 后显示命令列表，点击命令后执行命令。
@@ -45,13 +45,34 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
     return {
       suggestion: {
         char: "/",
+        allowedPrefixes: null,
         pluginKey: slashCommandPluginKey,
         command: ({editor, range, props}) => {
-          props.command({editor, range});
+          const active = slashCommandPluginKey.getState(editor.state);
+          // 快速输入后按 Enter 时，菜单渲染可能仍持有上一帧的搜索范围。
+          if (active?.active && active.range.from === range.from) {
+            props.command({editor, range: active.range});
+          }
         },
-        allow: ({editor}) => {
-          return !editor.isActive("codeBlock");
+        allow: ({state, range}) => {
+          const $slash = state.doc.resolve(range.from);
+          return !$slash.parent.type.spec.code &&
+            !$slash.nodeAfter?.marks.some(mark => mark.type.name === 'code' || mark.type.name === 'link') &&
+            !/\b(?:https?|ftp):(?:\/\/[^\s]*|\/)?$/i.test($slash.nodeBefore?.text ?? '');
+        },
+        shouldShow: ({editor, range, transaction}) => {
+          const original = transaction.getMeta('appendedTransaction') as Transaction | undefined;
+          if ((original ?? transaction).getMeta('paste')) return false;
 
+          const mapping = original?.mapping.slice() ?? transaction.mapping;
+          if (original) mapping.appendMapping(transaction.mapping);
+          const previous = slashCommandPluginKey.getState(editor.state);
+          // 将搜索范围随编辑映射，光标移入右侧原文时关闭菜单。
+          if (previous?.active && mapping.map(previous.range.from, -1) === range.from) {
+            return mapping.map(previous.range.to, 1) === range.to;
+          }
+          // 新菜单只在插入斜杠时开启，跳过正文中已有的斜杠。
+          return mapping.invert().mapResult(range.from + 1, -1).deleted;
         },
       },
     };

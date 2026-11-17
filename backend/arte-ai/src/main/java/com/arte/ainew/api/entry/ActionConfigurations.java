@@ -2,11 +2,12 @@ package com.arte.ainew.api.entry;
 
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
 import java.util.Map;
+
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
 /**
  * 个人动作配置及写命令的公共数据契约。版本计数使用十进制字符串。
@@ -37,10 +38,18 @@ public final class ActionConfigurations {
         }
     }
 
-    public record Active(Selection selection, DefinitionRef definitionRef, RevisionRef ref, boolean available) {
+    public record Active(Selection selection, DefinitionRef definitionRef, RevisionRef ref, boolean available,
+                         @JsonInclude(NON_NULL) Boolean enabled) {
+        public Active(Selection selection, DefinitionRef definitionRef, RevisionRef ref, boolean available) {
+            this(selection, definitionRef, ref, available, null);
+        }
+
+        public boolean enabledForUse() {
+            return !Boolean.FALSE.equals(enabled);
+        }
     }
 
-    public record Summary(String entryId, String title, Active active) {
+    public record Summary(String entryId, String title, Active active, String configurationVersion) {
     }
 
     public record Page<T>(List<T> records, String nextCursor) {
@@ -69,6 +78,9 @@ public final class ActionConfigurations {
     }
 
     public record Activate(String expectedVersion, Selection selection, RevisionRef revision) {
+    }
+
+    public record Enable(String expectedVersion, boolean enabled) {
     }
 
     public record Receipt(String operationKey, String configurationVersion, Active active, Revision savedRevision) {

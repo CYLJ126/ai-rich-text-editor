@@ -1,5 +1,22 @@
 import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
-import {Alert, Button, Card, Dropdown, Empty, Flex, Form, Input, InputNumber, message, Modal, Select, Spin, Switch, Tag, Typography} from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Dropdown,
+  Empty,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  message,
+  Modal,
+  Select,
+  Spin,
+  Switch,
+  Tag,
+  Typography
+} from 'antd';
 import {DownOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {z} from 'zod';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
@@ -7,6 +24,7 @@ import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
+  ACTION_CONFIGURATION_CHANGED,
   type ActionActive,
   type ActionConfiguration,
   actionConfigurationReceipt,
@@ -15,11 +33,11 @@ import {
   type ActionRevisionRef,
   type ActionSummary,
   type ActionVersionFilter,
+  getActionConfiguration,
+  listActionConfigurations,
   type PersonalMessageTemplate,
   type TemplateIssue,
   validateActionTemplate,
-  getActionConfiguration,
-  listActionConfigurations,
   writeActionConfiguration,
 } from '@/services/arte-ai/actionConfiguration';
 import type {AiScope} from '@/services/arte-ai/types';
@@ -29,7 +47,7 @@ import ActionTemplateTrialPanel, {hasTrialRecords} from './ActionTemplateTrialPa
 
 const pendingSchema = z.object({
   key: z.string().uuid(), entryId: z.string().min(1).max(256),
-  path: z.enum(['saveRevision', 'setActiveRevision']), fields: z.record(z.string(), z.unknown()),
+  path: z.enum(['saveRevision', 'setActiveRevision', 'setEnabled']), fields: z.record(z.string(), z.unknown()),
 });
 type Pending = z.infer<typeof pendingSchema>;
 type Draft = Record<string, ActionOverride | null>;
@@ -212,9 +230,12 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, t
       const receipt = response.body.data;
       if (receipt.operationKey !== operation.key) throw new Error('Unexpected configuration receipt');
       clearPending();
+      window.dispatchEvent(new CustomEvent(ACTION_CONFIGURATION_CHANGED, {detail: scope}));
       if (operation.path === 'saveRevision') {
         if (receipt.savedRevision && operation.entryId === entry) edit(receipt.savedRevision);
         void messageApi.success('个人版本已保存');
+      } else if (operation.path === 'setEnabled') {
+        void messageApi.success(receipt.active.enabled === false ? '任务已停用' : '任务已启用');
       } else if (operation.entryId === entry) {
         setNotice('使用版本已更新。');
       } else {
@@ -240,10 +261,13 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, t
   }
 
   function start(path: Pending['path'], fields: Pending['fields'], target = loaded ? action : undefined) {
-    if (blocked || pendingRef.current || run.current || !target) return false;
+    return target ? startForEntry(path, fields, target.definition.definitionRef.id, target.configurationVersion) : false;
+  }
+
+  function startForEntry(path: Pending['path'], fields: Pending['fields'], entryId: string, expectedVersion?: string) {
+    if (blocked || pendingRef.current || run.current || expectedVersion === undefined) return false;
     const operation: Pending = {
-      key: crypto.randomUUID(), entryId: target.definition.definitionRef.id, path,
-      fields: {...fields, expectedVersion: target.configurationVersion}
+      key: crypto.randomUUID(), entryId, path, fields: {...fields, expectedVersion}
     };
     if (!writeValue(storage, operation)) {
       setError('浏览器无法保存原操作记录，请检查存储后重试。');
@@ -437,6 +461,11 @@ export default function ActionConfigurationPanel({userId, scope, initialEntry, t
                               <ActionVersionDropdown scope={scope} task={item} disabled={!!pending || busy || blocked}
                                                      onActivate={(configuration, selection) =>
                                                        start('setActiveRevision', {...selection}, configuration)}/>
+                              <Switch size="small" aria-label={`启用 ${item.title}`}
+                                      checked={item.active.enabled !== false}
+                                      loading={busy && pending?.path === 'setEnabled' && pending.entryId === item.entryId}
+                                      disabled={!!pending || busy || blocked || item.configurationVersion === undefined}
+                                      onChange={enabled => startForEntry('setEnabled', {enabled}, item.entryId, item.configurationVersion)}/>
                               <Button type="text" size="small" className="tool-action-card-expand"
                                       icon={expanded ? <UpOutlined/> : <DownOutlined/>} aria-expanded={expanded}
                                       aria-controls={expanded ? detailsId : undefined}

@@ -1,7 +1,7 @@
 import type {Node as ProseMirrorNode} from '@tiptap/pm/model';
 import {NodeViewWrapper, type ReactNodeViewProps} from '@tiptap/react';
 import {App, Input} from 'antd';
-import {ChevronDownIcon, ChevronUpIcon, CopyIcon, EditIcon, Undo2Icon} from 'lucide-react';
+import {ChevronDownIcon, ChevronUpIcon, CopyIcon, EditIcon, TrashIcon, Undo2Icon} from 'lucide-react';
 import {type ComponentRef, useEffect, useId, useMemo, useRef, useState} from 'react';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {
@@ -52,6 +52,13 @@ export function BlockMathView({editor, extension, getPos, node, enableClickEdit}
     if (activeDraft.value !== latex && value !== latex) editor.commands.updateBlockMath({pos, latex: value});
   }
 
+  function deleteFormula() {
+    if (!editable || !editor.isEditable || editor.isDestroyed) return;
+    const pos = getPos();
+    if (pos === undefined || editor.state.doc.nodeAt(pos) !== node) return;
+    editor.chain().focus().deleteBlockMath({pos}).run();
+  }
+
   async function copyLatex() {
     if (await ClipboardUtil.writeText(latex)) {
       message.success?.(i18nText(messages + 'copied'));
@@ -92,6 +99,12 @@ export function BlockMathView({editor, extension, getPos, node, enableClickEdit}
           <CopyIcon className={articleNodeActionIconClassName} strokeWidth={3}/>
         </Button>
       </ArticleTooltip>
+      {editable && <ArticleTooltip label={i18nText(messages + 'delete')}>
+        <Button size="icon" variant="destructive" className={articleNodeActionButtonClassName}
+                onMouseDown={event => event.preventDefault()} onClick={deleteFormula}>
+          <TrashIcon className={articleNodeActionIconClassName} strokeWidth={3}/>
+        </Button>
+      </ArticleTooltip>}
       {!editable && <ArticleTooltip label={i18nText(messages + (collapsed ? 'expand' : 'collapse'))}>
         <Button size="icon" variant="secondary" className={articleNodeActionButtonClassName}
                 aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>

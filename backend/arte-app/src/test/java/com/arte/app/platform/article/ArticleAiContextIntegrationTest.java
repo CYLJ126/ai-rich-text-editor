@@ -78,11 +78,7 @@ import java.sql.Connection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -350,9 +346,10 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"REWRITE, false", "REWRITE, true", "CONTINUE, false"})
-    void recoversLostAcceptanceAndCommitsOnlyProposalTextWithTheExactRangeAndReceipt(ArticleAi.Task task, boolean editBeforeAdopting) {
+    @CsvSource({"REWRITE, false", "REWRITE, true", "CONTINUE, false", "EXPLAIN, false"})
+    void recoversLostAcceptanceWithTheFixedActionAndRange(ArticleAi.Task task, boolean editBeforeAdopting) {
         boolean continuation = task == ArticleAi.Task.CONTINUE;
+        DefinitionRef action = task == ArticleAi.Task.EXPLAIN ? new DefinitionRef("action", "explain", "2") : task.action();
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -382,7 +379,7 @@ class ArticleAiContextIntegrationTest {
         when(aiReceipt.find(any(), any())).thenAnswer(call -> {
             ExecutionReceiptService.Query query = call.getArgument(0);
             assertEquals(requestDigest, query.requestDigest());
-            assertEquals(task.action(), query.action());
+            assertEquals(action, query.action());
             return Mono.justOrEmpty(accepted.get());
         });
         var conversations = mock(ConversationService.class);
@@ -400,7 +397,11 @@ class ArticleAiContextIntegrationTest {
         var binding = new DefinitionRef("binding", "text", "1");
         var capability = new DefinitionRef("capability", "text", "1");
         var generationOptions = new GenerationOptions(128, null, null, List.of());
-        String instruction = continuation ? "续写" : "改写";
+        String instruction = switch (task) {
+            case CONTINUE -> "续写";
+            case EXPLAIN -> "解读";
+            default -> "改写";
+        };
         var request = new ArticleAi.Submit(ARTICLE, null, null, task, instruction, selection, List.of(), capability, binding,
                 "budget", 2048, generationOptions, 30, null, true);
 
@@ -411,6 +412,7 @@ class ArticleAiContextIntegrationTest {
         assertEquals("durable-invocation", ai.lookup(actor, authentication, ARTICLE, "operation").block(WAIT).invocationId());
         assertEquals("durable-invocation", ai.submit(actor, authentication, request, "operation").block(WAIT).invocationId());
         assertEquals(1, calls.get());
+        assertEquals(action, actualAction.get().action());
         assertEquals(new StructuredValue.StringValue(instruction + "\n\n写作约定\n" + originalGuidance), actualAction.get().input().fields().get("instruction"));
         assertEquals("paragraph-a:2:4", actualAction.get().target().rangeRef());
         assertEquals(List.of("paragraph-a:0:2", "paragraph-a:4:6"),
@@ -420,7 +422,7 @@ class ArticleAiContextIntegrationTest {
         var source = new SourceRef("citation", targetRef, ContentDigests.sha256("🙂"));
         var input = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
         var generation = new GenerationRequest(List.of(input), generationOptions, List.of(), new GenerationRequest.TextOutput(), List.of(source),
-                task.action());
+                action);
         ExecutionContext current = context("alice", SCOPE);
         var invocation = new Invocation(new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, generation,
                 new ExecutionOptions(current.deadline(), 1, 4096, 0, 0), current), requestDigest, null, "snapshot", null,
@@ -446,6 +448,15 @@ class ArticleAiContextIntegrationTest {
         assertEquals("2".repeat(64), proposal.resultDigest());
         assertEquals(List.of(source), proposal.sources());
         assertEquals(1, articles.head("tenant", "article-a", false).orElseThrow().view().revisionNo());
+        if (task == ArticleAi.Task.EXPLAIN) {
+            var oldPlan = new ArticleAiStore.Plan(request, targetRef, List.of(), requestDigest, "old-execution", current.deadline());
+            transactions.required(() -> {
+                aiStore.insert("alice", "old-explain", requestDigest, oldPlan, clock.instant());
+                return null;
+            });
+            assertEquals(task.action(), aiStore.operation("alice", SCOPE, "old-explain", false).orElseThrow().plan().action());
+            return;
+        }
         String edited = editBeforeAdopting ? "{\"text\":\"人工修改\"}" : null;
         String expected = editBeforeAdopting ? edited : "原建议";
         var apply = new ArticleAi.Apply(ARTICLE, "durable-invocation", "2".repeat(64), ArticleAi.Destination.FORMAL,
@@ -485,10 +496,12 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false", "POLISH,false", "OUTLINE,false", "SUMMARIZE,false"})
+    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false", "POLISH,false", "OUTLINE,false", "SUMMARIZE,false", "WRITE_AT_CURSOR,false", "INLINE_COMPLETE,false"})
     void preparedArticleTaskBindsExactRequestAndAppliesTheConfirmedResult(ArticleAi.Task task, boolean manual) {
         boolean title = task == ArticleAi.Task.TITLE;
-        boolean full = !task.editsRange();
+        boolean insertion = task.insertsAtCursor();
+        boolean inline = task == ArticleAi.Task.INLINE_COMPLETE;
+        boolean full = !task.editsRange() && !insertion;
         var clock = Clock.systemUTC();
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
@@ -515,20 +528,22 @@ class ArticleAiContextIntegrationTest {
             return Mono.just(new PreparedActionService.ActiveTask(activeTask, Map.of("includeBefore", include, "includeAfter", include)));
         });
         var available = ai.tasks(actor, auth, ARTICLE).block(WAIT);
-        assertEquals(11, available.size());
+        assertEquals(ArticleAi.Task.values().length, available.size());
         assertTrue(available.stream().anyMatch(item -> item.task() == task));
         assertTrue(available.stream().allMatch(ArticleAi.TaskAvailability::available));
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
-        var selection = full ? new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null)
+        var selection = insertion ? new ArticleAi.Selection(ArticleAi.Material.INSERTION, base, null, false, false, null,
+                new ArticleAi.Insertion("paragraph-a", inline ? 6 : 0))
+                : full ? new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null)
                 : new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("paragraph-a", 2, 4), true, true, null);
         var cap = new DefinitionRef("capability", "text", "1");
         var binding = new DefinitionRef("binding", "text", "1");
         var action = new DefinitionRef("action", task.action().id(), "2");
         var active = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
         var options = new GenerationOptions(128, null, null, List.of());
-        var request = new ArticleAi.Submit(ARTICLE, null, null, task, "", selection, List.of(),
+        var request = new ArticleAi.Submit(ARTICLE, null, null, task, task == ArticleAi.Task.WRITE_AT_CURSOR ? "写一段说明" : "", selection, List.of(),
                 cap, binding, "budget", 2048, options, 30);
         if (task == ArticleAi.Task.CONTINUE && !manual) {
             var pinned = ai.templateTrialSource(actor, auth, new ArticleAiService.TemplateSourceRequest(
@@ -562,7 +577,13 @@ class ArticleAiContextIntegrationTest {
             PreparedActionService.Intent input = call.getArgument(0);
             targetRef.set(input.target());
             assertEquals(task.action().id(), input.entryId());
-            if (full) {
+            if (insertion) {
+                assertEquals(inline ? "complete:paragraph-a:6" : "insert:paragraph-a:0", input.target().rangeRef());
+                assertNull(input.before());
+                assertNull(input.after());
+                assertEquals(inline ? "开始🙂结束" : "请在文章指定位置生成正文。",
+                        adapter.resolve(input.target(), BUDGET, context("alice", SCOPE)).block(WAIT).text());
+            } else if (full) {
                 assertNull(input.target().rangeRef());
                 assertNull(input.before());
                 assertNull(input.after());
@@ -607,7 +628,7 @@ class ArticleAiContextIntegrationTest {
         assertEquals(1, submissionCalls.get());
         verifyNoInteractions(oldActions);
 
-        String excerpt = full ? document.json() : "🙂";
+        String excerpt = full ? document.json() : inline ? "开始🙂结束" : insertion ? "请在文章指定位置生成正文。" : "🙂";
         var ref = new SourceRef("citation", targetRef.get(), ContentDigests.sha256(excerpt));
         var user = new ChatMessage("input", ChatMessage.Role.USER, List.of(new ChatMessage.Text("目标")), List.of(), null);
         var gen = new GenerationRequest(List.of(user), options, List.of(), new GenerationRequest.TextOutput(), List.of(ref), action);
@@ -668,6 +689,11 @@ class ArticleAiContextIntegrationTest {
                     assertEquals(document.digest(), savedWriting.digest());
                 }
                 case POLISH -> assertEquals("开始正式结果结束", savedWriting.plainText());
+                case INLINE_COMPLETE -> assertEquals("开始🙂结束正式结果", savedWriting.plainText());
+                case WRITE_AT_CURSOR -> {
+                    assertTrue(savedWriting.plainText().startsWith("正式结果"));
+                    assertTrue(savedWriting.plainText().endsWith("开始🙂结束"));
+                }
                 default -> fail("Unexpected task " + task);
             }
             return;
