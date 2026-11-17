@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import type {Editor} from '@tiptap/core';
 import {Alert, Button, Drawer, Empty, Input, Modal, Segmented, Select, Spin, Tag, Typography} from 'antd';
 import type {TextAreaRef} from 'antd/es/input/TextArea';
@@ -6,7 +7,12 @@ import {AiApiError} from '@/services/arte-ai/request';
 import {collaborationWrite, type Comment, type Discussion} from '@/services/arte-article/collaboration';
 import {governanceRead} from '@/services/arte-article/governance';
 import {articlePost, type ArticleTarget} from '@/services/arte-article/writing';
-import {canLocateDiscussion, type CommentSelection, markDiscussions} from './extension/articleCommentAnchors';
+import {
+  canLocateDiscussion,
+  type CommentSelection,
+  discussionLocationCount,
+  markDiscussions
+} from './extension/articleCommentAnchors';
 
 const threadPageSize = 20;
 const replyPageSize = 50;
@@ -167,6 +173,7 @@ export function ArticleDiscussionPanel({
   const [mentionSubjects, setMentionSubjects] = useState<string[]>([]);
   const [confirm, context] = Modal.useModal();
   const input = useRef<TextAreaRef>(null);
+  const previousSelection = useRef<CommentSelection>(undefined);
   const threadList = useRef<HTMLDivElement>(null);
   const write = useRef<{ payload: string; key: string }>(null);
   const inFlight = useRef(false);
@@ -212,11 +219,15 @@ export function ArticleDiscussionPanel({
   }, [active, selected?.thread.id, filter]);
 
   useEffect(() => {
-    if (!selection) return;
-    setText('');
-    setComposer(undefined);
+    const changed = previousSelection.current !== selection;
+    previousSelection.current = selection;
+    if (!selection || !changed) return;
+    if (composer) {
+      setText('');
+      setComposer(undefined);
+    }
     setError('');
-  }, [selection]);
+  }, [selection, composer]);
 
   useEffect(() => {
     if (active && canComment && (pendingAnchor || composer)) input.current?.focus();
@@ -386,6 +397,12 @@ export function ArticleDiscussionPanel({
           const {thread, comments} = discussion;
           const expanded = selectedThreadId === thread.id;
           const canLocate = clean && canLocateDiscussion(discussion, revision);
+          const located = discussionLocationCount(discussion);
+          const sections = (thread.anchor.additionalSegments?.length ?? 0) + 1;
+          const valid = new Set(discussion.validSegments);
+          const missing = located && located < sections
+            ? Array.from({length: sections}, (_unused, index) => index + 1).filter(index => !valid.has(index - 1))
+            : [];
           const canManage = thread.creator === subjectId ? canComment : canEditArticle;
           const visible = expanded ? [...comments, ...(replies[thread.id]?.items ?? [])] : comments.slice(0, 1);
           const hasMore = replies[thread.id]?.more ?? comments.length === replyPageSize;
@@ -396,7 +413,11 @@ export function ArticleDiscussionPanel({
                 onSelectThread(expanded ? '' : thread.id);
                 if (!expanded && canLocate) onLocate(discussion);
               }}>{expanded ? '收起线程' : '查看线程'}</Button>
-              {thread.anchorNeedsConfirmation ? <Tag color="warning">锚点需确认</Tag> :
+              {sections > 1 && <Tag>{sections} 处选区</Tag>}
+              {thread.anchorNeedsConfirmation ? <ArticleTooltip title={missing.length
+                  ? `第 ${missing.slice(0, 8).join('、')}${missing.length > 8 ? ' 等' : ''} 处锚点需确认` : undefined}>
+                  <Tag color="warning">{located ? `${sections - located} 处锚点需确认` : '锚点需确认'}</Tag>
+                </ArticleTooltip> :
                 <Tag>修订 {thread.anchor.revisionNo}</Tag>}
             </div>
             {visible.map(item => {

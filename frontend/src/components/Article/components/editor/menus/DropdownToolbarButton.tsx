@@ -1,5 +1,6 @@
-import {Button, Popover, Tooltip} from 'antd';
+import {Button, Popover} from 'antd';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 
 export interface DropdownOption {
   label: string;
@@ -147,7 +148,7 @@ export function DropdownToolbarButton({
       placement="bottom"
       arrow={false}
     >
-      {tooltip ? <Tooltip title={tooltip}>{button}</Tooltip> : button}
+      {tooltip ? <ArticleTooltip title={tooltip} placement="top">{button}</ArticleTooltip> : button}
     </Popover>
   );
 }

@@ -51,7 +51,7 @@ class ArticleCollaborationConfiguration {
         return new ArticleExportStore(context);
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     ArticleAttachmentService articleAttachmentService(ArticleAttachmentStore attachments, ArticleJdbcStore articles,
                                                       ArticleOrganizationCommands commands, ArticleResourceAccess descriptors,
                                                       ResourceRegistrationService registration, ArticlePersistenceContext context,

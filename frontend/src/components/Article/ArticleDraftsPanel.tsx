@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {useQuery} from '@tanstack/react-query';
 import {Button} from 'antd';
 import type {ReactNode} from 'react';
@@ -86,8 +87,9 @@ export function ArticleDraftsPanel({
       <div className="flex flex-wrap gap-2 text-xs text-[var(--ant-color-text-secondary)]">
         {isCurrent ? <span>{status}</span> : local ? <span>{draftMessage('localOnly')}</span> :
           <span>{draftMessage('synced')}</span>}
-        {updatedAt && <time dateTime={updatedAt}
-                            title={draftMessage('lastSync')}>{new Date(updatedAt).toLocaleString(getI18nLocale())}</time>}
+        {updatedAt && <ArticleTooltip title={draftMessage('lastSync')}>
+          <time dateTime={updatedAt}>{new Date(updatedAt).toLocaleString(getI18nLocale())}</time>
+        </ArticleTooltip>}
         {draft.baseRevision < latest && <span>{draftMessage('baseBehind', {revision: latest})}</span>}
         {draft.baseRevision === latest && draft.baseArticleVersion < latestVersion &&
           <span>{draftMessage('resourceBehind')}</span>}

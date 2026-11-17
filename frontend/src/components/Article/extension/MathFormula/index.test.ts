@@ -1,8 +1,11 @@
+import {act, cleanup, fireEvent, render, waitFor, within} from '@testing-library/react';
 import {Editor} from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import {Markdown} from '@tiptap/markdown';
+import {EditorContent} from '@tiptap/react';
+import {createElement} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {configureMathFormula} from './index';
 import modalBridge, {type MathFormulaType} from './modalBridge';
@@ -124,6 +127,7 @@ describe('MathFormula modal updates', () => {
   const editors: Editor[] = [];
 
   afterEach(() => {
+    cleanup();
     editors.forEach((editor) => editor.destroy());
     editors.length = 0;
     modalBridge.handler = null;
@@ -148,17 +152,26 @@ describe('MathFormula modal updates', () => {
     editors.push(editor);
     await vi.waitFor(() => expect(editor.isInitialized).toBe(true));
     editor.commands.setTextSelection(1);
+    await act(async () => {
+      render(createElement(EditorContent, {editor}));
+    });
     return editor;
   };
 
   const openFormula = (editor: Editor, type: MathFormulaType) => {
     const openModal = vi.fn();
     modalBridge.handler = {openModal};
-    editor.view.dom.querySelector<HTMLElement>(`[data-type="${type}-math"]`)!
-      .click();
+    if (type === 'block') {
+      fireEvent.click(within(editor.view.dom).getByRole('button', {name: '编辑数学公式'}));
+    } else {
+      fireEvent.click(editor.view.dom.querySelector('[data-type="inline-math"]')!);
+    }
     expect(openModal).toHaveBeenCalledWith(type, 'x', expect.any(Function));
-    return openModal.mock.calls[0][2] as (latex: string, type: MathFormulaType) => void;
+    return (latex: string, newType: MathFormulaType) => act(() => openModal.mock.calls[0][2](latex, newType));
   };
+
+  const expectLatex = (editor: Editor, type: MathFormulaType, latex: string) =>
+    waitFor(() => expect(editor.view.dom.querySelector(`[data-type="${type}-math"]`)).toHaveAttribute('data-latex', latex));
 
   it.each(['inline', 'block'] as const)('updates clicked %s math with the cursor elsewhere and persists it', async (type) => {
     const editor = await createEditor(type);
@@ -168,13 +181,13 @@ describe('MathFormula modal updates', () => {
 
     confirm('y^2', type);
 
-    expect(editor.view.dom.querySelector(`[data-type="${type}-math"]`))
-      .toHaveAttribute('data-latex', 'y^2');
+    await expectLatex(editor, type, 'y^2');
     expect(onUpdate).toHaveBeenCalledOnce();
     const savedMarkdown = editor.getMarkdown();
-    editor.commands.setContent(savedMarkdown, {contentType: 'markdown'});
-    expect(editor.view.dom.querySelector(`[data-type="${type}-math"]`))
-      .toHaveAttribute('data-latex', 'y^2');
+    act(() => {
+      editor.commands.setContent(savedMarkdown, {contentType: 'markdown'});
+    });
+    await expectLatex(editor, type, 'y^2');
   });
 
   it.each(['inline', 'block'] as const)('keeps %s updates in the owning editor when another editor mounts', async (type) => {
@@ -184,22 +197,19 @@ describe('MathFormula modal updates', () => {
 
     confirm('z', type);
 
-    expect(editor.view.dom.querySelector(`[data-type="${type}-math"]`))
-      .toHaveAttribute('data-latex', 'z');
-    expect(otherEditor.view.dom.querySelector(`[data-type="${type}-math"]`))
-      .toHaveAttribute('data-latex', 'x');
+    await expectLatex(editor, type, 'z');
+    await expectLatex(otherEditor, type, 'x');
   });
 
   it('keeps updates working after another editor is destroyed', async () => {
     const editor = await createEditor('block');
     const otherEditor = await createEditor('block');
-    otherEditor.destroy();
+    act(() => otherEditor.destroy());
     const confirm = openFormula(editor, 'block');
 
     confirm('z', 'block');
 
-    expect(editor.view.dom.querySelector('[data-type="block-math"]'))
-      .toHaveAttribute('data-latex', 'z');
+    await expectLatex(editor, 'block', 'z');
   });
 
   it.each([
@@ -212,8 +222,7 @@ describe('MathFormula modal updates', () => {
 
     confirm('z', newType);
 
-    expect(editor.view.dom.querySelector(`[data-type="${newType}-math"]`))
-      .toHaveAttribute('data-latex', 'z');
+    await expectLatex(editor, newType, 'z');
     expect(editor.view.dom.querySelector(`[data-type="${type}-math"]`)).toBeNull();
     expect(editor.state.doc.textContent).toBe(originalText);
   });
@@ -226,10 +235,20 @@ describe('MathFormula modal updates', () => {
     editors.push(editor);
     await vi.waitFor(() => expect(editor.isInitialized).toBe(true));
 
-    openFormula(editor, 'block')('z', 'block');
+    await act(async () => {
+      render(createElement(EditorContent, {editor}));
+    });
+    const view = within(editor.view.dom);
+    const openModal = vi.fn();
+    modalBridge.handler = {openModal};
+    fireEvent.click(view.getByRole('button', {name: '原位编辑公式'}));
+    const input = view.getByRole('textbox', {name: '公式 LaTeX 文本'});
+    expect(input).toHaveValue('x');
+    expect(openModal).not.toHaveBeenCalled();
+    fireEvent.change(input, {target: {value: 'z'}});
+    fireEvent.blur(input);
 
-    expect(editor.view.dom.querySelector('[data-type="block-math"]'))
-      .toHaveAttribute('data-latex', 'z');
+    await expectLatex(editor, 'block', 'z');
   });
 
   it('respects disabled click editing', async () => {
@@ -237,8 +256,9 @@ describe('MathFormula modal updates', () => {
     const openModal = vi.fn();
     modalBridge.handler = {openModal};
 
-    editor.view.dom.querySelector<HTMLElement>('[data-type="block-math"]')!.click();
+    fireEvent.click(editor.view.dom.querySelector('[data-type="block-math"]')!);
 
     expect(openModal).not.toHaveBeenCalled();
+    expect(within(editor.view.dom).queryByRole('textbox')).not.toBeInTheDocument();
   });
 });

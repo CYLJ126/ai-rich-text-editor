@@ -1,9 +1,12 @@
 import {type Editor, InputRule, nodePasteRule} from '@tiptap/core';
-import type {Node as ProseMirrorNode} from '@tiptap/pm/model';
 import {BlockMath, InlineMath, Mathematics, type MathematicsOptions,} from '@tiptap/extension-mathematics';
+import {ReactNodeViewRenderer} from '@tiptap/react';
+import {createElement} from 'react';
 import 'katex/dist/katex.min.css';
 import './MathFormula.less';
+import {BlockMathView} from './BlockMathView';
 import modalBridge, {type MathFormulaType} from './modalBridge';
+import {openMathFormulaEditor} from './openMathFormulaEditor';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -195,47 +198,19 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
   },
 
   addExtensions() {
-    // 节点视图传入所属编辑器，避免其他编辑器的创建/销毁影响公式保存。
-    const handleClickEdit = (
-      editor: Editor,
-      node: ProseMirrorNode,
-      pos: number,
-      type: MathFormulaType,
-    ) => {
-      if (!this.options.enableClickEdit || editor.isDestroyed || !editor.isEditable) return;
-
-      modalBridge.handler?.openModal(type, node.attrs.latex ?? '', (newLatex, newType) => {
-        if (editor.isDestroyed || !editor.isEditable) return;
-        const currentNode = editor.state.doc.nodeAt(pos);
-        if (!currentNode || currentNode.type !== node.type) return;
-
-        if (newType !== type) {
-          editor.chain().focus().insertContentAt(
-            {from: pos, to: pos + currentNode.nodeSize},
-            {
-              type: newType === 'block' ? 'blockMath' : 'inlineMath',
-              attrs: {latex: newLatex},
-            },
-          ).run();
-          return;
-        }
-
-        // 数学扩展读取 editor.state 中的选区，链式 setNodeSelection 尚未提交。
-        // 显式传入被点击公式的位置，确保更新正文并触发文章保存状态同步。
-        const chain = editor.chain().focus();
-        if (type === 'block') {
-          chain.updateBlockMath({latex: newLatex, pos}).run();
-        } else {
-          chain.updateInlineMath({latex: newLatex, pos}).run();
-        }
-      });
-    };
+    const enableClickEdit = !!this.options.enableClickEdit;
 
     return [
       MathFormulaBlock.extend({
         addNodeView() {
-          this.options.onClick = (node, pos) => handleClickEdit(this.editor, node, pos, 'block');
-          return this.parent?.() ?? null;
+          const renderStatic = this.parent?.();
+          const renderInteractive = ReactNodeViewRenderer(props => createElement(BlockMathView, {
+            ...props,
+            enableClickEdit
+          }));
+          return props => (props.editor as Editor & { contentComponent?: unknown }).contentComponent
+            ? renderInteractive(props)
+            : renderStatic?.(props) ?? renderInteractive(props);
         },
       }).configure({
         ...this.options.blockOptions,
@@ -246,7 +221,9 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
       }),
       MathFormulaInline.extend({
         addNodeView() {
-          this.options.onClick = (node, pos) => handleClickEdit(this.editor, node, pos, 'inline');
+          this.options.onClick = (_node, pos) => {
+            if (enableClickEdit) openMathFormulaEditor(this.editor, () => pos, 'inline');
+          };
           return this.parent?.() ?? null;
         },
       }).configure({
@@ -269,6 +246,7 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
       insertInlineMathFormula:
         (attrs?: { latex?: string }) =>
         ({ commands, editor, state }: any) => {
+          const modal = modalBridge.forEditor(editor);
           const { latex } = attrs || {};
 
           // 直接传入 latex → 立即插入
@@ -291,8 +269,8 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
           }
 
           // 无 latex、无选区 → 通过 bridge 打开弹窗
-          if (modalBridge.handler) {
-            modalBridge.handler.openModal('inline', '', (newLatex, newType) => {
+          if (modal) {
+            modal.openModal('inline', '', (newLatex, newType) => {
               if (newLatex) {
                 insertMathFormula(editor, newLatex, newType);
               }
@@ -309,6 +287,7 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
       insertBlockMathFormula:
         (attrs?: { latex?: string }) =>
         ({ commands, editor, state }: any) => {
+          const modal = modalBridge.forEditor(editor);
           const { latex } = attrs || {};
 
           if (latex) {
@@ -329,8 +308,8 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
             }
           }
 
-          if (modalBridge.handler) {
-            modalBridge.handler.openModal('block', '', (newLatex, newType) => {
+          if (modal) {
+            modal.openModal('block', '', (newLatex, newType) => {
               if (newLatex) {
                 insertMathFormula(editor, newLatex, newType);
               }
@@ -356,6 +335,7 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
       toggleMathFormula:
         (attrs?: { latex?: string; forceType?: 'inline' | 'block' }) =>
         ({ commands, editor, state }: any) => {
+          const modal = modalBridge.forEditor(editor);
           const { latex, forceType } = attrs || {};
 
           // ── 工具函数：读取当前选区的纯文本 ────────────────────────
@@ -411,12 +391,12 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
               return commands.insertInlineMath({ latex });
             }
 
-            if (!modalBridge.handler) {
+            if (!modal) {
               console.warn('[MathFormula] toggleMathFormula: handler 为 null');
               return false;
             }
 
-            modalBridge.handler.openModal('inline', '', (newLatex, newType) => {
+            modal.openModal('inline', '', (newLatex, newType) => {
               if (!newLatex) return;
               insertMathFormula(editor, newLatex, newType);
             });
@@ -436,12 +416,12 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
             }
 
             // 选区内无有效文本 → 弹窗输入
-            if (!modalBridge.handler) {
+            if (!modal) {
               console.warn('[MathFormula] toggleMathFormula: handler 为 null');
               return false;
             }
 
-            modalBridge.handler.openModal('block', '', (newLatex, newType) => {
+            modal.openModal('block', '', (newLatex, newType) => {
               if (!newLatex) return;
               insertMathFormula(editor, newLatex, newType, true);
             });
@@ -456,12 +436,12 @@ export const MathFormula = Mathematics.extend<MathFormulaOptions>({
             }
 
             // 选区内无有效文本 → 弹窗输入
-            if (!modalBridge.handler) {
+            if (!modal) {
               console.warn('[MathFormula] toggleMathFormula: handler 为 null');
               return false;
             }
 
-            modalBridge.handler.openModal('inline', '', (newLatex, newType) => {
+            modal.openModal('inline', '', (newLatex, newType) => {
               if (!newLatex) return;
               insertMathFormula(editor, newLatex, newType, true);
             });

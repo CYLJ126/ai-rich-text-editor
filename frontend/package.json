@@ -121,6 +121,7 @@
     "react-player": "^3.4.0",
     "remark-gfm": "^4.0.1",
     "sass": "^1.101.0",
+    "sha.js": "^2.4.12",
     "sm-crypto": "^0.4.0",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",

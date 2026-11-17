@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
+import type {Editor} from '@tiptap/core';
 import MathFormulaModal from './MathFormulaModal';
-import modalBridge, {type MathFormulaType} from './modalBridge';
+import modalBridge, {type MathFormulaType, type ModalBridgeHandler} from './modalBridge';
 import {useEditorStore} from "@/components";
 
 interface ModalState {
@@ -16,27 +17,31 @@ const CLOSED: ModalState = { open: false, type: 'block', latex: '' };
  * 只负责注册 bridge + 渲染弹窗，不渲染任何按钮
  * 放在编辑器根组件里即可，不需要传 editor
  */
-const MathFormulaView: React.FC = () => {
+const MathFormulaView: React.FC<{ editor?: Editor | null; editable?: boolean }> = ({editor, editable}) => {
   const operationMode = useEditorStore(state => state.operationMode);
+  const canEdit = editable ?? operationMode === 'edit';
   const [modalState, setModalState] = useState<ModalState>(CLOSED);
 
   useEffect(() => {
-    modalBridge.handler = {
+    if (!canEdit) setModalState(CLOSED);
+    const handler: ModalBridgeHandler = {
       openModal: (type, currentLatex, onUpdate) => {
-        operationMode === "edit" && setModalState({open: true, type, latex: currentLatex, onUpdate});
+        if (canEdit) setModalState({open: true, type, latex: currentLatex, onUpdate});
       },
     };
+    if (editable !== undefined) return editor ? modalBridge.register(editor, handler) : undefined;
+    modalBridge.handler = handler;
     return () => {
-      modalBridge.handler = null;
+      if (modalBridge.handler === handler) modalBridge.handler = null;
     };
-  }, [operationMode]);
+  }, [canEdit, editable, editor]);
 
   const handleModalConfirm = useCallback(
     (latex: string, type: MathFormulaType) => {
-      modalState.onUpdate?.(latex, type);
+      if (canEdit && (!editor || editor.isEditable)) modalState.onUpdate?.(latex, type);
       setModalState(CLOSED);
     },
-    [modalState.onUpdate],
+    [canEdit, editor, modalState.onUpdate],
   );
 
   const handleModalCancel = useCallback(() => {
@@ -45,7 +50,7 @@ const MathFormulaView: React.FC = () => {
 
   return (
     <MathFormulaModal
-      open={modalState.open}
+      open={canEdit && modalState.open}
       initialLatex={modalState.latex}
       initialType={modalState.type}
       onConfirm={handleModalConfirm}

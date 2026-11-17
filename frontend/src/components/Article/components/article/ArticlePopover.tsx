@@ -1,6 +1,7 @@
 import {i18nText} from '@/utils/i18n';
 import React, {FC, ReactNode, useMemo} from 'react';
-import {Avatar, Divider, Popover, Tag, Tooltip} from 'antd';
+import {Avatar, Divider, Popover, Tag} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -296,7 +297,7 @@ const ArticlePopover: FC<ArticlePopoverProps> = ({
         {(author || createTime || updateTime || characterCount) && (
           <div className={styles.footer}>
             {author && (
-              <Tooltip title={i18nText("app.article.article.articlepopover.f9f765cb")}>
+              <ArticleTooltip title={i18nText("app.article.article.articlepopover.f9f765cb")}>
                 <span className={styles.metaItem}>
                   <Avatar
                     size={16}
@@ -305,31 +306,31 @@ const ArticlePopover: FC<ArticlePopoverProps> = ({
                   />
                   {author}
                 </span>
-              </Tooltip>
+              </ArticleTooltip>
             )}
             {characterCount !== undefined && (
-              <Tooltip title={i18nText("app.article.article.articlepopover.e788c7ff")}>
+              <ArticleTooltip title={i18nText("app.article.article.articlepopover.e788c7ff")}>
                 <span className={styles.metaItem}>
                   <FileTextOutlined/>
                   {characterCount.toLocaleString()} {i18nText("app.article.article.articlepopover.259e9393")}
                 </span>
-              </Tooltip>
+              </ArticleTooltip>
             )}
             {createTime && (
-              <Tooltip title={i18nText("app.article.article.articlepopover.fafb71d2")}>
+              <ArticleTooltip title={i18nText("app.article.article.articlepopover.fafb71d2")}>
                 <span className={styles.metaItem}>
                   <CalendarOutlined/>
                   {createTime?.format('YYYY-MM-DD HH:mm')}
                 </span>
-              </Tooltip>
+              </ArticleTooltip>
             )}
             {updateTime && (
-              <Tooltip title={i18nText("app.article.article.articlepopover.6d310fb2")}>
+              <ArticleTooltip title={i18nText("app.article.article.articlepopover.6d310fb2")}>
                 <span className={styles.metaItem}>
                   <ClockCircleOutlined/>
                   {updateTime?.format('YYYY-MM-DD HH:mm')}
                 </span>
-              </Tooltip>
+              </ArticleTooltip>
             )}
           </div>
         )}

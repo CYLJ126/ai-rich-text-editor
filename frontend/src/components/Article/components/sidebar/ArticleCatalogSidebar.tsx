@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {
   DownOutlined,
   FileTextOutlined,
@@ -335,17 +336,21 @@ function CatalogBranch({
     ? {kind: 'folder', folder, ancestors: path.slice(0, -1).map(branch => branch.id)} : {kind: 'root', scope};
   return <li>
     <div className={styles.row}>
-      <button type="button" className={styles.node} aria-expanded={expanded} title={fullPath}
-              onClick={() => onToggle(key, !expanded)} {...dragRow?.(dragItem)}>
-        <span className={styles.arrow} aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>
-        <span className={styles.folderIcon} aria-hidden>{expanded ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
-        <span className={styles.name}>{name}</span>
-      </button>
+      <ArticleTooltip title={fullPath}>
+        <button type="button" className={styles.node} aria-expanded={expanded}
+                onClick={() => onToggle(key, !expanded)} {...dragRow?.(dragItem)}>
+          <span className={styles.arrow} aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>
+          <span className={styles.folderIcon} aria-hidden>{expanded ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
+          <span className={styles.name}>{name}</span>
+        </button>
+      </ArticleTooltip>
       {folder && workspace && onSearchFolder &&
-        <button type="button" className={styles.search} title={homeLabel('searchInFolder')}
-                aria-label={`${homeLabel('searchInFolder')} · ${fullPath}`}
-                onClick={() => onSearchFolder({folder, path: fullPath}, workspace)}><SearchOutlined aria-hidden/>
-        </button>}
+        <ArticleTooltip label={homeLabel('searchInFolder')}>
+          <button type="button" className={styles.search}
+                  aria-label={`${homeLabel('searchInFolder')} · ${fullPath}`}
+                  onClick={() => onSearchFolder({folder, path: fullPath}, workspace)}><SearchOutlined aria-hidden/>
+          </button>
+        </ArticleTooltip>}
       {(folder || workspace) && <CatalogActionMenu item={folder ? {kind: 'folder', folder}
         : {kind: 'workspace', scope, name: workspace!.name}} open={onAction}/>}
     </div>
@@ -410,11 +415,13 @@ function CatalogArticleRow({
   }, [active, selected]);
   const title = article.title || i18nText('app.article.sidebar.spacetree.f817a1f4');
   return <li className={styles.row}>
-    <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
-            aria-current={selected ? 'page' : undefined} title={title} onClick={() => onOpenArticle(article)}
-            {...dragRow?.({kind: 'article', article, parentId})}>
-      <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
-    </button>
+    <ArticleTooltip title={title}>
+      <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
+              aria-current={selected ? 'page' : undefined} onClick={() => onOpenArticle(article)}
+              {...dragRow?.({kind: 'article', article, parentId})}>
+        <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
+      </button>
+    </ArticleTooltip>
     <CatalogActionMenu item={{kind: 'article', article}} collaboration={collaboration} open={onAction}/>
   </li>;
 }

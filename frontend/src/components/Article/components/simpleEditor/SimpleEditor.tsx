@@ -13,6 +13,7 @@ import {
   configureLink,
   configureMathFormula,
   ContentHelperExtension,
+  MathFormulaView,
   MyKeyboardShortcuts,
   MyTextStyle,
   MyTranslatorExtension,
@@ -21,6 +22,7 @@ import {
   TiptapSubscript,
   TiptapSuperscript,
 } from '@/components/Article/extension';
+import {ArticleEditorMode} from '@/components/Article/extension/articleEditorMode';
 
 import {BubbleToolbarButton, RichTextProvider, TableHandle, useRichTextData,} from '@/components/Article/components';
 
@@ -379,19 +381,21 @@ const SimpleEditor = forwardRef<SimpleEditorRef, SimpleEditorProps>(
             overflow: 'visible',
           }}
         >
-          <EditorContent
-            editor={editor}
-            className={styles.editorContent}
-            style={{
-              scrollbarWidth: showScrollbar ? 'thin' : 'none',
-              minHeight: autoSizeEnabled
-                ? `calc(${minRows}lh + 10px)`
-                : undefined,
-              maxHeight: autoSizeEnabled && maxRows !== undefined
-                ? `calc(${maxRows}lh + 10px)`
-                : undefined,
-            }}
-          />
+          <ArticleEditorMode.Provider value={!readOnly}>
+            <EditorContent
+              editor={editor}
+              className={styles.editorContent}
+              style={{
+                scrollbarWidth: showScrollbar ? 'thin' : 'none',
+                minHeight: autoSizeEnabled
+                  ? `calc(${minRows}lh + 10px)`
+                  : undefined,
+                maxHeight: autoSizeEnabled && maxRows !== undefined
+                  ? `calc(${maxRows}lh + 10px)`
+                  : undefined,
+              }}
+            />
+          </ArticleEditorMode.Provider>
 
           {/* 右侧竖线：鼠标横向拖动，调整编辑器宽度 */}
           {horizontalResizable && (
@@ -434,6 +438,7 @@ const SimpleEditor = forwardRef<SimpleEditorRef, SimpleEditorProps>(
 
         {/* 表格操作手柄 */}
         {!readOnly && <TableHandle editor={editor}/>}
+        <MathFormulaView editor={editor} editable={!readOnly}/>
       </>
     );
   });

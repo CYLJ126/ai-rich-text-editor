@@ -2,7 +2,7 @@ import {i18nText} from '@/utils/i18n';
 import React, {useCallback, useEffect, useRef, useState,} from 'react';
 import {createStyles} from 'antd-style';
 import {CheckOutlined, CloseOutlined, CopyOutlined} from '@ant-design/icons';
-import {Tooltip} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 
 const useStyles = createStyles(({token, css}) => ({
   wrapper: css`
@@ -184,7 +184,9 @@ const FloatingResultView: React.FC<FloatingResultViewProps> = ({
         <div className={styles.header}>
           <span className={styles.label}>{label}</span>
           <div className={styles.actions}>
-            <Tooltip title={copied ? i18nText("app.article.floatingresult.floatingresultview.f4eae5f5") : i18nText("app.article.floatingresult.floatingresultview.2d210a33")} placement="top">
+            <ArticleTooltip
+              title={copied ? i18nText("app.article.floatingresult.floatingresultview.f4eae5f5") : i18nText("app.article.floatingresult.floatingresultview.2d210a33")}
+              placement="top">
               <button
                 className={styles.iconBtn}
                 onClick={handleCopy}
@@ -196,9 +198,9 @@ const FloatingResultView: React.FC<FloatingResultViewProps> = ({
                   <CopyOutlined/>
                 )}
               </button>
-            </Tooltip>
+            </ArticleTooltip>
             <div className={styles.divider}/>
-            <Tooltip title={i18nText("app.article.floatingresult.floatingresultview.4effdc77")} placement="top">
+            <ArticleTooltip title={i18nText("app.article.floatingresult.floatingresultview.4effdc77")} placement="top">
               <button
                 className={styles.iconBtn}
                 onClick={handleClose}
@@ -206,7 +208,7 @@ const FloatingResultView: React.FC<FloatingResultViewProps> = ({
               >
                 <CloseOutlined/>
               </button>
-            </Tooltip>
+            </ArticleTooltip>
           </div>
         </div>
         {/* Content */}

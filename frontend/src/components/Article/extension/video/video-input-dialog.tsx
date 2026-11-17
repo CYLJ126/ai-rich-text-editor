@@ -44,6 +44,7 @@ interface VideoInputDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (attributes: VideoAttributes) => void;
+  attachmentLabel?: string;
 }
 
 export function VideoInputDialog({
@@ -51,6 +52,7 @@ export function VideoInputDialog({
   isOpen,
   onOpenChange,
   onSubmit,
+                                   attachmentLabel,
 }: VideoInputDialogProps) {
   const [attributes, setAttributes] = useState<VideoAttributes>({
     ...DEFAULT_VIDEO_ATTRIBUTES,
@@ -74,14 +76,14 @@ export function VideoInputDialog({
   };
 
   const handleSubmit = () => {
-    const src = attributes.src.trim();
-    if (!src) {
+    const src = attachmentLabel ? '' : attributes.src.trim();
+    if (!attachmentLabel && !src) {
       setError(i18nText("app.article.video.videoinputdialog.b27629e5"));
       return;
     }
 
     const source = resolveVideoSource(src);
-    if (!source.isValid) {
+    if (!attachmentLabel && !source.isValid) {
       setError(source.error ?? i18nText("app.article.video.videoinputdialog.48235d52"));
       return;
     }
@@ -129,7 +131,8 @@ export function VideoInputDialog({
           <span>{i18nText("app.article.video.videoinputdialog.2c31080c")}</span>
           <Input
             id="video-src"
-            value={attributes.src}
+            value={attachmentLabel ?? attributes.src}
+            readOnly={!!attachmentLabel}
             status={error ? 'error' : undefined}
             placeholder={i18nText("app.article.video.videoinputdialog.b98dd22a")}
             autoFocus

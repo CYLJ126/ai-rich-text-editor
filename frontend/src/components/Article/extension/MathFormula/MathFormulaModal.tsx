@@ -1,10 +1,12 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import katex from 'katex';
 import {i18nText} from '@/utils/i18n';
 import 'katex/dist/katex.min.css';
 import {Button, Modal, Radio, Space, Tabs} from 'antd';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import './MathFormulaModal.less';
 import {MATH_SYMBOL_SECTIONS, type MathSymbolItem} from './mathSymbols';
+import {renderMathFormula} from './renderMathFormula';
 
 export type MathFormulaType = 'inline' | 'block';
 
@@ -47,16 +49,17 @@ const MathSymbolTable: React.FC<MathSymbolTableProps> = ({
         return (
           <tr key={`${symbol.latex}-${symbol.description}`}>
             <td>
-              <button
-                type="button"
-                className="math-formula-modal__symbol-button"
-                title={`${symbol.description}（点击插入 ${symbol.latex}）`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onInsert(symbol.latex)}
-              >
-                {/* biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX escapes the input and generates the required formula markup. */}
-                <span dangerouslySetInnerHTML={{__html: symbolHtml}}/>
-              </button>
+              <ArticleTooltip label={`${symbol.description}（点击插入 ${symbol.latex}）`}>
+                <button
+                  type="button"
+                  className="math-formula-modal__symbol-button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => onInsert(symbol.latex)}
+                >
+                  {/* biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX escapes the input and generates the required formula markup. */}
+                  <span dangerouslySetInnerHTML={{__html: symbolHtml}}/>
+                </button>
+              </ArticleTooltip>
             </td>
             <td>
               <code>{symbol.latex}</code>
@@ -111,43 +114,17 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
     initialType as MathFormulaType,
   );
   const [latexCode, setLatexCode] = useState<string>(initialLatex);
-  const [previewHtml, setPreviewHtml] = useState<string>('');
-  const [previewError, setPreviewError] = useState<string>('');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRef = useRef({
     start: initialLatex.length,
     end: initialLatex.length,
   });
 
-  // 渲染预览
-  const renderPreview = useCallback((latex: string, type: MathFormulaType) => {
-    if (!latex.trim()) {
-      setPreviewHtml('');
-      setPreviewError('');
-      return;
-    }
-    try {
-      const html = katex.renderToString(latex, {
-        displayMode: type === 'block',
-        throwOnError: true,
-        output: 'html',
-        trust: true,
-      });
-      setPreviewHtml(html);
-      setPreviewError('');
-    } catch (err: any) {
-      setPreviewHtml('');
-      setPreviewError(
-        err?.message ||
-        i18nText('app.article.mathformula.mathformulamodal.48c97624'),
-      );
-    }
-  }, []);
-
-  // latex 或 type 变化时重新渲染预览
-  useEffect(() => {
-    renderPreview(latexCode, formulaType);
-  }, [latexCode, formulaType, renderPreview]);
+  const latex = latexCode.trim();
+  const {html: previewHtml, error: previewError} = useMemo(
+    () => renderMathFormula(latex, {displayMode: formulaType === 'block', output: 'html'}),
+    [latex, formulaType],
+  );
 
   // 弹窗打开时重置状态
   useEffect(() => {
@@ -199,9 +176,9 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
   );
 
   const handleConfirm = useCallback(() => {
-    if (!latexCode.trim()) return;
-    onConfirm(latexCode.trim(), formulaType);
-  }, [latexCode, formulaType, onConfirm]);
+    if (!latex || previewError) return;
+    onConfirm(latex, formulaType);
+  }, [latex, formulaType, onConfirm, previewError]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -326,7 +303,7 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
             <Button
               type="primary"
               onClick={handleConfirm}
-              disabled={!latexCode.trim()}
+              disabled={!latex || !!previewError}
             >
               {i18nText('app.article.mathformula.mathformulamodal.794a238f')}
             </Button>

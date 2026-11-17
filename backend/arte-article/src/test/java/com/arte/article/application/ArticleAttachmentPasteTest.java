@@ -8,10 +8,12 @@ import com.arte.article.infrastructure.ArticleAttachmentStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.pojo.ArticleContentLimits;
+import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
@@ -26,6 +28,8 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +42,7 @@ import java.util.function.Supplier;
 import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
@@ -51,7 +56,7 @@ import static org.mockito.Mockito.*;
 class ArticleAttachmentPasteTest {
 
     @Test
-    void validatesBothScopesAndCopiesAllFourTypesWithRetryProtection() throws Exception {
+    void validatesBothScopesAndCopiesInlineAndChunkedAttachments() throws Exception {
         try (var db = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
             for (String stage : List.of("ac0", "ac3")) {
                 String ddl = Files.readString(Path.of("scripts/arte-article-" + stage + "-ddl-mysql.sql"))
@@ -67,6 +72,7 @@ class ArticleAttachmentPasteTest {
             var transaction = new TransactionTemplate(new DataSourceTransactionManager(db));
             when(tx.isTransactionActive()).thenReturn(true);
             when(tx.required(any())).thenAnswer(call -> transaction.execute(status -> call.<Supplier<?>>getArgument(0).get()));
+            when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var context = new ArticlePersistenceContext(db, tx);
             var store = new ArticleAttachmentStore(context);
             var articles = new ArticleJdbcStore(context);
@@ -166,7 +172,51 @@ class ArticleAttachmentPasteTest {
             denied.add(ARTICLE_ATTACHMENT_READ);
             assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
                     () -> service.copyForPaste(actor, source, target, meta, ids)).code());
+            denied.clear();
+
+            var decision = mock(AccessDecision.class);
+            when(decision.allowed()).thenReturn(true);
+            when(authorization.check(eq(actor), any())).thenReturn(decision);
+            var objects = mock(ArticlePrivateObjectStore.class);
+            Map<String, byte[]> storedObjects = new HashMap<>();
+            doAnswer(call -> {
+                storedObjects.put(call.getArgument(0), call.getArgument(1));
+                return null;
+            }).when(objects).write(anyString(), any(byte[].class));
+            when(objects.read(anyString(), anyLong())).thenAnswer(call -> storedObjects.get(call.getArgument(0)));
+            var large = new ArticleAttachmentService(store, articles, commands, descriptors, mock(ResourceRegistrationService.class), tx, objects);
+            byte[] video = new byte[9 * 1024 * 1024];
+            new Random(1).nextBytes(video);
+            byte[] header = "....ftyp....".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(header, 0, video, 0, header.length);
+            var upload = new CommandMeta("large-video", "test-large");
+            var ticket = large.ticket(actor, source, upload, "大视频.mp4", "video/mp4", video.length, ArticleAnchors.digest(video)).value();
+            byte[] altered = video.clone();
+            altered[altered.length - 1] ^= 1;
+            assertEquals(ATTACHMENT_UPLOAD_MISMATCH, assertThrows(ArticleFailure.class, () ->
+                    large.complete(actor, source, upload, ticket.id(), new ByteArrayInputStream(altered), altered.length, () -> actor)).code());
+            assertTrue(store.part(ticket.id(), 0).isEmpty());
+            assertEquals("READY", large.complete(actor, source, upload, ticket.id(), new ByteArrayInputStream(video), video.length,
+                    () -> actor).value().state());
+            assertEquals("PENDING_PARTS", store.content(source, ticket.id()).orElseThrow().storage());
+            assertEquals(ArticleAttachmentService.PART_BYTES, store.part(ticket.id(), 0).orElseThrow().payload().length);
+            assertRange(large.download(actor, source, ticket.id(), null, null, null), video);
+
+            String copy = large.copyForPaste(actor, source, target, upload, List.of(ticket.id())).attachments().get(ticket.id()).id();
+            large.processStorage();
+            assertEquals(6, storedObjects.size());
+            assertEquals("EXTERNAL_PARTS", store.content(destination, copy).orElseThrow().storage());
+            assertNull(store.part(copy, 0).orElseThrow().payload());
+            assertRange(large.download(actor, destination, copy, null, null, null), video);
         }
+    }
+
+    private static void assertRange(ArticleAttachmentService.Download file, byte[] video) throws Exception {
+        int boundary = ArticleAttachmentService.PART_BYTES;
+        var range = new ByteArrayOutputStream();
+        assertEquals(video.length, file.size());
+        file.transfer().write(boundary - 10, 20, range);
+        assertArrayEquals(Arrays.copyOfRange(video, boundary - 10, boundary + 10), range.toByteArray());
     }
 
     private record SourceFile(String id, String name, String media, byte[] bytes) {

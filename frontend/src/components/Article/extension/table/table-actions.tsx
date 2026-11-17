@@ -4,6 +4,7 @@ import {App, Popover} from 'antd';
 import {CopyIcon, PaletteIcon, ScissorsIcon, TrashIcon} from 'lucide-react';
 import React, {useEffect, useMemo, useRef} from 'react';
 import {createPortal} from 'react-dom';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {Button} from '@/components/ui/button';
 import {i18nText} from '@/utils/i18n';
 import {TableActionsPlugin, tableActionsPluginKey,} from './table-actions-plugin';
@@ -22,18 +23,20 @@ export interface TableActionItem {
   onClick?: (context: TableActionContext) => boolean | Promise<boolean>;
   popoverContent?: React.ReactNode;
   destructive?: boolean;
+  requiresEdit?: boolean;
 }
 
 export interface TableActionsProps {
   editor: Editor;
   actions: TableActionItem[];
+  editable: boolean;
 }
 
 const TABLE_ACTION_ICON_CLASS =
   'size-4 text-[var(--ant-color-text-tertiary)] dark:text-[var(--ant-color-bg-spotlight)]';
 
 /** Generic table action bar. Add another icon by appending an action item. */
-export const TableActions = ({editor, actions}: TableActionsProps) => {
+export const TableActions = ({editor, actions, editable}: TableActionsProps) => {
   const rootElementRef = useRef<HTMLDivElement | null>(null);
   if (!rootElementRef.current) {
     rootElementRef.current = document.createElement('div');
@@ -58,7 +61,7 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
   }, [editor]);
 
   const runAction = (action: TableActionItem) => {
-    if (!action.onClick) {
+    if (!action.onClick || action.requiresEdit && (!editable || !editor.isEditable)) {
       return;
     }
 
@@ -72,7 +75,7 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
 
   return createPortal(
     <div className="table-actions__group" role="toolbar">
-      {actions.map((action) => {
+      {actions.filter(action => editable || !action.requiresEdit).map((action) => {
         const trigger = (
           <Button
             aria-label={action.label}
@@ -81,7 +84,6 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
             onClick={() => runAction(action)}
             onMouseDown={(event) => event.preventDefault()}
             size="icon"
-            title={action.label}
             type="button"
             variant={action.destructive ? 'destructive' : 'secondary'}
           >
@@ -90,7 +92,7 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
         );
 
         if (!action.popoverContent) {
-          return <React.Fragment key={action.key}>{trigger}</React.Fragment>;
+          return <ArticleTooltip key={action.key} title={action.label}>{trigger}</ArticleTooltip>;
         }
 
         return (
@@ -106,7 +108,9 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
             placement="bottomRight"
             trigger="hover"
           >
-            {trigger}
+            <span className="inline-flex">
+              <ArticleTooltip title={action.label} placement="top">{trigger}</ArticleTooltip>
+            </span>
           </Popover>
         );
       })}
@@ -115,7 +119,7 @@ export const TableActions = ({editor, actions}: TableActionsProps) => {
   );
 };
 
-export const DefaultTableActions = ({editor}: { editor: Editor }) => {
+export const DefaultTableActions = ({editor, editable}: { editor: Editor; editable: boolean }) => {
   const {message} = App.useApp();
   const actions = useMemo<TableActionItem[]>(
     () => [
@@ -137,6 +141,7 @@ export const DefaultTableActions = ({editor}: { editor: Editor }) => {
         key: 'cut',
         label: i18nText('app.article.table.cutTable'),
         icon: <ScissorsIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        requiresEdit: true,
         onClick: async ({editor: currentEditor, tablePos}) => {
           const succeeded = await cutTable(currentEditor, tablePos);
           if (!succeeded) {
@@ -149,6 +154,7 @@ export const DefaultTableActions = ({editor}: { editor: Editor }) => {
         key: 'style',
         label: i18nText('app.article.table.tableStyle'),
         icon: <PaletteIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        requiresEdit: true,
         popoverContent: <TableStylePanel editor={editor}/>,
       },
       {
@@ -172,12 +178,13 @@ export const DefaultTableActions = ({editor}: { editor: Editor }) => {
         label: i18nText('app.article.table.deleteTable'),
         icon: <TrashIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
         destructive: true,
+        requiresEdit: true,
         onClick: ({editor: currentEditor, tablePos}) =>
           deleteTableAt(currentEditor, tablePos),
       },
     ],
-    [message],
+    [editor, message],
   );
 
-  return <TableActions actions={actions} editor={editor}/>;
+  return <TableActions actions={actions} editor={editor} editable={editable}/>;
 };

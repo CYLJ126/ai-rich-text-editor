@@ -1,9 +1,12 @@
 package com.arte.article.contract;
 
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.pojo.platform.Scope;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -35,12 +38,40 @@ public final class ArticleCollaboration {
      * @param start              区间起始位置
      * @param end                区间结束位置
      * @param selectedTextDigest 批注选区文本的摘要
+     * @param additionalSegments 同一线程内后续的段落选区，可为空
      */
-    public record Anchor(long revisionNo, String nodeId, int start, int end, String selectedTextDigest) {
+    public record Anchor(long revisionNo, String nodeId, int start, int end, String selectedTextDigest,
+                         List<AnchorSegment> additionalSegments) {
         public Anchor {
             ArticleContracts.version(revisionNo);
+            new AnchorSegment(nodeId, start, end, selectedTextDigest);
+            additionalSegments = additionalSegments == null ? List.of() : List.copyOf(additionalSegments);
+            if (revisionNo == 0 || additionalSegments.size() >= ArticleContentLimits.defaults().maxNodes()) {
+                throw new IllegalArgumentException("invalid comment anchor");
+            }
+            var nodes = new HashSet<String>();
+            nodes.add(nodeId);
+            for (AnchorSegment segment : additionalSegments) {
+                if (!nodes.add(segment.nodeId())) throw new IllegalArgumentException("duplicate comment anchor node");
+            }
+        }
+
+        public Anchor(long revisionNo, String nodeId, int start, int end, String selectedTextDigest) {
+            this(revisionNo, nodeId, start, end, selectedTextDigest, List.of());
+        }
+
+        public List<AnchorSegment> segments() {
+            var segments = new ArrayList<AnchorSegment>(additionalSegments.size() + 1);
+            segments.add(new AnchorSegment(nodeId, start, end, selectedTextDigest));
+            segments.addAll(additionalSegments);
+            return List.copyOf(segments);
+        }
+    }
+
+    public record AnchorSegment(String nodeId, int start, int end, String selectedTextDigest) {
+        public AnchorSegment {
             ArticleContracts.resourceId(nodeId);
-            if (revisionNo == 0 || start < 0 || end <= start || selectedTextDigest == null
+            if (start < 0 || end <= start || selectedTextDigest == null
                     || !selectedTextDigest.matches("[0-9a-f]{64}")) {
                 throw new IllegalArgumentException("invalid comment anchor");
             }
@@ -85,8 +116,10 @@ public final class ArticleCollaboration {
      * @param thread 批注线程的信息及状态
      * @param comments 当前可见的评论或回复
      * @param checkedRevisionNo 用于校验当前锚点的正式修订号
+     * @param validSegments 当前仍可定位的选区序号，从 0 开始
      */
-    public record Discussion(ThreadView thread, List<Comment> comments, long checkedRevisionNo) {
+    public record Discussion(ThreadView thread, List<Comment> comments, long checkedRevisionNo,
+                             List<Integer> validSegments) {
     }
 
     /**

@@ -60,7 +60,10 @@ create table if not exists arte_article_attachment
     expires_at       datetime(6)                                                       not null comment '上传票据或未引用附件的清理期限（UTC）',
     created_at       datetime(6)                                                       not null comment '创建时间（UTC）',
     payload          longblob                                                          null     comment '数据库保存的附件字节，对象存储回读校验通过后可清除',
-    storage_state    varchar(20)                                       default 'LOCAL' not null comment '字节存储状态：LOCAL 本地、PENDING 待迁移、EXTERNAL 对象存储、DELETE_PENDING 待删除',
+    storage_state varchar
+(
+    20
+) default 'LOCAL' not null comment '字节存储状态：LOCAL、PENDING、EXTERNAL、DELETE_PENDING，另有对应的分块状态',
     storage_retry_at datetime(6)                                                       null     comment '对象存储任务下次可执行的时间（UTC），NULL 表示没有等待时间',
     retired_at       datetime(6)                                                       null     comment '附件退役时间（UTC），未退役时为 NULL',
     retired_by       varchar(256)                                                      null     comment '退役操作的稳定主体或清理任务标识，未退役时为 NULL',
@@ -71,6 +74,35 @@ create table if not exists arte_article_attachment
 )
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '私有附件、上传票据及对象存储状态';
+
+create table if not exists arte_article_attachment_part
+(
+    attachment_id
+    varchar
+(
+    64
+) character set ascii collate ascii_bin not null comment '所属私有附件 ID',
+    part_no int not null comment '从 0 开始的连续分块序号',
+    digest char
+(
+    64
+) character set ascii collate ascii_bin not null comment '分块的 SHA-256 摘要',
+    payload longblob null comment '该分块的原始字节，迁移到对象存储后可清除',
+    primary key
+(
+    attachment_id,
+    part_no
+),
+    foreign key
+(
+    attachment_id
+) references arte_article_attachment
+(
+    id
+)
+    )
+    engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
+    comment '文章私有附件分块';
 
 create table if not exists arte_article_attachment_link
 (

@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
 import React, {useEffect, useMemo, useState} from "react";
 import {Button, Popover, Tag} from "antd";
@@ -108,11 +109,12 @@ const ArticleMetaInfo: React.FC<ArticleMetaInfoProps> = ({
       {/* 居右显示 */}
       <div className="absolute top-px right-0 flex items-center pr-1.25"
            style={{backgroundColor: 'var(--article-meta-background, transparent)'}}>
-        <Tag
-          color={savingStateTag.color}
-          title={savingDetail}
-          style={{marginRight: 12, fontSize: 13, marginTop: 3}}
-        >{i18nText("app.article.article.articlemetainfo.9e428673")}{savingStateTag.label}</Tag>
+        <ArticleTooltip title={savingDetail}>
+          <Tag
+            color={savingStateTag.color}
+            style={{marginRight: 12, fontSize: 13, marginTop: 3}}
+          >{i18nText("app.article.article.articlemetainfo.9e428673")}{savingStateTag.label}</Tag>
+        </ArticleTooltip>
 
         {effectivePermission && <Tag
           style={{marginRight: 12, fontSize: 13, marginTop: 3}}

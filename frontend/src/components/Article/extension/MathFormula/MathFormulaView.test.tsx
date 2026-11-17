@@ -1,4 +1,5 @@
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
+import type {Editor} from '@tiptap/core';
 import React, {StrictMode} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import MathFormulaView from './MathFormulaView';
@@ -46,5 +47,18 @@ describe('MathFormulaView', () => {
 
     expect(onUpdate).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', {name: '保存公式'})).toBeNull();
+  });
+
+  it('uses the current article editor mode and discards a formula dialog when it becomes read-only', () => {
+    const editor = {isEditable: true} as Editor;
+    const {rerender} = render(<MathFormulaView editor={editor} editable/>);
+    const onUpdate = vi.fn();
+    act(() => modalBridge.forEditor(editor)?.openModal('inline', 'x', onUpdate));
+    expect(screen.getByRole('button', {name: '保存公式'})).toBeVisible();
+    rerender(<MathFormulaView editor={editor} editable={false}/>);
+    expect(screen.queryByRole('button', {name: '保存公式'})).toBeNull();
+    act(() => modalBridge.forEditor(editor)?.openModal('inline', 'x', onUpdate));
+    expect(screen.queryByRole('button', {name: '保存公式'})).toBeNull();
+    expect(onUpdate).not.toHaveBeenCalled();
   });
 });

@@ -697,7 +697,9 @@ describe('Article home', () => {
     expect(listDetachedCatalog).not.toHaveBeenCalled();
     fireEvent.click(catalog.getByRole('button', {name: '单独授权'}));
     const folderRow = await catalog.findByRole('button', {name: folder.name});
-    expect(folderRow).toHaveAttribute('title', `单独授权 / ${folder.name}`);
+    fireEvent.mouseEnter(folderRow);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(`单独授权 / ${folder.name}`);
+    fireEvent.mouseLeave(folderRow);
     fireEvent.click(folderRow);
     expect(await catalog.findByRole('button', {name: child.title})).toBeVisible();
     fireEvent.click(catalog.getByRole('button', {name: '下一页'}));

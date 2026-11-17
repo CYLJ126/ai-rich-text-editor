@@ -97,10 +97,7 @@ export const TableActionsPlugin = ({
   };
 
   const sync = (view: EditorView) => {
-    if (!editor.isEditable || editor.isDestroyed) {
-      hide(view);
-      return;
-    }
+    if (editor.isDestroyed) return;
 
     if (hoveredTable && !hoveredTable.isConnected) {
       hoveredTable = null;

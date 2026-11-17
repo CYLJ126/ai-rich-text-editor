@@ -386,7 +386,7 @@ const CellMenuPopover = ({ editor }: { editor: Editor }) => {
 };
 
 // ─── 表格操作菜单 ───
-export const TableHandle = ({ editor }: { editor: Editor | null }) => {
+export const TableHandle = ({editor, editable = true}: { editor: Editor | null; editable?: boolean }) => {
   const columnMenuPluginProps = useMemo(() => {
     if (!editor) {
       return undefined;
@@ -438,22 +438,22 @@ export const TableHandle = ({ editor }: { editor: Editor | null }) => {
   return (
     <>
       {/* hover 或 focus 表格时，显示针对于表格的悬浮操作按钮 */}
-      <DefaultTableActions editor={editor}/>
+      <DefaultTableActions editor={editor} editable={editable}/>
 
-      {columnMenuPluginProps && (
+      {editable && columnMenuPluginProps && (
         <TableMenuHandle pluginProps={columnMenuPluginProps}>
           {/* 列操作菜单 */}
           <ColumnMenuPopover editor={editor} />
         </TableMenuHandle>
       )}
-      {rowMenuPluginProps && (
+      {editable && rowMenuPluginProps && (
         <TableMenuHandle pluginProps={rowMenuPluginProps}>
           {/* 行操作菜单 */}
           <RowMenuPopover editor={editor} />
         </TableMenuHandle>
       )}
 
-      {tableSelectionOverlayProps && (
+      {editable && tableSelectionOverlayProps && (
         <TableSelectionOverlay pluginProps={tableSelectionOverlayProps}>
           {/* 单元格操作菜单 */}
           <CellMenuPopover editor={editor} />

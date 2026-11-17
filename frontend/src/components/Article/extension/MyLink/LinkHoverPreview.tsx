@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {CheckOutlined, CopyOutlined, EditOutlined, ExportOutlined,} from '@ant-design/icons';
 import {Plugin, PluginKey} from '@tiptap/pm/state';
 import type {EditorView} from '@tiptap/pm/view';
@@ -76,36 +77,38 @@ function LinkHoverCard({
       onMouseLeave={onMouseLeave}
       onMouseDown={(event) => event.preventDefault()}
     >
-      <span className="min-w-0 flex-1 truncate" dir="ltr" title={href}>
-        {href}
-      </span>
-      <button
-        className={iconButtonClass}
-        type="button"
-        title={copyTitle}
-        aria-label={copyTitle}
-        onClick={copyLink}
-      >
-        {copyStatus === 'copied' ? <CheckOutlined/> : <CopyOutlined/>}
-      </button>
-      <button
-        className={iconButtonClass}
-        type="button"
-        title={i18nText('app.article.mylink.5af302ba')}
-        aria-label={i18nText('app.article.mylink.5af302ba')}
-        onClick={onEdit}
-      >
-        <EditOutlined/>
-      </button>
-      <button
-        className={iconButtonClass}
-        type="button"
-        title={i18nText('app.article.mylink.dd733b5e')}
-        aria-label={i18nText('app.article.mylink.dd733b5e')}
-        onClick={() => window.open(href, '_blank', 'noopener,noreferrer')}
-      >
-        <ExportOutlined/>
-      </button>
+      <ArticleTooltip title={href}>
+        <span className="min-w-0 flex-1 truncate" dir="ltr">
+          {href}
+        </span>
+      </ArticleTooltip>
+      <ArticleTooltip label={copyTitle}>
+        <button
+          className={iconButtonClass}
+          type="button"
+          onClick={copyLink}
+        >
+          {copyStatus === 'copied' ? <CheckOutlined/> : <CopyOutlined/>}
+        </button>
+      </ArticleTooltip>
+      <ArticleTooltip label={i18nText('app.article.mylink.5af302ba')}>
+        <button
+          className={iconButtonClass}
+          type="button"
+          onClick={onEdit}
+        >
+          <EditOutlined/>
+        </button>
+      </ArticleTooltip>
+      <ArticleTooltip label={i18nText('app.article.mylink.dd733b5e')}>
+        <button
+          className={iconButtonClass}
+          type="button"
+          onClick={() => window.open(href, '_blank', 'noopener,noreferrer')}
+        >
+          <ExportOutlined/>
+        </button>
+      </ArticleTooltip>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import {i18nText} from '@/utils/i18n';
 import React, {type FC} from 'react';
-import {Card, Checkbox, Tooltip, Typography} from "antd";
+import {Card, Checkbox, Typography} from "antd";
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {createStyles} from "antd-style";
 import {ActiveSelectedInfo, ArticleType} from "@/types/rt.type";
 import {Dayjs} from "dayjs";
@@ -225,16 +226,16 @@ const ArticleCard: FC<ArticleCardProps> = (props) => {
     title={title || i18nText("app.article.article.articlecard.90c2ecec")}
     className={`w-full ${styles.minimalistsCard} `}
     extra={<div className="flex items-center gap-1">
-      <Tooltip title={i18nText("app.article.article.articlecard.4ff7fa02")}>
+      <ArticleTooltip title={i18nText("app.article.article.articlecard.4ff7fa02")}>
         <Checkbox onChange={(e) => {
           onArticleSelect?.({checked: e.target.checked, articleId: id, chunkId});
         }}/>
-      </Tooltip>
-      <Tooltip title={i18nText("app.article.article.articlecard.cf59b962")}>
+      </ArticleTooltip>
+      <ArticleTooltip title={i18nText("app.article.article.articlecard.cf59b962")}>
         <ExportOutlined
           style={{fontSize: 16, color: 'var(--ant-color-border)'}}
           onClick={handleOpenArticle}/>
-      </Tooltip>
+      </ArticleTooltip>
     </div>}>
     <ArticlePopover
       width={500}

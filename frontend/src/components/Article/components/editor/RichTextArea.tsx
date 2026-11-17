@@ -1,6 +1,6 @@
 import {i18nText} from '@/utils/i18n';
 import UniqueID from '@tiptap/extension-unique-id';
-import type { Editor } from '@tiptap/core';
+import type {Editor} from '@tiptap/core';
 import {EditorContent, useEditor} from '@tiptap/react';
 import dayjs from 'dayjs';
 import React, {useCallback, useEffect, useMemo, useRef} from 'react';
@@ -266,8 +266,8 @@ const RichTextArea: React.FC<RichTextAreaProps> = ({
             enabled={visible}
             canReplace={operationMode === 'edit'}
           />
-          <MathFormulaView />
-          {operationMode === 'edit' && <TableHandle editor={editor} />}
+          <MathFormulaView editor={editor} editable={operationMode === 'edit'}/>
+          <TableHandle editor={editor} editable={operationMode === 'edit'}/>
           {/* 悬浮按钮 */}
           {(operationMode === 'edit' || operationMode === 'revise') && (
             <BubbleToolbarButton

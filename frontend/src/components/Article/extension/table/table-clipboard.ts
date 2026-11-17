@@ -93,6 +93,7 @@ export const copyTableAsMarkdown = async (editor: Editor, tablePos: number) => {
 };
 
 export const deleteTableAt = (editor: Editor, tablePos: number) => {
+  if (editor.isDestroyed || !editor.isEditable) return false;
   const tableNode = getTableNode(editor, tablePos);
   if (!tableNode) {
     return false;
@@ -108,6 +109,9 @@ export const deleteTableAt = (editor: Editor, tablePos: number) => {
 };
 
 export const cutTable = async (editor: Editor, tablePos: number) => {
+  if (!editor.isEditable) return false;
+  const tableNode = getTableNode(editor, tablePos);
+  if (!tableNode) return false;
   const copied = await copyTable(editor, tablePos);
-  return copied ? deleteTableAt(editor, tablePos) : false;
+  return copied && getTableNode(editor, tablePos) === tableNode && deleteTableAt(editor, tablePos);
 };

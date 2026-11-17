@@ -1,6 +1,6 @@
 import {i18nText} from '@/utils/i18n';
 import {CaretDownOutlined, CaretRightOutlined, MenuOutlined,} from '@ant-design/icons';
-import {Tooltip} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {createStyles} from 'antd-style';
 import type {Editor, EditorEvents} from '@tiptap/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
@@ -226,7 +226,7 @@ const TocItemRow: React.FC<TocItemRowProps> = React.memo(
     const paddingLeft = 8 + depth * 12;
 
     return (
-      <Tooltip title={item.text} placement="right" mouseEnterDelay={0.8}>
+      <ArticleTooltip title={item.text} placement="right" mouseEnterDelay={0.8}>
         <div
           className={cx(styles.itemRow, isActive && styles.itemRowActive)}
           data-toc-id={item.id}
@@ -260,7 +260,7 @@ const TocItemRow: React.FC<TocItemRowProps> = React.memo(
             {item.text}
           </span>
         </div>
-      </Tooltip>
+      </ArticleTooltip>
     );
   },
 );

@@ -9,7 +9,9 @@ import {Button, Input, Popover} from 'antd';
 import {createStyles} from 'antd-style';
 import {common} from 'lowlight';
 import {useEffect, useMemo, useState} from 'react';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
+import {useArticleNodeEditable} from '../articleEditorMode';
 
 const useStyles = createStyles(({ css, token }) => ({
   wrapper: css`
@@ -29,12 +31,11 @@ const useStyles = createStyles(({ css, token }) => ({
     border-bottom: 1px solid #414e65;
   `,
 
-  langTrigger: css`
+  langLabel: css`
     display: flex;
     align-items: center;
     gap: 4px;
     color: #9ca3af;
-    cursor: pointer;
     font-size: 13px;
     padding: 2px 6px;
     border-radius: 4px;
@@ -42,9 +43,13 @@ const useStyles = createStyles(({ css, token }) => ({
     background: transparent;
     transition: color 0.2s, background 0.2s;
 
-    &:hover {
-      color: #f3f4f6;
-      background: #374151;
+    &:is(button) {
+      cursor: pointer;
+
+      &:hover {
+        color: #f3f4f6;
+        background: #374151;
+      }
     }
   `,
 
@@ -187,6 +192,7 @@ const CodeBlockView = ({
   getPos,
 }: ReactNodeViewProps) => {
   const { styles: s, cx } = useStyles();
+  const editable = useArticleNodeEditable(editor);
 
   const [search, setSearch] = useState('');
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -214,6 +220,10 @@ const CodeBlockView = ({
     }
   }, [canFold]);
 
+  useEffect(() => {
+    if (!editable) setPopoverOpen(false);
+  }, [editable]);
+
   const languageClassPrefix =
     extension.options.languageClassPrefix ?? 'language-';
   const language: string = node.attrs.language ?? 'plaintext';
@@ -237,6 +247,7 @@ const CodeBlockView = ({
 
   // 删除节点
   const handleDelete = () => {
+    if (!editable || !editor.isEditable) return;
     const pos = getPos();
     if (pos === undefined) return;
     editor
@@ -251,6 +262,7 @@ const CodeBlockView = ({
 
   // 切换语言
   const handleSelectLanguage = (lang: string) => {
+    if (!editable || !editor.isEditable) return;
     editor
       .chain()
       .focus(undefined, { scrollIntoView: false })
@@ -298,7 +310,7 @@ const CodeBlockView = ({
         {/* 顶栏 */}
         <div className={s.header}>
           {/* 语言选择器 */}
-          <Popover
+          {editable ? <Popover
             open={popoverOpen}
             onOpenChange={(open) => {
               setPopoverOpen(open);
@@ -310,51 +322,54 @@ const CodeBlockView = ({
             styles={{ container: { padding: 0 } }}
             arrow={false}
           >
-            <button className={s.langTrigger} type="button">
+            <button className={s.langLabel} type="button">
               <span>{language}</span>
               <DownOutlined style={{ fontSize: 11 }} />
             </button>
-          </Popover>
+          </Popover> : <span className={s.langLabel}>{language}</span>}
 
           {/* 右侧操作按钮 */}
           <div className={s.headerActions}>
             {/* 复制 */}
-            <Button
-              type="text"
-              size="small"
-              className={s.iconBtn}
-              disabled={isCopied}
-              onClick={handleCopy}
-              icon={
-                isCopied ? (
-                  <CheckOutlined style={{ color: '#4ade80' }} />
-                ) : (
-                  <CopyOutlined />
-                )
-              }
-              title={i18nText('app.article.code.copy')}
-            />
-            {/* 删除 */}
-            <Button
-              type="text"
-              size="small"
-              className={s.iconBtn}
-              onClick={handleDelete}
-              icon={<DeleteOutlined />}
-              title={i18nText('app.article.code.delete')}
-            />
-            {/* 展开收起 */}
-            {canFold && (
+            <ArticleTooltip label={i18nText('app.article.code.copy')} wrapTrigger>
               <Button
                 type="text"
                 size="small"
                 className={s.iconBtn}
-                onClick={() => {
-                  setFoldFlag(!foldFlag);
-                }}
-                icon={isFolded ? <DownOutlined/> : <UpOutlined/>}
-                title={i18nText('app.article.code.fold')}
+                disabled={isCopied}
+                onClick={handleCopy}
+                icon={
+                  isCopied ? (
+                    <CheckOutlined style={{color: '#4ade80'}}/>
+                  ) : (
+                    <CopyOutlined/>
+                  )
+                }
               />
+            </ArticleTooltip>
+            {/* 删除 */}
+            {editable && <ArticleTooltip label={i18nText('app.article.code.delete')}>
+              <Button
+                type="text"
+                size="small"
+                className={s.iconBtn}
+                onClick={handleDelete}
+                icon={<DeleteOutlined/>}
+              />
+            </ArticleTooltip>}
+            {/* 展开收起 */}
+            {canFold && (
+              <ArticleTooltip label={i18nText('app.article.code.fold')}>
+                <Button
+                  type="text"
+                  size="small"
+                  className={s.iconBtn}
+                  onClick={() => {
+                    setFoldFlag(!foldFlag);
+                  }}
+                  icon={isFolded ? <DownOutlined/> : <UpOutlined/>}
+                />
+              </ArticleTooltip>
             )}
           </div>
         </div>

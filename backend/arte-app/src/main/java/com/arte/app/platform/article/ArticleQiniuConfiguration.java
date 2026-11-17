@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Arrays;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
@@ -85,24 +86,45 @@ public class ArticleQiniuConfiguration {
 
         @Override
         public byte[] read(String key, long expectedSize) {
+            return readRequest(key, expectedSize).read();
+        }
+
+        @Override
+        public Optional<ReadRequest> prepareRead(String key, long expectedSize) {
+            return Optional.of(readRequest(key, expectedSize));
+        }
+
+        private QiniuRead readRequest(String key, long expectedSize) {
             requireKey(key);
             if (expectedSize < 1 || expectedSize > 8 * 1024 * 1024) {
                 throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
             }
             String url = auth.privateDownloadUrl(origin + "/" + key, 30);
             Request request = new Request.Builder().url(url).header("Accept-Encoding", "identity").build();
-            try (Response response = DOWNLOAD.newCall(request).execute()) {
-                ResponseBody body = response.body();
-                if (response.code() != 200 || body == null || body.contentLength() >= 0 && body.contentLength() != expectedSize) {
+            return new QiniuRead(DOWNLOAD.newCall(request), expectedSize);
+        }
+
+        private record QiniuRead(Call call, long expectedSize) implements ReadRequest {
+            @Override
+            public byte[] read() {
+                try (Response response = call.execute()) {
+                    ResponseBody body = response.body();
+                    if (response.code() != 200 || body == null || body.contentLength() >= 0 && body.contentLength() != expectedSize) {
+                        throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                    }
+                    byte[] payload = body.byteStream().readNBytes((int) expectedSize + 1);
+                    if (payload.length != expectedSize) {
+                        throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                    }
+                    return payload;
+                } catch (IOException exception) {
                     throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
                 }
-                byte[] payload = body.byteStream().readNBytes((int) expectedSize + 1);
-                if (payload.length != expectedSize) {
-                    throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
-                }
-                return payload;
-            } catch (IOException exception) {
-                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+            }
+
+            @Override
+            public void cancel() {
+                call.cancel();
             }
         }
 

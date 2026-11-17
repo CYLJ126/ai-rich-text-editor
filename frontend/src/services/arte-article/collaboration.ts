@@ -1,15 +1,20 @@
 import {currentAiCredential} from '@/services/arte-ai/request';
+import sha from 'sha.js';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_API, type ArticleScope} from './contract';
 import type {Container} from './organization';
 import {articlePost, type ArticleTarget} from './writing';
 
-export interface Anchor {
-  revisionNo: number;
+export interface AnchorSegment {
   nodeId: string;
   start: number;
   end: number;
   selectedTextDigest: string;
+}
+
+export interface Anchor extends AnchorSegment {
+  revisionNo: number;
+  additionalSegments?: AnchorSegment[];
 }
 
 export interface Comment {
@@ -32,6 +37,7 @@ export interface Discussion {
   };
   comments: Comment[];
   checkedRevisionNo: number;
+  validSegments?: number[];
 }
 
 export interface Attachment {
@@ -181,11 +187,23 @@ function uploadMediaType(file: File) {
   return fromName ?? (supportedMedia.has(type) ? type : 'application/octet-stream');
 }
 
+export const ARTICLE_MAX_ATTACHMENT_BYTES = 512 * 1024 * 1024;
+
+async function attachmentDigest(file: File): Promise<string> {
+  if (file.size <= 8 * 1024 * 1024) return digest(await file.arrayBuffer());
+  const checksum = sha('sha256');
+  const step = 1024 * 1024;
+  for (let offset = 0; offset < file.size; offset += step) {
+    checksum.update(new Uint8Array(await file.slice(offset, offset + step).arrayBuffer()));
+  }
+  return checksum.digest('hex');
+}
+
 export async function uploadAttachment(scope: ArticleScope, file: File): Promise<Attachment> {
-  if (!file.size || file.size > 8 * 1024 * 1024) throw new Error('附件大小必须在 1 字节至 8 MiB 之间');
+  if (!file.size || file.size > ARTICLE_MAX_ATTACHMENT_BYTES) throw new Error('附件大小必须在 1 字节至 512 MiB 之间');
   const mediaType = uploadMediaType(file);
   const uploaded = await collaborationWrite<Attachment>('attachments/createUpload', {
-    scope, name: file.name, mediaType, size: file.size, digest: await digest(await file.arrayBuffer()),
+    scope, name: file.name, mediaType, size: file.size, digest: await attachmentDigest(file),
   });
   const ready = await authenticated('attachments/completeUpload', scope, {id: uploaded.value.id}, undefined,
     file, uploaded.operationId);
@@ -197,7 +215,7 @@ export async function readAttachment(target: ArticleTarget, id: string, revision
   const response = await authenticated('attachments/read', target.scope, {
     id, articleId: target.articleId, revision: String(revision), ...(draftId ? {draftId} : {}),
   }, signal);
-  return response.blob();
+  return attachmentBlob(response);
 }
 
 export type PastedAttachments = Record<string, Pick<Attachment, 'id' | 'mediaType'>>;
@@ -210,7 +228,18 @@ export async function copyAttachmentsForPaste(source: ArticleScope, target: Arti
 
 export async function readIndependentAttachment(scope: ArticleScope, id: string, signal?: AbortSignal): Promise<Blob> {
   const response = await authenticated('attachments/read', scope, {id}, signal);
-  return response.blob();
+  return attachmentBlob(response);
+}
+
+async function attachmentBlob(response: Response) {
+  const blob = await response.blob();
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('Content-Disposition') ?? '')?.[1];
+  if (!encoded) return blob;
+  try {
+    return new File([blob], decodeURIComponent(encoded), {type: blob.type});
+  } catch {
+    return blob;
+  }
 }
 
 export async function previewImport(scope: ArticleScope, file: File, format: FileFormat): Promise<ImportPreview> {

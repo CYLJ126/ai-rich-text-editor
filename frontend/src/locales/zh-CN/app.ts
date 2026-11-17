@@ -1319,6 +1319,14 @@ export default {
   'app.article.mathformula.mathformulamodal.c4397fd5': '求和',
   'app.article.mathformula.mathformulamodal.e74c03ef': 'LaTeX 代码：',
   'app.article.mathformula.mathformulamodal.fe95a273': '取消',
+  'app.article.mathformula.block.copy': '复制 LaTeX',
+  'app.article.mathformula.block.collapse': '收起公式',
+  'app.article.mathformula.block.expand': '展开公式',
+  'app.article.mathformula.block.copied': '已复制 LaTeX',
+  'app.article.mathformula.block.editInPlace': '原位编辑公式',
+  'app.article.mathformula.block.latexLabel': '公式 LaTeX 文本',
+  'app.article.mathformula.block.invalid': 'LaTeX 格式有误，请修正后继续。',
+  'app.article.mathformula.block.restore': '恢复原公式',
 
   // components/Article/extension/mermaid/mermaid-input-dialog.tsx
   'app.article.mermaid.mermaidinputdialog.12bb7e7c': '插入',
@@ -1330,6 +1338,8 @@ export default {
 
   // components/Article/extension/mermaid/mermaid-view.tsx
   'app.article.mermaid.mermaidview.043407b5': 'Mermaid 渲染错误',
+  'app.article.mermaid.mermaidview.edit': '编辑 Mermaid 图表',
+  'app.article.mermaid.mermaidview.delete': '删除 Mermaid 图表',
 
   // components/Article/extension/MyLink/index.ts
   'app.article.mylink.09d2505a': '显示文本',
@@ -1415,6 +1425,8 @@ export default {
   'app.article.video.videoview.8c50b675': '拖动右上角调整视频大小',
   'app.article.video.videoview.b2b00143': '拖动右下角调整视频大小',
   'app.article.video.videoview.fceb4604': '删除视频',
+  'app.article.video.videoview.downloadAttachment': '下载视频附件',
+  'app.article.video.videoview.downloadVideo': '下载视频',
 
   // components/Article/RichTextEditor.tsx
   'app.article.article.richtexteditor.hideSideMenu': '隐藏左侧菜单',

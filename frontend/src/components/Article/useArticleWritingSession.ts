@@ -648,6 +648,8 @@ export function useArticleWritingSession(
   }
 
   return {
+    savedFormalRevision: () => isCurrent() && !state.draft && !state.dirty && !state.pending && !state.markdown
+      ? state.revisionNo : undefined,
     model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
     documentIssuePath: status === 'failed' && documentIssue?.generation === model.generation ? documentIssue.path : undefined,
     retry,

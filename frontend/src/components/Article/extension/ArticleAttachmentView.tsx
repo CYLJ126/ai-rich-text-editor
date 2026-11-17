@@ -1,6 +1,6 @@
 import {type NodeViewProps, NodeViewWrapper} from '@tiptap/react';
 import {useContext, useEffect, useRef, useState} from 'react';
-import {ArticleAttachmentContext, useAttachmentUrl} from './articleAttachmentMedia';
+import {ArticleAttachmentContext} from './articleAttachmentMedia';
 import {AudioView} from './audio/audio-view';
 import {ImageView} from './image/image-view';
 import {VideoView} from './video/video-view';
@@ -14,10 +14,8 @@ export function ArticleAttachmentView(props: NodeViewProps) {
     </NodeViewWrapper>;
   }
   if (props.node.type.name === 'image') return <ImageView {...props} ref={ref}/>;
-  if (id) return <ReferencedMedia id={id} type={props.node.type.name}/>;
   return props.node.type.name === 'audio' ? <AudioView {...props} ref={ref}/> : <VideoView {...props} ref={ref}/>;
 }
-
 export function ArticleFileDownload({id, name}: { id: string | null | undefined; name: string }) {
   const load = useContext(ArticleAttachmentContext)?.load;
   const request = useRef<AbortController>(null);
@@ -56,13 +54,4 @@ export function ArticleFileDownload({id, name}: { id: string | null | undefined;
                           onClick={() => void download()}>{name}</button> : `［附件：${name}］`}
     {failed && <span role="alert"> · 附件当前不可下载</span>}
   </span>;
-}
-
-function ReferencedMedia({id, type}: { id: string; type: string }) {
-  const {url, loading} = useAttachmentUrl(useContext(ArticleAttachmentContext)?.load, id);
-  return <NodeViewWrapper contentEditable={false} data-article-attachment={id}>
-    {!url ? <span>{loading ? '正在读取附件…' : '附件当前不可读'}</span>
-      : type === 'audio' ? <audio src={url} controls preload="metadata"/>
-        : <video src={url} controls preload="metadata" className="max-w-full"/>}
-  </NodeViewWrapper>;
 }

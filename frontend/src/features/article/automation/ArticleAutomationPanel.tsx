@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {Alert, Button, Drawer, Input, Select, Space, Tag} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import type {ChatTestConfig} from '@/features/ainew/config';
@@ -539,15 +540,15 @@ export default function ArticleAutomationPanel({
             value={currency}
             onChange={(event) => setCurrency(event.target.value.toUpperCase())}
           />
-          <Input
-            aria-label="任务时限（秒）"
-            title="任务时限（秒）"
-            type="number"
-            min={15}
-            max={3600}
-            value={timeout}
-            onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
-          />
+          <ArticleTooltip label="任务时限（秒）">
+            <Input
+              type="number"
+              min={15}
+              max={3600}
+              value={timeout}
+              onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+            />
+          </ArticleTooltip>
           {kind === 'REVIEW_AGENT' && (
             <Select
               aria-label="最大步骤数"

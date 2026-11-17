@@ -1,6 +1,7 @@
 import {i18nText} from '@/utils/i18n';
 import {CloudDownloadOutlined} from '@ant-design/icons';
-import {Button, Input, InputNumber, Modal, theme, Tooltip, Typography} from 'antd';
+import {Button, Input, InputNumber, Modal, theme, Typography} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {useEffect, useRef, useState} from 'react';
 import {isAbsoluteHttpUrl} from '../MyLink/linkUrl';
 
@@ -172,10 +173,10 @@ export function ImageInputDialog({
               onPressEnter={handleSubmit}
             />
             {onImport &&
-              <Tooltip title="导入为文章附件" autoAdjustOverflow={false} placement="bottom">
+              <ArticleTooltip title="导入为文章附件" autoAdjustOverflow={false} placement="bottom">
                 <Button icon={<CloudDownloadOutlined/>} loading={importing}
                         aria-label="导入为文章附件" onClick={() => void importImage()}/>
-              </Tooltip>}
+              </ArticleTooltip>}
           </div>
           {imported && <div role="status" className="rounded px-2 py-1"
                             style={{color: token.colorSuccessText, backgroundColor: token.colorSuccessBg}}>

@@ -1,3 +1,5 @@
+import type {Editor} from '@tiptap/core';
+
 export type MathFormulaType = 'inline' | 'block';
 
 export interface ModalBridgeHandler {
@@ -8,7 +10,8 @@ export interface ModalBridgeHandler {
   ) => void;
 }
 
-// 挂到 window 上，彻底避免多实例问题
+const articleHandlers = new WeakMap<Editor, ModalBridgeHandler>();
+
 declare global {
   interface Window {
     __mathFormulaModalBridge__: ModalBridgeHandler | null;
@@ -20,6 +23,15 @@ if (typeof window !== 'undefined') {
 }
 
 const modalBridge = {
+  forEditor(editor: Editor) {
+    return articleHandlers.get(editor) ?? this.handler;
+  },
+  register(editor: Editor, handler: ModalBridgeHandler) {
+    articleHandlers.set(editor, handler);
+    return () => {
+      articleHandlers.delete(editor);
+    };
+  },
   get handler(): ModalBridgeHandler | null {
     return typeof window !== 'undefined' ? window.__mathFormulaModalBridge__ : null;
   },

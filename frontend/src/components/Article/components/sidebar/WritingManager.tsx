@@ -1,5 +1,6 @@
 import {i18nText} from '@/utils/i18n';
-import {Flex, InputNumber, message, Tooltip, Typography} from 'antd';
+import {Flex, InputNumber, message, Typography} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import React, {forwardRef, useCallback, useEffect, useMemo, useState,} from 'react';
 import {ModelSelector} from '@/components';
 import {useArticleInfoStore, useEditorStore} from '@/components/Article';
@@ -156,11 +157,11 @@ const WritingManager = forwardRef<WritingManagerRef, WritingManagerProps>(
           <ModelSelector width="100%" onSelect={handleModelSelect} />
           <CharacterCount characterCount={characterCount} />
           <Flex align="center" justify="space-between" className="w-full">
-            <Tooltip title={i18nText("app.article.sidebar.writingmanager.91c75304")}>
+            <ArticleTooltip title={i18nText("app.article.sidebar.writingmanager.91c75304")}>
               <Text type="secondary" className="text-sm whitespace-nowrap">
                 {i18nText("app.article.sidebar.writingmanager.dd1ba7a2")}
               </Text>
-            </Tooltip>
+            </ArticleTooltip>
             <InputNumber
               min={0}
               max={characterCount}

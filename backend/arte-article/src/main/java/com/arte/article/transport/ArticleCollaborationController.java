@@ -15,6 +15,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -292,9 +293,9 @@ public class ArticleCollaborationController {
     /** 上传字节并确认附件元数据。 */
     @PostMapping(path = "/attachments/completeUpload", consumes = "application/octet-stream")
     public ResultContext<?> completeUpload(@RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
-                                           @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) {
-        byte[] bytes = read(request, ArticleAttachmentService.MAX_BYTES);
-        return mutate(actor -> attachments.complete(actor, new Scope(tenantId, workspaceId), meta(key), id, bytes));
+                                           @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) throws IOException {
+        return ResultContext.success(attachments.complete(actors.currentActor(), new Scope(tenantId, workspaceId), meta(key),
+                id, request.getInputStream(), request.getContentLengthLong(), actors::currentActorInTransaction));
     }
 
     /** 从经校验的远程地址导入图片。 */
@@ -321,21 +322,13 @@ public class ArticleCollaborationController {
 
     /** 按正文引用读取授权附件。 */
     @GetMapping("/attachments/read")
-    public ResponseEntity<byte[]> attachment(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
-                                             @RequestParam(required = false) String articleId, @RequestParam(required = false) Long revision,
-                                             @RequestParam(required = false) String draftId, @RequestHeader(name = "Range", required = false) String range) {
+    public void attachment(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
+                           @RequestParam(required = false) String articleId, @RequestParam(required = false) Long revision,
+                           @RequestParam(required = false) String draftId, @RequestHeader(name = "Range", required = false) String range,
+                           HttpServletResponse response) throws IOException {
         Scope scope = new Scope(tenantId, workspaceId);
-        TrustedActor actor = actors.currentActor();
-        Binary binary;
-        if (articleId == null && revision == null && draftId == null) {
-            binary = attachments.independent(actor, scope, id);
-        } else {
-            if (articleId == null || revision == null) {
-                throw new IllegalArgumentException("attachment reference required");
-            }
-            binary = attachments.referenced(actor, new Target(scope, articleId), id, revision, draftId);
-        }
-        return ArticleBinaryResponse.file(binary, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(binary.mediaType()));
+        var file = attachments.download(actors.currentActor(), scope, id, articleId, revision, draftId);
+        ArticleBinaryResponse.write(file, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(file.mediaType()), response);
     }
 
     /** 预览导入内容及格式提示。 */

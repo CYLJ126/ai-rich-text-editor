@@ -77,14 +77,16 @@ public final class ArticleCollaborationService {
         return transactions.readOnly(() -> {
             requireRead(actor, target);
             long revisionNo = head(target, false).view().revisionNo();
-            String canonical = revision(target, revisionNo).view().document().canonicalJson();
+            var document = ArticleAnchors.document(revision(target, revisionNo).view().document().canonicalJson());
             List<ThreadView> threads = selectedThreadId == null
                     ? store.threads(target, (int) page.size(), (page.current() - 1) * page.size())
                     : List.of(thread(target, selectedThreadId, false));
-            return threads.stream()
-                    .map(thread -> new Discussion(new ThreadView(thread.id(), target, thread.anchor(), thread.creator(),
-                            thread.state(), !ArticleAnchors.matches(thread.anchor(), canonical), thread.version(),
-                            thread.createdAt()), store.comments(target, thread.id(), 50, 0), revisionNo)).toList();
+            return threads.stream().map(thread -> {
+                List<Integer> valid = ArticleAnchors.validSegments(thread.anchor(), document);
+                return new Discussion(new ThreadView(thread.id(), target, thread.anchor(), thread.creator(),
+                        thread.state(), valid.size() != thread.anchor().additionalSegments().size() + 1,
+                        thread.version(), thread.createdAt()), store.comments(target, thread.id(), 50, 0), revisionNo, valid);
+            }).toList();
         });
     }
 
@@ -371,8 +373,13 @@ public final class ArticleCollaborationService {
 
     private static List<String> anchorFields(Anchor anchor) {
         Objects.requireNonNull(anchor);
-        return List.of(Long.toString(anchor.revisionNo()), anchor.nodeId(), Integer.toString(anchor.start()),
-                Integer.toString(anchor.end()), anchor.selectedTextDigest());
+        var fields = new ArrayList<String>();
+        fields.add(Long.toString(anchor.revisionNo()));
+        for (AnchorSegment segment : anchor.segments()) {
+            fields.addAll(List.of(segment.nodeId(), Integer.toString(segment.start()), Integer.toString(segment.end()),
+                    segment.selectedTextDigest()));
+        }
+        return fields;
     }
 
     private static String commentBody(String input) {

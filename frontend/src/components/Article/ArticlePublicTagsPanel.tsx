@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {Alert, Button, Tag} from 'antd';
 import {type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {workspaceConfigurationLocation} from '@/features/configuration/configurationLocation';
@@ -210,19 +211,20 @@ export function ArticlePublicTagsPanel({
       <section aria-label="已选标签"
                className="flex min-h-10 shrink-0 flex-wrap gap-1 rounded-md border border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-fill-quaternary)] p-2">
         {binding.tags.map((tag, index) =>
-          <Tag key={tag.id} variant="solid" color={getColorByIndex(index)} className="m-0 max-w-full break-all"
-               style={{whiteSpace: 'normal'}}
-               title={tag.path.map(item => item.name).join(' / ')}>
-            {onFilter ? <button type="button" disabled={busy || !!pending}
-                                className="max-w-full cursor-pointer break-all border-0 bg-transparent p-0 text-inherit"
-                                onClick={() => onFilter({scope, tagId: tag.id})}>{tag.name}</button> : tag.name}
-            {tag.path.length > 0 && !editable && <small> · {tag.path.map(item => item.name).join(' / ')}</small>}
-            {tag.state === 'ARCHIVED' && ' · 已归档'}
-            {editable && <button type="button" aria-label={`移除标签 ${tag.name}`}
-                                 className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-inherit disabled:opacity-50"
-                                 disabled={blocked || dictionaryLocked || !!bindingDisabled}
-                                 onClick={() => toggle(tag, false)}>×</button>}
-          </Tag>)}
+          <ArticleTooltip key={tag.id} title={tag.path.map(item => item.name).join(' / ')}>
+            <Tag variant="solid" color={getColorByIndex(index)} className="m-0 max-w-full break-all"
+                 style={{whiteSpace: 'normal'}}>
+              {onFilter ? <button type="button" disabled={busy || !!pending}
+                                  className="max-w-full cursor-pointer break-all border-0 bg-transparent p-0 text-inherit"
+                                  onClick={() => onFilter({scope, tagId: tag.id})}>{tag.name}</button> : tag.name}
+              {tag.path.length > 0 && !editable && <small> · {tag.path.map(item => item.name).join(' / ')}</small>}
+              {tag.state === 'ARCHIVED' && ' · 已归档'}
+              {editable && <button type="button" aria-label={`移除标签 ${tag.name}`}
+                                   className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-inherit disabled:opacity-50"
+                                   disabled={blocked || dictionaryLocked || !!bindingDisabled}
+                                   onClick={() => toggle(tag, false)}>×</button>}
+            </Tag>
+          </ArticleTooltip>)}
       </section>
       {editable && bindingDisabled && <span>{bindingDisabled}</span>}
       {editable && <WorkspaceTagsPanel scope={scope} authorityRevision={`${accountId}:${treeRevision}`} active={active}

@@ -2,7 +2,7 @@ import {_rs as notifySplitterResize} from '@rc-component/resize-observer/lib/uti
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {Editor} from '@tiptap/core';
 import {request} from '@umijs/max';
-import {ConfigProvider} from 'antd';
+import {App, ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
@@ -526,7 +526,11 @@ describe('原版文章内容页', () => {
     fireEvent.click(await drafts.findByRole('button', {name: '保留草稿并返回正式版'}));
     expect(await drafts.findByRole('button', {name: '继续编辑'})).toBeInTheDocument();
     expect(await drafts.findByText('草稿 D1')).toBeInTheDocument();
-    expect(drafts.getByTitle('最近同步时间')).toHaveAttribute('datetime', detail.article.updatedAt);
+    const lastSync = drafts.getByText(new Date(detail.article.updatedAt).toLocaleString('zh-CN'));
+    expect(lastSync).toHaveAttribute('datetime', detail.article.updatedAt);
+    fireEvent.mouseEnter(lastSync);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('最近同步时间');
+    fireEvent.mouseLeave(lastSync);
     expect(screen.getByText('原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
     expect(submitArticleWrite).toHaveBeenNthCalledWith(1, expect.objectContaining({
       path: 'drafts/create',
@@ -947,7 +951,10 @@ describe('原版文章内容页', () => {
     fireEvent.click(dialog.getByRole('button', {name: /^插\s*入$/}));
     await waitFor(() => expect(screen.queryByRole('dialog', {name: '插入图片'})).not.toBeInTheDocument());
     const picture = await screen.findByRole('img', {name: '图像说明'});
-    expect(picture).toHaveAttribute('title', '图像标题');
+    expect(picture).not.toHaveAttribute('title');
+    fireEvent.mouseEnter(picture);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('图像标题');
+    fireEvent.mouseLeave(picture);
     expect(picture).toHaveAttribute('width', '320');
     expect(picture).toHaveAttribute('height', '240');
     fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
@@ -1043,6 +1050,296 @@ describe('原版文章内容页', () => {
     } finally {
       dropPosition.mockRestore();
     }
+  });
+
+  it.each([false, true])('拖放期间重映射插入位置，放弃已删除的目标段落（删除=%s）', async deleted => {
+    let finish!: (attachment: Awaited<ReturnType<typeof uploadAttachment>>) => void;
+    vi.mocked(uploadAttachment).mockImplementationOnce(() => new Promise(resolve => {
+      finish = resolve;
+    }))
+      .mockResolvedValueOnce({id: 'drop-2', name: '第二个.pdf', mediaType: 'application/octet-stream', version: 1});
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push({type: 'paragraph', attrs: {nodeId: 'drop'}, content: [{type: 'text', text: '目标段落'}]});
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    const from = editor.state.doc.child(0).nodeSize;
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({pos: from + 1, inside: from});
+    fireEvent.drop(area, {dataTransfer: {files: [new File(['a'], '第一个.pdf'), new File(['b'], '第二个.pdf')]}});
+    act(() => {
+      if (deleted) editor.commands.deleteRange({from, to: from + editor.state.doc.child(1).nodeSize});
+      else editor.commands.insertContentAt(1, '前面新增');
+      editor.commands.setTextSelection(1);
+      finish({id: 'drop-1', name: '第一个.pdf', mediaType: 'application/octet-stream', version: 1});
+    });
+    if (deleted) {
+      expect(await screen.findByText(/附件插入位置已删除/)).toBeVisible();
+      expect(editor.getJSON().content?.some(node => node.type === 'fileAttachment')).toBe(false);
+    } else {
+      await screen.findByRole('button', {name: '下载 第二个.pdf'});
+      expect(editor.getJSON().content?.map(node => node.type)).toEqual(['paragraph', 'fileAttachment', 'fileAttachment', 'paragraph']);
+      expect(editor.getJSON().content?.slice(1, 3).map(node => node.attrs?.attachmentId)).toEqual(['drop-1', 'drop-2']);
+      expect(editor.state.selection.from).toBe(1);
+    }
+  });
+
+  it('私有音视频可编辑，切到阅读模式时关闭弹窗并隐藏编辑控件', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:private-media';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    vi.mocked(readAttachment).mockResolvedValue(new File(['media'], '本地媒体', {type: 'audio/mpeg'}));
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push(...privateMedia.slice(1, 3));
+    vi.mocked(locateWritingArticle).mockResolvedValue({
+      ...detail, document: {...detail.document, canonicalJson: JSON.stringify(doc)}, commentable: true,
+    });
+    render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', true)}</ConfigProvider>);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    await waitFor(() => expect(area.querySelector('audio')).toHaveAttribute('src', 'blob:private-media'));
+    fireEvent.doubleClick(area.querySelector('audio')!);
+    const audio = within(await screen.findByRole('dialog', {name: '修改音频'}));
+    expect(audio.getByRole('textbox', {name: '音频地址'})).toHaveAttribute('readonly');
+    fireEvent.click(audio.getByRole('checkbox', {name: '循环播放'}));
+    fireEvent.click(audio.getByRole('button', {name: /^更\s*新$/}));
+    expect(area.editor.getJSON().content?.find(node => node.type === 'audio')?.attrs)
+      .toMatchObject({attachmentId: 'private-audio', src: '', loop: true});
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '修改音频'})).not.toBeInTheDocument());
+    expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(4);
+    fireEvent.doubleClick(area.querySelector('video')!);
+    const video = within(await screen.findByRole('dialog', {name: '修改视频'}));
+    fireEvent.change(video.getByRole('textbox', {name: '播放器标题'}), {target: {value: '私有视频标题'}});
+    fireEvent.click(video.getByRole('button', {name: /^更\s*新$/}));
+    expect(area.editor.getJSON().content?.find(node => node.type === 'video')?.attrs)
+      .toMatchObject({attachmentId: 'private-video', src: '', title: '私有视频标题'});
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '修改视频'})).not.toBeInTheDocument());
+    fireEvent.doubleClick(area.querySelector('video')!);
+    await waitFor(() => expect(screen.getByRole('dialog', {name: '修改视频'})).toBeVisible());
+    fireEvent.click(screen.getByRole('button', {name: '编辑模式'}));
+    fireEvent.click(await screen.findByText('阅读模式'));
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '修改视频'})).not.toBeInTheDocument());
+    expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(0);
+    fireEvent.doubleClick(area.querySelector('audio')!);
+    expect(screen.queryByRole('dialog', {name: '修改音频'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '阅读模式'}));
+    fireEvent.click(await screen.findByText('编辑模式'));
+    expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(4);
+    const editAudio = within(area).getByRole('button', {name: '修改音频'});
+    expect(editAudio).not.toHaveAttribute('title');
+    fireEvent.focus(editAudio);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('修改音频');
+    fireEvent.blur(editAudio);
+    fireEvent.click(screen.getByRole('button', {name: '编辑模式'}));
+    fireEvent.click(await screen.findByText('修订模式'));
+    expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(0);
+  });
+
+  it.each(['阅读模式', '修订模式'])('%s可以复制表格、下载音视频附件和打开原视频', async mode => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL(file: File) {
+        return `blob:${file.name}`;
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    vi.mocked(readAttachment).mockImplementation(async (_target, id) =>
+      new File(['media'], id === 'private-audio' ? 'sound.mp3' : 'clip.mp4'));
+    const doc = JSON.parse(detail.document.canonicalJson);
+    const table = structuredClone(attachmentTable);
+    table.content[0].content[0].content.pop();
+    doc.content.push(table, ...privateMedia.slice(1, 3));
+    vi.mocked(locateWritingArticle).mockResolvedValue({
+      ...detail, document: {...detail.document, canonicalJson: JSON.stringify(doc)}, commentable: true,
+    });
+    const write = vi.spyOn(navigator.clipboard, 'write').mockResolvedValue(undefined);
+    const writeText = vi.spyOn(ClipboardUtil, 'writeText').mockResolvedValue(true);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const downloaded: string[][] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloaded.push([this.href, this.download]);
+    });
+    try {
+      render(<App>{articlePage('doc', true)}</App>);
+      fireEvent.click(await screen.findByRole('button', {name: '编辑模式'}));
+      fireEvent.click(await screen.findByText(mode));
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      const content = within(area);
+      expect(area.editor.isEditable).toBe(false);
+      const before = area.editor.getJSON();
+
+      fireEvent.mouseMove(content.getByText('图像说明'));
+      fireEvent.click(content.getByRole('button', {name: '复制表格'}));
+      expect(write).toHaveBeenCalledOnce();
+      const [item] = write.mock.calls[0][0];
+      expect(await (await item.getType('text/html')).text()).toContain('<table');
+      fireEvent.click(content.getByRole('button', {name: '复制为 Markdown'}));
+      expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\|\s*图像说明\s*\|/));
+      expect(content.queryByRole('button', {name: /剪切表格|表格样式|删除表格/})).not.toBeInTheDocument();
+
+      await waitFor(() => expect(content.getByRole('button', {name: '下载音频'})).toBeEnabled());
+      fireEvent.click(content.getByRole('button', {name: '下载音频'}));
+      fireEvent.click(content.getByRole('button', {name: '下载视频附件'}));
+      expect(downloaded).toEqual([['blob:sound.mp3', 'sound.mp3'], ['blob:clip.mp4', 'clip.mp4']]);
+      fireEvent.click(content.getByRole('button', {name: '在新标签页打开原视频'}));
+      expect(open).toHaveBeenCalledWith('blob:clip.mp4', '_blank', 'noopener,noreferrer');
+      expect(content.queryByRole('button', {name: /修改音频|删除音频|修改视频|删除视频|调整视频大小/})).not.toBeInTheDocument();
+      expect(area.editor.getJSON()).toEqual(before);
+    } finally {
+      click.mockRestore();
+      open.mockRestore();
+      write.mockRestore();
+      writeText.mockRestore();
+    }
+  });
+
+  it('恢复正文 Tab 和表格快捷键，表格内 Tab 保留单元格导航', async () => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    const mod = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? {metaKey: true} : {ctrlKey: true};
+    act(() => {
+      editor.commands.setTextSelection(2);
+    });
+    fireEvent.keyDown(area, {key: 'Tab'});
+    expect(editor.getText()).toContain('原\t来的正文');
+    fireEvent.keyDown(area, {key: 't', code: 'KeyT', keyCode: 84, altKey: true, shiftKey: true, ...mod});
+    expect(area.querySelectorAll('table tr')).toHaveLength(3);
+    const tableStyle = within(area).getByRole('button', {name: '表格样式'});
+    expect(tableStyle).not.toHaveAttribute('title');
+    fireEvent.mouseOver(tableStyle);
+    expect(await screen.findByRole('tooltip', {name: '表格样式'})).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', {name: '表头着色'})).toBeInTheDocument();
+    fireEvent.mouseOut(tableStyle);
+    const before = editor.state.selection.from;
+    fireEvent.keyDown(area, {key: 'Tab'});
+    expect(editor.state.selection.from).toBeGreaterThan(before);
+    fireEvent.keyDown(area, {key: 'Enter', ...mod});
+    expect(area.querySelectorAll('table tr')).toHaveLength(4);
+    fireEvent.keyDown(area, {key: 'Backspace', ...mod});
+    expect(area.querySelectorAll('table tr')).toHaveLength(3);
+  });
+
+  it('块级公式支持原位和弹窗编辑，修订和阅读模式只允许复制与收起', async () => {
+    const document = JSON.parse(detail.document.canonicalJson);
+    document.content.push(
+      {type: 'blockMath', attrs: {nodeId: 'block-formula', latex: 'x^2'}},
+      {
+        type: 'codeBlock', attrs: {nodeId: 'fenced-formula', language: 'latex'},
+        content: [{type: 'text', text: 'x^2\ny^2\nz^2\nw^2'}]
+      },
+    );
+    vi.mocked(locateWritingArticle).mockResolvedValue({
+      ...detail, document: {...detail.document, canonicalJson: JSON.stringify(document)}, commentable: true,
+    });
+    const copy = vi.spyOn(ClipboardUtil, 'writeText').mockResolvedValue(true);
+    try {
+      render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', true)}</ConfigProvider>);
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      const formulaElement = area.querySelector<HTMLElement>('[data-type="block-math"]')!;
+      const formula = within(formulaElement);
+      const fenced = within(area.querySelector<HTMLElement>('.node-codeBlock')!);
+      const savedLatex = () => area.editor.getJSON().content?.find(node => node.type === 'blockMath')?.attrs?.latex;
+      const editInPlace = () => {
+        fireEvent.click(formula.getByRole('button', {name: '原位编辑公式'}));
+        return formula.getByRole('textbox', {name: '公式 LaTeX 文本'});
+      };
+      const input = editInPlace();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      fireEvent.change(input, {target: {value: 'x^{'}});
+      fireEvent.blur(input);
+      expect(formula.getByRole('alert')).toHaveTextContent('LaTeX 格式有误');
+      expect(input).toHaveValue('x^{');
+      expect(savedLatex()).toBe('x^2');
+      const restore = formula.getByRole('button', {name: '恢复原公式'});
+      act(() => restore.focus());
+      fireEvent.click(restore);
+      expect(formula.getByRole('textbox')).toBe(input);
+      expect(input).toHaveValue('x^2');
+      expect(input).toHaveFocus();
+      expect(formula.queryByRole('alert')).not.toBeInTheDocument();
+      expect(savedLatex()).toBe('x^2');
+
+      fireEvent.change(input, {target: {value: 'x^{'}});
+      fireEvent.blur(input);
+      fireEvent.change(input, {target: {value: 'x^{3}'}});
+      fireEvent.blur(input);
+      expect(formula.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(savedLatex()).toBe('x^{3}');
+
+      fireEvent.click(formula.getByRole('button', {name: '编辑数学公式'}));
+      const dialog = within(await screen.findByRole('dialog', {name: '编辑数学公式'}));
+      const modalInput = dialog.getByRole('textbox');
+      const save = dialog.getByRole('button', {name: /^保\s*存$/});
+      expect(modalInput).toHaveValue('x^{3}');
+      fireEvent.change(modalInput, {target: {value: 'x^{'}});
+      expect(save).toBeDisabled();
+      fireEvent.keyDown(modalInput, {key: 'Enter', ctrlKey: true});
+      expect(savedLatex()).toBe('x^{3}');
+      fireEvent.change(modalInput, {target: {value: 'x^4'}});
+      fireEvent.click(save);
+      expect(savedLatex()).toBe('x^4');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+      fireEvent.click(formula.getByRole('button', {name: '复制 LaTeX'}));
+      expect(fenced.getByRole('button', {name: '删除代码块'})).toBeInTheDocument();
+      const savedDocument = area.editor.getJSON();
+      let currentMode = '编辑模式';
+      for (const nextMode of ['修订模式', '阅读模式']) {
+        fireEvent.click(screen.getByRole('button', {name: currentMode}));
+        fireEvent.click(await screen.findByText(nextMode));
+        const collapse = formula.getByRole('button', {name: '收起公式'});
+        expect(formula.getAllByRole('button')).toHaveLength(2);
+        expect(fenced.getAllByRole('button')).toHaveLength(2);
+        expect(fenced.getByRole('button', {name: '复制代码'})).toBeInTheDocument();
+        expect(fenced.getByRole('button', {name: '折叠代码块'})).toBeInTheDocument();
+        act(() => {
+          area.editor.commands.setNodeSelection(area.editor.state.doc.firstChild!.nodeSize);
+        });
+        fireEvent.keyDown(area, {key: 'Backspace'});
+        fireEvent.keyDown(area, {key: 'Delete'});
+        fireEvent.click(collapse);
+        expect(formulaElement.querySelector('.block-math-inner')).not.toBeInTheDocument();
+        const expand = formula.getByRole('button', {name: '展开公式'});
+        expect(expand).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(formula.getByRole('button', {name: '复制 LaTeX'}));
+        fireEvent.click(expand);
+        expect(formulaElement.querySelector('.block-math-inner')).toBeInTheDocument();
+        expect(area.editor.getJSON()).toEqual(savedDocument);
+        currentMode = nextMode;
+      }
+      expect(copy.mock.calls).toEqual([['x^4'], ['x^4'], ['x^4']]);
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
+  it('代码块和 Mermaid 的图标使用顶部按钮同款提示，并保留原有操作', async () => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => {
+      area.editor.commands.insertContent([
+        {type: 'codeBlock', content: [{type: 'text', text: 'const value = 1;'}]},
+        {type: 'mermaid', content: [{type: 'text', text: 'graph TD; A --> B'}]},
+      ]);
+    });
+    const deleteCode = await within(area).findByRole('button', {name: '删除代码块'});
+    const editDiagram = await within(area).findByRole('button', {name: '编辑 Mermaid 图表'});
+    for (const [button, label] of [[deleteCode, '删除代码块'], [editDiagram, '编辑 Mermaid 图表']] as const) {
+      expect(button).not.toHaveAttribute('title');
+      fireEvent.mouseEnter(button);
+      await waitFor(() => expect(screen.getAllByRole('tooltip').some(tip => tip.textContent === label)).toBe(true));
+      fireEvent.mouseLeave(button);
+    }
+    fireEvent.click(deleteCode);
+    expect(area.editor.getJSON().content?.some(node => node.type === 'codeBlock')).toBe(false);
+    fireEvent.click(editDiagram);
+    const diagram = within(await screen.findByRole('dialog'));
+    expect(await diagram.findByDisplayValue('graph TD; A --> B')).toBeInTheDocument();
   });
 
   it.each(['同工作空间', '跨工作空间', '跨工作空间被拒绝'] as const)('%s时复制粘贴私有媒体和附件', async outcome => {
@@ -2134,6 +2431,89 @@ describe('原版文章内容页', () => {
     expect(highlight).toHaveTextContent('原来');
     fireEvent.click(highlight);
     expect(await panel.findByRole('button', {name: '收起线程'})).toBeVisible();
+  });
+
+  it.each([false, true])('跨段批注共用一个线程，并保留仍有效的高亮（部分失效=%s）', async partial => {
+    let items: Discussion[] = [];
+    vi.mocked(articlePost).mockImplementation(async path => path === 'comments/listThreads' ? items as never : [] as never);
+    vi.mocked(collaborationWrite).mockImplementation(async (_path, fields) => {
+      const {anchor, body} = fields as { anchor: Anchor; body: string };
+      items = [{
+        checkedRevisionNo: 4, validSegments: partial ? [0, 2] : [0, 1, 2],
+        thread: {id: 'multi', anchor, creator: 'owner', state: 'OPEN', version: 0, anchorNeedsConfirmation: partial},
+        comments: [{id: 'first', author: 'owner', body, state: 'ACTIVE', version: 0}],
+      }];
+      return {value: {id: 'multi'}} as never;
+    });
+    vi.mocked(submitArticleWrite).mockResolvedValue(versionWriteReceipt({
+      articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false,
+    }));
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push(...['中间整段', '结尾段落'].map((text, index) => ({
+      type: 'paragraph', attrs: {nodeId: `p${index + 2}`}, content: [{type: 'text', text}],
+    })));
+    openArticle({commentable: true, document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    act(() => {
+      editor.commands.insertContentAt(1, '新增');
+      const from = 2;
+      const third = editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize;
+      editor.commands.setTextSelection({from, to: third + 3});
+    });
+    fireEvent.click(screen.getByRole('button', {name: '添加批注'}));
+    const panel = within(await screen.findByRole('region', {name: '文章批注'}));
+    const composer = await panel.findByRole('textbox', {name: '添加选区批注'});
+    expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({path: 'articles/save'}));
+    fireEvent.change(composer, {target: {value: '同一条批注'}});
+    fireEvent.click(panel.getByRole('button', {name: /^提\s*交$/}));
+    expect(await panel.findByText('同一条批注', {selector: 'p'})).toBeVisible();
+    expect(collaborationWrite).toHaveBeenCalledWith('comments/createThread', expect.objectContaining({
+      anchor: expect.objectContaining({
+        revisionNo: 4, nodeId: 'p1', start: 1,
+        additionalSegments: [expect.objectContaining({nodeId: 'p2', start: 0, end: 4}),
+          expect.objectContaining({nodeId: 'p3', start: 0, end: 2})],
+      })
+    }), expect.any(String));
+    const highlighted = [...area.querySelectorAll('[data-comment-thread="multi"]')];
+    expect(highlighted.map(node => node.textContent)).toEqual(partial ? ['增原来的正文', '结尾'] : ['增原来的正文', '中间整段', '结尾']);
+    if (partial) expect(panel.getByText('1 处锚点需确认')).toBeInTheDocument();
+    act(() => {
+      editor.commands.setTextSelection(1);
+    });
+    for (const node of highlighted) {
+      fireEvent.click(node);
+      expect(panel.getByRole('button', {name: '收起线程'})).toBeVisible();
+    }
+  });
+
+  it('跨段选区保存失败时保留已输入的批注，正文保存前禁止提交', async () => {
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push({type: 'paragraph', attrs: {nodeId: 'p2'}, content: [{type: 'text', text: '第二段'}]});
+    openArticle({commentable: true, document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const editor = area.editor;
+    act(() => {
+      editor.commands.setTextSelection({from: 2, to: editor.state.doc.child(0).nodeSize + 2});
+    });
+    fireEvent.click(screen.getByRole('button', {name: '添加批注'}));
+    const panel = within(await screen.findByRole('region', {name: '文章批注'}));
+    const composer = await panel.findByRole('textbox', {name: '添加选区批注'});
+    fireEvent.change(composer, {target: {value: '保留这段批注意见'}});
+
+    vi.mocked(submitArticleWrite).mockRejectedValue(new Error('本次保存失败'));
+    let selection: { from: number; to: number };
+    act(() => {
+      editor.commands.insertContentAt(1, '新增');
+      selection = {from: 2, to: editor.state.doc.child(0).nodeSize + 2};
+      editor.commands.setTextSelection(selection);
+    });
+    fireEvent.click(screen.getByRole('button', {name: '添加批注'}));
+    await screen.findByText('正文尚未保存，请保留选中文字后重试。');
+    expect(composer).toHaveValue('保留这段批注意见');
+    expect(editor.state.selection).toMatchObject(selection!);
+    expect(panel.getByRole('button', {name: /^提\s*交$/})).toBeDisabled();
+    expect(collaborationWrite).not.toHaveBeenCalled();
   });
 
   it('允许只读用户筛选和查看线程，并禁止定位旧校验结果', async () => {

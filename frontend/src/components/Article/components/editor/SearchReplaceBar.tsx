@@ -1,25 +1,11 @@
 import {i18nText} from '@/utils/i18n';
-import {
-  CloseOutlined,
-  DownOutlined,
-  SearchOutlined,
-  SwapOutlined,
-  UpOutlined,
-} from '@ant-design/icons';
-import type { Editor } from '@tiptap/core';
-import type { Transaction } from '@tiptap/pm/state';
-import { Button, Input, Tooltip } from 'antd';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import {
-  type SearchMatch,
-  searchHighlightPluginKey,
-} from '@/components/Article/extension/SearchHighlight';
+import {CloseOutlined, DownOutlined, SearchOutlined, SwapOutlined, UpOutlined,} from '@ant-design/icons';
+import type {Editor} from '@tiptap/core';
+import type {Transaction} from '@tiptap/pm/state';
+import {Button, Input} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
+import {searchHighlightPluginKey, type SearchMatch,} from '@/components/Article/extension/SearchHighlight';
 import styles from './SearchReplaceBar.less';
 
 interface SearchReplaceBarProps {
@@ -401,7 +387,7 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
             if (event.key === 'Escape') close();
           }}
         />
-        <Tooltip title={i18nText("app.article.editor.searchreplacebar.f9152b29")}>
+        <ArticleTooltip title={i18nText("app.article.editor.searchreplacebar.f9152b29")}>
           <Button
             type={caseSensitive ? 'primary' : 'text'}
             size="small"
@@ -414,8 +400,8 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
           >
             Aa
           </Button>
-        </Tooltip>
-        <Tooltip
+        </ArticleTooltip>
+        <ArticleTooltip
           title={
             searchResult.error
               ? i18nText("app.article.editor.searchreplacebar.c6d80116", {value0: searchResult.error})
@@ -435,7 +421,7 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
           >
             .*
           </Button>
-        </Tooltip>
+        </ArticleTooltip>
         <span className={styles.matchCount}>
           {searchResult.error
             ? i18nText("app.article.editor.searchreplacebar.aedca075")
@@ -443,7 +429,7 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
               ? `${matches.length ? activeIndex + 1 : 0}/${matches.length}`
               : ''}
         </span>
-        <Tooltip title={i18nText("app.article.editor.searchreplacebar.6168b3d3")}>
+        <ArticleTooltip title={i18nText("app.article.editor.searchreplacebar.6168b3d3")} wrapTrigger>
           <Button
             type="text"
             size="small"
@@ -452,8 +438,8 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
             onClick={goToPrevious}
             aria-label={i18nText("app.article.editor.searchreplacebar.8e4ba8aa")}
           />
-        </Tooltip>
-        <Tooltip title={i18nText("app.article.editor.searchreplacebar.2d287c9e")}>
+        </ArticleTooltip>
+        <ArticleTooltip title={i18nText("app.article.editor.searchreplacebar.2d287c9e")} wrapTrigger>
           <Button
             type="text"
             size="small"
@@ -462,8 +448,9 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
             onClick={goToNext}
             aria-label={i18nText("app.article.editor.searchreplacebar.3cb938b1")}
           />
-        </Tooltip>
-        <Tooltip title={replaceVisible ? i18nText("app.article.editor.searchreplacebar.cda6279d") : i18nText("app.article.editor.searchreplacebar.4e0e5892")}>
+        </ArticleTooltip>
+        <ArticleTooltip
+          title={replaceVisible ? i18nText("app.article.editor.searchreplacebar.cda6279d") : i18nText("app.article.editor.searchreplacebar.4e0e5892")}>
           <Button
             type="text"
             size="small"
@@ -471,7 +458,7 @@ const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
             onClick={() => setReplaceVisible((visible) => !visible)}
             aria-label={i18nText("app.article.editor.searchreplacebar.09736f6a")}
           />
-        </Tooltip>
+        </ArticleTooltip>
         <Button
           type="text"
           size="small"

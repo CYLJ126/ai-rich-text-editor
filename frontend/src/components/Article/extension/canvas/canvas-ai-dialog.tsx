@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useModel} from '@umijs/max';
 import {createStyles} from 'antd-style';
@@ -322,7 +323,10 @@ export function CanvasAiDialog({type, title, conversationId, initialModelId, sav
               {(['modify', 'create'] as const).map(value => <Button key={value} size="sm" disabled={busy || saving || loading || (value === 'modify' && !workingSource)} variant={mode === value ? 'default' : 'ghost'} aria-pressed={mode === value} onClick={() => { setMode(value); setResetHistory(value === 'create'); }}>{i18nText(`app.article.canvas.ai.${value}`)}</Button>)}
             </div>
             {boundModelId ? <div className="rounded-lg border border-border bg-primary/5 px-3 py-2">
-              <p className="m-0 truncate text-sm" title={modelName}>{i18nText('app.article.canvas.ai.model')} · {modelName || boundModelId}</p>
+              <ArticleTooltip title={modelName}>
+                <p
+                  className="m-0 truncate text-sm">{i18nText('app.article.canvas.ai.model')} · {modelName || boundModelId}</p>
+              </ArticleTooltip>
               <p className="m-0 mt-1 text-xs text-text-secondary">{i18nText('app.article.canvas.ai.modelFixed')}</p>
             </div> : <ModelSelector width="100%" defaultModelId={initialModelId} onSelect={setModel} disabled={busy || saving || loading} getPopupContainer={trigger => trigger.parentElement!} />}
             {!selectedModel && !loading && <p className="m-0 text-xs text-text-secondary">{i18nText(boundModelId ? 'app.article.canvas.ai.modelUnavailable' : 'app.article.canvas.ai.chooseModel')}</p>}

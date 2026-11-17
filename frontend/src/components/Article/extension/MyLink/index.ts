@@ -108,6 +108,7 @@ export function toggleLink(editor: Editor) {
     initialUrl: previousUrl,
     isEditing: target.isEditing,
     onSubmit: ({text, url}) => {
+      if (editor.isDestroyed || !editor.isEditable) return '当前正文不可编辑。';
       try {
         if (text !== target.text) {
           return replaceLinkText(editor, target, text, url)
@@ -129,6 +130,7 @@ export function toggleLink(editor: Editor) {
       }
     },
     onRemove: () => {
+      if (editor.isDestroyed || !editor.isEditable) return '当前正文不可编辑。';
       try {
         const removed = editor
           .chain()

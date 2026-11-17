@@ -51,6 +51,9 @@ import {
   readArticleAttachmentClipboard,
 } from './extension/articleAttachmentClipboard';
 import {articleMarkdownProjection, removedAttachmentReferences} from './extension/articleEditorMarkdown';
+import {ArticleEditorMode} from './extension/articleEditorMode';
+import {MyKeyboardShortcuts} from './extension/MyKeyboardShortcuts';
+import {trackArticleUploadPosition} from './extension/articleUploadPosition';
 import {
   canLocateDiscussion,
   type CommentSelection,
@@ -276,13 +279,16 @@ function EditorSession({
   const [fullscreen, setFullscreen] = useState(false);
   const saveRef = useRef(writing.save);
   saveRef.current = writing.save;
-  const pasteFiles = useRef<(files: File[]) => void>(() => undefined);
+  const pasteFiles = useRef<(files: File[], position?: number) => void>(() => undefined);
   const pasteReferences = useRef<(view: EditorView, slice: Slice, selection: Selection) => boolean>(() => false);
   const openImageAt = useRef<(range?: Range) => void>(() => undefined);
   const extensions = useMemo(() => {
     const base = articleV1Extensions(!!classicLayout);
     if (collaboration) base.push(ArticleAttachmentClipboard.configure({source: target.scope}));
-    return classicLayout ? [...base, SlashCommand.configure({
+    return classicLayout ? [...base, MyKeyboardShortcuts.configure({
+      article: true,
+      save: () => void saveRef.current()
+    }), SlashCommand.configure({
       suggestion: getSuggestions(false, range => openImageAt.current(range)),
     })] : base;
   }, [classicLayout, !!collaboration, target.scope.tenantId, target.scope.workspaceId]);
@@ -322,8 +328,8 @@ function EditorSession({
         const files = Array.from(event.dataTransfer?.files ?? []);
         if (!collaboration || !editable || !editing || markdownDirty || moved || !files.length) return false;
         const drop = view.posAtCoords({left: event.clientX, top: event.clientY});
-        if (drop) editorRef.current?.commands.setTextSelection(drop.pos);
-        pasteFiles.current(files);
+        if (drop) pasteFiles.current(files, drop.pos);
+        else setUiError('无法定位文件的拖放位置，请重新拖入正文。');
         return true;
       },
       handleDOMEvents: {
@@ -1153,33 +1159,43 @@ function EditorSession({
       window.clearTimeout(timer);
     };
   }, [keywordSearch, tenantId, workspaceId, articleId]);
-  const upload = async (files: File[]) => {
+  const upload = async (files: File[], position?: number) => {
     if (!editor || !canWrite || uploadInFlight.current) return;
+    const anchor = position === undefined ? undefined : trackArticleUploadPosition(editor, position);
     uploadInFlight.current = true;
     setUploading(true);
     try {
+      const nodes: JSONContent[] = [];
       for (const file of files) {
         const attachment = await uploadAttachment(target.scope, file);
         if (editor.isDestroyed || !editor.isEditable) return;
-        const blob = file.slice(0, file.size, attachment.mediaType);
+        if (anchor && anchor.position() === undefined) throw new Error('附件插入位置已删除，请重新拖入正文。');
+        const blob = new File([file], attachment.name, {type: attachment.mediaType});
         localFiles.current.set(attachment.id, {file: blob, revision: readRevision, draftId});
         const type = attachment.mediaType === 'application/octet-stream' ? 'fileAttachment' : attachment.mediaType.split('/')[0];
-        editor.chain().focus().insertContent({
+        nodes.push({
           type, attrs: {
             nodeId: crypto.randomUUID(), attachmentId: attachment.id,
             ...(type === 'image' ? {alt: attachment.name} : {}),
             ...(type === 'fileAttachment' ? {name: attachment.name} : {})
           }
-        }).run();
+        });
       }
+      const insertion = anchor?.position();
+      const inserted = anchor
+        ? insertion !== undefined && editor.commands.insertContentAt(insertion, nodes, {updateSelection: false})
+        : editor.chain().focus().insertContent(nodes).run();
+      if (!inserted) throw new Error('无法在当前位置插入附件。');
+      setUiError('');
     } catch (failure) {
       setUiError(errorText(failure));
     } finally {
+      anchor?.stop();
       uploadInFlight.current = false;
       setUploading(false);
     }
   };
-  pasteFiles.current = files => void upload(files);
+  pasteFiles.current = (files, position) => void upload(files, position);
   pasteReferences.current = (view, slice, selection) => {
     try {
       const clip = readArticleAttachmentClipboard(slice);
@@ -1249,12 +1265,23 @@ function EditorSession({
     }
     setImageInsert(undefined);
   };
-  const captureCommentSelection = () => {
-    if (!commentBase) throw new Error('请先保存正文，再选择批注位置。');
+  const captureCommentSelection = async () => {
     if (!editor || format === 'markdown' || editor.state.selection.empty) {
       throw new Error('请在已保存的富文本正文中选中文字。');
     }
-    return selectedAnchor(editor, model.revisionNo);
+    const {doc, selection} = editor.state;
+    const {from, to} = selection;
+    let revision = writing.savedFormalRevision();
+    if (revision === undefined) {
+      if (!canWrite || model.draft) throw new Error('请先保存正式正文，再添加批注。');
+      if (!await writing.save()) throw new Error('正文尚未保存，请保留选中文字后重试。');
+      if (editor.isDestroyed || editor.state.doc !== doc) throw new Error('正文已变化，请重新选择批注位置。');
+      revision = writing.savedFormalRevision();
+      if (revision === undefined) throw new Error('正文还有未保存的修改，请在保存后重试。');
+    }
+    const captured = await selectedAnchor(editor, revision, {from, to});
+    if (editor.isDestroyed || editor.state.doc !== doc) throw new Error('正文已变化，请重新选择批注位置。');
+    return captured;
   };
   const showDiscussions = () => {
     if (classicLayout && discussionSlot) discussionSlot.open();
@@ -1272,7 +1299,6 @@ function EditorSession({
         }
       } catch (failure) {
         if (request === captureRequest.current) {
-          setCommentSelection(undefined);
           setUiError(errorText(failure));
         }
       }
@@ -1285,14 +1311,14 @@ function EditorSession({
       selectFormat('split');
       setPendingLocation(discussion);
     } else {
-      showDiscussion(editor, discussion.thread.anchor);
+      showDiscussion(editor, discussion);
     }
   };
   useEffect(() => {
     if (!pendingLocation || format === 'markdown') return;
     setPendingLocation(undefined);
     if (editor && commentBase && canLocateDiscussion(pendingLocation, model.revisionNo)) {
-      showDiscussion(editor, pendingLocation.thread.anchor);
+      showDiscussion(editor, pendingLocation);
     }
   }, [pendingLocation, format, editor, commentBase, model.revisionNo]);
   const discussionProps = {
@@ -1380,14 +1406,16 @@ function EditorSession({
       setSelectedThreadId(threadId);
       showDiscussions();
     }}>
-      <ArticleAttachmentContext.Provider value={mediaAccess}>
-        <ArticleCanvasContext.Provider value={canvasAccess}>
-          <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
-        </ArticleCanvasContext.Provider>
-      </ArticleAttachmentContext.Provider>
+      <ArticleEditorMode.Provider value={canWrite}>
+        <ArticleAttachmentContext.Provider value={mediaAccess}>
+          <ArticleCanvasContext.Provider value={canvasAccess}>
+            <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+          </ArticleCanvasContext.Provider>
+        </ArticleAttachmentContext.Provider>
+        <MathFormulaView editor={editor} editable={canWrite}/>
+      </ArticleEditorMode.Provider>
       {editor && <SearchReplaceBar editor={editor} enabled={format !== 'markdown'} canReplace={canWrite}/>}
-      {canWrite && editor && <TableHandle editor={editor}/>}
-      <MathFormulaView/>
+      {editor && <TableHandle editor={editor} editable={canWrite}/>}
     </div>
   </div>;
   const warning = uiError || writing.error || (showAiRangeSyncHint && !canCaptureAiRange ? aiRangeSyncHint : '');

@@ -105,6 +105,11 @@ docker compose down -v permanently removes the database, indexes, uploaded files
 
 MySQL initialization files run only when mysql-data is empty. Back up an existing installation before using mysql/migrate-nip-to-arte.sql.
 
+For article attachments, the bundled Nginx template accepts up to 512 MiB on `/arte/article/attachments/completeUpload`
+and streams `/arte/article/attachments/read` with response buffering disabled. Apply the same route settings on any
+additional reverse proxy. The [AC3 attachment guide](../backend/arte-article/AC3.md#私有附件上传和下载) covers MySQL
+upgrades, private Qiniu storage, and download behavior.
+
 ## Image publishing
 
 .github/workflows/docker-publish.yml publishes:

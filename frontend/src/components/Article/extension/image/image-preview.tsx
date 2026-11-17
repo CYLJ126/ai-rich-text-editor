@@ -8,7 +8,8 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {App, Button, Modal, Tooltip} from 'antd';
+import {App, Button, Modal} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import React, {useContext, useEffect, useRef, useState} from 'react';
 import {ArticleAttachmentContext, useAttachmentUrl} from '../articleAttachmentMedia';
 import styles from './image-preview.less';
@@ -289,7 +290,7 @@ export function ImagePreview({
       </div>
 
       <div className={styles.toolbar}>
-        <Tooltip title={i18nText("app.article.image.imagepreview.fd0a862b")}>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.fd0a862b")}>
           <Button
             type="text"
             icon={<LeftOutlined />}
@@ -297,11 +298,11 @@ export function ImagePreview({
             disabled={images.length <= 1}
             onClick={() => turnPage(-1)}
           />
-        </Tooltip>
+        </ArticleTooltip>
         <span className={styles.counter}>
           {images.length ? `${activeIndex + 1} / ${images.length}` : '0 / 0'}
         </span>
-        <Tooltip title={i18nText("app.article.image.imagepreview.a4eef18f")}>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.a4eef18f")}>
           <Button
             type="text"
             icon={<RightOutlined />}
@@ -309,31 +310,31 @@ export function ImagePreview({
             disabled={images.length <= 1}
             onClick={() => turnPage(1)}
           />
-        </Tooltip>
+        </ArticleTooltip>
         <span className={styles.divider} />
-        <Tooltip title={i18nText("app.article.image.imagepreview.21216d85")}>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.21216d85")}>
           <Button
             type="text"
             icon={<ZoomOutOutlined />}
             disabled={scale <= MIN_SCALE}
             onClick={() => changeScale(-SCALE_STEP)}
           />
-        </Tooltip>
-        <Tooltip title={i18nText("app.article.image.imagepreview.0ac68cec")}>
+        </ArticleTooltip>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.0ac68cec")}>
           <Button type="text" onClick={() => setScale(fitScale)}>
             {Math.round(scale * 100)}%
           </Button>
-        </Tooltip>
-        <Tooltip title={i18nText("app.article.image.imagepreview.3f7c93c4")}>
+        </ArticleTooltip>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.3f7c93c4")}>
           <Button
             type="text"
             icon={<ZoomInOutlined />}
             disabled={scale >= MAX_SCALE}
             onClick={() => changeScale(SCALE_STEP)}
           />
-        </Tooltip>
+        </ArticleTooltip>
         <span className={styles.divider} />
-        <Tooltip title={i18nText("app.article.image.imagepreview.539ae68a")}>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.539ae68a")}>
           <Button
             type="text"
             icon={<CopyOutlined />}
@@ -341,13 +342,13 @@ export function ImagePreview({
             loading={copying}
             onClick={copyImage}
           />
-        </Tooltip>
-        <Tooltip title={i18nText("app.article.image.imagepreview.2bcaf666")}>
+        </ArticleTooltip>
+        <ArticleTooltip title={i18nText("app.article.image.imagepreview.2bcaf666")}>
           <Button type="text" icon={<AimOutlined/>} aria-label={i18nText("app.article.image.imagepreview.2bcaf666")}
                   onClick={locateImage}>
             {i18nText("app.article.image.imagepreview.6825f70e")}
           </Button>
-        </Tooltip>
+        </ArticleTooltip>
       </div>
     </Modal>
   );

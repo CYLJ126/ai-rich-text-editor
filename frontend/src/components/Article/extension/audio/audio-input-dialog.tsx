@@ -49,11 +49,13 @@ export function AudioInputDialog({
   isOpen,
   onOpenChange,
   onSubmit,
+                                   attachmentLabel,
 }: {
   value?: Partial<AudioAttributes>;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (attributes: AudioAttributes) => void;
+  attachmentLabel?: string;
 }) {
   const [attributes, setAttributes] = useState<AudioAttributes>({
     ...DEFAULT_ATTRIBUTES,
@@ -78,12 +80,12 @@ export function AudioInputDialog({
   };
 
   const handleSubmit = () => {
-    const src = attributes.src.trim();
-    if (!src) {
+    const src = attachmentLabel ? '' : attributes.src.trim();
+    if (!attachmentLabel && !src) {
       setError(i18nText("app.article.audio.audioinputdialog.d5857855"));
       return;
     }
-    if (!isValidAudioUrl(src)) {
+    if (!attachmentLabel && !isValidAudioUrl(src)) {
       setError(i18nText("app.article.audio.audioinputdialog.5b9714e4"));
       return;
     }
@@ -125,7 +127,8 @@ export function AudioInputDialog({
           <span>{i18nText("app.article.audio.audioinputdialog.daec1504")}</span>
           <Input
             id="audio-src"
-            value={attributes.src}
+            value={attachmentLabel ?? attributes.src}
+            readOnly={!!attachmentLabel}
             status={error ? 'error' : undefined}
             placeholder="https://.../audio.mp3"
             autoFocus

@@ -7,10 +7,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleAttachmentStore.Reference;
-import com.arte.article.infrastructure.ArticleAttachmentStore.Row;
-import com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask;
-import com.arte.article.infrastructure.ArticleAttachmentStore.Stored;
+import com.arte.article.infrastructure.ArticleAttachmentStore.*;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.ResourceRegistrationService;
@@ -28,13 +25,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
+import javax.imageio.stream.FileImageInputStream;
+import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleOrganizationCommands.expect;
 import static com.arte.article.application.ArticleOrganizationCommands.request;
@@ -50,19 +51,51 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
  */
-public final class ArticleAttachmentService {
+public final class ArticleAttachmentService implements AutoCloseable {
 
-    public static final int MAX_BYTES = 8 * 1024 * 1024;
+    /**
+     * 正文附件上传上限为 512 MiB。
+     */
+    public static final int MAX_BYTES = 512 * 1024 * 1024;
+    /**
+     * 附件以内联方式存储时允许的最大字节数。
+     */
+    public static final int INLINE_BYTES = 8 * 1024 * 1024;
+    /**
+     * 超过内联存储上限的附件按 4 MiB 分块保存。
+     */
+    static final int PART_BYTES = 4 * 1024 * 1024;
+    /**
+     * 单张打包 PNG 和一次公开交付的派生图片总量共用此字节上限。
+     */
     static final int MAX_PACKAGED_IMAGE_BYTES = 16 * 1024 * 1024;
+    /**
+     * 用于解析文章正文 JSON 并提取附件引用。
+     */
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    /**
+     * 普通下载附件使用的 MIME 类型。
+     */
     public static final String DOWNLOAD_MEDIA_TYPE = "application/octet-stream";
+    /**
+     * 根据受支持的文件扩展名查找对应的媒体 MIME 类型。
+     */
     private static final Map<String, String> MEDIA_BY_EXTENSION = Map.ofEntries(
             Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
             Map.entry("gif", "image/gif"), Map.entry("wav", "audio/wav"), Map.entry("mp3", "audio/mpeg"),
             Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"),
             Map.entry("mov", "video/quicktime"), Map.entry("webm", "video/webm"));
+    /**
+     * 上传时允许作为图片、音频或视频识别的 MIME 类型集合。
+     */
     private static final Set<String> MEDIA = Set.copyOf(MEDIA_BY_EXTENSION.values());
+    /**
+     * 图片解码前校验的像素总数上限。
+     */
     private static final long MAX_IMAGE_PIXELS = 16_000_000L;
+    /**
+     * 标识附件引用表中的文章封面引用。
+     */
     private static final String COVER = "COVER";
     private final ArticleAttachmentStore store;
     private final ArticleJdbcStore articles;
@@ -71,6 +104,7 @@ public final class ArticleAttachmentService {
     private final ResourceRegistrationService registration;
     private final PublicTransactionRunner transactions;
     private final ArticlePrivateObjectStore objectStore;
+    private final ArticleDownloadPrefetch downloadPrefetch = new ArticleDownloadPrefetch();
 
     public ArticleAttachmentService(ArticleAttachmentStore store, ArticleJdbcStore articles, ArticleOrganizationCommands commands,
                                     ArticleResourceAccess descriptors, ResourceRegistrationService registration,
@@ -90,6 +124,11 @@ public final class ArticleAttachmentService {
         this.transactions = transactions;
     }
 
+    @Override
+    public void close() {
+        downloadPrefetch.close();
+    }
+
     public CommandReceipt<Attachment> ticket(TrustedActor actor, Scope scope, CommandMeta meta,
                                              String name, String media, long size, String digest) {
         return ticket(actor, scope, meta, name, media, size, digest, MAX_BYTES);
@@ -103,7 +142,7 @@ public final class ArticleAttachmentService {
                 value -> owned(actor, scope, value.id(), true), operation -> {
                     Instant now = commands.now();
                     Attachment ticket = new Attachment(scope, commands.id(), safe, media, size, digest,
-                            "UPLOADING", 0, now.plus(15, ChronoUnit.MINUTES));
+                            "UPLOADING", 0, now.plus(size > INLINE_BYTES ? 60 : 15, ChronoUnit.MINUTES));
                     store.create(ticket, subject(actor), now);
                     registration.registerCreated(actor, descriptors.findCurrent(ref(scope, ticket.id())).orElseThrow(),
                             new CommandMeta(operation, meta.traceId()));
@@ -128,7 +167,58 @@ public final class ArticleAttachmentService {
     }
 
     public CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id, byte[] bytes) {
+        if (bytes.length > INLINE_BYTES) {
+            return complete(actor, scope, meta, id, new ByteArrayInputStream(bytes), bytes.length, () -> actor);
+        }
         return complete(actor, scope, meta, id, bytes, MAX_BYTES);
+    }
+
+    public CommandReceipt<Attachment> complete(TrustedActor actor, Scope scope, CommandMeta meta, String id,
+                                               InputStream body, long declaredSize, Supplier<TrustedActor> currentActor) {
+        if (declaredSize > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        Attachment snapshot = transactions.readOnly(() -> {
+            if (!commands.allows(actor, scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE)) {
+                throw new ArticleFailure(ACCESS_DENIED);
+            }
+            return owned(actor, scope, id, false).view();
+        });
+        if (declaredSize >= 0 && snapshot.size() != declaredSize) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+        if (snapshot.size() <= INLINE_BYTES) {
+            try {
+                byte[] bytes = body.readNBytes((int) snapshot.size() + 1);
+                return transactions.required(() -> complete(currentActor.get(), scope, meta, id, bytes, INLINE_BYTES));
+            } catch (IOException failure) {
+                throw new ArticleFailure(INVALID_DOCUMENT);
+            }
+        }
+        try (var staged = ArticleUploadFile.create()) {
+            staged.receive(body, snapshot.size(), MAX_BYTES);
+            return completeStaged(currentActor, scope, meta, snapshot, staged);
+        } catch (IOException failure) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+    }
+
+    private CommandReceipt<Attachment> completeStaged(Supplier<TrustedActor> currentActor, Scope scope, CommandMeta meta,
+                                                      Attachment snapshot, ArticleUploadFile staged) throws IOException {
+        String id = snapshot.id();
+        if (Files.size(staged.path()) != snapshot.size() || !staged.digest().equals(snapshot.digest())) {
+            throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+        }
+        inspect(snapshot.mediaType(), staged);
+        return transactions.required(() -> completeReady(currentActor.get(), scope, meta, id, snapshot.digest(), until -> {
+            try (var input = Files.newInputStream(staged.path())) {
+                for (int part = 0; part < partCount(snapshot.size()); part++) {
+                    int size = partSize(snapshot.size(), part);
+                    byte[] bytes = input.readNBytes(size);
+                    if (bytes.length != size) throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                    store.appendPart(id, part, ArticleAnchors.digest(bytes), bytes);
+                }
+                return store.readyParts(scope, id, until, objectStore != null);
+            } catch (IOException failure) {
+                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+            }
+        }));
     }
 
     String storePackaged(TrustedActor actor, Scope scope, CommandMeta meta, String name, String media, byte[] bytes) {
@@ -139,7 +229,7 @@ public final class ArticleAttachmentService {
 
     static int packagedLimit(String media) {
         // 一张公开派生 PNG 可能比原始图片大。恢复其包或创建副本时保留交付字节。
-        return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : MAX_BYTES;
+        return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : INLINE_BYTES;
     }
 
     public record ClipboardAttachment(String id, String mediaType) {
@@ -174,11 +264,9 @@ public final class ArticleAttachmentService {
                 Attachment original = requireReady(source, id);
                 String targetId = id;
                 if (crossWorkspace) {
-                    Binary file = bytes(source, id);
                     String key = DefaultCommandExecutor.digest(List.of("article:attachment:paste", meta.operationKey(),
                             source.tenantId(), source.workspaceId(), target.articleId(), id));
-                    targetId = storePackaged(actor, destination, new CommandMeta(key, meta.traceId()),
-                            file.name(), file.mediaType(), file.bytes());
+                    targetId = copyBytes(actor, original, destination, new CommandMeta(key, meta.traceId()));
                     commands.requireCurrent(actor, destination, ref(destination, targetId), ARTICLE_ATTACHMENT_ATTACH);
                     requireReady(destination, targetId);
                 }
@@ -186,6 +274,22 @@ public final class ArticleAttachmentService {
             }
             return new ClipboardAttachments(mapping);
         });
+    }
+
+    private String copyBytes(TrustedActor actor, Attachment original, Scope destination, CommandMeta meta) {
+        if (original.size() <= INLINE_BYTES) {
+            Binary file = bytes(original.scope(), original.id());
+            return storePackaged(actor, destination, meta, file.name(), file.mediaType(), file.bytes());
+        }
+        try (var staged = ArticleUploadFile.create()) {
+            try (var out = Files.newOutputStream(staged.path())) {
+                transfer(original.scope(), original.id(), 0, original.size(), out, false);
+            }
+            Attachment copy = ticket(actor, destination, meta, original.name(), original.mediaType(), original.size(), original.digest()).value();
+            return completeStaged(() -> actor, destination, meta, copy, staged).value().id();
+        } catch (IOException failure) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
     }
 
     private Attachment requireReady(Scope scope, String id) {
@@ -208,12 +312,18 @@ public final class ArticleAttachmentService {
             throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         }
         inspect(snapshot.view().mediaType(), bytes);
+        return completeReady(actor, scope, meta, id, digest,
+                until -> store.ready(scope, id, bytes, until, objectStore != null));
+    }
+
+    private CommandReceipt<Attachment> completeReady(TrustedActor actor, Scope scope, CommandMeta meta, String id, String digest,
+                                                     Predicate<Instant> readyWriter) {
         return commands.execute(actor, scope, meta, "article:attachment:complete", ATTACHMENT_RESULT, Attachment.class,
                 List.of(id, digest), List.of(request(scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE)),
                 value -> owned(actor, scope, value.id(), true), operation -> {
                     Attachment old = owned(actor, scope, id, true).view();
                     expect(old.state().equals("UPLOADING") && old.expiresAt().isAfter(commands.now()));
-                    expect(store.ready(scope, id, bytes, commands.now().plus(1, ChronoUnit.DAYS), objectStore != null));
+                    expect(readyWriter.test(commands.now().plus(1, ChronoUnit.DAYS)));
                     Attachment ready = owned(actor, scope, id, true).view();
                     commands.changed(actor, scope, "article:attachment:ready", operation, id, ready.version());
                     return new Result<>(ready, ready.version());
@@ -236,39 +346,84 @@ public final class ArticleAttachmentService {
 
     public Binary independent(TrustedActor actor, Scope scope, String id) {
         return transactions.readOnly(() -> {
-            if (!commands.allows(actor, scope, ref(scope, id), ARTICLE_ATTACHMENT_READ)) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
+            requireIndependent(actor, scope, id);
             return bytes(scope, id);
         });
     }
 
     public Binary referenced(TrustedActor actor, Target target, String id, long revision, String draftId) {
-        ArticleContracts.version(revision);
-        ArticleContracts.resourceId(id);
         return transactions.readOnly(() -> {
-            if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_READ)) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            if (draftId != null) {
-                Draft draft = articles.draft(target, draftId, subject(actor), false).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                if (draft.draft().draftRevision() != revision || !draft.draft().state().equals("EDITING")) {
-                    throw new ArticleFailure(NOT_FOUND);
-                }
-            }
-            if (draftId == null && store.contains(target, COVER, target.articleId(), revision, id, false)) {
-                return bytes(target.scope(), id);
-            }
-            return requireReference(target, id, revision, draftId);
+            requireReferenced(actor, target, id, revision, draftId);
+            return bytes(target.scope(), id);
         });
     }
 
+    @FunctionalInterface
+    public interface Transfer {
+        void write(long offset, long length, OutputStream output) throws IOException;
+    }
+
+    public record Download(String name, String mediaType, long size, Transfer transfer) {
+    }
+
+    public Download download(TrustedActor actor, Scope scope, String id, String articleId, Long revision, String draftId) {
+        return transactions.readOnly(() -> {
+            if (articleId == null && revision == null && draftId == null) requireIndependent(actor, scope, id);
+            else {
+                if (articleId == null || revision == null)
+                    throw new IllegalArgumentException("attachment reference required");
+                requireReferenced(actor, new Target(scope, articleId), id, revision, draftId);
+            }
+            Content file = content(scope, id);
+            return new Download(file.name(), file.mediaType(), file.size(), (offset, length, output) -> {
+                try {
+                    transactions.readOnly(() -> {
+                        try {
+                            transfer(scope, id, offset, length, output, true);
+                            return null;
+                        } catch (IOException failure) {
+                            throw new UncheckedIOException(failure);
+                        }
+                    });
+                } catch (UncheckedIOException failure) {
+                    throw failure.getCause();
+                }
+            });
+        });
+    }
+
+    private void requireIndependent(TrustedActor actor, Scope scope, String id) {
+        ArticleContracts.resourceId(id);
+        if (!commands.allows(actor, scope, ref(scope, id), ARTICLE_ATTACHMENT_READ))
+            throw new ArticleFailure(NOT_FOUND);
+    }
+
+    private void requireReferenced(TrustedActor actor, Target target, String id, long revision, String draftId) {
+        ArticleContracts.version(revision);
+        ArticleContracts.resourceId(id);
+        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_READ)) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        if (draftId != null) {
+            Draft draft = articles.draft(target, draftId, subject(actor), false).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            if (draft.draft().draftRevision() != revision || !draft.draft().state().equals("EDITING")) {
+                throw new ArticleFailure(NOT_FOUND);
+            }
+        }
+        if (draftId == null && store.contains(target, COVER, target.articleId(), revision, id, false)) return;
+        requireLink(target, id, revision, draftId);
+    }
+
     Binary requireReference(Target target, String id, long revision, String draftId) {
+        requireLink(target, id, revision, draftId);
+        return bytes(target.scope(), id);
+    }
+
+    private void requireLink(Target target, String id, long revision, String draftId) {
         if (!store.contains(target, draftId == null ? "REVISION" : "DRAFT",
                 draftId == null ? target.articleId() : draftId, revision, id, false)) {
             throw new ArticleFailure(NOT_FOUND);
         }
-        return bytes(target.scope(), id);
     }
 
     void bindCover(TrustedActor actor, Target target, long revision, String attachmentId, Target source, long sourceRevision) {
@@ -371,15 +526,13 @@ public final class ArticleAttachmentService {
         List<StorageTask> tasks = transactions.readOnly(() -> store.storageTasks(commands.now()));
         for (StorageTask task : tasks) {
             try {
+                if (task.state().equals("PENDING_PARTS")) {
+                    migrateParts(task);
+                    continue;
+                }
                 transactions.required(() -> {
                     store.lockStorage(task).ifPresent(file -> {
-                        String key = objectKey(task.id());
-                        if (task.state().equals("PENDING")) {
-                            objectStore.write(key, file.payload());
-                            verify(file, objectStore.read(key, file.size()));
-                        } else {
-                            objectStore.delete(key);
-                        }
+                        syncStorage(task, file);
                         store.finishStorage(task);
                     });
                     return null;
@@ -393,7 +546,131 @@ public final class ArticleAttachmentService {
         }
     }
 
+    private void migrateParts(StorageTask task) {
+        String id = task.id();
+        long size = transactions.required(() -> store.lockStorage(task).map(Stored::size).orElse(0L));
+        for (int part = 0; part < partCount(size); part++) {
+            int index = part;
+            // 每次只持锁迁移一个分块，已校验成功的分块可在失败后复用。
+            boolean current = transactions.required(() -> {
+                if (store.lockStorage(task).isEmpty()) return false;
+                var stored = store.part(id, index).orElseThrow(() -> new ArticleFailure(AUTHORITY_UNAVAILABLE));
+                if (stored.payload() == null) return true;
+                byte[] payload = stored.payload();
+                String key = partKey(id, index);
+                objectStore.write(key, payload);
+                if (!Arrays.equals(payload, objectStore.read(key, payload.length))) {
+                    throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                }
+                store.finishPartStorage(id, index);
+                return true;
+            });
+            if (!current) return;
+        }
+        transactions.required(() -> {
+            store.lockStorage(task).ifPresent(file -> store.finishStorage(task));
+            return null;
+        });
+    }
+
+    private void syncStorage(StorageTask task, Stored file) {
+        String id = task.id();
+        switch (task.state()) {
+            case "PENDING" -> {
+                objectStore.write(objectKey(id), file.payload());
+                verify(file, objectStore.read(objectKey(id), file.size()));
+            }
+            case "DELETE_PARTS" -> {
+                for (int part = 0; part < partCount(file.size()); part++) objectStore.delete(partKey(id, part));
+            }
+            default -> objectStore.delete(objectKey(id));
+        }
+    }
+
+    private Content content(Scope scope, String id) {
+        return store.content(scope, id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private static int partCount(long size) {
+        return (int) ((size + PART_BYTES - 1) / PART_BYTES);
+    }
+
+    private static int partSize(long size, int part) {
+        return (int) Math.min(PART_BYTES, size - (long) part * PART_BYTES);
+    }
+
+    private byte[] readPart(String id, int part, int size) {
+        var stored = store.part(id, part).orElseThrow(() -> new ArticleFailure(AUTHORITY_UNAVAILABLE));
+        boolean external = stored.payload() == null;
+        if (external && objectStore == null) throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        byte[] bytes = external ? objectStore.read(partKey(id, part), size) : stored.payload();
+        return verifyPart(bytes, size, external ? stored.digest() : null);
+    }
+
+    private static byte[] verifyPart(byte[] bytes, int size, String digest) {
+        if (bytes == null || bytes.length != size || digest != null && !ArticleAnchors.digest(bytes).equals(digest)) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
+        return bytes;
+    }
+
+    private ArticleDownloadPrefetch.Pending prefetchPart(String id, int part, int size) {
+        if (objectStore == null) return null;
+        String digest = store.externalPartDigest(id, part).orElse(null);
+        if (digest == null) return null;
+        return objectStore.prepareRead(partKey(id, part), size)
+                .map(request -> downloadPrefetch.start(request, bytes -> verifyPart(bytes, size, digest))).orElse(null);
+    }
+
+    private void transfer(Scope scope, String id, long offset, long length, OutputStream output, boolean download) throws IOException {
+        Content file = content(scope, id);
+        if (offset < 0 || length < 0 || length > file.size() - offset)
+            throw new IllegalArgumentException("invalid attachment range");
+        if (!file.storage().endsWith("_PARTS")) {
+            byte[] bytes = inlineBytes(scope, id).bytes();
+            output.write(bytes, (int) offset, (int) length);
+            return;
+        }
+        ArticleDownloadPrefetch.Pending next = null;
+        try {
+            while (length > 0) {
+                int part = (int) (offset / PART_BYTES);
+                int start = (int) (offset % PART_BYTES);
+                byte[] bytes;
+                if (next == null) bytes = readPart(id, part, partSize(file.size(), part));
+                else {
+                    bytes = next.await();
+                    next.close();
+                    next = null;
+                }
+                int count = (int) Math.min(length, bytes.length - start);
+                offset += count;
+                length -= count;
+                if (download && length > 0 && !file.storage().equals("LOCAL_PARTS")) {
+                    next = prefetchPart(id, part + 1, partSize(file.size(), part + 1));
+                }
+                output.write(bytes, start, count);
+                if (download) output.flush();
+            }
+        } finally {
+            if (next != null) next.close();
+        }
+    }
+
     private Binary bytes(Scope scope, String id) {
+        Content file = content(scope, id);
+        // 打包导出和公开派生图均继续受原有的单文件上限约束。
+        if (file.size() > packagedLimit(file.mediaType())) throw new ArticleFailure(LIMIT_EXCEEDED);
+        if (!file.storage().endsWith("_PARTS")) return inlineBytes(scope, id);
+        try (var output = new ByteArrayOutputStream((int) file.size())) {
+            transfer(scope, id, 0, file.size(), output, false);
+            return new Binary(file.name(), file.mediaType(), output.toByteArray());
+        } catch (IOException failure) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
+    }
+
+    private Binary inlineBytes(Scope scope, String id) {
         Stored file = store.bytes(scope, id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         byte[] payload = file.payload();
         if (file.storage().equals("EXTERNAL")) {
@@ -414,6 +691,10 @@ public final class ArticleAttachmentService {
 
     private static String objectKey(String id) {
         return "arte-article/v1/" + ArticleAnchors.digest(id.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String partKey(String id, int part) {
+        return objectKey(id + "/part/" + part);
     }
 
     private Row owned(TrustedActor actor, Scope scope, String id, boolean current) {
@@ -442,34 +723,42 @@ public final class ArticleAttachmentService {
 
     static void inspect(String expected, byte[] bytes) {
         if (expected.startsWith("image/")) {
-            try (MemoryCacheImageInputStream input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
-                Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
-                if (!readers.hasNext()) {
-                    throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
-                }
-                ImageReader reader = readers.next();
-                try {
-                    reader.setInput(input, true, true);
-                    String detected = "image/" + reader.getFormatName().toLowerCase(Locale.ROOT);
-                    if (!detected.equals(expected)) {
-                        throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
-                    }
-                    if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) {
-                        throw new ArticleFailure(ATTACHMENT_IMAGE_TOO_LARGE);
-                    }
-                    if (reader.read(0) == null) {
-                        throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
-                    }
-                } finally {
-                    reader.dispose();
-                }
-            } catch (IOException | IllegalArgumentException failure) {
-                throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
-            }
+            inspectImage(expected, new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes)));
             return;
         }
         if (!DOWNLOAD_MEDIA_TYPE.equals(expected) && !matchesMedia(expected, bytes)) {
             throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+    }
+
+    private static void inspect(String expected, ArticleUploadFile staged) throws IOException {
+        if (expected.startsWith("image/")) {
+            inspectImage(expected, new FileImageInputStream(staged.path().toFile()));
+        } else {
+            try (var input = Files.newInputStream(staged.path())) {
+                inspect(expected, input.readNBytes(256));
+            }
+        }
+    }
+
+    private static void inspectImage(String expected, ImageInputStream input) {
+        try (input) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                String detected = "image/" + reader.getFormatName().toLowerCase(Locale.ROOT);
+                if (!detected.equals(expected)) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) {
+                    throw new ArticleFailure(ATTACHMENT_IMAGE_TOO_LARGE);
+                }
+                if (reader.read(0) == null) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | IllegalArgumentException failure) {
+            throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
         }
     }
 

@@ -54,6 +54,12 @@ public final class ArticleAttachmentStore {
     public record Stored(String name, String mediaType, long size, String digest, byte[] payload, String storage) {
     }
 
+    public record Content(String name, String mediaType, long size, String digest, String storage) {
+    }
+
+    public record Part(String digest, byte[] payload) {
+    }
+
     /**
      * 需要后台处理的附件存储任务。
      *
@@ -88,9 +94,47 @@ public final class ArticleAttachmentStore {
     }
 
     public boolean ready(Scope scope, String id, byte[] payload, Instant retentionDeadline, boolean external) {
+        return ready(scope, id, payload, retentionDeadline, external ? "PENDING" : "LOCAL");
+    }
+
+    public boolean readyParts(Scope scope, String id, Instant retentionDeadline, boolean external) {
+        return ready(scope, id, null, retentionDeadline, external ? "PENDING_PARTS" : "LOCAL_PARTS");
+    }
+
+    private boolean ready(Scope scope, String id, byte[] payload, Instant retentionDeadline, String storage) {
         return jdbc.update("UPDATE arte_article_attachment SET state='READY',version=version+1,payload=?,expires_at=?,storage_state=? WHERE "
-                        + SCOPE + "id=? AND state='UPLOADING' AND version=0", payload, timestamp(retentionDeadline), external ? "PENDING" : "LOCAL",
+                        + SCOPE + "id=? AND state='UPLOADING' AND version=0", payload, timestamp(retentionDeadline), storage,
                 scope.tenantId(), scope.workspaceId(), id) == 1;
+    }
+
+    public void appendPart(String id, int part, String digest, byte[] bytes) {
+        jdbc.update("INSERT INTO arte_article_attachment_part(attachment_id,part_no,digest,payload) VALUES(?,?,?,?)",
+                id, part, digest, bytes);
+    }
+
+    public Optional<Part> part(String id, int part) {
+        return jdbc.query("SELECT digest,payload FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=?",
+                (row, index) -> new Part(row.getString(1), row.getBytes(2)), id, part).stream().findFirst();
+    }
+
+    public Optional<String> externalPartDigest(String id, int part) {
+        return jdbc.queryForList("SELECT digest FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=? AND payload IS NULL",
+                String.class, id, part).stream().findFirst();
+    }
+
+    public void finishPartStorage(String id, int part) {
+        jdbc.update("UPDATE arte_article_attachment_part SET payload=NULL WHERE attachment_id=? AND part_no=?", id, part);
+    }
+
+    public Optional<Content> content(Scope scope, String id) {
+        return jdbc.query("SELECT file_name,media_type,byte_size,digest,storage_state FROM arte_article_attachment WHERE "
+                        + SCOPE + "id=? AND state='READY'", (row, index) -> new Content(row.getString(1), row.getString(2),
+                        row.getLong(3), row.getString(4), row.getString(5)), scope.tenantId(), scope.workspaceId(), id)
+                .stream().findFirst();
+    }
+
+    private void deleteParts(String id) {
+        jdbc.update("DELETE FROM arte_article_attachment_part WHERE attachment_id=?", id);
     }
 
     public boolean referenced(String id) {
@@ -99,17 +143,21 @@ public final class ArticleAttachmentStore {
     }
 
     public boolean retire(Scope scope, String id, long expected, Instant now, String actor) {
-        return jdbc.update("""
+        boolean parts = content(scope, id).map(item -> item.storage().endsWith("_PARTS")).orElse(false);
+        boolean updated = jdbc.update("""
                 UPDATE arte_article_attachment SET state='RETIRED',version=version+1,payload=NULL,retired_at=?,retired_by=?,
-                   storage_retry_at=CASE WHEN storage_state IN ('PENDING','EXTERNAL') THEN ? ELSE NULL END,
-                   storage_state=CASE WHEN storage_state IN ('PENDING','EXTERNAL') THEN 'DELETE_PENDING' ELSE 'LOCAL' END
+                   storage_retry_at=CASE WHEN storage_state IN ('PENDING','EXTERNAL','PENDING_PARTS','EXTERNAL_PARTS') THEN ? ELSE NULL END,
+                   storage_state=CASE WHEN storage_state IN ('PENDING','EXTERNAL') THEN 'DELETE_PENDING'
+                                      WHEN storage_state IN ('PENDING_PARTS','EXTERNAL_PARTS') THEN 'DELETE_PARTS' ELSE 'LOCAL' END
                 WHERE tenant_id=? AND workspace_id=? AND id=? AND version=? AND state IN ('READY','UPLOADING')
                 """, timestamp(now), actor, timestamp(now.plusSeconds(120)), scope.tenantId(), scope.workspaceId(), id, expected) == 1;
+        if (updated && parts) deleteParts(id);
+        return updated;
     }
 
     public List<StorageTask> storageTasks(Instant now) {
         return jdbc.query("""
-                SELECT id,storage_state FROM arte_article_attachment WHERE storage_state IN ('PENDING','DELETE_PENDING')
+                SELECT id,storage_state FROM arte_article_attachment WHERE storage_state IN ('PENDING','DELETE_PENDING','PENDING_PARTS','DELETE_PARTS')
                 AND (storage_retry_at IS NULL OR storage_retry_at<=?) ORDER BY storage_retry_at,id LIMIT 4
                 """, (row, index) -> new StorageTask(row.getString(1), row.getString(2)), timestamp(now));
     }
@@ -122,8 +170,13 @@ public final class ArticleAttachmentStore {
     }
 
     public void finishStorage(StorageTask task) {
+        String next = switch (task.state()) {
+            case "PENDING" -> "EXTERNAL";
+            case "PENDING_PARTS" -> "EXTERNAL_PARTS";
+            default -> "LOCAL";
+        };
         jdbc.update("UPDATE arte_article_attachment SET storage_state=?,payload=NULL,storage_retry_at=NULL WHERE id=? AND storage_state=?",
-                task.state().equals("PENDING") ? "EXTERNAL" : "LOCAL", task.id(), task.state());
+                next, task.id(), task.state());
     }
 
     public void retryStorage(StorageTask task, Instant next) {

@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Button, Checkbox, Input, InputNumber, Select} from 'antd';
 import {useEffect, useState} from 'react';
@@ -81,9 +82,13 @@ export default function ArticleHomeFilters({
         : <Input aria-label={label('tag')} placeholder={label('tag')} maxLength={100} allowClear
                  disabled={disabled} value={tag} onChange={event => onTag(event.target.value)}/>)}
       {onChooseFolder && <div className="flex min-w-0 gap-2">
-        <Button className="min-w-0 flex-1" disabled={disabled} onClick={onChooseFolder} title={folderName}>
-          <span className="truncate">{folderName ?? label('searchInFolder')}</span>
-        </Button>
+        <ArticleTooltip title={folderName}>
+          <span className="inline-flex min-w-0 flex-1">
+            <Button block disabled={disabled} className="disabled:pointer-events-none" onClick={onChooseFolder}>
+              <span className="truncate">{folderName ?? label('searchInFolder')}</span>
+            </Button>
+          </span>
+        </ArticleTooltip>
         {folderName && <Button disabled={disabled} onClick={onClearFolder}>{label('clearFolder')}</Button>}
       </div>}
       {keywordSearch && <Select aria-label={label('author')} placeholder={label('author')} value={author?.value}

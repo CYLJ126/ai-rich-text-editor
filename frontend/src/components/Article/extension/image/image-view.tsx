@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
 import type {ReactNodeViewProps} from '@tiptap/react';
 import {NodeViewWrapper} from '@tiptap/react';
@@ -204,44 +205,44 @@ export function ImageView({
             : undefined,
       }}
     >
-      {src ? <img
-        src={src}
-        alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
-        title={attributes.title ?? undefined}
-        width={width}
-        height={height}
-        draggable={false}
-        className={`tiptap-img block max-w-full cursor-zoom-in rounded-md shadow-[4px_5px_10px_rgba(0,0,0,0.22)] ${
-          resizingDimensions === undefined
-            ? ''
-            : 'pointer-events-none select-none'
-        }`}
-        style={{
-          width: displayedWidth === undefined ? undefined : '100%',
-          height:
-            displayedWidth !== undefined && displayedHeight !== undefined
-              ? '100%'
-              : (displayedHeight ?? 'auto'),
-        }}
-        onClick={handleImageClick}
-        onDoubleClick={handleImageDoubleClick}
-      /> : attachmentId && <span>{attachment.loading ? '正在读取附件…' : '附件当前不可读'}</span>}
+      {src ? <ArticleTooltip title={attributes.title ?? undefined}>
+        <img
+          src={src}
+          alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
+          width={width}
+          height={height}
+          draggable={false}
+          className={`tiptap-img block max-w-full cursor-zoom-in rounded-md shadow-[4px_5px_10px_rgba(0,0,0,0.22)] ${
+            resizingDimensions === undefined
+              ? ''
+              : 'pointer-events-none select-none'
+          }`}
+          style={{
+            width: displayedWidth === undefined ? undefined : '100%',
+            height:
+              displayedWidth !== undefined && displayedHeight !== undefined
+                ? '100%'
+                : (displayedHeight ?? 'auto'),
+          }}
+          onClick={handleImageClick}
+          onDoubleClick={handleImageDoubleClick}
+        />
+      </ArticleTooltip> : attachmentId && <span>{attachment.loading ? '正在读取附件…' : '附件当前不可读'}</span>}
 
       {canEdit && src &&
         IMAGE_RESIZE_HANDLES.map((handle) => (
-          <button
-            key={handle.corner}
-            type="button"
-            aria-label={handle.label}
-            title={handle.label}
-            data-image-resize-handle={handle.corner}
-            contentEditable={false}
-            className={`absolute z-20 size-4 touch-none ${handle.className}`}
-            onPointerDown={(event) => startResize(event, handle.side)}
-            onPointerMove={resize}
-            onPointerUp={commitResize}
-            onPointerCancel={cancelResize}
-          />
+          <ArticleTooltip key={handle.corner} label={handle.label}>
+            <button
+              type="button"
+              data-image-resize-handle={handle.corner}
+              contentEditable={false}
+              className={`absolute z-20 size-4 touch-none ${handle.className}`}
+              onPointerDown={(event) => startResize(event, handle.side)}
+              onPointerMove={resize}
+              onPointerUp={commitResize}
+              onPointerCancel={cancelResize}
+            />
+          </ArticleTooltip>
         ))}
 
       <ImageInputDialog

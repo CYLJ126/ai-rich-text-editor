@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
 import {NodeViewWrapper, type ReactNodeViewProps} from '@tiptap/react';
 import {
@@ -706,48 +707,53 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
             )}
           >
             <div className="absolute top-3 right-3 h-8 z-10 flex items-center gap-1 rounded-md border border-slate-200 bg-white/90 p-1 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => zoomPreview(-0.25)}
-                disabled={previewScale <= 0.5}
-                title={i18nText("app.article.canvas.canvasblockview.5d4207ed")}
-              >
-                <ZoomOutIcon className="size-4" />
-              </Button>
+              <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.5d4207ed")} wrapTrigger>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => zoomPreview(-0.25)}
+                  disabled={previewScale <= 0.5}
+                >
+                  <ZoomOutIcon className="size-4"/>
+                </Button>
+              </ArticleTooltip>
               <span className="min-w-12 text-center text-xs text-slate-500">
                 {Math.round(previewScale * 100)}%
               </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => zoomPreview(0.25)}
-                disabled={previewScale >= 2.5}
-                title={i18nText("app.article.canvas.canvasblockview.5f612f64")}
-              >
-                <ZoomInIcon className="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setPreviewScale(1)}
-                disabled={previewScale === 1}
-                title={i18nText("app.article.canvas.canvasblockview.e13328ad")}
-              >
-                <RotateCcwIcon className="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={togglePreviewFullscreen}
-                title={isPreviewFullscreen ? i18nText("app.article.canvas.canvasblockview.23d28ca1") : i18nText("app.article.canvas.canvasblockview.edf8deaf")}
-              >
-                {isPreviewFullscreen ? (
-                  <Minimize2Icon className="size-4" />
-                ) : (
-                  <Maximize2Icon className="size-4" />
-                )}
-              </Button>
+              <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.5f612f64")} wrapTrigger>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => zoomPreview(0.25)}
+                  disabled={previewScale >= 2.5}
+                >
+                  <ZoomInIcon className="size-4"/>
+                </Button>
+              </ArticleTooltip>
+              <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.e13328ad")} wrapTrigger>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setPreviewScale(1)}
+                  disabled={previewScale === 1}
+                >
+                  <RotateCcwIcon className="size-4"/>
+                </Button>
+              </ArticleTooltip>
+              <ArticleTooltip
+                label={isPreviewFullscreen ? i18nText("app.article.canvas.canvasblockview.23d28ca1") : i18nText("app.article.canvas.canvasblockview.edf8deaf")}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={togglePreviewFullscreen}
+                >
+                  {isPreviewFullscreen ? (
+                    <Minimize2Icon className="size-4"/>
+                  ) : (
+                    <Maximize2Icon className="size-4"/>
+                  )}
+                </Button>
+              </ArticleTooltip>
             </div>
 
             <div className="size-full overflow-auto scrollbar-thin">
@@ -786,9 +792,11 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 dark:border-slate-800">
-          <span className="min-w-0 truncate text-xs text-slate-500" title={attrs.aiModelName || undefined}>
-            {meta.label}{attrs.aiModelName && ` · ${attrs.aiModelName}`}
-          </span>
+          <ArticleTooltip title={attrs.aiModelName || undefined}>
+            <span className="min-w-0 truncate text-xs text-slate-500">
+              {meta.label}{attrs.aiModelName && ` · ${attrs.aiModelName}`}
+            </span>
+          </ArticleTooltip>
           {viewOnly && canvasType === 'mindmap' && attrs.data &&
             <Button variant="ghost" size="sm" onClick={editExistingCanvas}>
               查看画布
@@ -815,14 +823,11 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                 <EditIcon className="size-4" />
                 {i18nText("app.article.canvas.canvasblockview.0f778d3c")}
               </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={deleteNode}
-                aria-label={i18nText("app.article.canvas.canvasblockview.a8725ed2")}
-              >
-                <Trash2Icon className="size-4" />
-              </Button>
+              <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.a8725ed2")}>
+                <Button variant="ghost" size="icon-sm" onClick={deleteNode}>
+                  <Trash2Icon className="size-4"/>
+                </Button>
+              </ArticleTooltip>
             </div>
           )}
         </div>
@@ -870,70 +875,77 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
               </DialogTitle>
               {canvasType === 'mindmap' && !viewOnly && (
                 <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => runMindMapAction((mind) => mind.addChild())}
-                    title={i18nText("app.article.canvas.canvasblockview.203fff44")}
-                  >
-                    <GitBranchPlusIcon className="size-4" />
-                    {i18nText("app.article.canvas.canvasblockview.a1f87b57")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      runMindMapAction((mind) => mind.addSibling())
-                    }
-                    title={i18nText("app.article.canvas.canvasblockview.94b0b121")}
-                  >
-                    <PlusIcon className="size-4" />
-                    {i18nText("app.article.canvas.canvasblockview.144b67c1")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() =>
-                      runMindMapAction((mind) => mind.editSelected())
-                    }
-                    title={i18nText("app.article.canvas.canvasblockview.6e78f039")}
-                  >
-                    <EditIcon className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() =>
-                      runMindMapAction((mind) => mind.removeSelected())
-                    }
-                    title={i18nText("app.article.canvas.canvasblockview.d50d5865")}
-                  >
-                    <Trash2Icon className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => runMindMapAction((mind) => mind.undo())}
-                    title={i18nText("app.article.canvas.canvasblockview.c5414bed")}
-                  >
-                    <Undo2Icon className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => runMindMapAction((mind) => mind.redo())}
-                    title={i18nText("app.article.canvas.canvasblockview.030f50a0")}
-                  >
-                    <Redo2Icon className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setShowMindMapHelp(true)}
-                    title={i18nText("app.article.canvas.canvasblockview.b94af55c")}
-                  >
-                    <CircleHelpIcon className="size-4" />
-                  </Button>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.203fff44")}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => runMindMapAction((mind) => mind.addChild())}
+                    >
+                      <GitBranchPlusIcon className="size-4"/>
+                      {i18nText("app.article.canvas.canvasblockview.a1f87b57")}
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.94b0b121")}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        runMindMapAction((mind) => mind.addSibling())
+                      }
+                    >
+                      <PlusIcon className="size-4"/>
+                      {i18nText("app.article.canvas.canvasblockview.144b67c1")}
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.6e78f039")}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() =>
+                        runMindMapAction((mind) => mind.editSelected())
+                      }
+                    >
+                      <EditIcon className="size-4"/>
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.d50d5865")}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() =>
+                        runMindMapAction((mind) => mind.removeSelected())
+                      }
+                    >
+                      <Trash2Icon className="size-4"/>
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.c5414bed")}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => runMindMapAction((mind) => mind.undo())}
+                    >
+                      <Undo2Icon className="size-4"/>
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.030f50a0")}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => runMindMapAction((mind) => mind.redo())}
+                    >
+                      <Redo2Icon className="size-4"/>
+                    </Button>
+                  </ArticleTooltip>
+                  <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.b94af55c")}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setShowMindMapHelp(true)}
+                    >
+                      <CircleHelpIcon className="size-4"/>
+                    </Button>
+                  </ArticleTooltip>
                   <Button
                     size="sm"
                     disabled={

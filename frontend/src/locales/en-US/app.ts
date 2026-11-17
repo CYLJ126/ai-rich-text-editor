@@ -1418,6 +1418,14 @@ export default {
   'app.article.mathformula.mathformulamodal.c4397fd5': 'Sum',
   'app.article.mathformula.mathformulamodal.e74c03ef': 'LaTeX Code:',
   'app.article.mathformula.mathformulamodal.fe95a273': 'Cancel',
+  'app.article.mathformula.block.copy': 'Copy LaTeX',
+  'app.article.mathformula.block.collapse': 'Collapse formula',
+  'app.article.mathformula.block.expand': 'Expand formula',
+  'app.article.mathformula.block.copied': 'LaTeX copied',
+  'app.article.mathformula.block.editInPlace': 'Edit formula in place',
+  'app.article.mathformula.block.latexLabel': 'Formula LaTeX text',
+  'app.article.mathformula.block.invalid': 'Invalid LaTeX. Correct the formula to continue.',
+  'app.article.mathformula.block.restore': 'Restore original formula',
 
   // components/Article/extension/mermaid/mermaid-input-dialog.tsx
   'app.article.mermaid.mermaidinputdialog.12bb7e7c': 'Insert',
@@ -1429,6 +1437,8 @@ export default {
 
   // components/Article/extension/mermaid/mermaid-view.tsx
   'app.article.mermaid.mermaidview.043407b5': 'Mermaid Rendering Error',
+  'app.article.mermaid.mermaidview.edit': 'Edit Mermaid diagram',
+  'app.article.mermaid.mermaidview.delete': 'Delete Mermaid diagram',
 
   // components/Article/extension/MyLink/index.ts
   'app.article.mylink.09d2505a': 'Display text',
@@ -1521,6 +1531,8 @@ export default {
   'app.article.video.videoview.b2b00143':
     'Drag the bottom-right corner to resize the video',
   'app.article.video.videoview.fceb4604': 'Delete Video',
+  'app.article.video.videoview.downloadAttachment': 'Download Video Attachment',
+  'app.article.video.videoview.downloadVideo': 'Download Video',
 
   // components/Article/RichTextEditor.tsx
   'app.article.article.richtexteditor.hideSideMenu': 'Hide Side Menu',

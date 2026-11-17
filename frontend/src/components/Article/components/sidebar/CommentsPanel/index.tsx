@@ -1,17 +1,12 @@
 import {i18nText} from '@/utils/i18n';
-import { CommentOutlined } from '@ant-design/icons';
-import { useModel } from '@umijs/max';
-import { Button, Empty, Input, message, Radio, Tag, Tooltip } from 'antd';
-import type { TextAreaRef } from 'antd/es/input/TextArea';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { useArticleInfoStore, useEditorStore } from '@/components/Article';
-import { extractHeadingsFromDoc } from '@/components/Article/components/sidebar/TableOfContents';
+import {CommentOutlined} from '@ant-design/icons';
+import {useModel} from '@umijs/max';
+import {Button, Empty, Input, message, Radio, Tag} from 'antd';
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import type {TextAreaRef} from 'antd/es/input/TextArea';
+import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
+import {useArticleInfoStore, useEditorStore} from '@/components/Article';
+import {extractHeadingsFromDoc} from '@/components/Article/components/sidebar/TableOfContents';
 import {
   COMMENT_COMPOSER_OPEN_EVENT,
   COMMENT_THREAD_CLICK_EVENT,
@@ -27,8 +22,8 @@ import {
 } from '@/services/ant-design-pro/richText';
 import styles from './index.less';
 import ThreadItem from './ThreadItem';
-import type { BackendCommentThread, CommentCurrentUser } from './types';
-import { mapBackendThread, scrollCommentThreadIntoView, toTime } from './utils';
+import type {BackendCommentThread, CommentCurrentUser} from './types';
+import {mapBackendThread, scrollCommentThreadIntoView, toTime} from './utils';
 
 const { TextArea } = Input;
 
@@ -433,7 +428,8 @@ export default function CommentsPanel({ active }: { active: boolean }) {
               <span className="text-xs text-[var(--ant-color-text-tertiary)]">
                 {selectionEmpty ? i18nText("app.article.commentspanel.945ef85b") : i18nText("app.article.commentspanel.36857387")}
               </span>
-              <Tooltip title={selectionEmpty ? i18nText("app.article.commentspanel.e721f0a4") : undefined}>
+              <ArticleTooltip title={selectionEmpty ? i18nText("app.article.commentspanel.e721f0a4") : undefined}
+                              wrapTrigger>
                 <Button
                   type="primary"
                   size="small"
@@ -450,7 +446,7 @@ export default function CommentsPanel({ active }: { active: boolean }) {
                 >
                   {i18nText("app.article.commentspanel.bd406a8b")}
                 </Button>
-              </Tooltip>
+              </ArticleTooltip>
             </div>
           </div>
         </div>

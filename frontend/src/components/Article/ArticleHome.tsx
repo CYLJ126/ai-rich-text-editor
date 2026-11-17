@@ -1,3 +1,4 @@
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
@@ -432,11 +433,15 @@ export default function ArticleHome({
                     }}>
               {i18nText('app.article.article.articlehome.createFromTemplate')}
             </Button>
-            <Button type="primary" disabled={publicView || !canCreate || !!templateRequest} loading={creating}
-                    title={workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined}
-                    onClick={() => void createArticle()}>
-              {i18nText('app.article.article.articlehome.create')}
-            </Button>
+            <ArticleTooltip
+              title={workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined}
+              wrapTrigger
+            >
+              <Button type="primary" disabled={publicView || !canCreate || !!templateRequest} loading={creating}
+                      onClick={() => void createArticle()}>
+                {i18nText('app.article.article.articlehome.create')}
+              </Button>
+            </ArticleTooltip>
           </div>
         </div>
         <Input.Search placeholder={i18nText('app.article.article.articlesearch.73e5f0c2')}

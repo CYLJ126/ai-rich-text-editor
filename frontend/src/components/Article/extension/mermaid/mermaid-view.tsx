@@ -3,6 +3,11 @@
 // SPDX-License-Identifier: MIT
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
 
+import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import {
+  articleNodeActionButtonClassName,
+  articleNodeActionIconClassName
+} from '@/components/Article/components/articleNodeActionStyles';
 import {i18nText} from '@/utils/i18n';
 import {Button} from "@/components/ui/button";
 import {Alert} from "@/components/ui/alert";
@@ -12,7 +17,7 @@ import {CheckIcon, CopyIcon, EditIcon, TrashIcon} from "lucide-react";
 import mermaid from "mermaid";
 import {useCallback, useEffect, useRef, useState} from "react";
 import {MermaidInputDialog} from "./mermaid-input-dialog";
-import {useEditorStore} from "@/components";
+import {useArticleNodeEditable} from '../articleEditorMode';
 import ClipboardUtil from "@/utils/ClipboardUtil";
 
 /**
@@ -46,7 +51,7 @@ export function MermaidView({
                               HTMLAttributes,
                               extension,
                             }: ReactNodeViewProps) {
-  const operationMode = useEditorStore(state => state.operationMode);
+  const editable = useArticleNodeEditable(editor);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [openMermaidInputDialog, setOpenMermaidInputDialog] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -108,6 +113,10 @@ export function MermaidView({
     renderDiagram().then();
   }, [renderDiagram]);
 
+  useEffect(() => {
+    if (!editable) setOpenMermaidInputDialog(false);
+  }, [editable]);
+
   return (
     <NodeViewWrapper>
       <NodeViewContent hidden />
@@ -129,51 +138,55 @@ export function MermaidView({
       )}
 
       <div className="absolute flex space-x-1 top-2 right-2">
-        <Button
-          variant="secondary"
-          size="icon"
-          className="opacity-40 hover:opacity-100 size-7 cursor-pointer"
-          disabled={isCopied}
-          onClick={copyCode}
-          title={i18nText("app.article.code.copy")}
-          aria-label={i18nText("app.article.code.copy")}
-        >
-          {isCopied ? (
-            <CheckIcon className="text-green-500" strokeWidth={3}/>
-          ) : (
-            <CopyIcon className="text-[var(--ant-color-text-tertiary)] dark:text-[var(--ant-color-bg-spotlight)]"
-                      strokeWidth={3}/>
-          )}
-        </Button>
-        {operationMode === "edit" && (
+        <ArticleTooltip label={i18nText("app.article.code.copy")} wrapTrigger>
+          <Button
+            variant="secondary"
+            size="icon"
+            className={articleNodeActionButtonClassName}
+            disabled={isCopied}
+            onClick={copyCode}
+          >
+            {isCopied ? (
+              <CheckIcon className="text-green-500" strokeWidth={3}/>
+            ) : (
+              <CopyIcon className={articleNodeActionIconClassName} strokeWidth={3}/>
+            )}
+          </Button>
+        </ArticleTooltip>
+        {editable && (
           <>
-            <Button
-              variant="secondary"
-              size="icon"
-              className="opacity-40 hover:opacity-100 size-7 cursor-pointer"
-              onClick={() => setOpenMermaidInputDialog(true)}
-            >
-              <EditIcon className="text-[var(--ant-color-text-tertiary)] dark:text-[var(--ant-color-bg-spotlight)]"
-                        strokeWidth={3}/>
-            </Button>
-            <Button
-              variant="destructive"
-              size="icon"
-              className="opacity-40 hover:opacity-100 size-7 cursor-pointer"
-              onClick={deleteNode}
-            >
-              <TrashIcon className="text-[var(--ant-color-text-tertiary)] dark:text-[var(--ant-color-bg-spotlight)]"
-                         strokeWidth={3}/>
-            </Button>
+            <ArticleTooltip label={i18nText('app.article.mermaid.mermaidview.edit')}>
+              <Button
+                variant="secondary"
+                size="icon"
+                className={articleNodeActionButtonClassName}
+                onClick={() => setOpenMermaidInputDialog(true)}
+              >
+                <EditIcon className={articleNodeActionIconClassName} strokeWidth={3}/>
+              </Button>
+            </ArticleTooltip>
+            <ArticleTooltip label={i18nText('app.article.mermaid.mermaidview.delete')}>
+              <Button
+                variant="destructive"
+                size="icon"
+                className={articleNodeActionButtonClassName}
+                onClick={() => {
+                  if (editable && editor.isEditable) deleteNode();
+                }}
+              >
+                <TrashIcon className={articleNodeActionIconClassName} strokeWidth={3}/>
+              </Button>
+            </ArticleTooltip>
           </>
         )}
       </div>
 
       <MermaidInputDialog
         value={code}
-        isOpen={openMermaidInputDialog}
+        isOpen={editable && openMermaidInputDialog}
         onOpenChange={setOpenMermaidInputDialog}
         onInsert={(newCode) => {
+          if (!editable || !editor.isEditable) return;
           const pos = getPos();
           if (pos === undefined) {
             return;

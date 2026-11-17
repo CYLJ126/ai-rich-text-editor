@@ -28,6 +28,7 @@ import {useLayoutMenu} from '@/contexts/LayoutMenuContext';
 import type {OperationMode, PasteStyleStorage, ToolbarButtonItem} from '@/types/rt.type';
 import {i18nText} from '@/utils/i18n';
 import {useArticleOutlineTarget} from './ArticleSidebarLayout';
+import ArticleTooltip from './components/ArticleTooltip';
 import ArticleMetaInfo from './components/article/ArticleMetaInfo';
 import {FloatingQuickActions} from './components/editor/FloatingQuickActions';
 import {BubbleToolbarButton} from './components/editor/menus/BubbleToolbarButton';
@@ -267,11 +268,10 @@ export function ArticleRichTextLayout({
           </Popover>
       },
       {
-        key: 'to-rich', label: title('a04c4cbf'), renderCustom: () => <Button size="small" icon={<SendOutlined/>}
-                                                                              aria-label={title('a04c4cbf')}
-                                                                              title={title('a04c4cbf')}
-                                                                              disabled={!markdownDirty}
-                                                                              onClick={onApplyMarkdown}/>
+        key: 'to-rich', label: title('a04c4cbf'), renderCustom: () =>
+          <ArticleTooltip label={title('a04c4cbf')} autoAdjustOverflow={false} wrapTrigger>
+            <Button size="small" icon={<SendOutlined/>} disabled={!markdownDirty} onClick={onApplyMarkdown}/>
+          </ArticleTooltip>
       },
     ] : []),
     ...(onExport ? [{

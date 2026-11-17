@@ -93,7 +93,7 @@ final class ArticleMarkdownArchive {
                     throw new ArticleFailure(INVALID_DOCUMENT);
                 }
                 int limit = entry.isDirectory() ? 0 : Math.min(remaining,
-                        isMarkdown(name) ? MAX_MARKDOWN_BYTES : ArticleAttachmentService.MAX_BYTES);
+                        isMarkdown(name) ? MAX_MARKDOWN_BYTES : ArticleAttachmentService.INLINE_BYTES);
                 byte[] payload = zip.readNBytes(limit + 1);
                 if (payload.length > limit) throw new ArticleFailure(LIMIT_EXCEEDED);
                 remaining -= payload.length;
