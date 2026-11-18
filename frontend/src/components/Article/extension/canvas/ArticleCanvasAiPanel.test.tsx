@@ -122,7 +122,7 @@ afterEach(() => {
   cleanup();
 });
 
-function open(value = work) {
+function open(value = work, embedded = false) {
   const events: string[] = [];
   const persist = vi.fn(async (state: NonNullable<CanvasWork['ai']>) => {
     events.push(state.pending ? `persist-${state.pending.kind}` : 'persist');
@@ -131,14 +131,34 @@ function open(value = work) {
     events.push('apply');
   });
   const props = {
-    work: value, open: true, close: vi.fn(), getDraft: vi.fn(async () => ({work, draft: targetDraft})), persist, apply,
+    work: value,
+    embedded,
+    open: true,
+    close: vi.fn(),
+    getDraft: vi.fn(async () => ({work, draft: targetDraft})),
+    persist,
+    apply,
     freeze: vi.fn(), newPosition: async () => ({kind: 'INSERT_EMPTY'} as const), applyNew: vi.fn(async () => undefined)
   };
-  render(<ArticleCanvasAiPanel {...props}/>);
-  return {...props, events};
+  const view = render(<ArticleCanvasAiPanel {...props}/>);
+  return {...props, events, rerender: view.rerender};
 }
 
 describe('画布 AI 的准备、采纳和原操作恢复', () => {
+  it('嵌入分栏时收起再展开仍保留绘图输入，不创建覆盖抽屉', async () => {
+    const props = open(work, true);
+    const pane = await screen.findByRole('complementary', {name: '思维导图 AI 绘图'});
+    expect(pane.closest('.ant-drawer')).toBeNull();
+    fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '保留未发送的要求'}});
+    fireEvent.click(screen.getByRole('button', {name: '收起 AI 绘图面板'}));
+    expect(props.close).toHaveBeenCalledOnce();
+    props.rerender(<ArticleCanvasAiPanel {...props} open={false}/>);
+    expect(pane).not.toBeVisible();
+    props.rerender(<ArticleCanvasAiPanel {...props} open/>);
+    expect(screen.getByLabelText('绘图要求')).toHaveValue('保留未发送的要求');
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
   it('发送后立即显示受理反馈，权限拒绝显示原因且不重复提交', async () => {
     open();
     fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '采购流程'}});

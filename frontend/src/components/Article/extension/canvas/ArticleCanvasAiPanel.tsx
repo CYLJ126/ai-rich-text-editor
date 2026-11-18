@@ -1,5 +1,7 @@
+import {canvasModalScrollbars, canvasSelectScrollbars} from './canvasScrollbars';
 import {Alert, Button, Checkbox, Drawer, Input, InputNumber, Modal, Select, Space, Spin, Tag} from 'antd';
-import {useEffect, useRef, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {CloseOutlined} from '@ant-design/icons';
 import {type ChatModelOption, discoverChatOptions, getInvocationSnapshot} from '@/services/arte-ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {modelOptionKey} from '@/features/ainew/config';
@@ -36,6 +38,7 @@ import type {CanvasPosition} from '@/services/arte-article/canvas';
 type AiState = NonNullable<CanvasWork['ai']>;
 type Props = {
   work: CanvasWork; open: boolean; close: () => void;
+  embedded?: boolean;
   getDraft: () => Promise<{ work: CanvasWork; draft: CanvasAiDraft }>;
   persist: (state: AiState) => Promise<void>;
   apply: (value: CanvasAiAdoption) => Promise<void>;
@@ -420,8 +423,8 @@ export function ArticleCanvasAiPanel(props: Props) {
     await showOperation(value);
   }
 
-  return <Drawer open={props.open} title={kind === 'drawio' ? 'Draw.io AI 绘图' : '思维导图 AI 绘图'} width={560}
-                 onClose={props.close} destroyOnHidden={false}>
+  return <CanvasAiPanelFrame embedded={props.embedded} open={props.open}
+                             title={kind === 'drawio' ? 'Draw.io AI 绘图' : '思维导图 AI 绘图'} close={props.close}>
     <Space orientation="vertical" style={{width: '100%'}} size="middle">
       <Alert type="info" title="AI 结果先保存为候选。采纳只更新本人的画布草稿，仍需“保存并返回文章”。"/>
       {error && <Alert type="warning" title={error}
@@ -453,20 +456,22 @@ export function ArticleCanvasAiPanel(props: Props) {
       <fieldset disabled={busy || active || pending || authorizationPaused}
                 style={{border: 0, padding: 0, width: '100%'}}>
         <Space orientation="vertical" style={{width: '100%'}}>
-          <Select aria-label="绘图任务" value={task} style={{width: '100%'}}
+          <Select {...canvasSelectScrollbars} aria-label="绘图任务" value={task} style={{width: '100%'}}
                   options={[{value: 'GENERATE', label: '生成完整新图'}, {value: 'PATCH', label: '修改选定内容'}]}
                   onChange={setTask}/>
           {availableTask && !availableTask.available && <Alert type="warning" title={availableTask.reason}/>}
-          <Select aria-label="画布 AI 模型" placeholder="选择模型" style={{width: '100%'}} value={modelKey || undefined}
+          <Select {...canvasSelectScrollbars} aria-label="画布 AI 模型" placeholder="选择模型" style={{width: '100%'}}
+                  value={modelKey || undefined}
                   options={models.map(value => ({value: modelOptionKey(value), label: value.displayName}))}
                   onChange={key => {
                     setModelKey(key);
                     setBudget(models.find(value => modelOptionKey(value) === key)?.budgetRefs[0] ?? '');
                   }}/>
-          <Select aria-label="画布 AI 预算" placeholder="选择预算" style={{width: '100%'}} value={budget || undefined}
+          <Select {...canvasSelectScrollbars} aria-label="画布 AI 预算" placeholder="选择预算" style={{width: '100%'}}
+                  value={budget || undefined}
                   options={model?.budgetRefs.map(value => ({value, label: value}))} onChange={setBudget}/>
           {task === 'PATCH' && <>
-            <Select aria-label="修改基准" value={basis} style={{width: '100%'}}
+            <Select {...canvasSelectScrollbars} aria-label="修改基准" value={basis} style={{width: '100%'}}
                     options={[{value: 'CURRENT_DRAFT', label: '当前画布草稿'},
                       {value: 'CANDIDATE', label: '当前候选（尚未采纳也可继续）', disabled: !candidate}]}
                     onChange={value => {
@@ -475,7 +480,8 @@ export function ArticleCanvasAiPanel(props: Props) {
                     }}/>
             <Button onClick={() => void run(loadSelection)}>读取可修改范围</Button>
             {options.length > 0 && <>
-              {kind === 'drawio' && <Select aria-label="修改页面" style={{width: '100%'}} value={pageId}
+              {kind === 'drawio' &&
+                <Select {...canvasSelectScrollbars} aria-label="修改页面" style={{width: '100%'}} value={pageId}
                                             options={[...new Set(options.map(value => value.pageId ?? ''))].map(value => ({
                                               value,
                                               label: value || '当前页面'
@@ -484,14 +490,16 @@ export function ArticleCanvasAiPanel(props: Props) {
                                               setPageId(value);
                                               setNodes([]);
                                             }}/>}
-              <Select aria-label="修改范围" value={selection} style={{width: '100%'}} onChange={setSelection} options={[
+              <Select {...canvasSelectScrollbars} aria-label="修改范围" value={selection} style={{width: '100%'}}
+                      onChange={setSelection} options={[
                 {value: 'WHOLE', label: kind === 'drawio' ? '当前整页（最多 200 节点）' : '整棵导图（最多 200 节点）'},
                 {
                   value: kind === 'drawio' ? 'NODES' : 'BRANCH',
                   label: kind === 'drawio' ? '指定节点' : '指定分支（含子节点）'
                 }]}/>
               {selection !== 'WHOLE' &&
-                <Select aria-label="可修改节点" mode={selection === 'NODES' ? 'multiple' : undefined} showSearch
+                <Select {...canvasSelectScrollbars} aria-label="可修改节点"
+                        mode={selection === 'NODES' ? 'multiple' : undefined} showSearch
                         optionFilterProp="label"
                         style={{width: '100%'}} value={selection === 'NODES' ? nodes : rootNodeId}
                         options={options.filter(value => kind !== 'drawio' || (value.pageId ?? '') === pageId).map(value => ({
@@ -503,7 +511,8 @@ export function ArticleCanvasAiPanel(props: Props) {
                         }}/>}
             </>}
           </>}
-          <Input.TextArea aria-label="绘图要求" placeholder="描述希望绘制的图，或需要补充和修改的内容…"
+          <Input.TextArea className="tiny-scrollbar" aria-label="绘图要求"
+                          placeholder="描述希望绘制的图，或需要补充和修改的内容…"
                           value={instruction} maxLength={4096} autoSize={{minRows: 4, maxRows: 10}}
                           onChange={event => setInstruction(event.target.value)}/>
           <Checkbox checked={history} onChange={event => setHistory(event.target.checked)} disabled={!ai.operation}>带上所选轮次的祖先历史（最多
@@ -514,13 +523,14 @@ export function ArticleCanvasAiPanel(props: Props) {
               const value = await listWritingArticles({workspaceFilters: [target.scope], limit: 40});
               if (valid()) setArticles(value.items);
             })}>读取可选文章</Button>
-            <Select aria-label="参考文章" style={{width: '100%'}} placeholder="选择固定正式修订"
+            <Select {...canvasSelectScrollbars} aria-label="参考文章" style={{width: '100%'}}
+                    placeholder="选择固定正式修订"
                     value={referenceArticle}
                     options={articles.map(value => ({
                       value: value.articleId,
                       label: `${value.title} · v${value.revisionNo}`
                     }))} onChange={setReferenceArticle}/>
-            <Select aria-label="参考范围" style={{width: '100%'}} value={headingId}
+            <Select {...canvasSelectScrollbars} aria-label="参考范围" style={{width: '100%'}} value={headingId}
                     options={[{value: '', label: '整篇文章'}, ...headings]} onChange={setHeadingId}/>
             <Button disabled={!referenceArticle || references.length >= 4} onClick={() => void run(async () => {
               const selected = articles.find(value => value.articleId === referenceArticle);
@@ -534,7 +544,8 @@ export function ArticleCanvasAiPanel(props: Props) {
               v{value.reference.version}</Tag>
               <details>
                 <summary>固定原文</summary>
-                <p style={{whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto'}}>{value.text}</p></details>
+                <p className="tiny-scrollbar"
+                   style={{whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto'}}>{value.text}</p></details>
             </div>)}
           </details>
           <details>
@@ -568,7 +579,7 @@ export function ArticleCanvasAiPanel(props: Props) {
         {prepared.truncations.map((value, i) => <Alert key={i} type="warning" title={value}/>)}
         <details open>
           <summary>本轮实际发送内容</summary>
-          <pre style={{
+          <pre className="tiny-scrollbar" style={{
             maxHeight: 240,
             overflow: 'auto',
             whiteSpace: 'pre-wrap'
@@ -642,7 +653,8 @@ export function ArticleCanvasAiPanel(props: Props) {
         </Space>
         <details>
           <summary>变更说明</summary>
-          <pre style={{whiteSpace: 'pre-wrap'}}>{JSON.stringify(candidate.candidate.diff, null, 2)}</pre>
+          <pre className="tiny-scrollbar"
+               style={{whiteSpace: 'pre-wrap'}}>{JSON.stringify(candidate.candidate.diff, null, 2)}</pre>
         </details>
       </section>}
       {ai.adoption?.undoAvailable && <Button disabled={busy || pending || active} onClick={() => void run(async () => {
@@ -697,15 +709,17 @@ export function ArticleCanvasAiPanel(props: Props) {
       </details>
       {usage !== undefined && <details>
         <summary>实际执行与费用记录</summary>
-        <pre style={{whiteSpace: 'pre-wrap', maxHeight: 240, overflow: 'auto'}}>{JSON.stringify(usage, null, 2)}</pre>
+        <pre className="tiny-scrollbar"
+             style={{whiteSpace: 'pre-wrap', maxHeight: 240, overflow: 'auto'}}>{JSON.stringify(usage, null, 2)}</pre>
       </details>}
       {busy && <Spin/>}
     </Space>
     {preview && candidate &&
-      <Modal open title="候选预览" width={1200} zIndex={1100} footer={null} onCancel={() => setPreview(false)}>
+      <Modal classNames={canvasModalScrollbars} open title="候选预览" width={1200} zIndex={1100} footer={null}
+             onCancel={() => setPreview(false)}>
         <Checkbox checked={comparePreview}
                   onChange={event => setComparePreview(event.target.checked)}>对比当前缓存草稿</Checkbox>
-        <div style={{
+        <div className="tiny-scrollbar" style={{
           display: 'grid',
           gridTemplateColumns: comparePreview ? 'repeat(auto-fit, minmax(280px, 1fr))' : '1fr',
           gap: 12,
@@ -719,9 +733,24 @@ export function ArticleCanvasAiPanel(props: Props) {
           </section>
         </div>
       </Modal>}
-    {material !== undefined && <Modal open title="固定输入资料" footer={null} onCancel={() => setMaterial(undefined)}>
-      <pre
+    {material !== undefined && <Modal classNames={canvasModalScrollbars} open title="固定输入资料" footer={null}
+                                      onCancel={() => setMaterial(undefined)}>
+      <pre className="tiny-scrollbar"
         style={{whiteSpace: 'pre-wrap', maxHeight: '70vh', overflow: 'auto'}}>{JSON.stringify(material, null, 2)}</pre>
     </Modal>}
-  </Drawer>;
+  </CanvasAiPanelFrame>;
+}
+
+function CanvasAiPanelFrame({embedded, open, title, close, children}: {
+  embedded?: boolean; open: boolean; title: string; close: () => void; children: ReactNode;
+}) {
+  if (!embedded) return <Drawer classNames={{body: 'tiny-scrollbar tiny-scrollbar-scope'}} open={open} title={title}
+                                width={560} onClose={close} destroyOnHidden={false}>{children}</Drawer>;
+  return <aside className="article-canvas-ai-pane" aria-label={title} hidden={!open} inert={!open}>
+    <header className="article-canvas-ai-pane-header">
+      <strong>{title}</strong>
+      <Button type="text" aria-label="收起 AI 绘图面板" icon={<CloseOutlined/>} onClick={close}/>
+    </header>
+    <div className="article-canvas-ai-pane-body tiny-scrollbar-scope">{children}</div>
+  </aside>;
 }

@@ -1,6 +1,8 @@
+import {canvasModalScrollbars, canvasSelectScrollbars} from './canvasScrollbars';
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {Editor} from '@tiptap/core';
-import {Alert, Button, Input, Modal, Select, Space} from 'antd';
+import {Button, Input, message, Modal, Select, Space, Splitter} from 'antd';
+import './articleCanvasWorkspace.css';
 import {createContext, useEffect, useRef, useState} from 'react';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
@@ -65,6 +67,8 @@ export interface CanvasClipboard {
 
 export const CANVAS_CLIPBOARD = 'application/x-arte-article-canvas';
 const canvasTextPrefix = 'arte-article-canvas:';
+type CanvasWorkOrigin = 'ARTICLE' | 'DRAFT';
+type CanvasDraftChoice = { value: string; label: string; local?: CanvasWork; remoteId?: string };
 
 export function writeCanvasClipboard(data: DataTransfer, value: CanvasClipboard) {
   const raw = JSON.stringify(value);
@@ -122,17 +126,20 @@ export function branchFromCanvas(receipt: CanvasCommit): CanvasBranch {
 }
 
 export function useArticleCanvasWorkspace(props: Props) {
+  const [messageApi, messageContext] = message.useMessage();
   const [work, setWork] = useState<CanvasWork>();
+  const [workOrigin, setWorkOrigin] = useState<CanvasWorkOrigin>('DRAFT');
   const [renders, setRenders] = useState<CanvasRender[]>([]);
   const [library, setLibrary] = useState<{
     local: CanvasWork[];
     remote: Awaited<ReturnType<typeof getCanvas>>['drafts'];
-    live?: CanvasWork
   }>();
   const [repair, setRepair] = useState<{ imported: CanvasImport; original?: CanvasPosition }>();
   const [compare, setCompare] = useState<{ imported: CanvasImport; original?: CanvasPosition; current?: string }>();
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (error) void messageApi.error({key: 'canvas-workspace-error', content: error, duration: 6});
+  }, [error, messageApi]);
   const current = useRef(props);
   current.current = props;
   const alive = useRef(true);
@@ -189,14 +196,16 @@ export function useArticleCanvasWorkspace(props: Props) {
     };
   }
 
-  async function launch(load: () => Promise<CanvasWork | undefined>) {
+  async function launch(load: () => Promise<CanvasWork | undefined>, origin: CanvasWorkOrigin = 'DRAFT') {
     if (!current.current.editable || !active() || inProgress.current) return;
     inProgress.current = true;
     setError('');
-    setNotice('');
     try {
       const value = await load();
-      if (active() && value) setWork(value);
+      if (active() && value) {
+        setWorkOrigin(origin);
+        setWork(value);
+      }
     } catch (failure) {
       status(failure);
     } finally {
@@ -204,7 +213,7 @@ export function useArticleCanvasWorkspace(props: Props) {
     }
   }
 
-  const open = (nodeId: string) => void launch(async () => {
+  const loadArticleVersion = async (nodeId: string): Promise<CanvasWork> => {
     const detail = await getCanvas({...location, nodeId});
     if (!detail.editable || detail.targetNode?.kind !== 'REPLACE') throw new Error('当前画布不可编辑。');
     const source = detail.version
@@ -219,15 +228,9 @@ export function useArticleCanvasWorkspace(props: Props) {
         nodeId, ...detail.version!
       }, asset.fileId))).files;
     }
-    const local = (await localCanvasWork(props.subjectId, props.target, props.branch).catch(() => []))
-      .filter(draft => draft.position.kind === 'REPLACE' && draft.position.nodeId === nodeId);
-    const remote = detail.drafts.filter(draft => !local.some(item => item.receipt?.canvasDraftId === draft.receipt.canvasDraftId));
-    if (active() && (local.length || remote.length)) {
-      setLibrary({local, remote, live});
-      return undefined;
-    }
     return live;
-  });
+  };
+  const open = (nodeId: string) => void launch(() => loadArticleVersion(nodeId), 'ARTICLE');
 
   const openNew = (kind: CanvasKind, ai = false) => void launch(async () => {
     const work = newWork(kind, await preparePosition());
@@ -241,7 +244,7 @@ export function useArticleCanvasWorkspace(props: Props) {
         work.whiteboardFiles = local.document.files;
         work.whiteboardView = local.view;
         work.prototypeMigrationKey = migrationKey;
-        setNotice('已取回原型的本机草稿，保存并返回文章后才会显示在正文中。');
+        void messageApi.info('已取回原型的本机草稿，保存并返回文章后才会显示在正文中。');
       }
     }
     return work;
@@ -263,7 +266,7 @@ export function useArticleCanvasWorkspace(props: Props) {
     }
   };
 
-  const openRemote = (id: string) => void launch(async () => {
+  const loadRemoteDraft = async (id: string): Promise<CanvasWork> => {
     const detail = await getCanvas({...location, canvasDraftId: id});
     if (!detail.editable || !detail.source || !detail.draft || !detail.targetNode || !detail.draftEditorInstance) {
       throw new Error('画布草稿不可读取。');
@@ -271,7 +274,8 @@ export function useArticleCanvasWorkspace(props: Props) {
     const saved = newWork(detail.source.canvasType, detail.targetNode, detail.source.source, detail.source.title, detail.source.coverPage,
       {...props.branch, revisionNo: detail.draft.baseRevision}, detail.draftEditorInstance);
     return {...saved, receipt: detail.draft.receipt};
-  });
+  };
+  const openRemote = (id: string) => void launch(() => loadRemoteDraft(id));
 
   const importFile = async (file: File, original?: CanvasPosition) => {
     try {
@@ -388,7 +392,7 @@ export function useArticleCanvasWorkspace(props: Props) {
       if (!applied) {
         setError('画布已保存。请核对正文版本，未解决的正文修改仍保留在本地。');
       } else {
-        setNotice(receipt.draftId ? '画布已保存到文章草稿' : '画布已保存到文章');
+        void messageApi.success(receipt.draftId ? '画布已保存到文章草稿' : '画布已保存到文章');
         requestAnimationFrame(() => {
           const editor = current.current.editor;
           if (!active() || !editor || editor.isDestroyed) return;
@@ -419,22 +423,19 @@ export function useArticleCanvasWorkspace(props: Props) {
     context: {enabled: props.enabled, editable: props.editable, location, open, retry, copy},
     openNew, openDrafts, importSource: () => importInput.current?.click(), paste,
     ui: <>
-      {error && <Alert type="warning" title={error} closable onClose={() => setError('')}/>}
-      {notice && <Alert type="success" title={notice} closable onClose={() => setNotice('')}/>}
+      {messageContext}
       <input type="file" hidden ref={importInput} accept=".drawio,.json,.excalidraw,.zip" onChange={event => {
         const file = event.currentTarget.files?.[0];
         if (file) importFile(file);
         event.currentTarget.value = '';
       }}/>
-      {library && <Modal open title="画布草稿" footer={null} onCancel={() => setLibrary(undefined)}>
+      {library && <Modal classNames={canvasModalScrollbars} open title="画布草稿" footer={null}
+                         onCancel={() => setLibrary(undefined)}>
         {!library.local.length && !library.remote.length && <p>此文章暂无画布草稿。</p>}
         <Space orientation="vertical">
-          {library.live && <Button onClick={() => {
-            setWork(library.live);
-            setLibrary(undefined);
-          }}>查看文章中的版本</Button>}
           {library.local.map(draft => <Button key={draft.key} onClick={() => {
             setLibrary(undefined);
+            setWorkOrigin('DRAFT');
             setWork(draft);
           }}>
             恢复 {draft.title} · {new Date(draft.updatedAt).toLocaleString()}
@@ -445,13 +446,13 @@ export function useArticleCanvasWorkspace(props: Props) {
           }}>恢复 {draft.title} · 已同步</Button>)}
         </Space>
       </Modal>}
-      {repair && <Modal open title="恢复包缺少素材" onCancel={() => setRepair(undefined)}
+      {repair &&
+        <Modal classNames={canvasModalScrollbars} open title="恢复包缺少素材" onCancel={() => setRepair(undefined)}
                         okText="恢复到草稿" okButtonProps={{disabled: repair.imported.missing.length > 0}}
                         onOk={() => {
                           importCanvas(repair.imported, repair.original);
                           setRepair(undefined);
                         }}>
-        {error && <Alert type="warning" title={error}/>}
         {repair.imported.missing.map(asset => <label key={asset.ref} className="block py-2">
           补选 {asset.name}<input type="file" accept={asset.mediaType} onChange={event => {
           const file = event.currentTarget.files?.[0];
@@ -462,23 +463,31 @@ export function useArticleCanvasWorkspace(props: Props) {
         }}/>
         </label>)}
       </Modal>}
-      {compare && <Modal open title="原画布已变化" width={900} onCancel={() => setCompare(undefined)}
+      {compare && <Modal classNames={canvasModalScrollbars} open title="原画布已变化" width={900}
+                         onCancel={() => setCompare(undefined)}
                          okText="作为新画布恢复" cancelText="保留恢复包" onOk={() => {
         importCanvas(compare.imported, compare.original, true);
         setCompare(undefined);
       }}>
         <div className="grid grid-cols-2 gap-3">
           <div><h3>文章当前版本</h3>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap">
+            <pre className="tiny-scrollbar max-h-64 overflow-auto whitespace-pre-wrap">
             {compare.current ?? '原画布已删除。'}</pre>
           </div>
           <div><h3>恢复包中的草稿</h3>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{compare.imported.source}</pre>
+            <pre className="tiny-scrollbar max-h-64 overflow-auto whitespace-pre-wrap">{compare.imported.source}</pre>
           </div>
         </div>
       </Modal>}
       {work &&
-        <CanvasWorkspace key={work.key} work={work} articleVersion={props.articleVersion} editable={props.editable}
+        <CanvasWorkspace key={work.key} work={work} origin={workOrigin}
+                         loadArticleVersion={loadArticleVersion} loadRemoteDraft={loadRemoteDraft}
+                         replaceWork={(next, origin) => {
+                           if (active()) {
+                             setWorkOrigin(origin);
+                             setWork(next);
+                           }
+                         }} articleVersion={props.articleVersion} editable={props.editable}
                          subjectId={props.subjectId}
                          aiEnabled={!!props.aiEnabled} newPosition={preparePosition}
                          applyNew={async (value, position) => {
@@ -490,7 +499,10 @@ export function useArticleCanvasWorkspace(props: Props) {
                            next.ai = {adoption: value};
                            next.openAi = true;
                            await persistCanvasWork(next);
-                           if (active()) setWork(next);
+                           if (active()) {
+                             setWorkOrigin('DRAFT');
+                             setWork(next);
+                           }
                          }}
                          close={() => setWork(undefined)} reserve={props.reserve} accept={accept}
                          reposition={old => launch(async () => newWork(old.canvasType, await preparePosition(),
@@ -504,6 +516,7 @@ export function useArticleCanvasWorkspace(props: Props) {
 
 function CanvasWorkspace({
                            work: initial,
+                           origin, loadArticleVersion, loadRemoteDraft, replaceWork,
                            editable,
                            articleVersion,
                            close,
@@ -516,7 +529,10 @@ function CanvasWorkspace({
                            applyNew,
                            subjectId
                          }: {
-  work: CanvasWork; editable: boolean; articleVersion: number; close: () => void;
+  work: CanvasWork; origin: CanvasWorkOrigin; editable: boolean; articleVersion: number; close: () => void;
+  loadArticleVersion: (nodeId: string) => Promise<CanvasWork>;
+  loadRemoteDraft: (id: string) => Promise<CanvasWork>;
+  replaceWork: (work: CanvasWork, origin: CanvasWorkOrigin) => void;
   subjectId: string;
   aiEnabled: boolean; newPosition: () => Promise<CanvasPosition>;
   applyNew: (value: CanvasAiAdoption, position: CanvasPosition) => Promise<void>;
@@ -527,25 +543,36 @@ function CanvasWorkspace({
   const native = useRef<NativeCanvasHandle>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const latest = useRef(initial);
+  const [messageApi, messageContext] = message.useMessage();
   const [source, setSource] = useState(initial.source);
   const [mount, setMount] = useState(0);
   const [title, setTitle] = useState(initial.title);
-  const [state, setState] = useState(initial.pending ? '正在确认是否已保存'
-    : initial.receipt ? '画布草稿已同步，尚未更新正文' : '');
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (error && !leaving.current) void messageApi.error({key: 'canvas-workspace-error', content: error, duration: 6});
+  }, [error, messageApi]);
   const [closing, setClosing] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveAsNew, setSaveAsNew] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [aiOpen, setAiOpen] = useState(!!initial.openAi || !!initial.ai?.pending);
-  const [aiStarted, setAiStarted] = useState(!!initial.openAi || !!initial.ai);
+  const splitMindMap = initial.canvasType === 'mindmap';
+  const [editorPercent, setEditorPercent] = useState(80);
+  const [aiOpen, setAiOpen] = useState(splitMindMap && aiEnabled || !!initial.openAi || !!initial.ai?.pending);
+  const [aiStarted, setAiStarted] = useState(splitMindMap && aiEnabled || !!initial.openAi || !!initial.ai);
   const [aiFrozen, setAiFrozen] = useState(initial.ai?.pending?.kind === 'adopt' || initial.ai?.pending?.kind === 'undo');
   const [paste, setPaste] = useState<string>();
+  const [draftChoices, setDraftChoices] = useState<CanvasDraftChoice[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const [switchingDraft, setSwitchingDraft] = useState(false);
+  const draftRead = useRef(0);
   const [coverPage, setCoverPage] = useState(initial.coverPage);
   const [pages, setPages] = useState(() => initial.canvasType === 'drawio' ? drawioPages(initial.source) : []);
   const [modal, modalContext] = Modal.useModal();
   const touched = useRef(false);
   const busy = useRef(false);
+  const leaving = useRef(false);
+  const localWrites = useRef(new Set<Promise<unknown>>());
   const timer = useRef<number | undefined>(undefined);
   const localTimer = useRef<number | undefined>(undefined);
   const writing = useRef<Promise<unknown> | undefined>(undefined);
@@ -554,7 +581,7 @@ function CanvasWorkspace({
   const leaseOwner = useRef(articleRandomId());
   const leased = useRef(false);
   const [leaseReady, setLeaseReady] = useState(false);
-  const canUse = () => editable && leased.current && currentAiCredential() === actor.current;
+  const canUse = () => !leaving.current && editable && leased.current && currentAiCredential() === actor.current;
   const renewLease = async () => {
     const granted = await canvasEditorLease(initial.key, leaseOwner.current);
     leased.current = granted;
@@ -562,8 +589,17 @@ function CanvasWorkspace({
     if (!granted || currentAiCredential() !== actor.current) throw new Error('此草稿正在其他标签页编辑，请回到原标签页或打开独立草稿。');
   };
   const persistWork = async (work: CanvasWork) => {
+    if (leaving.current) throw new Error('已退出当前画布。');
     await renewLease();
-    await persistCanvasWork(work);
+    if (leaving.current) throw new Error('已退出当前画布。');
+    const write = persistCanvasWork(work);
+    localWrites.current.add(write);
+    try {
+      await write;
+      if (leaving.current) throw new Error('已退出当前画布。');
+    } finally {
+      localWrites.current.delete(write);
+    }
   };
 
   useEffect(() => {
@@ -572,6 +608,7 @@ function CanvasWorkspace({
       if (active) {
         leased.current = value;
         setLeaseReady(value);
+        if (!value) setError('此草稿正在其他标签页编辑，请回到原标签页或打开独立草稿。');
       }
     }).catch(failure => {
       if (active) {
@@ -592,16 +629,18 @@ function CanvasWorkspace({
 
   const persist = async (work: CanvasWork) => {
     await persistWork(work);
-    if (latest.current === work) setState('已保存在此设备，尚未同步');
   };
 
   const sync = async (work: CanvasWork): Promise<CanvasWork> => {
+    if (leaving.current) return work;
     await renewLease();
+    if (leaving.current) return work;
     if (!canUse()) throw new Error('权限已变化，请重新打开文章。');
     if (!navigator.onLine) throw new Error('当前处于离线状态，请下载恢复副本。');
     let pending = work.pendingSync;
     if (!pending) {
       const data = await canvasSource(work);
+      if (leaving.current) return work;
       pending = {
         key: articleRandomId(), request: {
           scope: work.scope, articleId: work.articleId, branch: work.branch,
@@ -614,22 +653,22 @@ function CanvasWorkspace({
     }
     let receipt;
     try {
+      if (leaving.current) return work;
       receipt = (await syncCanvasDraft(pending.request, pending.key)).value;
     } catch (failure) {
+      if (leaving.current) return work;
       if (failure instanceof AiApiError && failure.httpStatus > 0 && failure.httpStatus < 500 && failure.httpStatus !== 429) {
         latest.current = {...latest.current, pendingSync: undefined};
         await persistWork(latest.current);
       }
       throw failure;
     }
+    if (leaving.current) return work;
     latest.current = {
       ...latest.current, receipt, pendingSync: undefined,
       ...(receipt.canonicalSource && latest.current.source === pending.request.data.source ? {source: receipt.canonicalSource} : {})
     };
     await persistWork(latest.current);
-    if (latest.current.source === work.source && latest.current.title === work.title && latest.current.coverPage === work.coverPage) {
-      setState('画布草稿已同步，尚未更新正文');
-    }
     if (pending.request.data.source !== work.source || pending.request.data.title !== work.title
       || pending.request.data.coverPage !== work.coverPage) return sync(latest.current);
     return latest.current;
@@ -640,7 +679,9 @@ function CanvasWorkspace({
     if (!navigator.onLine && !manual) return;
     if (manual) setError('');
     setSyncing(true);
-    writing.current = sync(latest.current).catch(failure => setError(errorText(failure)))
+    writing.current = sync(latest.current).catch(failure => {
+      if (!leaving.current) setError(errorText(failure));
+    })
       .finally(() => {
         setSyncing(false);
         writing.current = undefined;
@@ -648,6 +689,7 @@ function CanvasWorkspace({
   }
 
   function scheduleSync() {
+    if (leaving.current) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       if (writing.current && !busy.current) scheduleSync();
@@ -670,7 +712,6 @@ function CanvasWorkspace({
         setCoverPage(1);
       }
     }
-    setState('正在保存到此设备');
     if (localTimer.current === undefined) {
       localTimer.current = window.setTimeout(() => {
         localTimer.current = undefined;
@@ -767,7 +808,6 @@ function CanvasWorkspace({
         pending = {key: articleRandomId(), request};
         latest.current = {...work, pending};
         await persistWork(latest.current);
-        setState('正在确认是否已保存');
       }
       if (!result) result = (await commitCanvas(pending.request, pending.key)).value;
       if (currentAiCredential() !== actor.current) return;
@@ -786,7 +826,6 @@ function CanvasWorkspace({
       setError(latest.current.pending ? '正在确认是否已保存。请重新点击保存以核对原操作。' : errorText(failure));
       if (!latest.current.pending && failure instanceof AiApiError
         && ['CANVAS_CONFLICT', 'CANVAS_TARGET_MISSING', 'DRAFT_CONFLICT'].includes(failure.code ?? '')) setSaveAsNew(true);
-      if (!latest.current.pending && latest.current.receipt) setState('画布草稿已同步，尚未更新正文');
     } finally {
       release?.();
       busy.current = false;
@@ -808,76 +847,138 @@ function CanvasWorkspace({
       setError(errorText(failure));
     }
   };
+
+  const exitWithoutSaving = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    leaving.current = true;
+    setExiting(true);
+    window.clearTimeout(timer.current);
+    window.clearTimeout(localTimer.current);
+    localTimer.current = undefined;
+    try {
+      if (currentAiCredential() !== actor.current) throw new Error('账号已变化，请重新打开文章。');
+      // 不清理由其他标签页持有的草稿；这里只关闭当前副本。
+      if (leased.current) {
+        await renewLease();
+        // 仅等待已经开始的本机写入，不等待或撤销已发出的远程同步。
+        await Promise.allSettled([...localWrites.current]);
+        if (latest.current.prototypeMigrationKey) await whiteboardDraft(latest.current.prototypeMigrationKey, {
+          document: emptyWhiteboard(), view: {zoom: 1, panX: 0, panY: 0}, savedAt: Date.now()
+        });
+        await removeCanvasWork(initial.key);
+      }
+      close();
+    } catch (failure) {
+      leaving.current = false;
+      busy.current = false;
+      setExiting(false);
+      setError('未能清理本机草稿，当前画布仍保留。' + errorText(failure));
+      if (canUse() && touched.current) scheduleSync();
+    }
+  };
   resume.current = () => {
     if (!canUse()) return;
     if (latest.current.pending) void save();
     else if (touched.current || latest.current.pendingSync) scheduleSync();
   };
 
-  const frozen = saving || aiFrozen || !leaseReady || !!latest.current.pending || !editable;
+  const refreshDraftChoices = async () => {
+    const read = ++draftRead.current;
+    setDraftsLoading(true);
+    try {
+      const position = initial.position;
+      const [local, detail] = await Promise.all([
+        localCanvasWork(subjectId, initial, initial.branch),
+        navigator.onLine ? getCanvas({
+          ...initial,
+          nodeId: position.kind === 'REPLACE' ? position.nodeId : undefined
+        }) : Promise.resolve(undefined),
+      ]);
+      const matches = (node: CanvasPosition, kind: CanvasKind) => kind === initial.canvasType && position.kind === 'REPLACE'
+        && node.kind === 'REPLACE' && node.nodeId === position.nodeId;
+      const own = local.filter(item => item.articleId === initial.articleId
+        && item.scope.tenantId === initial.scope.tenantId && item.scope.workspaceId === initial.scope.workspaceId
+        && item.branch.kind === initial.branch.kind && item.branch.draftId === initial.branch.draftId
+        && matches(item.position, item.canvasType));
+      const remote = (detail?.drafts ?? []).filter(item => matches(item.targetNode, item.canvasType)
+        && !own.some(local => local.receipt?.canvasDraftId === item.receipt.canvasDraftId));
+      if (read !== draftRead.current || currentAiCredential() !== actor.current) return;
+      setDraftChoices([
+        ...own.map(item => ({
+          value: `local:${item.key}`,
+          label: `${item.title} · ${new Date(item.updatedAt).toLocaleString()} · 本机`,
+          local: item
+        })),
+        ...remote.map(item => ({
+          value: `remote:${item.receipt.canvasDraftId}`,
+          label: `${item.title} · ${new Date(item.receipt.updatedAt).toLocaleString()} · 已同步 v${item.receipt.canvasDraftVersion}`,
+          remoteId: item.receipt.canvasDraftId
+        })),
+      ]);
+    } catch (failure) {
+      if (read === draftRead.current) setError('无法读取画布草稿：' + errorText(failure));
+    } finally {
+      if (read === draftRead.current) setDraftsLoading(false);
+    }
+  };
+  useEffect(() => {
+    void refreshDraftChoices();
+    return () => {
+      draftRead.current++;
+    };
+  }, []);
 
-  return <Modal open width={initial.canvasType === 'whiteboard' ? '100vw' : 1120} title="编辑画布"
-                style={initial.canvasType === 'whiteboard' ? {top: 0, maxWidth: '100vw', paddingBottom: 0} : undefined}
-                styles={{body: {minHeight: 240}}}
-                onCancel={() => {
-                  if (busy.current) return;
-                  if (!leaseReady && !touched.current) {
-                    close();
-                    return;
-                  }
-                  if (touched.current || latest.current.pending || latest.current.ai?.inputs?.instruction || initial.receipt) setClosing(true);
-                  else close();
-                }}
-                closable={!saving} keyboard={!saving} mask={{closable: false}} footer={<Space>
-    <Button onClick={() => void download(false)}>下载当前源文件</Button>
-    <Button onClick={() => void download(true)}>下载恢复副本</Button>
-    <Button type="primary" loading={saving} disabled={!editable || !leaseReady || !!latest.current.ai?.pending}
-            onClick={() => void save()}>保存并返回文章</Button>
-  </Space>}>
-    {modalContext}
-    {error && <Alert type="warning" title={error}/>}
-    {!leaseReady &&
-      <Alert type="info" title="正在核对本机编辑资格。若此草稿已在其他标签页打开，请回到原标签页；也可下载已缓存副本。"/>}
-    {state && <p role="status">{state}</p>}
-    <Space wrap className="mb-2">
-      <Input aria-label="画布标题" value={title} maxLength={200} disabled={frozen}
-             onChange={event => {
-               setTitle(event.target.value);
-               changed({title: event.target.value});
-             }}/>
-      {pages.length > 1 && <Select aria-label="正文封面页" value={coverPage} disabled={frozen}
-                                   options={pages.map((page, i) => ({value: i + 1, label: page.title}))}
-                                   onChange={value => {
-                                     setCoverPage(value);
-                                     changed({coverPage: value});
-                                   }}/>}
-      <Button disabled={frozen} onClick={() => fileInput.current?.click()}>导入恢复副本</Button>
-      <Button disabled={frozen} onClick={() => setPaste('')}>粘贴源内容</Button>
-      {aiEnabled && initial.canvasType !== 'whiteboard' &&
-        <Button disabled={saving || !!latest.current.pending} onClick={() => {
-          setAiStarted(true);
-          setAiOpen(true);
-        }}>AI 绘图</Button>}
-      {error &&
-        <Button disabled={frozen} loading={syncing} onClick={() => syncInBackground(true)}>重试同步草稿</Button>}
-      {saveAsNew && <Button disabled={frozen} onClick={() => void (async () => {
-        try {
-          const saved = await snapshot();
-          await persistWork(saved);
-          await reposition(saved);
-        } catch (failure) {
-          setError(errorText(failure));
-        }
-      })()}>保留草稿并作为新画布打开</Button>}
-      <input hidden ref={fileInput} type="file" accept=".drawio,.json,.excalidraw,.zip" onChange={event => {
-        const file = event.currentTarget.files?.[0];
-        if (file) importFile(file);
-        event.currentTarget.value = '';
-      }}/>
-    </Space>
-    <div style={{pointerEvents: frozen ? 'none' : undefined}} inert={frozen}>
+  const switchDraft = async (value: string) => {
+    if (value === 'current' || busy.current || switchingDraft || !canUse()) return;
+    if (aiFrozen || latest.current.pending || latest.current.ai?.pending) {
+      setError('请先核对当前保存或 AI 操作，再切换草稿版本。');
+      return;
+    }
+    const choice = draftChoices.find(item => item.value === value);
+    if (choice?.local?.key === initial.key || choice?.remoteId && choice.remoteId === latest.current.receipt?.canvasDraftId) return;
+    busy.current = true;
+    setSwitchingDraft(true);
+    setError('');
+    window.clearTimeout(timer.current);
+    window.clearTimeout(localTimer.current);
+    localTimer.current = undefined;
+    let replaced = false;
+    try {
+      await writing.current;
+      await snapshot();
+      await persistWork(latest.current);
+      const next = value === 'article' && initial.position.kind === 'REPLACE'
+        ? await loadArticleVersion(initial.position.nodeId)
+        : choice?.local ? (await localCanvasWork(subjectId, initial, initial.branch)).find(item => item.key === choice.local!.key)
+          : choice?.remoteId ? await loadRemoteDraft(choice.remoteId) : undefined;
+      if (!next) throw new Error('所选草稿已不可用，请重新展开列表。');
+      if (next.articleId !== initial.articleId || next.scope.tenantId !== initial.scope.tenantId
+        || next.scope.workspaceId !== initial.scope.workspaceId || next.canvasType !== initial.canvasType
+        || initial.position.kind === 'REPLACE' && (next.position.kind !== 'REPLACE' || next.position.nodeId !== initial.position.nodeId)) {
+        throw new Error('所选草稿与当前画布不匹配，请重新展开列表。');
+      }
+      if (!canUse()) throw new Error('账号或编辑资格已变化，请重新打开文章。');
+      // 加载失败时保留原工作区；切换前再次保留期间到达的 AI 回执。
+      await persistWork(latest.current);
+      replaceWork(next, value === 'article' ? 'ARTICLE' : 'DRAFT');
+      replaced = true;
+    } catch (failure) {
+      setError('未切换草稿，当前编辑内容仍保留。' + errorText(failure));
+    } finally {
+      busy.current = false;
+      setSwitchingDraft(false);
+      if (!replaced && canUse() && touched.current) scheduleSync();
+    }
+  };
+
+  const frozen = saving || exiting || switchingDraft || aiFrozen || !leaseReady || !!latest.current.pending || !editable;
+
+  const aiVisible = aiEnabled && aiOpen;
+  const editorPane = <div className={splitMindMap ? 'article-canvas-workspace-editor' : undefined}
+                          style={{pointerEvents: frozen ? 'none' : undefined}} inert={frozen}>
       <ArticleNativeCanvas key={mount} ref={native} kind={initial.canvasType} source={source}
-                           scope={initial.scope} whiteboardFiles={initial.whiteboardFiles}
+                           fillContainer={splitMindMap} scope={initial.scope} whiteboardFiles={initial.whiteboardFiles}
                            whiteboardView={initial.whiteboardView} whiteboardNative={initial.whiteboardNative}
                            whiteboardPreferenceKey={`arte-article-whiteboard-finger:${subjectId}`}
                            readAsset={asset => readCanvasDraftAsset({
@@ -904,9 +1005,9 @@ function CanvasWorkspace({
                                };
                              }
                            }}/>
-    </div>
-    {aiEnabled && aiStarted && leaseReady && initial.canvasType !== 'whiteboard' &&
-      <ArticleCanvasAiPanel work={latest.current} open={aiOpen}
+  </div>;
+  const aiPane = aiEnabled && aiStarted && leaseReady && initial.canvasType !== 'whiteboard' &&
+    <ArticleCanvasAiPanel embedded={splitMindMap} work={latest.current} open={aiOpen}
                             close={() => setAiOpen(false)} freeze={value => {
         setAiFrozen(value);
         window.clearTimeout(timer.current);
@@ -946,20 +1047,128 @@ function CanvasWorkspace({
                               touched.current = true;
                               setSource(value.source);
                               setMount(previous => previous + 1);
-                              setState(value.undoAvailable ? 'AI 候选已采纳到草稿，尚未更新正文' : '已撤销 AI 采纳，尚未更新正文');
-                            }}/>}
-    {closing && <Modal open title="保留当前画布修改？" onCancel={() => setClosing(false)}
-                       footer={<Space><Button onClick={() => setClosing(false)}>继续编辑</Button>
-                         {leaseReady ? <Button onClick={() => void keep()}>保留草稿并退出</Button>
-                           : <><Button onClick={() => void download(true, true)}>下载此副本</Button><Button
-                             onClick={close}>关闭此副本</Button></>}
-                         <Button type="primary" onClick={() => {
+                            }}/>;
+
+  const saveActions = <>
+    <Button onClick={() => void download(false)}>下载当前源文件</Button>
+    <Button onClick={() => void download(true)}>下载恢复副本</Button>
+    <Button type="primary" loading={saving}
+            disabled={!editable || !leaseReady || switchingDraft || !!latest.current.ai?.pending}
+            onClick={() => void save()}>保存并返回文章</Button>
+  </>;
+
+  return <Modal classNames={canvasModalScrollbars} open
+                width={splitMindMap || initial.canvasType === 'whiteboard' ? '100vw' : 1120}
+                title={splitMindMap ? undefined : '编辑画布'}
+                aria-label={splitMindMap ? '思维导图编辑工作区' : undefined}
+                transitionName={splitMindMap ? '' : undefined} maskTransitionName={splitMindMap ? '' : undefined}
+                className={splitMindMap ? 'article-canvas-workspace-fullscreen' : undefined}
+                style={splitMindMap || initial.canvasType === 'whiteboard' ? {
+                  top: 0,
+                  maxWidth: '100vw',
+                  paddingBottom: 0, ...(splitMindMap ? {margin: 0} : {})
+                } : undefined}
+                styles={splitMindMap ? {
+                  container: {height: '100dvh', display: 'flex', flexDirection: 'column', borderRadius: 0},
+                  header: {flexShrink: 0},
+                  body: {flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden'},
+                  footer: {flexShrink: 0}
+                } : {body: {minHeight: 240}}}
+                onCancel={() => {
+                  if (busy.current) return;
+                  if (!leaseReady && !touched.current) {
+                    close();
+                    return;
+                  }
+                  if (touched.current || latest.current.pending || latest.current.ai?.inputs?.instruction || initial.receipt) setClosing(true);
+                  else close();
+                }}
+                closable={!saving} keyboard={!saving} mask={{closable: false}}
+                footer={splitMindMap ? null : <Space>{saveActions}</Space>}>
+    {modalContext}
+    {messageContext}
+    <Space wrap className="mb-2 article-canvas-workspace-toolbar"
+           style={splitMindMap ? {flexShrink: 0, paddingInlineEnd: 40} : undefined}>
+      <Input aria-label="画布标题" value={title} maxLength={200} disabled={frozen}
+             onChange={event => {
+               setTitle(event.target.value);
+               changed({title: event.target.value});
+             }}/>
+      {pages.length > 1 &&
+        <Select {...canvasSelectScrollbars} aria-label="正文封面页" value={coverPage} disabled={frozen}
+                options={pages.map((page, i) => ({value: i + 1, label: page.title}))}
+                onChange={value => {
+                  setCoverPage(value);
+                  changed({coverPage: value});
+                }}/>}
+      <Select {...canvasSelectScrollbars} aria-label="草稿版本" style={{width: 260, maxWidth: '100%'}}
+              value={origin === 'ARTICLE' ? 'article' : 'current'} loading={draftsLoading || switchingDraft}
+              disabled={frozen || !!latest.current.ai?.pending}
+              options={[
+                ...(initial.position.kind === 'REPLACE' ? [{value: 'article', label: '文章中的版本'}] : []),
+                ...(origin === 'DRAFT' ? [{value: 'current', label: `当前草稿 · ${initial.title}`}] : []),
+                ...draftChoices,
+              ]} onOpenChange={open => {
+        if (open) void refreshDraftChoices();
+      }}
+              onChange={value => void switchDraft(value)}/>
+      <Button disabled={frozen} onClick={() => fileInput.current?.click()}>导入恢复副本</Button>
+      <Button disabled={frozen} onClick={() => setPaste('')}>粘贴源内容</Button>
+      {aiEnabled && initial.canvasType !== 'whiteboard' &&
+        <Button disabled={saving || !!latest.current.pending} onClick={() => {
+          setAiStarted(true);
+          setAiOpen(previous => splitMindMap ? !previous : true);
+        }}>{splitMindMap && aiOpen ? '收起 AI 绘图' : 'AI 绘图'}</Button>}
+      {splitMindMap && saveActions}
+      {error &&
+        <Button disabled={frozen} loading={syncing} onClick={() => syncInBackground(true)}>重试同步草稿</Button>}
+      {saveAsNew && <Button disabled={frozen} onClick={() => void (async () => {
+        try {
+          const saved = await snapshot();
+          await persistWork(saved);
+          await reposition(saved);
+        } catch (failure) {
+          setError(errorText(failure));
+        }
+      })()}>保留草稿并作为新画布打开</Button>}
+      <input hidden ref={fileInput} type="file" accept=".drawio,.json,.excalidraw,.zip" onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        if (file) importFile(file);
+        event.currentTarget.value = '';
+      }}/>
+    </Space>
+    <div className={splitMindMap ? 'article-canvas-workspace-split-host' : undefined}>
+      {splitMindMap ? <Splitter className="article-canvas-workspace-splitter" destroyOnHidden={false}
+                                onResize={sizes => {
+                                  const total = sizes[0] + sizes[1];
+                                  if (aiVisible && total > 0) setEditorPercent(sizes[0] / total * 100);
+                                }}>
+        <Splitter.Panel size={aiVisible ? `${editorPercent}%` : '100%'} min="30%" resizable={aiVisible}
+                        style={{minWidth: 0, overflow: 'hidden'}}>
+          {editorPane}
+        </Splitter.Panel>
+        <Splitter.Panel size={aiVisible ? `${100 - editorPercent}%` : 0} min={aiVisible ? '15%' : 0}
+                        resizable={aiVisible} style={{minWidth: 0, overflow: 'hidden'}}>
+          {aiPane}
+        </Splitter.Panel>
+      </Splitter> : <>{editorPane}{aiPane}</>}
+    </div>
+    {closing && <Modal classNames={canvasModalScrollbars} open width={640} title="保留当前画布修改？" closable={!exiting}
+                       mask={{closable: !exiting}} keyboard={!exiting} onCancel={() => setClosing(false)}
+                       footer={<Space wrap style={{width: '100%', justifyContent: 'flex-end'}}><Button
+                         disabled={exiting} onClick={() => setClosing(false)}>继续编辑</Button>
+                         <Button danger loading={exiting} onClick={() => void exitWithoutSaving()}>不保存并退出</Button>
+                         {leaseReady ? <Button disabled={exiting} onClick={() => void keep()}>保留草稿并退出</Button>
+                           : <Button disabled={exiting} onClick={() => void download(true, true)}>下载此副本</Button>}
+                         <Button type="primary" disabled={exiting} onClick={() => {
                            setClosing(false);
                            void save();
                          }}>保存并返回文章</Button></Space>}>
-      <p>保留草稿后，可从当前文章的「画布草稿」恢复。</p>
+      <p>不保存并退出会清理当前画布的本机暂存，保留已同步的远程草稿，不更新文章。保留草稿后，可从当前文章的「画布草稿」恢复。</p>
     </Modal>}
-    {paste !== undefined && <Modal open title="粘贴源内容" onCancel={() => setPaste(undefined)} onOk={() => {
+    {paste !== undefined &&
+      <Modal classNames={canvasModalScrollbars} open title="粘贴源内容" onCancel={() => setPaste(undefined)}
+             onOk={() => {
       void (async () => {
         try {
           const next = {...latest.current, source: paste, coverPage: 1};
@@ -976,7 +1185,8 @@ function CanvasWorkspace({
           setError(errorText(failure));
         }
       })();
-    }} okText="应用到草稿"><Input.TextArea aria-label="画布源内容" rows={8} value={paste}
+             }} okText="应用到草稿"><Input.TextArea className="tiny-scrollbar" aria-label="画布源内容" rows={8}
+                                                    value={paste}
                                            onChange={event => setPaste(event.target.value)}/></Modal>}
   </Modal>;
 }

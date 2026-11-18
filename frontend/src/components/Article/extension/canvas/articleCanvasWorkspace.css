@@ -1,0 +1,74 @@
+.article-canvas-workspace-split-host,
+.article-canvas-workspace-splitter,
+.article-canvas-workspace-editor {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  min-width: 0;
+}
+
+.article-canvas-workspace-split-host {
+  overflow: hidden;
+}
+
+.article-canvas-ai-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ant-color-bg-container, #fff);
+}
+
+.article-canvas-ai-pane[hidden] {
+  display: none;
+}
+
+.article-canvas-ai-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  flex-shrink: 0;
+}
+
+.article-canvas-ai-pane-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  padding: 12px 0 12px 12px;
+}
+
+.article-canvas-ai-pane-body {
+  /* 通用 tiny-scrollbar 会覆盖滚动容器，外层面板始终隐藏滚动条。 */
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+
+.article-canvas-ai-pane-body::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.article-canvas-ai-pane-body > .ant-space > .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.article-canvas-ai-pane-body fieldset {
+  min-inline-size: 0;
+}
+
+.article-canvas-ai-pane-body .ant-space {
+  max-width: 100%;
+}
+
+.article-canvas-ai-pane-body .ant-space-horizontal {
+  flex-wrap: wrap;
+}

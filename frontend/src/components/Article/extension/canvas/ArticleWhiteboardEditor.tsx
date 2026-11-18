@@ -273,7 +273,7 @@ export const ArticleWhiteboardEditor = forwardRef<WhiteboardEditorHandle, Props>
     return cleanup;
   }, []);
 
-  return <div ref={host} className="article-whiteboard-editor"
+  return <div ref={host} className="article-whiteboard-editor tiny-scrollbar-scope"
               style={{height: '100%', width: '100%', touchAction: 'none'}}
               onDropCapture={event => {
                 const files = [...event.dataTransfer.files];

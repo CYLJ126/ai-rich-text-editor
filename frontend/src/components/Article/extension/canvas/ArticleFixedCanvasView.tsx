@@ -1,3 +1,4 @@
+import {canvasModalScrollbars} from './canvasScrollbars';
 import {type NodeViewProps, NodeViewWrapper} from '@tiptap/react';
 import {Alert, Button, Modal, Space} from 'antd';
 import {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
@@ -163,7 +164,8 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
     </div>
     {thumbnail.error && retry &&
       <Button size="small" className="mt-2" onClick={() => retryPage(cover)}>重试预览</Button>}
-    {open && <Modal open title={showTitle} width="min(1120px, 98vw)" onCancel={() => {
+    {open &&
+      <Modal classNames={canvasModalScrollbars} open title={showTitle} width="min(1120px, 98vw)" onCancel={() => {
       pointers.current.clear();
       nextScroll.current = undefined;
       setOpen(false);
@@ -196,7 +198,7 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
       </Space>
       <div ref={scroll} aria-label="画布预览滚动区域" tabIndex={0}
            style={{height: '65vh', touchAction: 'none'}}
-           className="overflow-auto rounded-md border border-solid border-gray-200 bg-white"
+           className="tiny-scrollbar overflow-auto rounded-md border border-solid border-gray-200 bg-white"
            onPointerDown={event => {
              if (event.button !== 0 || pointers.current.size >= 2) return;
              pointers.current.set(event.pointerId, {x: event.clientX, y: event.clientY});

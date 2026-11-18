@@ -1,0 +1,8 @@
+/* 虚拟列表使用独立的滚动条 DOM，复用 tiny-scrollbar 的主题颜色与边框。 */
+.article-canvas-select-popup .ant-select-dropdown-list-scrollbar-thumb {
+  background: var(--tiny-scrollbar-color, var(--ant-color-border, #d9d9d9)) !important;
+  border: 1px solid transparent;
+  border-radius: 8px !important;
+  background-clip: padding-box !important;
+  box-sizing: border-box;
+}

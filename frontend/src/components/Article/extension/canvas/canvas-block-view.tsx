@@ -947,7 +947,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
               </ArticleTooltip>
             </div>
 
-            <div ref={previewViewportRef} className="size-full overflow-auto scrollbar-thin"
+            <div ref={previewViewportRef} className="tiny-scrollbar size-full overflow-auto"
                  style={{padding: '48px 16px 16px', boxSizing: 'border-box'}}>
               {articleCanvas ? <img src={preview} alt={attrs.title || meta.label} className="mx-auto block"
                                     onLoad={event => {
@@ -1190,7 +1190,8 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
               />
             )}
             {canvasType === 'mindmap' && showMindMapHelp && (
-              <div className="absolute inset-4 z-[200] overflow-auto rounded-xl border border-slate-200 bg-white/95 p-6 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+              <div
+                className="tiny-scrollbar absolute inset-4 z-[200] overflow-auto rounded-xl border border-slate-200 bg-white/95 p-6 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
                 <div className="mb-5 flex items-center justify-between">
                   <div>
                     <h3 className="m-0 text-lg font-semibold">

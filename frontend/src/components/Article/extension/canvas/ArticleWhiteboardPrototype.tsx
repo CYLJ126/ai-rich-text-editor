@@ -211,7 +211,7 @@ export function ArticleWhiteboardPrototype({draftKey, preferenceKey, articleAnch
   }
 
   return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label="手绘白板原型" tabIndex={-1}
-                           className="article-whiteboard-prototype" onKeyDown={event => {
+                           className="article-whiteboard-prototype tiny-scrollbar-scope" onKeyDown={event => {
     event.stopPropagation();
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();

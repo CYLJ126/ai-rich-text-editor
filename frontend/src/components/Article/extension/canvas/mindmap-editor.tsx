@@ -106,16 +106,35 @@ export const MindMapEditor = forwardRef<
     mind.bus.addListener('operation', () => change.current?.(mind.getData()));
     if (error) throw error;
     instanceRef.current = mind;
-    const frame = window.requestAnimationFrame(() => mind.scaleFit());
+    const host = containerRef.current;
+    let width = host.clientWidth;
+    let height = host.clientHeight;
+    const frame = window.requestAnimationFrame(() => {
+      mind.scaleFit();
+      width = host.clientWidth;
+      height = host.clientHeight;
+    });
+    // 分栏或视口变化只平移观看位置，不重新初始化、缩放或修改导图内容。
+    const observer = new ResizeObserver(() => {
+      const nextWidth = host.clientWidth;
+      const nextHeight = host.clientHeight;
+      if (width > 0 && height > 0 && nextWidth > 0 && nextHeight > 0) {
+        mind.move((nextWidth - width) / 2, (nextHeight - height) / 2);
+      }
+      width = nextWidth;
+      height = nextHeight;
+    });
+    observer.observe(host);
 
     return () => {
+      observer.disconnect();
       window.cancelAnimationFrame(frame);
       mind.destroy();
       instanceRef.current = undefined;
     };
   }, [data, isDark, editable]);
 
-  return <div ref={containerRef} className="size-full overflow-hidden" />;
+  return <div ref={containerRef} className="size-full overflow-hidden tiny-scrollbar-scope"/>;
 });
 
 MindMapEditor.displayName = 'MindMapEditor';

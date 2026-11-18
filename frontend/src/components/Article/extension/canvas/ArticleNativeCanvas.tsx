@@ -18,6 +18,7 @@ interface NativeCanvasProps {
   kind: CanvasKind;
   source: string;
   readOnly?: boolean;
+  fillContainer?: boolean;
   page?: number;
   zoom?: number;
   onChange?: (source: string) => void;
@@ -54,7 +55,17 @@ function singlePage(source: string, page: number) {
 }
 
 export const ArticleNativeCanvas = forwardRef<NativeCanvasHandle, NativeCanvasProps>(
-  function ArticleNativeCanvas({kind, source, onChange, readOnly, page, zoom, onView, ...whiteboard}, ref) {
+  function ArticleNativeCanvas({
+                                 kind,
+                                 source,
+                                 onChange,
+                                 readOnly,
+                                 fillContainer,
+                                 page,
+                                 zoom,
+                                 onView,
+                                 ...whiteboard
+                               }, ref) {
     const iframe = useRef<HTMLIFrameElement>(null);
     const mind = useRef<MindMapEditorHandle>(null);
     const board = useRef<NativeCanvasHandle>(null);
@@ -196,8 +207,10 @@ export const ArticleNativeCanvas = forwardRef<NativeCanvasHandle, NativeCanvasPr
       {!loaded && <p role="status">正在加载 Draw.io…</p>}
       <iframe ref={iframe} title={readOnly ? 'Draw.io 预览渲染' : 'Draw.io 画布编辑器'}
               src={`/drawio/?embed=1&proto=json&ui=atlas&noSaveBtn=1&noExitBtn=1&readOnly=${readOnly ? 1 : 0}${!readOnly && page ? `&page=${Math.max(0, page - 1)}` : ''}`}
-              className="w-full border-0" style={{height: 'min(65vh, 650px)', minHeight: 240}}/>
-    </> : <div className="w-full overflow-hidden" style={{height: 'min(65vh, 650px)', minHeight: 240}}>
+              className="w-full border-0"
+              style={fillContainer ? {height: '100%', minHeight: 0} : {height: 'min(65vh, 650px)', minHeight: 240}}/>
+    </> : <div className="w-full overflow-hidden"
+               style={fillContainer ? {height: '100%', minHeight: 0} : {height: 'min(65vh, 650px)', minHeight: 240}}>
       <Suspense fallback={<p role="status">正在加载思维导图…</p>}>
         <MindMapEditor ref={mind} data={mindData!} isDark={false} editable={!readOnly}
                        onChange={data => {
