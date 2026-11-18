@@ -21,8 +21,8 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from 'lucide-react';
-import MindElixir, {type MindElixirData} from 'mind-elixir';
-import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import MindElixir, {type MindElixirData, type MindElixirInstance, SIDE, THEME} from 'mind-elixir';
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {Button} from '@/components/ui/button';
@@ -197,10 +197,15 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const [showMindMapHelp, setShowMindMapHelp] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
   const [inlinePreview, setInlinePreview] = useState<{ source: string; image: string }>();
+  const [inlinePreviewError, setInlinePreviewError] = useState('');
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const mindMapEditorRef = useRef<MindMapEditorHandle>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
+  const fullscreenScrollRef = useRef<Array<{ element: HTMLElement; top: number; left: number }> | undefined>(undefined);
+  const canvasCardRef = useRef<HTMLDivElement>(null);
   const pendingXmlRef = useRef('');
   const pendingMindMapRef = useRef<MindElixirData | undefined>(undefined);
   const loadedXmlRef = useRef('');
@@ -221,6 +226,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const storedPreviewAvailable = Number(attrs.schemaVersion) >= 3 && !storedPreview.startsWith('data:');
   const articlePreview = inlinePreview?.source === attrs.data ? inlinePreview?.image : undefined;
   const preview = articleCanvas ? articlePreview ?? '' : storedPreviewAvailable ? storedPreview : '';
+  const restoreMindMapPreview = !!articleCanvas && canvasType === 'mindmap' && !!attrs.data && !articlePreview;
   const drawioUrl = useMemo(() => {
     const url = new URL(DRAWIO_BASE_URL, window.location.origin);
     if (!url.searchParams.has('lang'))
@@ -229,6 +235,75 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     return url.toString();
   }, [isDark]);
   const drawioOrigin = useMemo(() => new URL(drawioUrl).origin, [drawioUrl]);
+
+  useEffect(() => {
+    setInlinePreviewError('');
+    if (!restoreMindMapPreview) return;
+    const source = attrs.data as string;
+    let active = true;
+    let frame: number | undefined;
+    let renderer: MindElixirInstance | undefined;
+    let host: HTMLDivElement | undefined;
+    const dispose = () => {
+      renderer?.destroy();
+      renderer = undefined;
+      host?.remove();
+      host = undefined;
+    };
+    const fail = () => {
+      if (active) setInlinePreviewError('思维导图预览生成失败，可重试或打开编辑查看内容。');
+    };
+    const generate = () => {
+      if (!active || frame !== undefined) return;
+      try {
+        const data = JSON.parse(decodeCanvasData(source)) as MindElixirData;
+        host = document.createElement('div');
+        host.setAttribute('aria-hidden', 'true');
+        host.inert = true;
+        Object.assign(host.style, {position: 'fixed', left: '-10000px', top: '0', width: '1024px', height: '640px'});
+        document.body.append(host);
+        renderer = new MindElixir({
+          el: host, direction: SIDE, editable: false, keypress: false,
+          toolBar: false, contextMenu: false, theme: THEME
+        });
+        const error = renderer.init({...data, theme: THEME});
+        if (error) throw error;
+        frame = window.requestAnimationFrame(() => {
+          try {
+            const svg = renderer!.exportSvg(false);
+            void mindMapSvgToFile(svg).then(file => file.text()).then(text => {
+              if (active) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
+            }).catch(fail);
+          } catch {
+            fail();
+          } finally {
+            dispose();
+          }
+        });
+      } catch {
+        dispose();
+        fail();
+      }
+    };
+    let observer: IntersectionObserver | undefined;
+    if (canvasCardRef.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer?.disconnect();
+          generate();
+        }
+      }, {rootMargin: '180px'});
+      observer.observe(canvasCardRef.current);
+    } else {
+      generate();
+    }
+    return () => {
+      active = false;
+      observer?.disconnect();
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      dispose();
+    };
+  }, [restoreMindMapPreview, attrs.data, previewAttempt]);
 
   const updateAttrs = useCallback(
     (nextAttrs: Partial<CanvasBlockAttrs>) => {
@@ -264,6 +339,27 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     return () =>
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
+
+  useLayoutEffect(() => {
+    const positions = fullscreenScrollRef.current;
+    if (isPreviewFullscreen || !positions) return;
+    const restore = () => {
+      fullscreenButtonRef.current?.focus({preventScroll: true});
+      for (const {element, top, left} of positions) {
+        if (element.isConnected) {
+          element.scrollTop = top;
+          element.scrollLeft = left;
+        }
+      }
+    };
+    // The fullscreen layout and the normal article layout settle in separate frames.
+    restore();
+    const frame = window.requestAnimationFrame(() => {
+      restore();
+      fullscreenScrollRef.current = undefined;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isPreviewFullscreen]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -641,11 +737,17 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       if (document.fullscreenElement === previewContainerRef.current) {
         await document.exitFullscreen();
       } else if (previewContainerRef.current?.requestFullscreen) {
+        const positions: Array<{ element: HTMLElement; top: number; left: number }> = [];
+        for (let element = previewContainerRef.current.parentElement; element; element = element.parentElement) {
+          positions.push({element, top: element.scrollTop, left: element.scrollLeft});
+        }
+        fullscreenScrollRef.current = positions;
         await previewContainerRef.current.requestFullscreen();
       } else {
         throw new Error(i18nText("app.article.canvas.canvasblockview.2c75d219"));
       }
     } catch (error: any) {
+      if (document.fullscreenElement !== previewContainerRef.current) fullscreenScrollRef.current = undefined;
       window.alert(error?.message ?? i18nText("app.article.canvas.canvasblockview.50ecb4c9"));
     }
   };
@@ -696,7 +798,8 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
 
   return (
     <NodeViewWrapper className="relative my-4">
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      <div ref={canvasCardRef}
+           className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
         {preview ? (
           <div
             ref={previewContainerRef}
@@ -742,6 +845,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
               <ArticleTooltip
                 label={isPreviewFullscreen ? i18nText("app.article.canvas.canvasblockview.23d28ca1") : i18nText("app.article.canvas.canvasblockview.edf8deaf")}>
                 <Button
+                  ref={fullscreenButtonRef}
                   variant="ghost"
                   size="icon-sm"
                   onClick={togglePreviewFullscreen}
@@ -784,9 +888,14 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
             </span>
             <div>
               <p className="m-0 font-medium">{attrs.title || meta.label}</p>
-              <p className="m-0 mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {meta.description}
+              <p role={inlinePreviewError ? 'alert' : restoreMindMapPreview ? 'status' : undefined}
+                 className="m-0 mt-1 text-sm text-slate-500 dark:text-slate-400">
+                {inlinePreviewError || (restoreMindMapPreview ? '正在生成思维导图预览…' : meta.description)}
               </p>
+              {inlinePreviewError &&
+                <Button variant="ghost" size="sm" onClick={() => setPreviewAttempt(attempt => attempt + 1)}>
+                  重试预览
+                </Button>}
             </div>
           </div>
         )}
