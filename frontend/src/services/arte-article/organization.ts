@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {TagSelection} from '@/services/platform/resourceTags';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import type {ArticleHomeQuery, ArticleScope} from './contract';
@@ -197,5 +198,5 @@ export const listShareRules = (container: Container, signal?: AbortSignal) =>
   articlePost<ShareRule[]>('sharing/rules/list', container, signal);
 export const getRuleStatus = (scope: ArticleScope, id: string, signal?: AbortSignal) =>
   articlePost<RuleStatus>('sharing/rules/status', {scope, id}, signal);
-export const organizationWrite = <T>(path: string, body: object, key: string = crypto.randomUUID()) =>
+export const organizationWrite = <T>(path: string, body: object, key: string = articleRandomId()) =>
   articlePost<CommandReceipt<T>>(path, body, undefined, key);

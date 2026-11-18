@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import type {Slice} from '@tiptap/pm/model';
@@ -1424,7 +1425,7 @@ function EditorSession({
         const type = attachment.mediaType === 'application/octet-stream' ? 'fileAttachment' : attachment.mediaType.split('/')[0];
         nodes.push({
           type, attrs: {
-            nodeId: crypto.randomUUID(), attachmentId: attachment.id,
+            nodeId: articleRandomId(), attachmentId: attachment.id,
             ...(type === 'image' ? {alt: attachment.name} : {}),
             ...(type === 'fileAttachment' ? {name: attachment.name} : {})
           }
@@ -1506,7 +1507,7 @@ function EditorSession({
     if (imported) localFiles.current.set(imported.id, {file: imported.file, revision: readRevision, draftId});
     const inserted = editor.chain().focus().insertContentAt(imageInsert.range, {
       type: 'image',
-      attrs: {...attributes, nodeId: crypto.randomUUID(), ...(imported ? {attachmentId: imported.id} : {})},
+      attrs: {...attributes, nodeId: articleRandomId(), ...(imported ? {attachmentId: imported.id} : {})},
     }).run();
     if (!inserted) {
       if (imported) localFiles.current.delete(imported.id);

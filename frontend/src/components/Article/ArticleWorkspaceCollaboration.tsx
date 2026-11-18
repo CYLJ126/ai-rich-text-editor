@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {Alert, Button, Drawer, Input, InputNumber, Select, Space, Switch, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {
@@ -61,7 +62,7 @@ function ImportArticle({scope, onOpen, onImported}: {
         } else {
           const {digest} = archivePreview;
           if (operation.current?.digest !== digest) {
-            operation.current = {title: '', digest, key: crypto.randomUUID()};
+            operation.current = {title: '', digest, key: articleRandomId()};
           }
           const receipt = await importMarkdownArchive(scope, file, digest, operation.current.key);
           setImported(receipt.value.articles);
@@ -75,7 +76,7 @@ function ImportArticle({scope, onOpen, onImported}: {
         setPreview(result);
       } else {
         if (operation.current?.title !== title || operation.current.digest !== preview.digest) {
-          operation.current = {title, digest: preview.digest, key: crypto.randomUUID()};
+          operation.current = {title, digest: preview.digest, key: articleRandomId()};
         }
         const receipt = await commitImport(scope, file, format, preview.digest, title, operation.current.key);
         onOpen(receipt.value.articleId);

@@ -218,6 +218,15 @@ function addTag(input: HTMLElement, name: string) {
 }
 
 describe('原版文章内容页', () => {
+  it('局域网 HTTP 缺少安全上下文 API 时仍能打开文章和编辑器', async () => {
+    const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    vi.stubGlobal('crypto', {getRandomValues});
+    openArticle();
+    expect(await screen.findByRole('textbox', {name: '文章标题'})).toBeVisible();
+    expect(await screen.findByText('原来的正文')).toBeVisible();
+    expect(screen.getByRole('button', {name: '保存文章内容'})).toBeInTheDocument();
+  });
+
   beforeEach(() => {
     const records = new Map<string, string>();
     vi.stubGlobal('localStorage', {

@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -257,7 +258,7 @@ export default function ArticleHome({
       const stored = readValue<CreateAttempt>(recoveryKey).value;
       const attempt = pendingCreates.current.get(recoveryKey)
         ?? (typeof stored?.key === 'string' && typeof stored.nodeId === 'string' ? stored
-          : {key: crypto.randomUUID(), nodeId: crypto.randomUUID()});
+          : {key: articleRandomId(), nodeId: articleRandomId()});
       pendingCreates.current.set(recoveryKey, attempt);
       writeValue(recoveryKey, attempt);
       const receipt = await createWritingArticle(scope, '', {

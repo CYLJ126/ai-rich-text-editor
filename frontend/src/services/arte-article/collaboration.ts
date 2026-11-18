@@ -1,3 +1,4 @@
+import {articleRandomId, articleSha256} from '@/services/arte-article/browserCrypto';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import sha from 'sha.js';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
@@ -109,7 +110,7 @@ export const formats = [
   {label: '纯文本', value: 'TEXT'},
 ];
 
-export const collaborationWrite = <T, >(path: string, body: object, key: string = crypto.randomUUID()) =>
+export const collaborationWrite = <T, >(path: string, body: object, key: string = articleRandomId()) =>
   articlePost<CommandReceipt<T>>(path, body, undefined, key);
 
 export const channelFor = (channel: Channel) => channel === 'publication' ? 'publications' : 'links';
@@ -123,11 +124,10 @@ export const deliveryRequest = (channel: Channel, operation: string, body: objec
   articlePost<{
     receipt: CommandReceipt<Delivery>;
     secret?: string
-  }>(`${channel}/${operation}`, body, undefined, key ?? crypto.randomUUID());
+  }>(`${channel}/${operation}`, body, undefined, key ?? articleRandomId());
 
 export async function digest(bytes: ArrayBuffer): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-    value => value.toString(16).padStart(2, '0')).join('');
+  return articleSha256(bytes);
 }
 
 function fileAddress(path: string, scope: ArticleScope, parameters: Record<string, string>): string {
@@ -223,7 +223,7 @@ export type PastedAttachments = Record<string, Pick<Attachment, 'id' | 'mediaTyp
 export async function copyAttachmentsForPaste(source: ArticleScope, target: ArticleTarget, attachmentIds: string[]) {
   return (await articlePost<{ attachments: PastedAttachments }>('attachments/copyForPaste', {
     source, target, attachmentIds,
-  }, undefined, crypto.randomUUID())).attachments;
+  }, undefined, articleRandomId())).attachments;
 }
 
 export async function readIndependentAttachment(scope: ArticleScope, id: string, signal?: AbortSignal): Promise<Blob> {

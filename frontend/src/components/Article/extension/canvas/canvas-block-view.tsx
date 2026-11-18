@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
 import {NodeViewWrapper, type ReactNodeViewProps} from '@tiptap/react';
@@ -90,7 +91,7 @@ async function svgToFile(svg: string) {
     ? await fetch(svg).then((response) => response.blob())
     : new Blob([svg], { type: 'image/svg+xml' });
 
-  return normalizeSvgFile(blob, `drawio-${crypto.randomUUID()}.svg`);
+  return normalizeSvgFile(blob, `drawio-${articleRandomId()}.svg`);
 }
 
 async function normalizeSvgFile(blob: Blob, filename: string) {
@@ -130,7 +131,7 @@ async function normalizeSvgFile(blob: Blob, filename: string) {
 }
 
 function xmlToFile(xml: string) {
-  return new File([xml], `drawio-${crypto.randomUUID()}.drawio`, {
+  return new File([xml], `drawio-${articleRandomId()}.drawio`, {
     type: 'application/xml',
   });
 }
@@ -138,7 +139,7 @@ function xmlToFile(xml: string) {
 function mindMapToFile(data: MindElixirData) {
   return new File(
     [JSON.stringify(data)],
-    `mindmap-${crypto.randomUUID()}.json`,
+    `mindmap-${articleRandomId()}.json`,
     {
       type: 'application/json',
     },
@@ -146,7 +147,7 @@ function mindMapToFile(data: MindElixirData) {
 }
 
 function mindMapSvgToFile(blob: Blob) {
-  return normalizeSvgFile(blob, `mindmap-${crypto.randomUUID()}.svg`);
+  return normalizeSvgFile(blob, `mindmap-${articleRandomId()}.svg`);
 }
 
 function readMessage(data: unknown): Record<string, any> | undefined {
@@ -852,7 +853,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     const sourceFile = canvasType === 'mindmap'
       ? mindMapToFile(JSON.parse(source) as MindElixirData)
       : xmlToFile(source);
-    const previewFile = await normalizeSvgFile(svg, `${canvasType}-${crypto.randomUUID()}.svg`);
+    const previewFile = await normalizeSvgFile(svg, `${canvasType}-${articleRandomId()}.svg`);
     let sourceUrl = '';
     let previewUrl = '';
     let updated = false;

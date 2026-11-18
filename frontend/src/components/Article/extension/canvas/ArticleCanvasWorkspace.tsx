@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {Editor} from '@tiptap/core';
 import {Alert, Button, Input, Modal, Select, Space} from 'antd';
 import {createContext, useEffect, useRef, useState} from 'react';
@@ -164,7 +165,7 @@ export function useArticleCanvasWorkspace(props: Props) {
   };
 
   function newWork(type: CanvasKind, position: CanvasPosition, source?: string, title?: string, coverPage = 1,
-                   branch = current.current.branch, instance: string = crypto.randomUUID()): CanvasWork {
+                   branch = current.current.branch, instance: string = articleRandomId()): CanvasWork {
     const target = current.current.target;
     return {
       ...target,
@@ -287,7 +288,7 @@ export function useArticleCanvasWorkspace(props: Props) {
     work.receipt = (await syncCanvasDraft({
       ...props.target, branch: work.branch, targetNode: work.position,
       editorInstance: work.editorInstance, canvasDraftVersion: 0, data
-    }, crypto.randomUUID())).value;
+    }, articleRandomId())).value;
     return work;
   });
 
@@ -330,7 +331,7 @@ export function useArticleCanvasWorkspace(props: Props) {
       if (!detail.version) throw new Error('来源画布版本不可用。');
       const xml = await readCanvasSource({...source, ...detail.version});
       if (!active() || !current.current.editable) return;
-      const result = (await copyCanvas(source, {...location, targetNode: position}, crypto.randomUUID())).value;
+      const result = (await copyCanvas(source, {...location, targetNode: position}, articleRandomId())).value;
       await accept(result, position, xml);
     } catch (failure) {
       status(failure);
@@ -492,7 +493,7 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
     if (!pending) {
       const data = await canvasSource(work);
       pending = {
-        key: crypto.randomUUID(), request: {
+        key: articleRandomId(), request: {
           scope: work.scope, articleId: work.articleId, branch: work.branch,
           targetNode: work.position, editorInstance: work.editorInstance, canvasDraftId: work.receipt?.canvasDraftId,
           canvasDraftVersion: work.receipt?.canvasDraftVersion ?? 0, data
@@ -640,7 +641,7 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
           canvasDraftId: work.receipt!.canvasDraftId, canvasDraftVersion: work.receipt!.canvasDraftVersion,
           ...(work.branch.draftId ? {expectedDraftRevision: work.branch.revisionNo} : {expectedArticleVersion: articleVersion}),
         };
-        pending = {key: crypto.randomUUID(), request};
+        pending = {key: articleRandomId(), request};
         latest.current = {...work, pending};
         await persistCanvasWork(latest.current);
         setState('正在确认是否已保存');

@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {ReadOutlined} from '@ant-design/icons';
 import {Alert, Button, Card, Drawer, Empty, Input, Modal, Segmented, Select, Space, Spin, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
@@ -258,7 +259,7 @@ export function ArticleWritingHome({
     const workspace = workspaces.find(item => scopeKey(item.scope) === createScope);
     const retrying = !!pendingCreate.current;
     const pending: Creation | undefined = pendingCreate.current ?? (workspace && {
-      scope: workspace.scope, title, folderId, key: crypto.randomUUID(), nodeId: crypto.randomUUID(),
+      scope: workspace.scope, title, folderId, key: articleRandomId(), nodeId: articleRandomId(),
     });
     if (!pending) return;
     if (!retrying && organization && pending.folderId) {

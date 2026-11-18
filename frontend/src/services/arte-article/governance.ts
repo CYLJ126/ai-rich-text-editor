@@ -1,3 +1,4 @@
+import {articleRandomId, articleSha256} from '@/services/arte-article/browserCrypto';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import type {ArticleScope} from './contract';
@@ -74,11 +75,10 @@ export const governanceRead = <T>(path: string, body: object, signal?: AbortSign
 export async function governanceWrite<T>(subject: string, path: string, body: object): Promise<CommandReceipt<T>> {
   const credential = currentAiCredential();
   const bytes = new TextEncoder().encode(JSON.stringify([subject, path, body]));
-  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-    .map(value => value.toString(16).padStart(2, '0')).join('');
+  const digest = await articleSha256(bytes);
   if (currentAiCredential() !== credential) throw new DOMException('登录账号已切换', 'AbortError');
   const storage = `arte-article:governance:v1:${digest}`;
-  const key = sessionStorage.getItem(storage) ?? crypto.randomUUID();
+  const key = sessionStorage.getItem(storage) ?? articleRandomId();
   sessionStorage.setItem(storage, key);
   try {
     const receipt = await articlePost<CommandReceipt<T>>(`governance/${path}`, body, undefined, key);

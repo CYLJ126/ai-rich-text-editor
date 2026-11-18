@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {Alert, Button, Drawer, Space, Tag, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import type {ArticleScope} from '@/services/arte-article/contract';
@@ -40,7 +41,7 @@ export function ArticleProjectionPanel({scope, onClose, panelTitle}: {
     if (!status) return;
     const version = status.rebuild.version;
     if (pending.current?.action !== action || pending.current.version !== version) {
-      pending.current = {action, version, key: crypto.randomUUID()};
+      pending.current = {action, version, key: articleRandomId()};
     }
     setError('');
     setBusy(true);

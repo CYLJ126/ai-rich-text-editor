@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {useEffect, useRef, useState} from 'react';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {organizationWrite} from '@/services/arte-article/organization';
@@ -54,7 +55,7 @@ export function useArticleOrganizationCommand() {
   const run = <T, >(path: string, body: object, complete: (value: T) => void,
                     onFailure?: Command['onFailure']) => {
     if (frozen.current) return;
-    void submit({path, body, key: crypto.randomUUID(), complete: value => complete(value as T), onFailure});
+    void submit({path, body, key: articleRandomId(), complete: value => complete(value as T), onFailure});
   };
   const retry = () => {
     if (frozen.current) void submit(frozen.current);

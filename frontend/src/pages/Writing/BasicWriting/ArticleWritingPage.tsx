@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {JSONContent} from '@tiptap/core';
 import {Alert, Button, Spin} from 'antd';
 import {useEffect, useState} from 'react';
@@ -156,7 +157,7 @@ export default function ArticleWritingPage({
           onOpenCopy: async (title, document) => {
             const copied = await createWritingArticle(detail.article.scope, title, {
               schemaVersion: ARTICLE_SCHEMA.schemaVersion, json: copyIds(document),
-            }, crypto.randomUUID());
+            }, articleRandomId());
             open(copied.value.articleId);
           },
         }}/>
@@ -181,6 +182,6 @@ export default function ArticleWritingPage({
 }
 
 function copyIds(node: JSONContent): JSONContent {
-  const attrs = node.attrs?.nodeId ? {...node.attrs, nodeId: crypto.randomUUID()} : node.attrs;
+  const attrs = node.attrs?.nodeId ? {...node.attrs, nodeId: articleRandomId()} : node.attrs;
   return {...node, attrs, content: node.content?.map(copyIds)};
 }

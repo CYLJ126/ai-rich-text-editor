@@ -1,4 +1,5 @@
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
+import {webcrypto} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
@@ -73,6 +74,17 @@ describe('AC1 save and recovery', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('局域网 HTTP 缺少 randomUUID 时可以打开文章并保存正文', async () => {
+    vi.stubGlobal('crypto', {getRandomValues: webcrypto.getRandomValues.bind(webcrypto)});
+    send.mockResolvedValueOnce(receipt(2));
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    expect(result.current.model.instance).toMatch(/^[0-9a-f-]{36}$/);
+    act(() => result.current.edit(doc('平板编辑正文')));
+    await act(async () => result.current.save());
+    expect(send).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('saved');
   });
 
   it('refreshes the formal document and metadata in the current editor session', async () => {

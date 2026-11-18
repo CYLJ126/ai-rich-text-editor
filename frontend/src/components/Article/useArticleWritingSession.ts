@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {JSONContent} from '@tiptap/core';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
@@ -167,7 +168,7 @@ export function useArticleWritingSession(
   const journal = useRef<Journal | undefined>(undefined);
   if (!journal.current) {
     journal.current = recovered?.value ?? {
-      instance: crypto.randomUUID(),
+      instance: articleRandomId(),
       json: JSON.parse(detail.document.canonicalJson),
       title: detail.article.title,
       articleVersion: detail.article.articleVersion,
@@ -365,7 +366,7 @@ export function useArticleWritingSession(
 
   const command = (kind: Kind, body: object) => {
     const [path, type] = operations[kind];
-    return send({kind, path, type, body, key: crypto.randomUUID(), generation: state.generation}, false);
+    return send({kind, path, type, body, key: articleRandomId(), generation: state.generation}, false);
   };
 
   const save = async (manual = true) => {
@@ -496,7 +497,7 @@ export function useArticleWritingSession(
     if (unsynced && (!keepLocal || !publish())) return false;
     loadFormal(fresh);
     if (unsynced) lastKey.current = undefined;
-    state.instance = crypto.randomUUID();
+    state.instance = articleRandomId();
     state.dirty = false;
     firstDirty.current = 0;
     setSavedChanges(false);
@@ -588,7 +589,7 @@ export function useArticleWritingSession(
       loadFormal(fresh);
       if (currentDraft) {
         // 草稿已结束或已落后于正式版本，回到正式正文继续选取资料。
-        state.instance = crypto.randomUUID();
+        state.instance = articleRandomId();
         setDraftReceipt(undefined);
       }
     }

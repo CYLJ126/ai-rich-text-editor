@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {Alert, Button, Tag} from 'antd';
 import {type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
@@ -196,7 +197,7 @@ export function ArticlePublicTagsPanel({
       || (checked && tag.state === 'ARCHIVED')) return;
     const ids = new Set(selected);
     if (checked) ids.add(tag.id); else ids.delete(tag.id);
-    void save({ids: [...ids], version: binding.resourceVersion, key: crypto.randomUUID()});
+    void save({ids: [...ids], version: binding.resourceVersion, key: articleRandomId()});
   }
 
   return <section aria-label="文章标签" className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-3">

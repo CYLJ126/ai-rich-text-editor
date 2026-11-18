@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {Alert, Button, Checkbox, DatePicker, Drawer, Input, message, Modal, Select, Space, Tag, Typography} from 'antd';
 import type {Dayjs} from 'dayjs';
 import {useCallback, useEffect, useState} from 'react';
@@ -137,7 +138,7 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
         items: result.items,
         action: record ? 'update' : link ? 'create' : 'publish',
         payload: record ? {source, id: record.id, expectedVersion: record.version, items} : body,
-        key: crypto.randomUUID()
+        key: articleRandomId()
       });
     } catch (failure) {
       setError(errorText(failure));

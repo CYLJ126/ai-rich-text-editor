@@ -1,3 +1,4 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import type {Editor} from '@tiptap/core';
 import {Alert, Button, Drawer, Empty, Input, Modal, Segmented, Select, Spin, Tag, Typography} from 'antd';
@@ -243,7 +244,7 @@ export function ArticleDiscussionPanel({
     if (inFlight.current) return;
     const body = {target, ...fields};
     const payload = JSON.stringify([operation, body]);
-    const key = write.current?.payload === payload ? write.current.key : crypto.randomUUID();
+    const key = write.current?.payload === payload ? write.current.key : articleRandomId();
     write.current = {payload, key};
     inFlight.current = true;
     setBusy(true);

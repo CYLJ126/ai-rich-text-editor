@@ -1,8 +1,8 @@
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 // Portions adapted from https://github.com/phyohtetarkar/tiptap-block-editor
 // Copyright (c) 2025 Phyo Htet Arkar
 // SPDX-License-Identifier: MIT
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
-
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {
   articleNodeActionButtonClassName,
@@ -95,7 +95,7 @@ export function MermaidView({
 
     try {
       // 使用提取出的、含换行的 code
-      const id = "m-" + crypto.randomUUID();
+      const id = "m-" + articleRandomId();
       const result = await mermaid.render(id, code);
       if (containerRef.current) {
         containerRef.current.innerHTML = result.svg;

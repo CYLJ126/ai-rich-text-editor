@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import {articleSha256} from '@/services/arte-article/browserCrypto';
 import {
   type CanvasBranch,
   type CanvasCommitRequest,
@@ -71,8 +72,7 @@ export async function localCanvasWork(subject: string, target: ArticleTarget, br
 }
 
 export async function canvasDigest(bytes: Uint8Array) {
-  const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes).buffer);
-  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+  return articleSha256(bytes);
 }
 
 export async function canvasSource(work: CanvasWork): Promise<CanvasSource> {

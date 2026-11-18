@@ -8,6 +8,7 @@ import ArticleCanvasNodeView from './ArticleCanvasNodeView';
 import {CanvasBlock} from './canvas/canvas';
 import {ArticleFixedCanvasView} from './canvas/ArticleFixedCanvasView';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {TiptapAudio} from './audio/audio';
 import {defaultExtensions} from './defaultExtensions';
 import {TiptapVideo} from './video/video';
@@ -148,7 +149,7 @@ export function articleV1Extensions(interactiveCanvas = false, versionedCanvas =
     ArticleRetainedBlockMarkdown,
     ...versionedCanvas ? [ArticleFixedCanvasMarkdown] : [],
     ArticleCommentAnchors,
-    UniqueID.configure({types: ARTICLE_SCHEMA.nodeIdTypes, attributeName: 'nodeId'}),
+    UniqueID.configure({types: ARTICLE_SCHEMA.nodeIdTypes, attributeName: 'nodeId', generateID: articleRandomId}),
     ArticleAttachmentRef,
   ];
 }
