@@ -118,8 +118,12 @@ async function normalizeSvgFile(blob: Blob, filename: string) {
     root.setAttribute('viewBox', `0 0 ${width} ${height}`);
   }
 
-  root.setAttribute('width', '100%');
-  root.setAttribute('height', '100%');
+  const bounds = root.getAttribute('viewBox')!.trim().split(/[\s,]+/).map(Number);
+  if (bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[2] <= 0 || bounds[3] <= 0) {
+    throw new Error(i18nText("app.article.canvas.canvasblockview.e16c9016"));
+  }
+  root.setAttribute('width', String(bounds[2]));
+  root.setAttribute('height', String(bounds[3]));
   root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   const normalizedSvg = new XMLSerializer().serializeToString(root);
   return new File([normalizedSvg], filename, { type: 'image/svg+xml' });
@@ -195,7 +199,9 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const [loadingSource, setLoadingSource] = useState(false);
   const [mindMapData, setMindMapData] = useState<MindElixirData>();
   const [showMindMapHelp, setShowMindMapHelp] = useState(false);
-  const [previewScale, setPreviewScale] = useState(1);
+  const [previewScale, setPreviewScale] = useState<number>();
+  const [previewDimensions, setPreviewDimensions] = useState<{ source: string; width: number; height: number }>();
+  const [previewViewport, setPreviewViewport] = useState({width: 0, height: 0});
   const [inlinePreview, setInlinePreview] = useState<{ source: string; image: string }>();
   const [inlinePreviewError, setInlinePreviewError] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
@@ -203,6 +209,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const mindMapEditorRef = useRef<MindMapEditorHandle>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const previewViewportRef = useRef<HTMLDivElement>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
   const fullscreenScrollRef = useRef<Array<{ element: HTMLElement; top: number; left: number }> | undefined>(undefined);
   const canvasCardRef = useRef<HTMLDivElement>(null);
@@ -226,7 +233,11 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const storedPreviewAvailable = Number(attrs.schemaVersion) >= 3 && !storedPreview.startsWith('data:');
   const articlePreview = inlinePreview?.source === attrs.data ? inlinePreview?.image : undefined;
   const preview = articleCanvas ? articlePreview ?? '' : storedPreviewAvailable ? storedPreview : '';
-  const restoreMindMapPreview = !!articleCanvas && canvasType === 'mindmap' && !!attrs.data && !articlePreview;
+  const dimensions = previewDimensions?.source === preview ? previewDimensions : undefined;
+  const fitScale = dimensions && previewViewport.width > 0 && previewViewport.height > 0
+    ? Math.min(1, previewViewport.width / dimensions.width, previewViewport.height / dimensions.height) : 1;
+  const displayScale = previewScale ?? fitScale;
+  const restoreCanvasPreview = !!articleCanvas && canEdit && !!attrs.data && !articlePreview;
   const drawioUrl = useMemo(() => {
     const url = new URL(DRAWIO_BASE_URL, window.location.origin);
     if (!url.searchParams.has('lang'))
@@ -236,32 +247,106 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   }, [isDark]);
   const drawioOrigin = useMemo(() => new URL(drawioUrl).origin, [drawioUrl]);
 
+  useLayoutEffect(() => {
+    setPreviewScale(undefined);
+    const viewport = previewViewportRef.current;
+    if (!viewport) return;
+    const measure = () => setPreviewViewport({width: viewport.clientWidth - 32, height: viewport.clientHeight - 64});
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(viewport);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [preview]);
+
   useEffect(() => {
     setInlinePreviewError('');
-    if (!restoreMindMapPreview) return;
+    if (!restoreCanvasPreview) return;
     const source = attrs.data as string;
     let active = true;
     let frame: number | undefined;
     let renderer: MindElixirInstance | undefined;
     let host: HTMLDivElement | undefined;
+    let drawioFrame: HTMLIFrameElement | undefined;
+    let timeout: number | undefined;
+    let receive: ((event: MessageEvent) => void) | undefined;
+    let started = false;
     const dispose = () => {
+      if (receive) window.removeEventListener('message', receive);
+      window.clearTimeout(timeout);
+      drawioFrame = undefined;
       renderer?.destroy();
       renderer = undefined;
       host?.remove();
       host = undefined;
     };
     const fail = () => {
-      if (active) setInlinePreviewError('思维导图预览生成失败，可重试或打开编辑查看内容。');
+      if (active) setInlinePreviewError(`${canvasType === 'drawio' ? 'Draw.io' : '思维导图'}预览生成失败，可重试或打开编辑查看内容。`);
+    };
+    const show = async (svg: Blob) => {
+      const file = await normalizeSvgFile(svg, `${canvasType}-preview.svg`);
+      const text = await file.text();
+      if (active) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
     };
     const generate = () => {
-      if (!active || frame !== undefined) return;
+      if (!active || started) return;
+      started = true;
       try {
-        const data = JSON.parse(decodeCanvasData(source)) as MindElixirData;
+        const decoded = decodeCanvasData(source);
+        if (!decoded) throw new Error('画布源数据为空。');
         host = document.createElement('div');
         host.setAttribute('aria-hidden', 'true');
         host.inert = true;
         Object.assign(host.style, {position: 'fixed', left: '-10000px', top: '0', width: '1024px', height: '640px'});
         document.body.append(host);
+        if (canvasType === 'drawio') {
+          drawioFrame = document.createElement('iframe');
+          drawioFrame.title = 'Draw.io 预览渲染';
+          drawioFrame.tabIndex = -1;
+          Object.assign(drawioFrame.style, {width: '1024px', height: '640px', border: '0'});
+          const url = new URL(drawioUrl);
+          url.searchParams.set('readOnly', '1');
+          url.searchParams.set('noSaveBtn', '1');
+          url.searchParams.set('saveAndExit', '0');
+          let exporting = false;
+          receive = event => {
+            if (!active || event.origin !== drawioOrigin || event.source !== drawioFrame?.contentWindow) return;
+            const message = readMessage(event.data);
+            if (!message) return;
+            const post = (payload: object) => drawioFrame?.contentWindow?.postMessage(JSON.stringify(payload), drawioOrigin);
+            if (message.event === 'init') post({action: 'load', xml: decoded, readOnly: true, autosave: 0});
+            if (message.event === 'load' && !exporting) {
+              exporting = true;
+              post({action: 'export', format: 'svg', xml: decoded, theme: 'light', background: 'transparent'});
+            }
+            if (message.error || message.event === 'error') {
+              dispose();
+              fail();
+            } else if (exporting && message.event === 'export' && typeof message.data === 'string') {
+              const exported = message.data;
+              dispose();
+              if (exported.length > 16 * 1024 * 1024) {
+                fail();
+                return;
+              }
+              const blob = exported.startsWith('data:') ? fetch(exported).then(response => response.blob())
+                : Promise.resolve(new Blob([exported], {type: 'image/svg+xml'}));
+              void blob.then(show).catch(fail);
+            }
+          };
+          window.addEventListener('message', receive);
+          timeout = window.setTimeout(() => {
+            dispose();
+            fail();
+          }, 30000);
+          drawioFrame.src = url.toString();
+          host.append(drawioFrame);
+          return;
+        }
+        const data = JSON.parse(decoded) as MindElixirData;
         renderer = new MindElixir({
           el: host, direction: SIDE, editable: false, keypress: false,
           toolBar: false, contextMenu: false, theme: THEME
@@ -271,9 +356,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
         frame = window.requestAnimationFrame(() => {
           try {
             const svg = renderer!.exportSvg(false);
-            void mindMapSvgToFile(svg).then(file => file.text()).then(text => {
-              if (active) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
-            }).catch(fail);
+            void show(svg).catch(fail);
           } catch {
             fail();
           } finally {
@@ -303,7 +386,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       dispose();
     };
-  }, [restoreMindMapPreview, attrs.data, previewAttempt]);
+  }, [restoreCanvasPreview, canvasType, attrs.data, previewAttempt, drawioUrl, drawioOrigin]);
 
   const updateAttrs = useCallback(
     (nextAttrs: Partial<CanvasBlockAttrs>) => {
@@ -728,7 +811,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
 
   const zoomPreview = (step: number) => {
     setPreviewScale((currentScale) =>
-      Math.min(2.5, Math.max(0.5, Number((currentScale + step).toFixed(2)))),
+      Math.min(4, Math.max(0.1, Number(((currentScale ?? fitScale) + step).toFixed(2)))),
     );
   };
 
@@ -813,21 +896,21 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => zoomPreview(-0.25)}
-                  disabled={previewScale <= 0.5}
+                  onClick={() => zoomPreview(-0.1)}
+                  disabled={displayScale <= 0.1}
                 >
                   <ZoomOutIcon className="size-4"/>
                 </Button>
               </ArticleTooltip>
               <span className="min-w-12 text-center text-xs text-slate-500">
-                {Math.round(previewScale * 100)}%
+                {Math.round(displayScale * 100)}%
               </span>
               <ArticleTooltip label={i18nText("app.article.canvas.canvasblockview.5f612f64")} wrapTrigger>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => zoomPreview(0.25)}
-                  disabled={previewScale >= 2.5}
+                  onClick={() => zoomPreview(0.1)}
+                  disabled={displayScale >= 4}
                 >
                   <ZoomInIcon className="size-4"/>
                 </Button>
@@ -836,8 +919,8 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => setPreviewScale(1)}
-                  disabled={previewScale === 1}
+                  onClick={() => setPreviewScale(undefined)}
+                  disabled={previewScale === undefined}
                 >
                   <RotateCcwIcon className="size-4"/>
                 </Button>
@@ -859,20 +942,36 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
               </ArticleTooltip>
             </div>
 
-            <div className="size-full overflow-auto scrollbar-thin">
-              {articleCanvas ? <img src={preview} alt={attrs.title || meta.label} className="mx-auto p-4"
-                                    style={{width: `${previewScale * 100}%`}}/> : <object
+            <div ref={previewViewportRef} className="size-full overflow-auto scrollbar-thin"
+                 style={{padding: '48px 16px 16px', boxSizing: 'border-box'}}>
+              {articleCanvas ? <img src={preview} alt={attrs.title || meta.label} className="mx-auto block"
+                                    onLoad={event => {
+                                      const image = event.currentTarget;
+                                      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+                                        setPreviewDimensions({
+                                          source: preview,
+                                          width: image.naturalWidth,
+                                          height: image.naturalHeight
+                                        });
+                                      }
+                                    }}
+                                    style={{
+                                      width: dimensions ? dimensions.width * displayScale : undefined,
+                                      height: dimensions ? dimensions.height * displayScale : undefined,
+                                      maxWidth: dimensions ? 'none' : '100%', maxHeight: dimensions ? 'none' : '100%',
+                                      marginBlock: 0
+                                    }}/> : <object
                 data={preview}
                 type="image/svg+xml"
                 aria-label={attrs.title || meta.label}
                 className="block shrink-0 bg-transparent p-4"
                 style={{
                   colorScheme: isDark ? 'dark' : 'light',
-                  height: `${previewScale * 100}%`,
+                  height: `${displayScale * 100}%`,
                   margin: 'auto',
                   objectFit: 'contain',
                   objectPosition: 'center',
-                  width: `${previewScale * 100}%`,
+                  width: `${displayScale * 100}%`,
                 }}
               >
                 <a href={preview} target="_blank" rel="noreferrer">
@@ -888,9 +987,9 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
             </span>
             <div>
               <p className="m-0 font-medium">{attrs.title || meta.label}</p>
-              <p role={inlinePreviewError ? 'alert' : restoreMindMapPreview ? 'status' : undefined}
+              <p role={inlinePreviewError ? 'alert' : restoreCanvasPreview ? 'status' : undefined}
                  className="m-0 mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {inlinePreviewError || (restoreMindMapPreview ? '正在生成思维导图预览…' : meta.description)}
+                {inlinePreviewError || (restoreCanvasPreview ? `正在生成${canvasType === 'drawio' ? 'Draw.io' : '思维导图'}预览…` : meta.description)}
               </p>
               {inlinePreviewError &&
                 <Button variant="ghost" size="sm" onClick={() => setPreviewAttempt(attempt => attempt + 1)}>

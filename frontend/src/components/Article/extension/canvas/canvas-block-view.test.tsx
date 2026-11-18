@@ -37,16 +37,24 @@ vi.mock('./mindmap-editor', () => ({MindMapEditor: () => null}));
 const data = (topic: string) => btoa(unescape(encodeURIComponent(JSON.stringify({nodeData: {id: 'root', topic}}))));
 const update = vi.fn();
 
-function props(source: string): ReactNodeViewProps {
+function props(source: string, canvasType: 'mindmap' | 'drawio' = 'mindmap'): ReactNodeViewProps {
   return {
-    node: {attrs: {canvasType: 'mindmap', title: '已保存的导图', data: source, preview: '', schemaVersion: 4}},
+    node: {
+      attrs: {
+        canvasType,
+        title: canvasType === 'drawio' ? '已保存的流程图' : '已保存的导图',
+        data: source,
+        preview: '',
+        schemaVersion: 4
+      }
+    },
     editor: {isEditable: true, isDestroyed: false, chain: update}, getPos: () => 0,
   } as unknown as ReactNodeViewProps;
 }
 
-function view(source: string, editable = true) {
+function view(source: string, editable = true, canvasType: 'mindmap' | 'drawio' = 'mindmap') {
   return <ArticleCanvasContext.Provider value={{editable}}>
-    <CanvasBlockView {...props(source)}/>
+    <CanvasBlockView {...props(source, canvasType)}/>
   </ArticleCanvasContext.Provider>;
 }
 
@@ -55,6 +63,9 @@ const svg = (topic: string) => new Blob([
 ], {type: 'image/svg+xml'});
 
 beforeEach(() => {
+  vi.spyOn(HTMLIFrameElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLIFrameElement) {
+    this.setAttribute('src', 'about:blank');
+  });
   vi.stubGlobal('IntersectionObserver', undefined);
   mind.init.mockReset();
   mind.exportSvg.mockReset().mockImplementation(() => svg('中心主题'));
@@ -65,11 +76,136 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   Reflect.deleteProperty(document, 'fullscreenElement');
   Reflect.deleteProperty(document, 'exitFullscreen');
 });
 
+const drawio = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>';
+
+function drawioMessage(frame: HTMLIFrameElement, value: object, origin = window.location.origin, source = frame.contentWindow) {
+  window.dispatchEvent(new MessageEvent('message', {origin, source, data: JSON.stringify(value)}));
+}
+
+describe('已保存的内嵌文章 Draw.io 预览', () => {
+  it('刷新重开及只读查看时从已保存 XML 生成预览，验证消息来源并释放 iframe', async () => {
+    for (const editable of [true, false]) {
+      const page = render(view(btoa(drawio), editable, 'drawio'));
+      const frame = await screen.findByTitle('Draw.io 预览渲染') as HTMLIFrameElement;
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => undefined);
+      act(() => drawioMessage(frame, {event: 'init'}, 'https://untrusted.example'));
+      act(() => drawioMessage(frame, {event: 'init'}, window.location.origin, window));
+      expect(post).not.toHaveBeenCalled();
+      act(() => drawioMessage(frame, {event: 'init'}));
+      expect(post).toHaveBeenCalledWith(JSON.stringify({
+        action: 'load',
+        xml: drawio,
+        readOnly: true,
+        autosave: 0
+      }), window.location.origin);
+      act(() => drawioMessage(frame, {event: 'load'}));
+      expect(post).toHaveBeenLastCalledWith(expect.stringContaining('"format":"svg"'), window.location.origin);
+      act(() => drawioMessage(frame, {
+        event: 'export',
+        data: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><text>流程图</text></svg>'
+      }));
+      const image = await screen.findByRole('img', {name: '已保存的流程图'});
+      expect(decodeURIComponent(image.getAttribute('src')!)).toContain('流程图');
+      expect(frame.isConnected).toBe(false);
+      page.unmount();
+    }
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('源数据改变后忽略旧 iframe 的预览消息', async () => {
+    const page = render(view(btoa(drawio), true, 'drawio'));
+    const previous = await screen.findByTitle('Draw.io 预览渲染') as HTMLIFrameElement;
+    const oldWindow = previous.contentWindow;
+    page.rerender(view(btoa(drawio.replace('<root>', '<root>\n')), true, 'drawio'));
+    const current = await screen.findByTitle('Draw.io 预览渲染') as HTMLIFrameElement;
+    vi.spyOn(current.contentWindow!, 'postMessage').mockImplementation(() => undefined);
+    expect(current).not.toBe(previous);
+    expect(previous.isConnected).toBe(false);
+    act(() => drawioMessage(current, {event: 'export', data: '<svg/>'}, window.location.origin, oldWindow));
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    act(() => {
+      drawioMessage(current, {event: 'init'});
+      drawioMessage(current, {event: 'load'});
+      drawioMessage(current, {
+        event: 'export',
+        data: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><text>新流程图</text></svg>'
+      });
+    });
+    expect(await screen.findByRole('img', {name: '已保存的流程图'})).toBeVisible();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('渲染器超时后释放资源并提供重试', () => {
+    vi.useFakeTimers();
+    render(view(btoa(drawio), true, 'drawio'));
+    const frame = screen.getByTitle('Draw.io 预览渲染');
+    act(() => vi.advanceTimersByTime(30000));
+    expect(screen.getByRole('alert')).toHaveTextContent('Draw.io预览生成失败');
+    expect(frame.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole('button', {name: '重试预览'}));
+    expect(screen.getByTitle('Draw.io 预览渲染')).not.toBe(frame);
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
 describe('已保存的内嵌文章思维导图预览', () => {
+  it('保留原图尺寸，支持缩小到 10%，恢复默认后完整显示', async () => {
+    mind.exportSvg.mockImplementation(() => new Blob([
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 210" width="100%" height="100%"><text>小图</text></svg>',
+    ], {type: 'image/svg+xml'}));
+    render(view(data('小图')));
+    const image = await screen.findByRole('img', {name: '已保存的导图'});
+    expect(decodeURIComponent(image.getAttribute('src')!)).toContain('width="80"');
+    Object.defineProperties(image, {naturalWidth: {value: 80}, naturalHeight: {value: 210}});
+    fireEvent.load(image);
+    expect(image).toHaveStyle({width: '80px', height: '210px'});
+    const smaller = screen.getByRole('button', {name: 'app.article.canvas.canvasblockview.5d4207ed'});
+    for (let i = 0; i < 6; i++) fireEvent.click(smaller);
+    expect(screen.getByText('40%')).toBeVisible();
+    expect(smaller).toBeEnabled();
+    expect(image).toHaveStyle({width: '32px', height: '84px'});
+    for (let i = 0; i < 3; i++) fireEvent.click(smaller);
+    expect(screen.getByText('10%')).toBeVisible();
+    expect(smaller).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', {name: 'app.article.canvas.canvasblockview.e13328ad'}));
+    expect(screen.getByText('100%')).toBeVisible();
+    expect(image).toHaveStyle({width: '80px', height: '210px'});
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([[2000, 200], [200, 2000]])('大图 %s × %s 默认适合预览宽高，容器改变后重新适配', async (width, height) => {
+    let availableWidth = 1000;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => availableWidth);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    let resize!: ResizeObserverCallback;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+
+      observe() {
+      }
+
+      disconnect() {
+      }
+    });
+    render(view(data('大图')));
+    const image = await screen.findByRole('img', {name: '已保存的导图'});
+    Object.defineProperties(image, {naturalWidth: {value: width}, naturalHeight: {value: height}});
+    fireEvent.load(image);
+    const firstScale = Math.min(1, 968 / width, 536 / height);
+    expect(image).toHaveStyle({width: `${width * firstScale}px`, height: `${height * firstScale}px`});
+    availableWidth = 400;
+    act(() => resize([], {} as ResizeObserver));
+    const nextScale = Math.min(1, 368 / width, 536 / height);
+    expect(image).toHaveStyle({width: `${width * nextScale}px`, height: `${height * nextScale}px`});
+  });
+
   it('首次打开和刷新重开时均从已保存源恢复预览，保持正文版本', async () => {
     const source = data('中心主题');
     const first = render(view(source));
