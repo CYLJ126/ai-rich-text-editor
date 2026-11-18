@@ -1,5 +1,6 @@
 import {request} from '@umijs/max';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {postResult} from './request';
 import {type ArticleAiSubmit, readArticleSource, submitArticleAi} from '@/services/arte-article/ai';
 import {
   AiApiError,
@@ -94,6 +95,21 @@ beforeEach(() => {
 });
 
 describe('新 AI 接口封装', () => {
+  it.each([
+    [200, 'ARTE Authentication failed\n', 401],
+    [401, {success: false, code: 'PLATFORM_UNAUTHENTICATED', desc: '未认证'}, 401],
+    [200, 'ARTE Access denied\n', 403],
+    [403, {success: false, code: 'PLATFORM_ACCESS_DENIED', desc: '权限不足'}, 403],
+  ])('安全入口 HTTP %s 返回明确认证错误，保留原响应', async (status, body, expectedStatus) => {
+    requestMock.mockResolvedValueOnce({status, data: body});
+    const failure = await postResult('canvases/ai/receipt', {}, undefined, undefined, '/arte/article').catch(error => error);
+    expect(failure).toBeInstanceOf(AiApiError);
+    expect(failure.httpStatus).toBe(expectedStatus);
+    expect(failure.body).toEqual(body);
+    expect(failure.message).not.toContain('Invalid AI API response envelope');
+    if (typeof body === 'string' && expectedStatus === 401) expect(failure.message).toContain('请重新登录');
+  });
+
   it('集合问答保留固定成员版本和原操作键', async () => {
     const article = {
       target: {scope, articleId: 'article-1'},

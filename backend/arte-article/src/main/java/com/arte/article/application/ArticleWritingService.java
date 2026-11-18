@@ -294,6 +294,14 @@ public final class ArticleWritingService implements ArticleCommandService {
         return tx.readOnly(() -> detail(actor, target));
     }
 
+    /**
+     * 在调用方已建立的文章事务中读取，不另开展示快照。
+     */
+    Detail getInCurrentTransaction(TrustedActor actor, Target target) {
+        tx.requireActive();
+        return detail(actor, target);
+    }
+
     public Detail locate(TrustedActor actor, String articleId) {
         ArticleContracts.resourceId(articleId);
         return tx.readOnly(() -> {
@@ -409,10 +417,16 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     public Draft draft(TrustedActor actor, Target target, String draftId) {
-        return tx.readOnly(() -> {
-            requireRead(actor, target);
-            return ownDraft(actor, target, draftId, false);
-        });
+        return tx.readOnly(() -> draftInCurrentTransaction(actor, target, draftId));
+    }
+
+    /**
+     * 在同一快照中读取本人文章草稿及其固定基准。
+     */
+    Draft draftInCurrentTransaction(TrustedActor actor, Target target, String draftId) {
+        tx.requireActive();
+        requireRead(actor, target);
+        return ownDraft(actor, target, draftId, false);
     }
 
     public List<DraftSummary> drafts(TrustedActor actor, Target target) {

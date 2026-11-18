@@ -76,9 +76,16 @@ export class AiApiError extends Error {
   readonly body: unknown;
 
   constructor(httpStatus: number, body: unknown, message?: string) {
+    // 兼容尚未升级的安全入口：旧响应以 HTTP 200 返回固定文本。
+    if (httpStatus === 200 && typeof body === 'string') {
+      if (body.trim() === 'ARTE Authentication failed') httpStatus = 401;
+      else if (body.trim() === 'ARTE Access denied') httpStatus = 403;
+    }
     const metadata = isObject(body) ? body : {};
     const desc = typeof metadata.desc === 'string' ? metadata.desc : undefined;
-    super(message || desc || `AI API response error (HTTP ${httpStatus})`);
+    super(httpStatus === 401 ? desc || '登录状态已失效，请重新登录。'
+      : httpStatus === 403 ? desc || '当前账号无权执行此操作，请检查权限。'
+        : message || desc || `AI API response error (HTTP ${httpStatus})`);
     this.name = 'AiApiError';
     this.httpStatus = httpStatus;
     this.code = typeof metadata.code === 'string' ? metadata.code : undefined;

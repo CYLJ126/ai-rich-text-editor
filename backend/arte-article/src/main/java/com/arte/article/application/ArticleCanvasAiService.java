@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.api.execution.ExecutionControl;
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiProperties;
@@ -13,19 +14,24 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvasAi.*;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
+import com.arte.core.diagnostics.SafeExceptionDiagnostics;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Flux;
@@ -58,6 +64,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/18 13:26 ✾
  */
+@Slf4j
 public final class ArticleCanvasAiService implements AutoCloseable {
 
     public static final String OPERATION_SCHEMA = ArticleCanvasAi.OPERATION_RESULT;
@@ -250,7 +257,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
             if (!"article".equals(ref.resourceType()) || ref.rangeRef() != null && ref.rangeRef().startsWith("canvas-material-")) {
                 throw new IllegalArgumentException("unsupported canvas reference");
             }
-            ArticleAiContextAdapter.Excerpt excerpt = texts.preview(actor, input.target().scope(), ref);
+            ArticleAiContextAdapter.Excerpt excerpt = preview(actor, input.target().scope(), ref);
             if (excerpt.truncated()) {
                 truncations.add("参考资料 " + ref.resourceId() + " 过长，本轮未发送");
                 continue;
@@ -277,7 +284,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
             Turn turn = turn(actor, input.target(), retained, false);
             dependencies.addAll(material(actor, input.target(), turn.materialId()).references());
         }
-        dependencies.forEach(ref -> texts.preview(actor, input.target().scope(), ref));
+        dependencies.forEach(ref -> preview(actor, input.target().scope(), ref));
         dependencies.addAll(included);
         if (dependencies.size() > 64) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
@@ -290,7 +297,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         String id = commands.id();
         String digest = ArticleCanvasAiSource.digest(text);
         long revision = input.target().branch().draftId() == null ? input.target().branch().revisionNo()
-                : writing.draft(actor, input.target().target(), input.target().branch().draftId()).draft().baseRevision();
+                : writing.draftInCurrentTransaction(actor, input.target().target(), input.target().branch().draftId()).draft().baseRevision();
         ResourceVersionRef reference = new ResourceVersionRef("article", input.target().articleId(), Long.toString(revision), input.target().branch().draftId(),
                 "canvas-material-" + id, digest, input.target().branch().draftId() == null ? null : input.target().branch().revisionNo());
         return new Material(id, subject(actor), current.authorization().principal().subjectName(), input, reference, basis, ArticleCanvasAiSource.digest(basis),
@@ -412,7 +419,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return database(() -> {
             requireRead(actor, query.target());
             Material material = material(actor, query.target(), query.materialSnapshotId());
-            material.references().forEach(ref -> texts.preview(actor, query.target().scope(), ref));
+            material.references().forEach(ref -> preview(actor, query.target().scope(), ref));
             return JSON.readTree(material.inputJson());
         });
     }
@@ -455,7 +462,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                 contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                     same(actor, current);
                     return texts.pin(new ResourceSelection("article", input.articleId(), Long.toString(input.revisionNo()), null, null, input.headingId(), null), current)
-                            .flatMap(ref -> database(() -> texts.preview(actor, input.target().scope(), ref)));
+                            .flatMap(ref -> database(() -> preview(actor, input.target().scope(), ref)));
                 }));
     }
 
@@ -481,7 +488,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
             requireRead(actor, query.target());
             Candidate candidate = candidate(actor, query.target(), query.candidateId());
             Material material = material(actor, query.target(), candidate.materialId());
-            material.references().forEach(ref -> texts.preview(actor, query.target().scope(), ref));
+            material.references().forEach(ref -> preview(actor, query.target().scope(), ref));
             boolean stale;
             try {
                 draft(actor, query.target(), material.request().targetDraft());
@@ -497,86 +504,107 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return database(() -> {
             requireRead(actor, target);
             return material(actor, target, initial.materialId());
-        })
-                .flatMap(material -> contexts.prepare(auth, target.target(), initial.invocationId() == null || "CANCEL_REQUESTED".equals(initial.executionState()) ? CANVAS_RECOVERY : CANVAS_READ,
-                        Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(),
-                        aiKey(initial.operationKey()), current -> {
+        }).flatMap(material -> {
+            if (settled(initial)) {
+                return contexts.prepare(auth, target.target(), CANVAS_READ, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
+                        current -> {
                             same(actor, current);
-                            if (settled(initial)) {
-                                return database(() -> operation(actor, target, initial.id()));
-                            }
-                            Mono<AcceptedExecution> existing = initial.invocationId() == null ? actions.receipt(material.preview().prepareId(), current)
-                                    : Mono.just(new AcceptedExecution(initial.invocationId(), AcceptedExecution.Kind.INVOCATION, initial.createdAt()));
-                            return existing.switchIfEmpty(Mono.defer(() ->
-                                            database(() -> commands.guarded(actor, readGates(target), () -> {
-                                                checkLease(lease);
-                                                Turn fresh = turn(actor, target, initial.id(), true);
-                                                if (!enabled() || "CANCEL_REQUESTED".equals(fresh.executionState()) || !material.deadline().isAfter(clock.instant())) {
-                                                    String end = "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCELLED" : "EXPIRED";
-                                                    update(actor, target, fresh, null, end, "PENDING", null, null, end, true);
-                                                    return false;
-                                                }
-                                                return !settled(fresh);
-                                            })).flatMap(admit -> admit ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
-                                                    material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
-                                                        same(actor, prepared);
-                                                        return actions.submitPrepared(material.preview().prepareId(), prepared, () -> commands.guarded(actor, editGates(target), () -> {
-                                                            checkLease(lease);
-                                                            Turn now = turn(actor, target, initial.id(), true);
-                                                            if ("CANCEL_REQUESTED".equals(now.executionState()) || settled(now)) {
-                                                                throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                                                            }
-                                                            draft(actor, target, material.request().targetDraft());
-                                                            return null;
-                                                        }));
-                                                    }) : Mono.empty())))
-                                    .flatMap(accepted -> database(() -> commands.guarded(actor, readGates(target), () -> {
-                                        checkLease(lease);
-                                        Turn fresh = turn(actor, target, initial.id(), true);
-                                        if (fresh.invocationId() != null && !fresh.invocationId().equals(accepted.executionId())) {
-                                            throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
+                            return database(() -> operation(actor, target, initial.id()));
+                        });
+            }
+            // 回执读取、首次受理与状态读取分别完成订阅边界，不能在只读快照内准备写入。
+            return accepted(actor, auth, target, initial, material, lease)
+                    .flatMap(accepted -> database(() -> commands.guarded(actor, readGates(target), () -> {
+                        checkLease(lease);
+                        Turn fresh = turn(actor, target, initial.id(), true);
+                        if (fresh.invocationId() != null && !fresh.invocationId().equals(accepted.executionId())) {
+                            throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
+                        }
+                        if (!settled(fresh)) {
+                            records.updateTurn(target, subject(actor), new Turn(fresh.id(), fresh.threadId(), fresh.parentTurnId(), fresh.materialId(), fresh.operationKey(), fresh.requestDigest(),
+                                    accepted.executionId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "QUEUED", fresh.candidateState(), fresh.candidateId(), fresh.question(), null, fresh.version() + 1, fresh.createdAt()));
+                        }
+                        return turn(actor, target, initial.id(), false);
+                    })))
+                    .flatMap(associated -> {
+                        Mono<?> cancellation = "CANCEL_REQUESTED".equals(associated.executionState())
+                                ? contexts.prepare(auth, target.target(), CANVAS_CONTROL, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
+                                current -> control.request(new ExecutionControlRequest(aiKey("cancel-id-" + associated.id()), associated.invocationId(), aiKey("cancel-" + associated.id()), ControlReceipt.Command.CANCEL), current))
+                                : Mono.empty();
+                        return cancellation.then(contexts.prepare(auth, target.target(), CANVAS_READ, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(),
+                                aiKey(initial.operationKey()), current -> {
+                                    same(actor, current);
+                                    return control.status(associated.invocationId(), current).flatMap(invocation -> {
+                                        if (invocation.state() == Invocation.State.SUCCEEDED) {
+                                            return actions.result(associated.invocationId(), current).flatMap(result -> database(() -> complete(actor, target, associated.id(), material, result, lease)));
                                         }
-                                        if (!settled(fresh)) {
-                                            records.updateTurn(target, subject(actor), new Turn(fresh.id(), fresh.threadId(), fresh.parentTurnId(), fresh.materialId(), fresh.operationKey(), fresh.requestDigest(),
-                                                    accepted.executionId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "QUEUED", fresh.candidateState(), fresh.candidateId(), fresh.question(), null, fresh.version() + 1, fresh.createdAt()));
-                                        }
-                                        return turn(actor, target, initial.id(), false);
-                                    })).flatMap(associated -> {
-                                        Mono<?> cancellation = "CANCEL_REQUESTED".equals(associated.executionState())
-                                                ? control.request(new ExecutionControlRequest(aiKey("cancel-id-" + associated.id()), associated.invocationId(), aiKey("cancel-" + associated.id()), ControlReceipt.Command.CANCEL), current) : Mono.empty();
-                                        return cancellation.then(control.status(associated.invocationId(), current)).flatMap(invocation -> {
-                                            if (invocation.state() == Invocation.State.SUCCEEDED) {
-                                                return actions.result(associated.invocationId(), current).flatMap(result -> database(() -> complete(actor, target, associated.id(), material, result, lease)));
+                                        return database(() -> commands.guarded(actor, readGates(target), () -> {
+                                            checkLease(lease);
+                                            Turn fresh = turn(actor, target, initial.id(), true);
+                                            String state = switch (invocation.state()) {
+                                                case ACCEPTED, WAITING_APPROVAL -> "QUEUED";
+                                                case TIMED_OUT, INTERRUPTED -> "FAILED";
+                                                default -> invocation.state().name();
+                                            };
+                                            if (!invocation.state().terminal() && "CANCEL_REQUESTED".equals(fresh.executionState())) {
+                                                state = "CANCEL_REQUESTED";
                                             }
-                                            return database(() -> commands.guarded(actor, readGates(target), () -> {
-                                                checkLease(lease);
-                                                Turn fresh = turn(actor, target, initial.id(), true);
-                                                String state = switch (invocation.state()) {
-                                                    case ACCEPTED, WAITING_APPROVAL -> "QUEUED";
-                                                    case TIMED_OUT, INTERRUPTED -> "FAILED";
-                                                    default -> invocation.state().name();
-                                                };
-                                                if (!invocation.state().terminal() && "CANCEL_REQUESTED".equals(fresh.executionState())) {
-                                                    state = "CANCEL_REQUESTED";
-                                                }
-                                                boolean terminal = invocation.state().terminal() && invocation.state() != Invocation.State.UNKNOWN;
-                                                update(actor, target, fresh, associated.invocationId(), state, fresh.candidateState(), null, null,
-                                                        invocation.error() == null ? null : invocation.error().code().toString(), terminal);
-                                                return operation(actor, target, initial.id());
-                                            }));
-                                        });
-                                    }))
-                                    .switchIfEmpty(database(() -> operation(actor, target, initial.id())));
-                        }))
-                .onErrorResume(failure -> database(() -> commands.guarded(actor, readGates(target), () -> {
-                    checkLease(lease);
-                    Turn fresh = turn(actor, target, initial.id(), true);
-                    if (!settled(fresh)) {
-                        update(actor, target, fresh, fresh.invocationId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "UNKNOWN",
-                                fresh.candidateState(), null, null, failure instanceof ArticleFailure known ? known.code().name() : "EXECUTION_PENDING", false);
-                    }
-                    return operation(actor, target, initial.id());
-                })));
+                                            boolean terminal = invocation.state().terminal() && invocation.state() != Invocation.State.UNKNOWN;
+                                            update(actor, target, fresh, associated.invocationId(), state, fresh.candidateState(), null, null,
+                                                    invocation.error() == null ? null : invocation.error().code().toString(), terminal);
+                                            return operation(actor, target, initial.id());
+                                        }));
+                                    });
+                                }));
+                    }).switchIfEmpty(database(() -> operation(actor, target, initial.id())));
+        }).onErrorResume(failure -> database(() -> commands.guarded(actor, readGates(target), () -> {
+            checkLease(lease);
+            Turn fresh = turn(actor, target, initial.id(), true);
+            String code = failure instanceof ArticleFailure known ? known.code().name()
+                    : failure instanceof AccessDeniedException ? ACCESS_DENIED.name()
+                    : failure instanceof AdmissionException rejected ? rejected.getResultCode().name() : "EXECUTION_PENDING";
+            if (!settled(fresh)) {
+                if (!"UNKNOWN".equals(fresh.executionState()) || !Objects.equals(code, fresh.failureCode())) {
+                    log.warn("Canvas AI advance pending, turnId={}, invocationId={}, code={}, type={}", fresh.id(), fresh.invocationId(), code,
+                            failure.getClass().getName(), SafeExceptionDiagnostics.forLogging(failure));
+                }
+                update(actor, target, fresh, fresh.invocationId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "UNKNOWN",
+                        fresh.candidateState(), null, null, code, false);
+            }
+            return operation(actor, target, initial.id());
+        })));
+    }
+
+    private Mono<AcceptedExecution> accepted(TrustedActor actor, Authentication auth, TargetRef target, Turn initial, Material material, Work lease) {
+        if (initial.invocationId() != null) {
+            return Mono.just(new AcceptedExecution(initial.invocationId(), AcceptedExecution.Kind.INVOCATION, initial.createdAt()));
+        }
+        return contexts.prepare(auth, target.target(), CANVAS_RECOVERY, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
+                current -> {
+                    same(actor, current);
+                    return actions.receipt(material.preview().prepareId(), current);
+                }).switchIfEmpty(Mono.defer(() -> database(() -> commands.guarded(actor, readGates(target), () -> {
+            checkLease(lease);
+            Turn fresh = turn(actor, target, initial.id(), true);
+            if (!enabled() || "CANCEL_REQUESTED".equals(fresh.executionState()) || !material.deadline().isAfter(clock.instant())) {
+                String end = "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCELLED" : "EXPIRED";
+                update(actor, target, fresh, null, end, "PENDING", null, null, end, true);
+                return false;
+            }
+            return !settled(fresh);
+        })).flatMap(admit -> admit ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
+                material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
+                    same(actor, prepared);
+                    return actions.submitPrepared(material.preview().prepareId(), prepared, () -> commands.guarded(actor, editGates(target), () -> {
+                        checkLease(lease);
+                        Turn now = turn(actor, target, initial.id(), true);
+                        if ("CANCEL_REQUESTED".equals(now.executionState()) || settled(now)) {
+                            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+                        }
+                        draft(actor, target, material.request().targetDraft());
+                        return null;
+                    }));
+                }) : Mono.empty())));
     }
 
     private Operation complete(TrustedActor actor, TargetRef target, String turnId, Material material, PreparedActionService.Result result, Work lease) {
@@ -700,7 +728,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                         throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
                     }
                     Material material = material(actor, input.target(), candidate.materialId());
-                    material.references().forEach(ref -> texts.preview(actor, input.target().scope(), ref));
+                    material.references().forEach(ref -> preview(actor, input.target().scope(), ref));
                     ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), candidate.threadId(), true);
                     if (thread.version() != input.expectedThreadVersion()) {
                         throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
@@ -802,13 +830,21 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private void requireRead(TrustedActor actor, TargetRef target) {
-        writing.get(actor, target.target());
+        article(actor, target);
     }
 
     private void requireEdit(TrustedActor actor, TargetRef target) {
-        if (!writing.get(actor, target.target()).editable()) {
+        if (!article(actor, target).editable()) {
             throw new ArticleFailure(ACCESS_DENIED);
         }
+    }
+
+    private ArticleWriting.Detail article(TrustedActor actor, TargetRef target) {
+        return tx.isTransactionActive() ? writing.getInCurrentTransaction(actor, target.target()) : writing.get(actor, target.target());
+    }
+
+    private ArticleAiContextAdapter.Excerpt preview(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
+        return tx.isTransactionActive() ? texts.previewInCurrentTransaction(actor, scope, reference) : texts.preview(actor, scope, reference);
     }
 
     private ArticleCanvasStore.Draft draft(TrustedActor actor, TargetRef target, DraftRef draft) {
@@ -898,8 +934,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                             if (!work.subjectId().equals(context.authorization().principal().subjectId())) {
                                                 return Mono.error(new ArticleFailure(ACCESS_DENIED));
                                             }
-                                            return advance(texts.actor(context), auth, work.target(), turn, work);
-                                        });
+                                            return Mono.just(texts.actor(context));
+                                        }).flatMap(actor -> advance(actor, auth, work.target(), turn, work));
                             }))
                     .timeout(Duration.ofSeconds(25)).onErrorResume(failure -> Mono.empty())
                     .then(database(() -> {

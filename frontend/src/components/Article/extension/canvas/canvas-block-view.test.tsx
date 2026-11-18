@@ -1,9 +1,11 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import type {ReactNodeViewProps} from '@tiptap/react';
+import type {NodeViewProps, ReactNodeViewProps} from '@tiptap/react';
 import type {PropsWithChildren} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ArticleCanvasContext} from './LazyCanvasBlockView';
 import {CanvasBlockView} from './canvas-block-view';
+import {ArticleFixedCanvasView} from './ArticleFixedCanvasView';
+import {ArticleCanvasWorkspaceContext} from './ArticleCanvasWorkspace';
 
 const mind = vi.hoisted(() => ({
   init: vi.fn(), destroy: vi.fn(), exportSvg: vi.fn(),
@@ -33,6 +35,11 @@ vi.mock('@/services/upload', () => ({
 }));
 vi.mock('./canvas-ai-dialog', () => ({CanvasAiDialog: () => null}));
 vi.mock('./mindmap-editor', () => ({MindMapEditor: () => null}));
+vi.mock('@umijs/max', () => ({request: vi.fn()}));
+vi.mock('./articleCanvasRecovery', () => ({saveCanvasFile: vi.fn()}));
+vi.mock('./ArticleCanvasWorkspace', async () => ({
+  ArticleCanvasWorkspaceContext: (await import('react')).createContext(null),
+}));
 
 const data = (topic: string) => btoa(unescape(encodeURIComponent(JSON.stringify({nodeData: {id: 'root', topic}}))));
 const update = vi.fn();
@@ -86,6 +93,77 @@ const drawio = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><
 function drawioMessage(frame: HTMLIFrameElement, value: object, origin = window.location.origin, source = frame.contentWindow) {
   window.dispatchEvent(new MessageEvent('message', {origin, source, data: JSON.stringify(value)}));
 }
+
+describe('开启新版画布后的存量节点兼容', () => {
+  function legacy(source: string, kind: 'mindmap' | 'drawio', editable = true, partial = false) {
+    const open = vi.fn();
+    const nodeProps = props(source, kind);
+    const node = {
+      ...nodeProps.node,
+      attrs: {...nodeProps.node.attrs, nodeId: 'legacy-node', ...(partial ? {canvasId: 'fixed-canvas'} : {})}
+    };
+    const element = <ArticleCanvasWorkspaceContext.Provider value={{
+      enabled: true, editable,
+      location: {
+        scope: {tenantId: 'tenant', workspaceId: 'workspace'},
+        articleId: 'article',
+        branch: {kind: 'FORMAL', revisionNo: 1}
+      },
+      open, retry: vi.fn(), copy: vi.fn()
+    }}>
+      <ArticleCanvasContext.Provider value={{editable}}>
+        <ArticleFixedCanvasView {...({...nodeProps, node} as unknown as NodeViewProps)}/>
+      </ArticleCanvasContext.Provider>
+    </ArticleCanvasWorkspaceContext.Provider>;
+    return {element, open};
+  }
+
+  it.each([true, false])('旧思维导图在新版开启后仍显示预览，刷新重开保留源，编辑权=%s', async editable => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fixture = legacy(data('已有导图'), 'mindmap', editable);
+      const page = render(fixture.element);
+      const image = await screen.findByRole('img', {name: '已保存的导图'});
+      expect(image.getAttribute('src')).toContain('data:image/svg+xml');
+      expect(screen.queryByText('编辑画布')).not.toBeInTheDocument();
+      const edit = screen.queryByRole('button', {name: 'app.article.canvas.canvasblockview.0f778d3c'});
+      if (editable) {
+        fireEvent.click(edit!);
+        expect(fixture.open).toHaveBeenCalledWith('legacy-node');
+      } else {
+        expect(edit).not.toBeInTheDocument();
+        expect(fixture.open).not.toHaveBeenCalled();
+      }
+      expect(update).not.toHaveBeenCalled();
+      page.unmount();
+    }
+  });
+
+  it('旧 Draw.io 继续使用已保存 XML 生成预览，编辑进入新版工作区', async () => {
+    const fixture = legacy(btoa(drawio), 'drawio');
+    render(fixture.element);
+    const frame = await screen.findByTitle('Draw.io 预览渲染') as HTMLIFrameElement;
+    vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => undefined);
+    act(() => {
+      drawioMessage(frame, {event: 'init'});
+      drawioMessage(frame, {event: 'load'});
+      drawioMessage(frame, {
+        event: 'export',
+        data: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><text>已有流程图</text></svg>'
+      });
+    });
+    expect(await screen.findByRole('img', {name: '已保存的流程图'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: 'app.article.canvas.canvasblockview.0f778d3c'}));
+    expect(fixture.open).toHaveBeenCalledWith('legacy-node');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('不把缺少版本标识的固定节点降级为旧内嵌源预览', () => {
+    render(legacy(data('不能绕过固定版本读取'), 'mindmap', true, true).element);
+    expect(screen.getByText('编辑画布')).toBeVisible();
+    expect(mind.init).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+});
 
 describe('已保存的内嵌文章 Draw.io 预览', () => {
   it('刷新重开及只读查看时从已保存 XML 生成预览，验证消息来源并释放 iframe', async () => {

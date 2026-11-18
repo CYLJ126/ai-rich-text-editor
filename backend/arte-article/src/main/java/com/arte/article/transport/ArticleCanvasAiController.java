@@ -22,7 +22,7 @@ import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 @RestController
 @RequestMapping(HTTP_PREFIX + "/canvases/ai")
 @PreAuthorize("isAuthenticated()")
-public final class ArticleCanvasAiController {
+public class ArticleCanvasAiController {
     private final ArticleCanvasAiService service;
     private final ArticleActorResolver actors;
 

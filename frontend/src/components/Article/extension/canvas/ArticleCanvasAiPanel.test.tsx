@@ -1,8 +1,9 @@
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ArticleCanvasAiPanel} from './ArticleCanvasAiPanel';
 import type {CanvasWork} from './articleCanvasRecovery';
 import type {CanvasAiOperation, CanvasAiPending} from '@/services/arte-article/canvasAi';
+import {AiApiError} from '@/services/arte-ai/request';
 
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -13,10 +14,9 @@ const mocks = vi.hoisted(() => ({
   selection: vi.fn()
 }));
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
-vi.mock('@/services/arte-ai/request', () => ({
-  currentAiCredential: () => 'account', AiApiError: class extends Error {
-    httpStatus = 0;
-  }
+vi.mock('@/services/arte-ai/request', async original => ({
+  ...await original<typeof import('@/services/arte-ai/request')>(),
+  currentAiCredential: () => 'account',
 }));
 vi.mock('@/services/arte-ai', () => ({
   discoverChatOptions: async () => ({
@@ -117,7 +117,10 @@ beforeEach(() => {
   mocks.candidate.mockResolvedValue(candidate);
   mocks.selection.mockResolvedValue([{id: 'root', label: '中心'}, {id: 'branch', label: '分支'}]);
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 function open(value = work) {
   const events: string[] = [];
@@ -136,6 +139,95 @@ function open(value = work) {
 }
 
 describe('画布 AI 的准备、采纳和原操作恢复', () => {
+  it('发送后立即显示受理反馈，权限拒绝显示原因且不重复提交', async () => {
+    open();
+    fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '采购流程'}});
+    await waitFor(() => expect(screen.getByText('预检本轮资料')).not.toBeDisabled());
+    fireEvent.click(screen.getByText('预检本轮资料'));
+    await screen.findByText('本轮实际发送内容');
+    let complete!: (value: CanvasAiOperation) => void;
+    mocks.execute.mockImplementationOnce(() => new Promise(resolve => {
+      complete = resolve;
+    }));
+    fireEvent.click(screen.getByText('确认发送并生成'));
+    await screen.findByText('正在确认生成请求是否受理，请稍候。');
+    expect(screen.getByText('确认发送并生成').closest('button')).toHaveClass('ant-btn-loading');
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    await act(async () => complete({
+      ...operation, turn: {
+        ...operation.turn,
+        executionState: 'UNKNOWN',
+        candidateState: 'PENDING',
+        candidateId: undefined,
+        failureCode: 'ACCESS_DENIED'
+      }
+    }));
+    await screen.findByText('本轮受理权限校验未通过。');
+    expect(screen.queryByText('尚未确认模型受理，正在核对原操作。')).not.toBeInTheDocument();
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('明确区分尚未受理的待核对与过期，并允许过期后重新预检', async () => {
+    const waiting: CanvasAiOperation = {
+      ...operation,
+      turn: {...operation.turn, executionState: 'UNKNOWN', candidateState: 'PENDING', candidateId: undefined}
+    };
+    mocks.receipt.mockResolvedValueOnce(waiting);
+    open({...work, ai: {operation: waiting, targetDraft}});
+    await screen.findByText('尚未确认模型受理，正在核对原操作。');
+    mocks.receipt.mockResolvedValueOnce({...waiting, turn: {...waiting.turn, executionState: 'EXPIRED'}});
+    fireEvent.click(screen.getByText('核对原操作'));
+    await screen.findByText('本轮尚未受理，准备已过期，请重新预检后生成。');
+    expect(screen.queryByText(/本轮未产生可用候选：EXPIRED/)).not.toBeInTheDocument();
+    expect(screen.queryByText('尚未确认模型受理，正在核对原操作。')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '采购流程'}});
+    await waitFor(() => expect(screen.getByText('预检本轮资料')).not.toBeDisabled());
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])('回执查询遇到 %s 时暂停自动核对，保留原键并允许手工恢复', async status => {
+    const pending: CanvasAiPending = {
+      kind: 'submit', key: 'keep-original-key',
+      request: {target: {...work}, prepareId: 'prepared', contentDigest: 'digest', expectedThreadVersion: 0}
+    };
+    mocks.receipt.mockRejectedValueOnce(new AiApiError(status, {desc: '权限不足'}));
+    const props = open({...work, ai: {pending, targetDraft}});
+    await screen.findByText(/已暂停自动核对，原操作记录和画布草稿继续保留/);
+    expect(mocks.receipt).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(mocks.receipt).toHaveBeenCalledTimes(1);
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(props.persist.mock.calls.every(([state]) => state.pending?.key === pending.key)).toBe(true);
+    vi.useRealTimers();
+    fireEvent.click(screen.getByText('核对原操作'));
+    await screen.findByText('生成了新图');
+    expect(mocks.receipt).toHaveBeenLastCalledWith(expect.anything(), pending.key);
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+
+  it('首次提交认证失败也保留提交键，重新打开时先查询原回执', async () => {
+    const props = open();
+    fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '采购流程'}});
+    await waitFor(() => expect(screen.getByText('预检本轮资料')).not.toBeDisabled());
+    fireEvent.click(screen.getByText('预检本轮资料'));
+    await screen.findByText('本轮实际发送内容');
+    mocks.execute.mockRejectedValueOnce(new AiApiError(401, {}));
+    fireEvent.click(screen.getByText('确认发送并生成'));
+    await screen.findByText('登录状态已失效，请重新登录。');
+    const state = props.persist.mock.calls.at(-1)![0];
+    expect(state.pending).toMatchObject({kind: 'submit', key: mocks.execute.mock.calls[0][0].key});
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    cleanup();
+    open({...work, ai: state});
+    await screen.findByText('生成了新图');
+    expect(mocks.receipt).toHaveBeenLastCalledWith(expect.anything(), state.pending!.key);
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
   it('先展示实际资料，持久化提交原键，再预览采纳，期间不写文章正文', async () => {
     const props = open();
     fireEvent.change(screen.getByLabelText('绘图要求'), {target: {value: '采购流程'}});

@@ -3,10 +3,13 @@ package com.arte.app.config;
 import cn.hutool.core.util.ObjectUtil;
 import com.arte.app.web.filter.AuthenticationTokenFilter;
 import com.arte.core.annotations.AnonymousAccess;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.serialize.SerializerFactory;
 import jakarta.annotation.Resource;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -33,7 +36,9 @@ import org.springframework.web.servlet.mvc.condition.PathPatternsRequestConditio
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.pattern.PathPattern;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -48,6 +53,8 @@ import java.util.stream.Collectors;
 @EnableWebSecurity
 @EnableMethodSecurity
 public class WebSecurityConfig {
+
+    private static final JsonMapper SECURITY_JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
     @Resource
     private ApplicationContext applicationContext;
@@ -70,11 +77,7 @@ public class WebSecurityConfig {
         // 当访问接口没有权限时回调
         return (request, response, accessDeniedException) -> {
             logSecurityFailure("ARTE Access denied", request, accessDeniedException);
-            response.setCharacterEncoding("UTF-8");
-            response.setContentType("application/json");
-            // 或使用 403 错误返回  response.sendError(HttpServletResponse.SC_FORBIDDEN, accessDeniedException.getMessage());
-            response.getWriter().println("ARTE Access denied");
-            response.getWriter().flush();
+            securityFailure(response, HttpServletResponse.SC_FORBIDDEN, PlatformErrorCodeEnum.ACCESS_DENIED);
         };
     }
 
@@ -83,12 +86,21 @@ public class WebSecurityConfig {
         // 未认证时回调，也就是说没有登录
         return (request, response, authException) -> {
             logSecurityFailure("Unauthenticated", request, authException);
-            response.setCharacterEncoding("UTF-8");
-            response.setContentType("application/json");
-            // 或使用 401 错误返回 response.sendError(HttpServletResponse.SC_UNAUTHORIZED, authException==null?"Unauthorized":authException.getMessage());
-            response.getWriter().println("ARTE Authentication failed");
-            response.getWriter().flush();
+            securityFailure(response, HttpServletResponse.SC_UNAUTHORIZED, PlatformErrorCodeEnum.UNAUTHENTICATED);
         };
+    }
+
+    /**
+     * 安全链拒绝同样使用 HTTP 状态与 JSON 错误信封，避免调用方误判成功或未知受理。
+     */
+    private static void securityFailure(HttpServletResponse response, int status, PlatformErrorCodeEnum code) throws IOException {
+        response.setStatus(status);
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType("application/json");
+        response.setHeader("Cache-Control", "no-store");
+        response.getWriter().write(SECURITY_JSON.writeValueAsString(Map.of(
+                "success", false, "code", "PLATFORM_" + code.name(), "desc", code.getDescription())));
+        response.getWriter().flush();
     }
 
     @Bean

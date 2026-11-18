@@ -102,18 +102,34 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     Excerpt preview(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
-        return tx.readOnly(() -> {
-            check(actor, scope, List.of(reference), Purpose.REPLAY);
-            String text = content(actor, scope, reference);
-            Target target = new Target(scope, reference.resourceId());
-            ArticleJdbcStore.RevisionData revision = store.revision(target, fixedVersion(reference.version()))
-                    .orElseThrow(ArticleAiContextAdapter::unavailable);
-            if (reference.draftId() == null && (reference.rangeRef() == null || ArticleCollectionQa.qualifier(reference.rangeRef()) != null)) {
-                text = revision.plainText();
-            }
-            int end = text.offsetByCodePoints(0, Math.min(8_192, text.codePointCount(0, text.length())));
-            return new Excerpt(revision.view().summary().title(), reference, text.substring(0, end), end < text.length());
-        });
+        return tx.readOnly(() -> previewInCurrentTransaction(actor, scope, reference));
+    }
+
+    /**
+     * 复用资料准备或采纳的原事务，保持来源鉴权和固定修订读取在同一边界内。
+     */
+    Excerpt previewInCurrentTransaction(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
+        tx.requireActive();
+        if (!tx.isReadOnly()) {
+            return guard.inCurrentTransaction(actor, requests(scope, List.of(reference), Purpose.REPLAY), () -> {
+                requireFixed(actor, scope, reference, true);
+                return excerpt(actor, scope, reference);
+            });
+        }
+        check(actor, scope, List.of(reference), Purpose.REPLAY);
+        return excerpt(actor, scope, reference);
+    }
+
+    private Excerpt excerpt(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
+        String text = content(actor, scope, reference);
+        Target target = new Target(scope, reference.resourceId());
+        ArticleJdbcStore.RevisionData revision = store.revision(target, fixedVersion(reference.version()))
+                .orElseThrow(ArticleAiContextAdapter::unavailable);
+        if (reference.draftId() == null && (reference.rangeRef() == null || ArticleCollectionQa.qualifier(reference.rangeRef()) != null)) {
+            text = revision.plainText();
+        }
+        int end = text.offsetByCodePoints(0, Math.min(8_192, text.codePointCount(0, text.length())));
+        return new Excerpt(revision.view().summary().title(), reference, text.substring(0, end), end < text.length());
     }
 
     @Override
@@ -197,7 +213,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
                 return null;
             });
         } catch (PlatformException failure) {
-            throw unavailable();
+            throw new AccessDeniedException("AI source unavailable", failure);
         }
     }
 
@@ -205,12 +221,13 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         try {
             ArticleCanvasAiStore.Material material = canvasMaterial(actor, scope, ref);
             if (material != null) {
-                if (current) {
+                // 所属文章已由外层门控校验；无附加来源时不提交空的依赖权限请求。
+                if (current && !material.references().isEmpty()) {
                     guard.inCurrentTransaction(actor, requests(scope, material.references(), Purpose.EXTERNAL_SEND), () -> {
                         material.references().forEach(source -> requireFixed(actor, scope, source, true));
                         return null;
                     });
-                } else {
+                } else if (!current) {
                     check(actor, scope, material.references(), Purpose.REPLAY);
                     material.references().forEach(source -> requireFixed(actor, scope, source, false));
                 }

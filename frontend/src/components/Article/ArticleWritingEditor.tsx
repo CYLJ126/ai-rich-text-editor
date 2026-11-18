@@ -40,7 +40,7 @@ import {translationLanguage} from '@/features/article/ai/articleAiPreferences';
 import {type QuickAiEntry, useArticleQuickAi} from '@/features/article/ai/useArticleQuickAi';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
 import {type ChatTestConfig} from '@/features/ainew/config';
-import {currentAiCredential} from '@/services/arte-ai/request';
+import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {
@@ -1124,6 +1124,7 @@ function EditorSession({
   }), [collaboration, attachmentLoader, canInsertImage, attachmentAddress]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
+  const [noticeError, setNoticeError] = useState('');
   const refreshAiArticle = async (signal: AbortSignal) => {
     await writing.refreshArticle(signal);
     setUiError('');
@@ -1455,24 +1456,34 @@ function EditorSession({
     if (!keywordSearch) return;
     const controller = new AbortController();
     const currentTarget = {scope: {tenantId, workspaceId}, articleId};
+    const credential = currentAiCredential();
+    setNoticeError('');
+    let stopped = false;
     let after: number | undefined;
     let timer: number | undefined;
     const poll = async () => {
+      if (controller.signal.aborted || credential !== currentAiCredential()) return;
       try {
         const page = await readArticleNotices(currentTarget, after, controller.signal);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || credential !== currentAiCredential()) return;
         if (page.items.some(item => item.kind === 'COMMENT')) await reloadDiscussions.current();
         if (after === undefined || page.items.some(item => item.kind === 'REVISION' || item.kind === 'LIFECYCLE')) {
           const latest = await getWritingArticle(currentTarget, controller.signal);
-          if (!controller.signal.aborted && latest.article.revisionNo > currentRevision.current) {
+          if (!controller.signal.aborted && credential === currentAiCredential() && latest.article.revisionNo > currentRevision.current) {
             setRemoteRevision(latest.article.revisionNo);
           }
         }
         after = page.next;
-      } catch {
-        // The next request rechecks authority and resumes from the last received cursor.
+      } catch (failure) {
+        if (controller.signal.aborted || credential !== currentAiCredential()) return;
+        if (failure instanceof AiApiError && [401, 403, 404].includes(failure.httpStatus)) {
+          stopped = true;
+          setNoticeError(failure.httpStatus === 401
+            ? '登录状态已失效，已暂停文章变更通知。请重新登录后重新打开文章。'
+            : '无法继续读取文章变更通知，请确认文章仍存在且当前账号有读取权限。');
+        }
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 5000);
+        if (!stopped && !controller.signal.aborted && credential === currentAiCredential()) timer = window.setTimeout(() => void poll(), 5000);
       }
     };
     void poll();
@@ -1776,6 +1787,7 @@ function EditorSession({
     element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
   };
   const feedback = <>
+    {noticeError && <Alert type="warning" title={noticeError} showIcon/>}
     {classicLayout && model.draft && <Alert type="info" showIcon
                                             title={draftMessage('branch', {revision: model.draft.baseRevision})}
                                             description={draftStatus}

@@ -461,6 +461,10 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   };
 
   const editExistingCanvas = () => {
+    if (articleCanvas?.edit) {
+      articleCanvas.edit();
+      return;
+    }
     pendingXmlRef.current = '';
     pendingMindMapRef.current = undefined;
     handleOpenChange(true);

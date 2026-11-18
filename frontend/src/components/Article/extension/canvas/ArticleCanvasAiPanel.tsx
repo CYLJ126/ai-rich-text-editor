@@ -1,16 +1,33 @@
 import {Alert, Button, Checkbox, Drawer, Input, InputNumber, Modal, Select, Space, Spin, Tag} from 'antd';
 import {useEffect, useRef, useState} from 'react';
-import {discoverChatOptions, getInvocationSnapshot, type ChatModelOption} from '@/services/arte-ai';
+import {type ChatModelOption, discoverChatOptions, getInvocationSnapshot} from '@/services/arte-ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {modelOptionKey} from '@/features/ainew/config';
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
-import {getWritingRevision, listWritingArticles, type ArticleSummary} from '@/services/arte-article/writing';
+import {type ArticleSummary, getWritingRevision, listWritingArticles} from '@/services/arte-article/writing';
 import type {ResourceRef} from '@/services/arte-ai/types';
 import {
-  canvasAiAdoptionReceipt, canvasAiCandidate, canvasAiMaterials, canvasAiReceipt, canvasAiReference,
-  canvasAiSelection, canvasAiSettled, canvasAiTasks, canvasAiThreads, canvasAiTurns, executeCanvasAi, prepareCanvasAi,
-  type CanvasAiAdoption, type CanvasAiCandidate, type CanvasAiDraft, type CanvasAiOperation,
-  type CanvasAiPending, type CanvasAiPrepared, type CanvasAiPrepare, type CanvasAiThread, type CanvasAiTurn,
+  type CanvasAiAdoption,
+  canvasAiAdoptionReceipt,
+  canvasAiCandidate,
+  type CanvasAiCandidate,
+  type CanvasAiDraft,
+  canvasAiMaterials,
+  type CanvasAiOperation,
+  type CanvasAiPending,
+  type CanvasAiPrepare,
+  type CanvasAiPrepared,
+  canvasAiReceipt,
+  canvasAiReference,
+  canvasAiSelection,
+  canvasAiSettled,
+  canvasAiTasks,
+  type CanvasAiThread,
+  canvasAiThreads,
+  type CanvasAiTurn,
+  canvasAiTurns,
+  executeCanvasAi,
+  prepareCanvasAi,
 } from '@/services/arte-article/canvasAi';
 import {ArticleNativeCanvas} from './ArticleNativeCanvas';
 import type {CanvasWork} from './articleCanvasRecovery';
@@ -27,7 +44,8 @@ type Props = {
   applyNew: (value: CanvasAiAdoption, position: CanvasPosition) => Promise<void>;
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : '画布 AI 操作未完成。';
-const definitive = (error: unknown) => error instanceof AiApiError && error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 429;
+const authorizationFailure = (error: unknown) => error instanceof AiApiError && [401, 403].includes(error.httpStatus);
+const definitive = (error: unknown) => error instanceof AiApiError && error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 429 && !authorizationFailure(error);
 const stateLabels: Record<string, string> = {
   SUBMITTING: '正在确认受理',
   QUEUED: '已排队',
@@ -83,6 +101,8 @@ export function ArticleCanvasAiPanel(props: Props) {
   const [comparePreview, setComparePreview] = useState(false);
   const [usage, setUsage] = useState<unknown>();
   const [error, setError] = useState('');
+  const [authorizationPaused, setAuthorizationPaused] = useState(false);
+  const authorizationPausedRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [threads, setThreads] = useState<CanvasAiThread[]>([]);
   const [threadCursor, setThreadCursor] = useState<string>();
@@ -107,6 +127,16 @@ export function ArticleCanvasAiPanel(props: Props) {
   latestInputKey.current = inputKey;
   const preparedInputKey = useRef<string | undefined>(undefined);
 
+  function reportFailure(failure: unknown) {
+    if (!valid()) return;
+    if (authorizationFailure(failure)) {
+      authorizationPausedRef.current = true;
+      setAuthorizationPaused(true);
+    }
+    setError(failure instanceof AiApiError && failure.httpStatus === 401
+      ? '登录状态已失效，请重新登录。' : errorText(failure));
+  }
+
   async function saveAi(next: AiState) {
     if (!valid()) throw new Error('账号已切换，请重新打开文章。');
     aiRef.current = next;
@@ -115,13 +145,17 @@ export function ArticleCanvasAiPanel(props: Props) {
   }
 
   async function run(work: () => Promise<void>) {
-    if (busy || !valid()) return;
+    if (busy) return;
+    if (!valid()) {
+      setError('登录状态已变化，请重新打开文章后核对原操作。');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       await work();
     } catch (failure) {
-      if (valid()) setError(errorText(failure));
+      reportFailure(failure);
     } finally {
       if (valid()) setBusy(false);
     }
@@ -130,6 +164,9 @@ export function ArticleCanvasAiPanel(props: Props) {
   async function showOperation(operation: CanvasAiOperation) {
     if (!valid()) return;
     await saveAi({...aiRef.current, operation, pending: undefined});
+    authorizationPausedRef.current = false;
+    setAuthorizationPaused(false);
+    setError('');
     setPrepared(undefined);
     if (operation.turn.candidateId) {
       const value = await canvasAiCandidate(target, operation.turn.candidateId);
@@ -214,15 +251,15 @@ export function ArticleCanvasAiPanel(props: Props) {
         setBudget(previous => previous || first.budgetRefs[0] || '');
       }
     }).catch(failure => {
-      if (valid()) setError(errorText(failure));
+      reportFailure(failure);
     });
     void canvasAiTasks(target).then(value => {
       if (valid()) setTasks(value);
     }).catch(failure => {
-      if (valid()) setError(errorText(failure));
+      reportFailure(failure);
     });
     if (aiRef.current.pending || aiRef.current.operation) void recover().catch(failure => {
-      if (valid()) setError(errorText(failure));
+      reportFailure(failure);
     });
     return () => {
       alive.current = false;
@@ -231,19 +268,19 @@ export function ArticleCanvasAiPanel(props: Props) {
   }, []);
 
   useEffect(() => {
-    if ((!active && !pending) || !props.open) return;
+    if ((!active && !pending) || !props.open || authorizationPaused) return;
     const timer = window.setTimeout(() => {
       void recover().catch(failure => {
-        if (valid()) setError(errorText(failure));
+        reportFailure(failure);
       });
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [active, pending, ai, props.open]);
+  }, [active, pending, ai, props.open, authorizationPaused]);
   useEffect(() => {
     const online = () => {
-      if (valid() && (aiRef.current.pending || aiRef.current.operation && !canvasAiSettled(aiRef.current.operation.turn))) {
+      if (valid() && !authorizationPausedRef.current && (aiRef.current.pending || aiRef.current.operation && !canvasAiSettled(aiRef.current.operation.turn))) {
         void recover().catch(failure => {
-          if (valid()) setError(errorText(failure));
+          reportFailure(failure);
         });
       }
     };
@@ -388,7 +425,21 @@ export function ArticleCanvasAiPanel(props: Props) {
     <Space orientation="vertical" style={{width: '100%'}} size="middle">
       <Alert type="info" title="AI 结果先保存为候选。采纳只更新本人的画布草稿，仍需“保存并返回文章”。"/>
       {error && <Alert type="warning" title={error}
-                       description={pending ? '原操作已保存在此设备。请核对原操作，避免重复生成或采纳。' : undefined}/>}
+                       description={authorizationPaused ? '已暂停自动核对，原操作记录和画布草稿继续保留。重新登录后重新打开文章，核对原操作，避免重复生成或采纳。'
+                         : pending ? '原操作已保存在此设备。请核对原操作，避免重复生成或采纳。' : undefined}/>}
+      {!error && (ai.pending?.kind === 'submit' || ai.operation?.turn.executionState === 'SUBMITTING') &&
+        <Alert type="info" showIcon
+               title="正在确认生成请求是否受理，请稍候。"/>}
+      {!error && ai.operation?.turn.executionState === 'UNKNOWN' && ai.operation.turn.failureCode === 'ACCESS_DENIED' &&
+        <Alert type="warning" showIcon
+               title="本轮受理权限校验未通过。"
+               description="请检查当前文章、参考资料和 AI 执行权限后核对原操作。原操作记录已保留，请勿重复发起生成。"/>}
+      {!error && ai.operation?.turn.executionState === 'UNKNOWN' && ai.operation.turn.failureCode !== 'ACCESS_DENIED' &&
+        <Alert type="info"
+               title={ai.operation.turn.invocationId ? '模型执行状态尚未确认，正在核对原操作。' : '尚未确认模型受理，正在核对原操作。'}
+               description="原操作记录已保留，请勿重复发起生成。"/>}
+      {ai.operation?.turn.executionState === 'EXPIRED' && <Alert type="warning"
+                                                                 title={ai.operation.turn.invocationId ? '本轮生成已过期，请重新预检后生成。' : '本轮尚未受理，准备已过期，请重新预检后生成。'}/>}
       {(active || pending) &&
         <Space wrap><Tag color="processing">{ai.pending?.kind === 'adopt' || ai.pending?.kind === 'undo'
           ? '正在确认是否已应用到草稿' : ai.pending?.kind === 'cancel' ? '正在确认取消' : stateLabels[ai.operation?.turn.executionState ?? 'SUBMITTING']}</Tag>
@@ -399,7 +450,8 @@ export function ArticleCanvasAiPanel(props: Props) {
             request: {target, turnId: ai.operation!.turn.id, expectedThreadVersion: ai.operation!.threadVersion}
           }))}>请求取消</Button>}
         </Space>}
-      <fieldset disabled={busy || active || pending} style={{border: 0, padding: 0, width: '100%'}}>
+      <fieldset disabled={busy || active || pending || authorizationPaused}
+                style={{border: 0, padding: 0, width: '100%'}}>
         <Space orientation="vertical" style={{width: '100%'}}>
           <Select aria-label="绘图任务" value={task} style={{width: '100%'}}
                   options={[{value: 'GENERATE', label: '生成完整新图'}, {value: 'PATCH', label: '修改选定内容'}]}
@@ -522,7 +574,8 @@ export function ArticleCanvasAiPanel(props: Props) {
             whiteSpace: 'pre-wrap'
           }}>{JSON.stringify(prepared.materials, null, 2)}</pre>
         </details>
-        <Button type="primary" disabled={busy || active || pending || Date.parse(prepared.expiresAt) <= Date.now()}
+        <Button type="primary" loading={busy}
+                disabled={busy || active || pending || authorizationPaused || Date.parse(prepared.expiresAt) <= Date.now()}
                 onClick={() => void run(async () => {
                   if (preparedInputKey.current !== latestInputKey.current || Date.parse(prepared.expiresAt) <= Date.now()) throw new Error('资料或有效期已变化，请重新预检。');
                   await saveAi({...aiRef.current, targetDraft: preparedDraft});
@@ -534,7 +587,7 @@ export function ArticleCanvasAiPanel(props: Props) {
                   });
                 })}>确认发送并生成</Button>
       </section>}
-      {ai.operation && canvasAiSettled(ai.operation.turn) && <section>
+      {ai.operation && canvasAiSettled(ai.operation.turn) && ai.operation.turn.executionState !== 'EXPIRED' && <section>
         <Tag>{stateLabels[ai.operation.turn.executionState]}</Tag><Tag>{stateLabels[ai.operation.turn.candidateState] || ai.operation.turn.candidateState}</Tag>
         {ai.operation.turn.failureCode &&
           <Alert type="warning" title={`本轮未产生可用候选：${ai.operation.turn.failureCode}`}

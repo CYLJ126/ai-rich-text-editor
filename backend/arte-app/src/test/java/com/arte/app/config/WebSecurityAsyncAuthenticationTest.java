@@ -23,7 +23,9 @@ import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,6 +33,7 @@ import org.springframework.web.context.support.AnnotationConfigWebApplicationCon
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -38,8 +41,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 /**
  * 真实 SecurityFilterChain + JWT 过滤器 + MVC Mono 异步分发；身份服务使用内存替身。
@@ -111,11 +113,11 @@ class WebSecurityAsyncAuthenticationTest {
     void missingOrInvalidTokenCannotReachProtectedController() throws Exception {
         var missing = mvc.perform(post("/secured-async/result")).andReturn();
         assertFalse(missing.getRequest().isAsyncStarted());
-        assertTrue(missing.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(missing, 401, "PLATFORM_UNAUTHENTICATED");
         var invalid = mvc.perform(post("/secured-async/result")
                 .header("Authorization", "Bearer invalid-token")).andReturn();
         assertFalse(invalid.getRequest().isAsyncStarted());
-        assertTrue(invalid.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(invalid, 401, "PLATFORM_UNAUTHENTICATED");
         assertEquals(0, calls.controller.get());
     }
 
@@ -128,7 +130,7 @@ class WebSecurityAsyncAuthenticationTest {
         assertEquals("authenticated-result", completed.getResponse().getContentAsString());
         var next = mvc.perform(post("/secured-async/result")).andReturn();
         assertFalse(next.getRequest().isAsyncStarted());
-        assertTrue(next.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(next, 401, "PLATFORM_UNAUTHENTICATED");
         assertNull(next.getRequest().getSession(false));
         assertEquals(1, calls.controller.get());
     }
@@ -139,7 +141,7 @@ class WebSecurityAsyncAuthenticationTest {
             request.setDispatcherType(DispatcherType.ASYNC);
             return request;
         })).andReturn();
-        assertTrue(result.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(result, 401, "PLATFORM_UNAUTHENTICATED");
         assertEquals(0, calls.controller.get());
     }
 
@@ -147,8 +149,31 @@ class WebSecurityAsyncAuthenticationTest {
     void methodAuthorizationStillEnforcesAuthorities() throws Exception {
         var result = mvc.perform(post("/secured-async/restricted")
                 .header("Authorization", "Bearer valid-token")).andReturn();
-        assertTrue(result.getResponse().getContentAsString().contains("ARTE Access denied"));
+        assertSecurityFailure(result, 403, "PLATFORM_ACCESS_DENIED");
         assertEquals(0, calls.controller.get());
+    }
+
+    private static void assertSecurityFailure(MvcResult result, int status, String code) throws Exception {
+        assertEquals(status, result.getResponse().getStatus());
+        assertTrue(result.getResponse().getContentType().startsWith("application/json"));
+        assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
+        var body = JsonMapper.builder().build().readTree(result.getResponse().getContentAsString());
+        assertFalse(body.path("success").asBoolean(true));
+        assertEquals(code, body.path("code").asText());
+        assertFalse(body.path("desc").asText().isBlank());
+    }
+
+    @Test
+    void synchronousNoticeReadUsesJson401AndCanResumeWithValidLogin() throws Exception {
+        var rejected = mvc.perform(get("/secured-async/events")).andReturn();
+        assertSecurityFailure(rejected, 401, "PLATFORM_UNAUTHENTICATED");
+        assertEquals(0, calls.controller.get());
+        var accepted = mvc.perform(get("/secured-async/events")
+                .header("Authorization", "Bearer valid-token")).andReturn();
+        assertEquals(200, accepted.getResponse().getStatus());
+        assertEquals("notices", accepted.getResponse().getContentAsString());
+        assertEquals(1, calls.controller.get());
+        assertNull(accepted.getRequest().getSession(false));
     }
 
     static final class Calls {
@@ -229,7 +254,7 @@ class WebSecurityAsyncAuthenticationTest {
     void disabledIdentityCannotReachControllerOrRenewToken() throws Exception {
         calls.status = StatusEnum.CLOSED;
         var result = mvc.perform(post("/secured-async/result").header("Authorization", "Bearer valid-token")).andReturn();
-        assertTrue(result.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(result, 401, "PLATFORM_UNAUTHENTICATED");
         assertEquals(0, calls.renewals.get());
         assertEquals(0, calls.controller.get());
         assertFalse(UserContext.hasUserOnlineInfo());
@@ -238,7 +263,7 @@ class WebSecurityAsyncAuthenticationTest {
     @Test
     void malformedBearerHeaderDoesNotFailWithServerError() throws Exception {
         var result = mvc.perform(post("/secured-async/result").header("Authorization", "Bearer ")).andReturn();
-        assertTrue(result.getResponse().getContentAsString().contains("ARTE Authentication failed"));
+        assertSecurityFailure(result, 401, "PLATFORM_UNAUTHENTICATED");
         assertEquals(0, calls.verifications.get());
     }
 
@@ -250,6 +275,12 @@ class WebSecurityAsyncAuthenticationTest {
 
         AsyncController(Calls calls) {
             this.calls = calls;
+        }
+
+        @GetMapping("/events")
+        public String events() {
+            calls.controller.incrementAndGet();
+            return "notices";
         }
 
         @PostMapping("/result")

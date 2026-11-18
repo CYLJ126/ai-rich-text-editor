@@ -252,7 +252,11 @@ export function ArticleFixedCanvasView(props: NodeViewProps) {
   const context = useContext(ArticleCanvasWorkspaceContext);
   const {node} = props;
   const {nodeId, canvasId, canvasVersionId, title, canvasType} = node.attrs;
-  if (!canvasId && (!context?.enabled || !nodeId)) return <LazyCanvasBlockView {...props}/>;
+  // 旧内嵌源继续生成正文预览；只有显式保存才迁移为固定版本。
+  if (!canvasId && !canvasVersionId && (canvasType !== 'whiteboard' || !context?.enabled || !nodeId)) {
+    return <LazyCanvasBlockView {...props}
+                                onEdit={context?.enabled && context.editable && nodeId ? () => context.open(nodeId) : undefined}/>;
+  }
   if (!canvasId || !canvasVersionId || !context || !nodeId) return <NodeViewWrapper contentEditable={false}>
     <strong>{title || '画布'}</strong>
     {context?.editable && <Button size="small" onClick={() => context.open(nodeId)}>编辑画布</Button>}

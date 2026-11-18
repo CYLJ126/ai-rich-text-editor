@@ -2103,6 +2103,31 @@ describe('原版文章内容页', () => {
     }
   });
 
+  it.each([401, 403, 404])('文章通知返回 %s 时保留正文、提示原因并停止轮询', async status => {
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(request).mockResolvedValue({
+      status, data: {success: false, code: 'PLATFORM_UNAUTHENTICATED', desc: '无权读取'}
+    });
+    try {
+      render(articlePage('doc', false, undefined, undefined, false, false, undefined, false, true));
+      await screen.findByText(status === 401
+        ? '登录状态已失效，已暂停文章变更通知。请重新登录后重新打开文章。'
+        : '无法继续读取文章变更通知，请确认文章仍存在且当前账号有读取权限。');
+      expect(screen.getByText('原来的正文')).toBeVisible();
+      const requests = () => vi.mocked(request).mock.calls.filter(([url]) => url === '/arte/article/events');
+      expect(requests()).toHaveLength(1);
+      vi.useFakeTimers();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000);
+      });
+      expect(requests()).toHaveLength(1);
+      expect(submitArticleWrite).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(request).mockReset();
+    }
+  });
+
   it('采纳回执与修订通知交错到达时，原地同步正文且不显示远端修订横幅', async () => {
     const target = {scope: detail.article.scope, articleId: detail.article.articleId};
     const base = {articleVersion: 5, revisionNo: 3, draftId: null, draftRevision: null};
@@ -2138,7 +2163,7 @@ describe('原版文章内容页', () => {
       fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
       fireEvent.click(await sidebar.findByRole('button', {name: '核对原采纳操作'}));
       await waitFor(() => expect(request).toHaveBeenCalledWith('/arte/article/ai/adoptionReceipt', expect.anything()));
-      await act(async () => sendNotice({success: true, data: {items: [], next: 1}}));
+      await act(async () => sendNotice({status: 200, data: {success: true, data: {items: [], next: 1}}}));
       await waitFor(() => expect(getWritingArticle).toHaveBeenCalledTimes(1));
       expect(screen.queryByText(/服务端已有正式修订|采纳已保存/)).not.toBeInTheDocument();
 

@@ -12,10 +12,14 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.common.reference.SourceRef;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.context.ControlPreparation;
 import com.arte.ainew.context.ExecutionContextFactory;
+import com.arte.ainew.context.ReadOperationSnapshot;
+import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.entry.EntryRequests;
 import com.arte.ainew.pojo.execution.*;
@@ -25,28 +29,26 @@ import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver;
+import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
 import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.*;
-import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
-import com.arte.article.contract.ArticleEditPlan;
-import com.arte.article.contract.ArticleErrorCode;
-import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleAiStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.article.infrastructure.ArticleSearchStore;
+import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.*;
@@ -54,10 +56,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.*;
 import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,8 +69,10 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.StringReader;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -114,6 +115,7 @@ class ArticleAiContextIntegrationTest {
     private boolean egress = true;
     private boolean read = true;
     private boolean collectionRead = true;
+    private boolean canvasSourceRead = true;
 
     @BeforeEach
     void setup() throws Exception {
@@ -155,6 +157,9 @@ class ArticleAiContextIntegrationTest {
             @Override
             public <T> T inCurrentTransaction(TrustedActor actor, List<AccessRequest> requests, Supplier<T> work) {
                 transactions.requireWritable();
+                if (requests.isEmpty()) {
+                    throw new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "write-guard");
+                }
                 if (requests.stream().map(ArticleAiContextIntegrationTest.this::decision).anyMatch(value -> !value.allowed())) {
                     throw new AccessDeniedException("test denial");
                 }
@@ -210,6 +215,202 @@ class ArticleAiContextIntegrationTest {
         }));
         read = false;
         assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(formal), ResourceContextAdapter.Purpose.REPLAY, alice).block(WAIT));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false,false", "false,true,false", "true,false,false", "true,true,false",
+            "false,false,true", "false,true,true", "true,false,true", "true,true,true"})
+    void canvasPreparationAndAdoptionReuseRealTransactionBoundaries(boolean privateBranch, boolean withReference, boolean background) throws Exception {
+        String canvasDdl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac11-canvas-ddl-mysql.sql"));
+        String aiDdl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac11-b2-canvas-ddl-mysql.sql"));
+        String schema = (canvasDdl + "\n" + aiDdl.substring(aiDdl.indexOf("create table if not exists arte_article_canvas_ai_material")))
+                .replace(" character set ascii collate ascii_bin", "").replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1");
+        org.h2.tools.RunScript.execute(schemaConnection, new StringReader(schema));
+        ArticlePersistenceContext persistence = new ArticlePersistenceContext(jdbc.getDataSource(), transactions);
+        ArticleCanvasStore canvasStore = new ArticleCanvasStore(persistence);
+        ArticleCanvasAiStore records = new ArticleCanvasAiStore(persistence);
+        Clock clock = Clock.systemUTC();
+        TrustedActor actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
+        CommandReceiptStore receipts = commandReceipts(new AtomicBoolean(false));
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        PublicOutboxStore outbox = mock(PublicOutboxStore.class);
+        AuditSink audit = mock(AuditSink.class);
+        ArticleOrganizationCommands commands = new ArticleOrganizationCommands(authorization, guard, transactions, identities, receipts, outbox, audit, ids, clock);
+        ArticleWritingService writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+                transactions, identities, receipts, outbox, audit, ids, clock, null, null, null, canvasStore);
+        ArticleCanvasService canvases = new ArticleCanvasService(canvasStore, articles, writing, codec, commands, transactions, receipts, true);
+        ArticleCanvas.Branch branch = new ArticleCanvas.Branch(privateBranch ? "DRAFT" : "FORMAL", privateBranch ? 0 : 1, privateBranch ? "draft-a" : null);
+        ArticleCanvasAi.TargetRef target = new ArticleCanvasAi.TargetRef(SCOPE, ARTICLE.articleId(), branch);
+        ArticleCanvas.Position position = canvases.get(actor, new ArticleCanvas.Location(SCOPE, ARTICLE.articleId(), branch, "paragraph-a", null)).targetNode();
+        String original = "{\"nodeData\":{\"id\":\"root\",\"topic\":\"原图\",\"children\":[]}}";
+        String instance = "canvas-editor";
+        ArticleCanvas.DraftReceipt draft = canvases.saveDraft(actor, new CommandMeta("canvas-draft", "trace"), new ArticleCanvas.SaveDraft(SCOPE, ARTICLE.articleId(), branch,
+                position, instance, null, 0, new ArticleCanvas.Source("mindmap", "原画布标题", original, ContentDigests.sha256(original), 1))).value();
+        ArticleCanvasAi.DraftRef draftRef = new ArticleCanvasAi.DraftRef(draft.canvasDraftId(), draft.canvasDraftVersion(), instance, draft.sourceDigest(), position);
+        List<ResourceVersionRef> references;
+        if (withReference) {
+            transactions.required(() -> {
+                create(new Target(SCOPE, "canvas-reference"), "alice", document);
+                return null;
+            });
+            references = List.of(reference("canvas-reference", null, null, document.digest()));
+        } else {
+            references = List.of();
+        }
+        class SnapshotResolver implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver {
+            @Override
+            public Mono<ExecutionAuthorization> resolve(String name, String tenant, String workspace, Set<String> scopes) {
+                return Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant"));
+            }
+
+            @Override
+            public Mono<Snapshot> readSnapshot(String name, String tenant, String workspace, Set<String> scopes, boolean includeConfiguration) {
+                return resolve(name, tenant, workspace, scopes).map(value -> new Snapshot(value, null));
+            }
+
+            @Override
+            public Mono<Preparation> prepare(String name, String tenant, String workspace, Set<String> scopes) {
+                return resolve(name, tenant, workspace, scopes).map(value -> new Preparation(value, mock(ControlConfiguration.class)));
+            }
+        }
+        ExecutionContextFactory factory = new ExecutionContextFactory(new SnapshotResolver(), clock);
+        PreparedActionService platform = mock(PreparedActionService.class);
+        when(platform.prepare(any(), any())).thenAnswer(call -> {
+            assertFalse(transactions.isTransactionActive(), "平台准备不能在文章 JDBC 事务中执行");
+            PreparedActionService.Intent intent = call.getArgument(0);
+            ArticleCanvasAiStore.Material material = records.material(target, "alice", intent.target().rangeRef().substring("canvas-material-".length())).orElseThrow();
+            return Mono.just(new PreparedActionService.Preview(UUID.randomUUID().toString(), Instant.now().plusSeconds(20),
+                    new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, new DefinitionRef("action", intent.entryId(), "1"), null, true),
+                    "a".repeat(64), List.of(new PreparedActionService.Material(ContextSnapshot.Origin.TARGET,
+                    new SourceRef("canvas-material", intent.target(), material.inputDigest()), material.inputJson().length(), material.inputJson())), List.of(), 100,
+                    new Money(BigDecimal.ONE, Currency.getInstance("USD"))));
+        });
+        AtomicBoolean accepted = new AtomicBoolean();
+        AcceptedExecution acceptedExecution = new AcceptedExecution("canvas-invocation", AcceptedExecution.Kind.INVOCATION, clock.instant());
+        when(platform.receipt(anyString(), any())).thenAnswer(call -> Mono.deferContextual(values -> {
+            assertFalse(transactions.isTransactionActive());
+            assertTrue(ReadOperationSnapshot.find(values, call.getArgument(1)).isPresent());
+            return accepted.get() ? Mono.just(acceptedExecution) : Mono.empty();
+        }));
+        when(platform.submitPrepared(anyString(), any(), any())).thenAnswer(call -> {
+            return Mono.deferContextual(values -> {
+                assertFalse(transactions.isTransactionActive());
+                assertTrue(ReadOperationSnapshot.find(values, call.getArgument(1)).isEmpty(), "首次受理不能携带旧只读快照");
+                assertTrue(ControlPreparation.find(values, call.getArgument(1)).isPresent());
+                transactions.required(() -> {
+                    ArticleCanvasAiStore.Material material = records.prepared(target, "alice", call.getArgument(0)).orElseThrow();
+                    adapter.requireInCurrentTransaction(List.of(material.reference()), ResourceContextAdapter.Purpose.ADMISSION, call.getArgument(1));
+                    call.<Runnable>getArgument(2).run();
+                    return null;
+                });
+                accepted.set(true);
+                return Mono.just(acceptedExecution);
+            });
+        });
+        when(platform.result(anyString(), any())).thenAnswer(call -> {
+            assertFalse(transactions.isTransactionActive());
+            return Mono.just(new PreparedActionService.Result("canvas-invocation", new DefinitionRef("action", "canvas-mindmap-generate", "1"),
+                    new DefinitionRef("schema", "article-canvas-tree", "1"), "b".repeat(64), List.of(), PreparedActionService.Status.VALID,
+                    new PreparedActionService.StructuredData(JsonMapper.builder().build().readTree(
+                            "{\"status\":\"READY\",\"summary\":\"已生成\",\"data\":{\"schemaVersion\":1,\"root\":{\"id\":\"root\",\"topic\":\"新图\",\"children\":[]}}}")), null));
+        });
+        ExecutionControl control = mock(ExecutionControl.class);
+        Invocation invocation = mock(Invocation.class);
+        when(invocation.state()).thenReturn(Invocation.State.SUCCEEDED);
+        when(control.status(anyString(), any())).thenAnswer(call -> Mono.deferContextual(values -> {
+            assertFalse(transactions.isTransactionActive());
+            assertTrue(ReadOperationSnapshot.find(values, call.getArgument(1)).isPresent());
+            return Mono.just(invocation);
+        }));
+        when(control.request(any(), any())).thenAnswer(call -> Mono.deferContextual(values -> {
+            assertTrue(ReadOperationSnapshot.find(values, call.getArgument(1)).isEmpty());
+            assertTrue(ControlPreparation.find(values, call.getArgument(1)).isEmpty());
+            when(invocation.state()).thenReturn(Invocation.State.CANCELLED);
+            return Mono.just(mock(ControlReceipt.class));
+        }));
+        adapter.canvasMaterials(() -> records);
+        try (ArticleCanvasAiService service = new ArticleCanvasAiService(records, canvases, writing, adapter, commands, transactions,
+                new ArticleAiExecutionContext(factory), platform, control, new NewAiProperties(true, null, "release", null, null), clock, true)) {
+            service.close();
+            // 公共展示接口仍拒绝嵌套，修复不能放宽平台事务约束。
+            assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> writing.get(actor, ARTICLE)));
+            ArticleCanvasAi.Prepare input = new ArticleCanvasAi.Prepare(target, draftRef, "mindmap", "GENERATE", "生成主题图", new ArticleCanvasAi.Basis("EMPTY", null, null),
+                    new ArticleCanvasAi.Selection("WHOLE", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0), references,
+                    new DefinitionRef("capability", "text", "1"), new DefinitionRef("binding", "model", "1"), "budget", 16000, 4096, 30);
+            var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
+            ArticleCanvasAi.Prepared prepared = service.prepare(actor, auth, input).block(WAIT);
+            assertNotNull(prepared);
+            assertEquals(withReference ? 1 : 0, prepared.materials().path("references").size());
+            assertEquals(privateBranch ? 0L : null, records.material(target, "alice", prepared.materialSnapshotId()).orElseThrow().reference().draftRevision());
+            ArticleCanvasAi.Submit submit = new ArticleCanvasAi.Submit(target, prepared.prepareId(), prepared.contentDigest(), 0);
+            ArticleCanvasAi.Operation queued = service.submit(actor, submit, "canvas-submit").block(WAIT).value();
+            PlatformJson receiptJson = new PlatformJson();
+            assertEquals(receiptJson.write(queued), receiptJson.write(service.submit(actor, submit, "canvas-submit").block(WAIT).value()));
+            egress = false;
+            ArticleCanvasAi.Operation denied = service.receipt(actor, auth, new ArticleCanvasAi.Query(target, null, "canvas-submit", null, null, null, null)).block(WAIT);
+            assertEquals("UNKNOWN", denied.turn().executionState());
+            assertEquals("ACCESS_DENIED", denied.turn().failureCode());
+            assertFalse(accepted.get(), "文章发送权限撤销后不能受理模型调用");
+            egress = true;
+            ArticleCanvasAi.Operation done;
+            if (background) {
+                org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "tick");
+                done = null;
+                for (int attempt = 0; attempt < 200; attempt++) {
+                    ArticleCanvasAi.Turn observed = records.operation(target, "alice", "canvas-submit").orElseThrow();
+                    done = new ArticleCanvasAi.Operation(target, observed.threadId(), records.thread(target, "alice", observed.threadId(), false).orElseThrow().version(), observed);
+                    if ("READY".equals(done.turn().candidateState())) {
+                        break;
+                    }
+                    Thread.sleep(10);
+                }
+            } else {
+                done = service.receipt(actor, auth, new ArticleCanvasAi.Query(target, null, "canvas-submit", null, null, null, null)).block(WAIT);
+            }
+            assertNotNull(done);
+            assertEquals("READY", done.turn().candidateState());
+            var candidate = service.candidate(actor, new ArticleCanvasAi.Query(target, null, null, done.turn().candidateId(), null, null, null)).block(WAIT).candidate();
+            ArticleCanvasAi.Adopt adopt = new ArticleCanvasAi.Adopt(target, candidate.id(), candidate.resultDigest(), candidate.sourceDigest(), "APPLY_DRAFT", draftRef, done.threadVersion());
+            if (withReference) {
+                canvasSourceRead = false;
+                assertThrows(AccessDeniedException.class, () -> service.adopt(actor, adopt, "canvas-adopt").block(WAIT));
+                assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_article_canvas_ai_adoption", Integer.class));
+                canvasSourceRead = true;
+            }
+            ArticleCanvasAi.Adoption applied = service.adopt(actor, adopt, "canvas-adopt").block(WAIT).value();
+            assertEquals(applied, service.adopt(actor, adopt, "canvas-adopt").block(WAIT).value());
+            assertTrue(applied.source().contains("新图"));
+            ArticleCanvasAi.Adoption undone = service.undo(actor, new ArticleCanvasAi.Undo(target, applied.adoptionId(), instance, applied.canvasDraftVersion(), applied.sourceDigest()), "canvas-undo").block(WAIT).value();
+            assertEquals(original, undone.source());
+            assertEquals(1, writing.get(actor, ARTICLE).article().revisionNo());
+            if (privateBranch) {
+                assertEquals(0, writing.draft(actor, ARTICLE, "draft-a").draft().draftRevision());
+            }
+            verify(platform, times(2)).submitPrepared(anyString(), any(), any());
+            // 公共快照约束仍生效：原嵌套方式必须被拒绝，取消使用独立无快照边界。
+            ArticleAiExecutionContext contexts = new ArticleAiExecutionContext(factory);
+            assertThrows(AccessDeniedException.class, () -> contexts.prepare(auth, ARTICLE, ArticleAiExecutionContext.Operation.CANVAS_RECOVERY,
+                    Duration.ofSeconds(10), "budget", "release", "nested-read", readContext -> contexts.prepare(auth, ARTICLE,
+                            ArticleAiExecutionContext.Operation.CANVAS_ACTION, Duration.ofSeconds(10), "budget", "release", "nested-write",
+                            writeContext -> Mono.deferContextual(values -> {
+                                ReadOperationSnapshot.find(values, writeContext);
+                                return Mono.just(true);
+                            }))).block(WAIT));
+            accepted.set(false);
+            when(invocation.state()).thenReturn(Invocation.State.RUNNING);
+            ArticleCanvasAi.DraftRef nextDraft = new ArticleCanvasAi.DraftRef(undone.canvasDraftId(), undone.canvasDraftVersion(), instance, undone.sourceDigest(), position);
+            ArticleCanvasAi.Prepare nextInput = new ArticleCanvasAi.Prepare(target, nextDraft, "mindmap", "GENERATE", "生成另一张图", input.basis(), input.selection(),
+                    null, 0, null, input.history(), references, input.capability(), input.binding(), input.budgetRef(), 16000, 4096, 30);
+            ArticleCanvasAi.Prepared nextPrepared = service.prepare(actor, auth, nextInput).block(WAIT);
+            service.submit(actor, new ArticleCanvasAi.Submit(target, nextPrepared.prepareId(), nextPrepared.contentDigest(), 0), "canvas-cancel-submit").block(WAIT);
+            ArticleCanvasAi.Query nextQuery = new ArticleCanvasAi.Query(target, null, "canvas-cancel-submit", null, null, null, null);
+            ArticleCanvasAi.Operation running = service.receipt(actor, auth, nextQuery).block(WAIT);
+            assertEquals("RUNNING", running.turn().executionState());
+            service.cancel(actor, new ArticleCanvasAi.Cancel(target, running.turn().id(), running.threadVersion()), "canvas-cancel").block(WAIT);
+            assertEquals("CANCELLED", service.receipt(actor, auth, nextQuery).block(WAIT).turn().executionState());
+            verify(control, times(1)).request(any(), any());
+            verify(platform, times(3)).submitPrepared(anyString(), any(), any());
+        }
     }
 
     @Test
@@ -810,6 +1011,7 @@ class ArticleAiContextIntegrationTest {
 
     private AccessDecision decision(AccessRequest request) {
         boolean allowed = (!request.action().equals(ARTICLE_READ) || read)
+                && (!request.action().equals(ARTICLE_READ) || !request.resource().resourceId().equals("canvas-reference") || canvasSourceRead)
                 && (!request.action().equals(ARTICLE_EGRESS) || egress)
                 && (!request.action().equals(COLLECTION_READ) || collectionRead);
         return new AccessDecision(allowed, allowed ? AccessReasonEnum.ALLOWED : AccessReasonEnum.POLICY_DENIED,

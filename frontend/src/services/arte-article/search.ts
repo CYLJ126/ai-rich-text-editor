@@ -1,5 +1,6 @@
 import type {TagSelection} from '@/services/platform/resourceTags';
 import {request} from '@umijs/max';
+import {AiApiError} from '@/services/arte-ai/request';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_EVENTS, ARTICLE_PUBLIC_API, type ArticleHomeQuery, type ArticleScope} from './contract';
 import type {FeedView} from './organization';
@@ -98,9 +99,13 @@ export const manageArticleProjection = (scope: ArticleScope, action: string, exp
   }, undefined, key);
 
 export async function readArticleNotices(target: ArticleTarget, after: number | undefined, signal: AbortSignal) {
-  const result = await request<{ success: boolean; data: ArticleNoticePage }>(ARTICLE_EVENTS, {
+  const response = await request<{ success: boolean; data: ArticleNoticePage }>(ARTICLE_EVENTS, {
     method: 'GET', params: {...target.scope, articleId: target.articleId, after}, skipErrorHandler: true, signal,
+    getResponse: true, validateStatus: () => true,
   });
-  if (!result.success || !result.data) throw new Error('无法读取文章通知');
+  const result = response.data;
+  if (response.status < 200 || response.status >= 300 || !result?.success || !result.data) {
+    throw new AiApiError(response.status, result, '无法读取文章通知');
+  }
   return result.data;
 }
