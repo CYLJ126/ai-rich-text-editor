@@ -10,9 +10,12 @@ import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleCanvas.Branch;
+import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.enums.ResultCodeEnum;
@@ -34,6 +37,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
@@ -54,6 +58,12 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private final IdentityProvider identities;
     private final PublicTransactionRunner tx;
     private final Clock clock;
+    private Supplier<ArticleCanvasAiStore> canvasMaterials = () -> null;
+
+    public ArticleAiContextAdapter canvasMaterials(Supplier<ArticleCanvasAiStore> source) {
+        this.canvasMaterials = source;
+        return this;
+    }
 
     public ArticleAiContextAdapter(ArticleJdbcStore store, AuthorizationService authorization, WorkspaceWriteGuard guard,
                                    IdentityProvider identities, PublicTransactionRunner tx, Clock clock) {
@@ -193,6 +203,19 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     private void requireFixed(TrustedActor actor, Scope scope, ResourceVersionRef ref, boolean current) {
         try {
+            ArticleCanvasAiStore.Material material = canvasMaterial(actor, scope, ref);
+            if (material != null) {
+                if (current) {
+                    guard.inCurrentTransaction(actor, requests(scope, material.references(), Purpose.EXTERNAL_SEND), () -> {
+                        material.references().forEach(source -> requireFixed(actor, scope, source, true));
+                        return null;
+                    });
+                } else {
+                    check(actor, scope, material.references(), Purpose.REPLAY);
+                    material.references().forEach(source -> requireFixed(actor, scope, source, false));
+                }
+                return;
+            }
             Target target = new Target(scope, ref.resourceId());
             Long version = ref.version() == null ? null : fixedVersion(ref.version());
             boolean available = ref.contentDigest() != null && (ref.draftId() == null
@@ -208,6 +231,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     private String content(TrustedActor actor, Scope scope, ResourceVersionRef ref) {
         try {
+            ArticleCanvasAiStore.Material material = canvasMaterial(actor, scope, ref);
+            if (material != null) {
+                requireFixed(actor, scope, ref, false);
+                return material.inputJson();
+            }
             Target target = new Target(scope, ref.resourceId());
             DocumentInput document;
             if (ref.draftId() == null) {
@@ -234,6 +262,23 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         } catch (IllegalArgumentException failure) {
             throw unavailable();
         }
+    }
+
+    private ArticleCanvasAiStore.Material canvasMaterial(TrustedActor actor, Scope scope, ResourceVersionRef ref) {
+        if (ref.rangeRef() == null || !ref.rangeRef().startsWith("canvas-material-")) {
+            return null;
+        }
+        ArticleCanvasAiStore records = canvasMaterials.get();
+        if (records == null) {
+            throw unavailable();
+        }
+        String id = ref.rangeRef().substring("canvas-material-".length());
+        ArticleCanvasAi.TargetRef target = new ArticleCanvasAi.TargetRef(scope, ref.resourceId(), new Branch("FORMAL", 1, null));
+        ArticleCanvasAiStore.Material material = records.material(target, actor.principal().subjectId(), id).orElseThrow(ArticleAiContextAdapter::unavailable);
+        if (!material.reference().equals(ref) || !material.inputDigest().equals(ContentDigests.sha256(material.inputJson()))) {
+            throw unavailable();
+        }
+        return material;
     }
 
     private static long fixedVersion(String raw) {
@@ -288,6 +333,9 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             requests.add(new AccessRequest(scope, article, ARTICLE_READ, "article-ai"));
             if (purpose != Purpose.REPLAY) {
                 requests.add(new AccessRequest(scope, article, ARTICLE_EGRESS, "article-ai"));
+                if (ref.rangeRef() != null && ref.rangeRef().startsWith("canvas-material-")) {
+                    requests.add(new AccessRequest(scope, article, ARTICLE_EDIT, "article-canvas-ai"));
+                }
             }
             if (collection != null) {
                 if (ref.draftId() != null) {

@@ -48,6 +48,7 @@
     "@ant-design/x-markdown": "^2.9.0",
     "@ant-design/x-sdk": "^2.9.0",
     "@base-ui/react": "^1.6.0",
+    "@excalidraw/excalidraw": "0.18.1",
     "@floating-ui/dom": "^1.8.0",
     "@iconify-json/logos": "^1.2.11",
     "@monaco-editor/react": "^4.7.0",

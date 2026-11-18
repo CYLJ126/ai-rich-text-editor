@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 
 /**
@@ -38,6 +39,7 @@ public final class ArticleOrganizationCommands {
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
+    private final CommandReceiptStore receipts;
 
     public ArticleOrganizationCommands(AuthorizationService authorization, WorkspaceWriteGuard guard,
                                        PublicTransactionRunner transactions, IdentityProvider identities,
@@ -51,6 +53,12 @@ public final class ArticleOrganizationCommands {
         this.audit = audit;
         this.ids = ids;
         this.clock = clock;
+        this.receipts = receipts;
+    }
+
+    CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
+        return receipts.find(new CommandIdentity(actor.principal().subjectId(), commandScope(scope), type, key))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).receipt();
     }
 
     <T> CommandReceipt<T> execute(TrustedActor actor, Scope scope, CommandMeta meta, String type, String schema,

@@ -387,6 +387,30 @@ export function useArticleWritingSession(
     });
   };
 
+  /** 用户确认使用当前内容后，以刚核对的正式版本提交；并发变化仍由服务端 CAS 拒绝。 */
+  const saveCurrentContent = (fresh: ArticleDetail) => {
+    if (!isCurrent() || !detail.editable || state.draft || state.pending || state.markdown
+      || inFlight.current || tagWriteInFlight.current || composition.current) return Promise.resolve(false);
+    if (!isCurrentArticle(fresh) || !fresh.editable || fresh.article.articleVersion < state.articleVersion) {
+      setError('无法使用此版本保存当前内容，请重新核对文章版本和编辑权限。');
+      return Promise.resolve(false);
+    }
+    if (!navigator.onLine) {
+      setStatus('offline');
+      setError('当前离线，内容已保留，请联网后重新核对并保存。');
+      return Promise.resolve(false);
+    }
+    // 只更新提交基准，正文、标题和尚未提交的附件／画布引用保持当前编辑内容。
+    remoteDetail.current = fresh;
+    state.articleVersion = fresh.article.articleVersion;
+    state.revisionNo = fresh.article.revisionNo;
+    state.dirty = true;
+    return command('save', {
+      ...target, expectedVersion: state.articleVersion, reason: 'MANUAL_SAVE',
+      title: state.title, document: documentEnvelope(state.json),
+    });
+  };
+
   const tick = useRef<() => void>(() => undefined);
   tick.current = () => {
     if (inFlight.current || composition.current || !state.dirty || status !== 'dirty') return;
@@ -744,7 +768,15 @@ export function useArticleWritingSession(
       } : undefined,
     savedFormalRevision: () => isCurrent() && !state.draft && !state.dirty && !state.pending && !state.markdown
       ? state.revisionNo : undefined,
-    model, status, savedChanges, error, storageFailure, blocked: !!frozenTransition(model.pending), edit, save,
+    model,
+    status,
+    savedChanges,
+    error,
+    storageFailure,
+    blocked: !!frozenTransition(model.pending),
+    edit,
+    save,
+    saveCurrentContent,
     documentIssuePath: status === 'failed' && documentIssue?.generation === model.generation ? documentIssue.path : undefined,
     retry,
     createDraft,

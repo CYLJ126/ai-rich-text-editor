@@ -120,6 +120,9 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         governance?: boolean;
         collaboration?: boolean;
         canvasWriting?: boolean;
+        canvasHandwriting?: boolean;
+        canvasAi?: boolean;
+        canvasAiHistory?: boolean;
         keywordSearch?: boolean;
         esProjection?: boolean;
         semanticSearch?: boolean;

@@ -15,6 +15,8 @@ import {
   type FixedCanvas,
   getCanvas,
   getCanvasReceipt,
+  readCanvasAsset,
+  readCanvasDraftAsset,
   readCanvasSource,
   saveCanvasPreview,
   syncCanvasDraft,
@@ -22,6 +24,7 @@ import {
 } from '@/services/arte-article/canvas';
 import type {ArticleTarget} from '@/services/arte-article/writing';
 import {
+  canvasEditorLease,
   type CanvasImport,
   canvasSource,
   type CanvasWork,
@@ -42,6 +45,10 @@ import {
   emptyMindMap,
   type NativeCanvasHandle
 } from './ArticleNativeCanvas';
+import {canonicalWhiteboard, hydrateWhiteboard, parseWhiteboardSource, uploadWhiteboard} from './whiteboardSource';
+import {emptyWhiteboard, whiteboardDraft, whiteboardPrototypeKey} from './whiteboardPrototype';
+import {ArticleCanvasAiPanel} from './ArticleCanvasAiPanel';
+import type {CanvasAiAdoption} from '@/services/arte-article/canvasAi';
 
 export interface CanvasRender {
   fixed: FixedCanvas;
@@ -93,6 +100,7 @@ export const ArticleCanvasWorkspaceContext = createContext<{
 interface Props {
   editor: Editor | null;
   enabled: boolean;
+  aiEnabled?: boolean;
   editable: boolean;
   subjectId: string;
   target: ArticleTarget;
@@ -174,8 +182,8 @@ export function useArticleCanvasWorkspace(props: Props) {
       editorInstance: instance,
       key: canvasWorkKey(props.subjectId, target, branch, instance),
       canvasType: type,
-      source: source ?? (type === 'drawio' ? emptyDiagram : emptyMindMap),
-      title: title || (type === 'drawio' ? '流程图' : '思维导图'),
+      source: source ?? (type === 'drawio' ? emptyDiagram : type === 'whiteboard' ? canonicalWhiteboard(emptyWhiteboard()) : emptyMindMap),
+      title: title || (type === 'drawio' ? '流程图' : type === 'whiteboard' ? '手绘白板' : '思维导图'),
       coverPage,
       updatedAt: Date.now()
     };
@@ -205,6 +213,12 @@ export function useArticleCanvasWorkspace(props: Props) {
     const type = detail.version?.canvasType ?? detail.source?.canvasType;
     if (!type || !source) throw new Error('原画布源文件不可用。可以从恢复副本导入。');
     const live = newWork(type, detail.targetNode, source, detail.version?.title ?? detail.source?.title, detail.version?.coverPage ?? 1);
+    if (type === 'whiteboard' && detail.version) {
+      live.whiteboardFiles = (await hydrateWhiteboard(source, {}, asset => readCanvasAsset({
+        ...location,
+        nodeId, ...detail.version!
+      }, asset.fileId))).files;
+    }
     const local = (await localCanvasWork(props.subjectId, props.target, props.branch).catch(() => []))
       .filter(draft => draft.position.kind === 'REPLACE' && draft.position.nodeId === nodeId);
     const remote = detail.drafts.filter(draft => !local.some(item => item.receipt?.canvasDraftId === draft.receipt.canvasDraftId));
@@ -215,7 +229,23 @@ export function useArticleCanvasWorkspace(props: Props) {
     return live;
   });
 
-  const openNew = (kind: CanvasKind) => void launch(async () => newWork(kind, await preparePosition()));
+  const openNew = (kind: CanvasKind, ai = false) => void launch(async () => {
+    const work = newWork(kind, await preparePosition());
+    work.openAi = ai;
+    if (kind === 'whiteboard') {
+      const migrationKey = whiteboardPrototypeKey(props.subjectId, props.target.scope.tenantId,
+        props.target.scope.workspaceId, props.target.articleId, props.branch.draftId);
+      const local = await whiteboardDraft(migrationKey).catch(() => undefined);
+      if (local?.document.elements.length) {
+        work.source = await uploadWhiteboard(work.scope, local.document);
+        work.whiteboardFiles = local.document.files;
+        work.whiteboardView = local.view;
+        work.prototypeMigrationKey = migrationKey;
+        setNotice('已取回原型的本机草稿，保存并返回文章后才会显示在正文中。');
+      }
+    }
+    return work;
+  });
 
   const openDrafts = async () => {
     if (!props.editable) return;
@@ -283,12 +313,22 @@ export function useArticleCanvasWorkspace(props: Props) {
       imported.source, imported.title, imported.coverPage);
     work.viewPage = imported.viewPage;
     work.viewZoom = imported.viewZoom;
+    if (work.canvasType === 'whiteboard') {
+      const native = {
+        ...parseWhiteboardSource(work.source).scene, type: 'excalidraw' as const, version: 2 as const,
+        source: 'arte-article', files: imported.whiteboardFiles ?? {}
+      };
+      work.source = await uploadWhiteboard(work.scope, native);
+      work.whiteboardFiles = native.files;
+      work.whiteboardView = imported.whiteboardView;
+    }
     // Parse and validate imported data on the server before it enters an embedded editor.
     const data = await canvasSource(work);
     work.receipt = (await syncCanvasDraft({
       ...props.target, branch: work.branch, targetNode: work.position,
       editorInstance: work.editorInstance, canvasDraftVersion: 0, data
     }, articleRandomId())).value;
+    if (work.receipt?.canonicalSource) work.source = work.receipt.canonicalSource;
     return work;
   });
 
@@ -381,7 +421,7 @@ export function useArticleCanvasWorkspace(props: Props) {
     ui: <>
       {error && <Alert type="warning" title={error} closable onClose={() => setError('')}/>}
       {notice && <Alert type="success" title={notice} closable onClose={() => setNotice('')}/>}
-      <input type="file" hidden ref={importInput} accept=".drawio,.json,.zip" onChange={event => {
+      <input type="file" hidden ref={importInput} accept=".drawio,.json,.excalidraw,.zip" onChange={event => {
         const file = event.currentTarget.files?.[0];
         if (file) importFile(file);
         event.currentTarget.value = '';
@@ -439,6 +479,19 @@ export function useArticleCanvasWorkspace(props: Props) {
       </Modal>}
       {work &&
         <CanvasWorkspace key={work.key} work={work} articleVersion={props.articleVersion} editable={props.editable}
+                         subjectId={props.subjectId}
+                         aiEnabled={!!props.aiEnabled} newPosition={preparePosition}
+                         applyNew={async (value, position) => {
+                           const next = newWork(work.canvasType, position, value.source, work.title, 1, work.branch, value.editorInstance);
+                           next.receipt = {
+                             canvasDraftId: value.canvasDraftId, canvasDraftVersion: value.canvasDraftVersion,
+                             sourceDigest: value.sourceDigest, updatedAt: new Date().toISOString()
+                           };
+                           next.ai = {adoption: value};
+                           next.openAi = true;
+                           await persistCanvasWork(next);
+                           if (active()) setWork(next);
+                         }}
                          close={() => setWork(undefined)} reserve={props.reserve} accept={accept}
                          reposition={old => launch(async () => newWork(old.canvasType, await preparePosition(),
                            old.source, old.title, old.coverPage))}
@@ -449,8 +502,24 @@ export function useArticleCanvasWorkspace(props: Props) {
   };
 }
 
-function CanvasWorkspace({work: initial, editable, articleVersion, close, reserve, accept, importFile, reposition}: {
+function CanvasWorkspace({
+                           work: initial,
+                           editable,
+                           articleVersion,
+                           close,
+                           reserve,
+                           accept,
+                           importFile,
+                           reposition,
+                           aiEnabled,
+                           newPosition,
+                           applyNew,
+                           subjectId
+                         }: {
   work: CanvasWork; editable: boolean; articleVersion: number; close: () => void;
+  subjectId: string;
+  aiEnabled: boolean; newPosition: () => Promise<CanvasPosition>;
+  applyNew: (value: CanvasAiAdoption, position: CanvasPosition) => Promise<void>;
   reserve: Props['reserve']; accept: (value: CanvasCommit, target: CanvasPosition, source: string) => Promise<void>;
   importFile: (file: File) => void;
   reposition: (old: CanvasWork) => Promise<void>;
@@ -468,6 +537,9 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
   const [saving, setSaving] = useState(false);
   const [saveAsNew, setSaveAsNew] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [aiOpen, setAiOpen] = useState(!!initial.openAi || !!initial.ai?.pending);
+  const [aiStarted, setAiStarted] = useState(!!initial.openAi || !!initial.ai);
+  const [aiFrozen, setAiFrozen] = useState(initial.ai?.pending?.kind === 'adopt' || initial.ai?.pending?.kind === 'undo');
   const [paste, setPaste] = useState<string>();
   const [coverPage, setCoverPage] = useState(initial.coverPage);
   const [pages, setPages] = useState(() => initial.canvasType === 'drawio' ? drawioPages(initial.source) : []);
@@ -479,14 +551,52 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
   const writing = useRef<Promise<unknown> | undefined>(undefined);
   const resume = useRef<() => void>(() => undefined);
   const actor = useRef(currentAiCredential());
-  const canUse = () => editable && currentAiCredential() === actor.current;
+  const leaseOwner = useRef(articleRandomId());
+  const leased = useRef(false);
+  const [leaseReady, setLeaseReady] = useState(false);
+  const canUse = () => editable && leased.current && currentAiCredential() === actor.current;
+  const renewLease = async () => {
+    const granted = await canvasEditorLease(initial.key, leaseOwner.current);
+    leased.current = granted;
+    setLeaseReady(granted);
+    if (!granted || currentAiCredential() !== actor.current) throw new Error('此草稿正在其他标签页编辑，请回到原标签页或打开独立草稿。');
+  };
+  const persistWork = async (work: CanvasWork) => {
+    await renewLease();
+    await persistCanvasWork(work);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const renew = () => canvasEditorLease(initial.key, leaseOwner.current).then(value => {
+      if (active) {
+        leased.current = value;
+        setLeaseReady(value);
+      }
+    }).catch(failure => {
+      if (active) {
+        leased.current = false;
+        setLeaseReady(false);
+        setError(errorText(failure));
+      }
+    });
+    void renew();
+    const heartbeat = window.setInterval(() => void renew(), 10000);
+    return () => {
+      active = false;
+      leased.current = false;
+      window.clearInterval(heartbeat);
+      void canvasEditorLease(initial.key, leaseOwner.current, true).catch(() => undefined);
+    };
+  }, []);
 
   const persist = async (work: CanvasWork) => {
-    await persistCanvasWork(work);
+    await persistWork(work);
     if (latest.current === work) setState('已保存在此设备，尚未同步');
   };
 
   const sync = async (work: CanvasWork): Promise<CanvasWork> => {
+    await renewLease();
     if (!canUse()) throw new Error('权限已变化，请重新打开文章。');
     if (!navigator.onLine) throw new Error('当前处于离线状态，请下载恢复副本。');
     let pending = work.pendingSync;
@@ -500,7 +610,7 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
         }
       };
       latest.current = {...latest.current, pendingSync: pending};
-      await persistCanvasWork(latest.current);
+      await persistWork(latest.current);
     }
     let receipt;
     try {
@@ -508,22 +618,25 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
     } catch (failure) {
       if (failure instanceof AiApiError && failure.httpStatus > 0 && failure.httpStatus < 500 && failure.httpStatus !== 429) {
         latest.current = {...latest.current, pendingSync: undefined};
-        await persistCanvasWork(latest.current);
+        await persistWork(latest.current);
       }
       throw failure;
     }
-    latest.current = {...latest.current, receipt, pendingSync: undefined};
-    await persistCanvasWork(latest.current);
+    latest.current = {
+      ...latest.current, receipt, pendingSync: undefined,
+      ...(receipt.canonicalSource && latest.current.source === pending.request.data.source ? {source: receipt.canonicalSource} : {})
+    };
+    await persistWork(latest.current);
     if (latest.current.source === work.source && latest.current.title === work.title && latest.current.coverPage === work.coverPage) {
       setState('画布草稿已同步，尚未更新正文');
     }
     if (pending.request.data.source !== work.source || pending.request.data.title !== work.title
-      || pending.request.data.coverPage !== work.coverPage) return sync(work);
+      || pending.request.data.coverPage !== work.coverPage) return sync(latest.current);
     return latest.current;
   };
 
   function syncInBackground(manual = false) {
-    if (!canUse() || busy.current || latest.current.pending || writing.current) return;
+    if (!canUse() || busy.current || aiFrozen || latest.current.ai?.pending || latest.current.pending || writing.current) return;
     if (!navigator.onLine && !manual) return;
     if (manual) setError('');
     setSyncing(true);
@@ -543,7 +656,7 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
   }
 
   function changed(update: Partial<CanvasWork>) {
-    if (!canUse() || latest.current.pending) return;
+    if (!canUse() || aiFrozen || latest.current.pending) return;
     const before = latest.current;
     if (Object.entries(update).every(([key, value]) => before[key as keyof CanvasWork] === value)) return;
     const next = {...before, ...update, updatedAt: Date.now()};
@@ -592,12 +705,22 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
 
   const download = async (packaged: boolean, cached = false) => {
     try {
-      if (!canUse()) throw new Error('当前画布不可导出。');
-      const work = cached ? latest.current : await snapshot();
+      if (currentAiCredential() !== actor.current) throw new Error('账号已变化，请重新打开文章。');
+      const useCache = cached || !leased.current;
+      if (!useCache && initial.canvasType === 'whiteboard' && native.current?.whiteboardDraft) {
+        const document = await native.current.whiteboardDraft();
+        latest.current = {...latest.current, whiteboardNative: document, whiteboardFiles: document.files};
+      }
+      const work = useCache || initial.canvasType === 'whiteboard' ? latest.current : await snapshot();
       if (packaged) {
         saveCanvasFile(await createCanvasRecovery(work), `${work.title}.arte-canvas.zip`);
       } else {
-        saveCanvasFile(new Blob([work.source]), work.title + (work.canvasType === 'drawio' ? '.drawio' : '.json'));
+        const contents = work.canvasType === 'whiteboard' && work.whiteboardNative
+          ? JSON.stringify(work.whiteboardNative) : work.canvasType === 'whiteboard'
+            ? JSON.stringify(await hydrateWhiteboard(work.source, work.whiteboardFiles ?? {}, asset => readCanvasDraftAsset({
+              ...work, branch: work.branch, canvasDraftId: work.receipt?.canvasDraftId,
+            }, asset.fileId))) : work.source;
+        saveCanvasFile(new Blob([contents]), work.title + (work.canvasType === 'drawio' ? '.drawio' : work.canvasType === 'whiteboard' ? '.excalidraw' : '.json'));
       }
     } catch (failure) {
       setError(errorText(failure));
@@ -609,7 +732,7 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
   };
 
   const save = async () => {
-    if (busy.current) return;
+    if (busy.current || latest.current.ai?.pending) return;
     busy.current = true;
     setSaving(true);
     setError('');
@@ -643,19 +766,22 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
         };
         pending = {key: articleRandomId(), request};
         latest.current = {...work, pending};
-        await persistCanvasWork(latest.current);
+        await persistWork(latest.current);
         setState('正在确认是否已保存');
       }
       if (!result) result = (await commitCanvas(pending.request, pending.key)).value;
       if (currentAiCredential() !== actor.current) return;
       await accept(result, pending.request.targetNode, work.source);
+      if (work.prototypeMigrationKey) await whiteboardDraft(work.prototypeMigrationKey, {
+        document: emptyWhiteboard(), view: {zoom: 1, panX: 0, panY: 0}, savedAt: Date.now()
+      }).catch(() => undefined);
       await removeCanvasWork(work.key).catch(() => undefined);
       close();
     } catch (failure) {
       if (latest.current.pending && failure instanceof AiApiError && failure.httpStatus > 0
         && failure.httpStatus < 500 && failure.httpStatus !== 429) {
         latest.current = {...latest.current, pending: undefined};
-        await persistCanvasWork(latest.current).catch(() => undefined);
+        await persistWork(latest.current).catch(() => undefined);
       }
       setError(latest.current.pending ? '正在确认是否已保存。请重新点击保存以核对原操作。' : errorText(failure));
       if (!latest.current.pending && failure instanceof AiApiError
@@ -670,8 +796,13 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
 
   const keep = async () => {
     try {
-      if (!latest.current.pending) await snapshot();
-      await persistCanvasWork(latest.current);
+      if (!latest.current.pending) {
+        if (initial.canvasType === 'whiteboard' && native.current?.whiteboardDraft) {
+          const document = await native.current.whiteboardDraft();
+          latest.current = {...latest.current, whiteboardNative: document, whiteboardFiles: document.files};
+        } else await snapshot();
+      }
+      await persistWork(latest.current);
       close();
     } catch (failure) {
       setError(errorText(failure));
@@ -683,21 +814,30 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
     else if (touched.current || latest.current.pendingSync) scheduleSync();
   };
 
-  const frozen = saving || !!latest.current.pending || !editable;
+  const frozen = saving || aiFrozen || !leaseReady || !!latest.current.pending || !editable;
 
-  return <Modal open width={1120} title="编辑画布" styles={{body: {minHeight: 240}}}
+  return <Modal open width={initial.canvasType === 'whiteboard' ? '100vw' : 1120} title="编辑画布"
+                style={initial.canvasType === 'whiteboard' ? {top: 0, maxWidth: '100vw', paddingBottom: 0} : undefined}
+                styles={{body: {minHeight: 240}}}
                 onCancel={() => {
                   if (busy.current) return;
-                  if (touched.current || latest.current.pending || initial.receipt) setClosing(true);
+                  if (!leaseReady && !touched.current) {
+                    close();
+                    return;
+                  }
+                  if (touched.current || latest.current.pending || latest.current.ai?.inputs?.instruction || initial.receipt) setClosing(true);
                   else close();
                 }}
                 closable={!saving} keyboard={!saving} mask={{closable: false}} footer={<Space>
     <Button onClick={() => void download(false)}>下载当前源文件</Button>
     <Button onClick={() => void download(true)}>下载恢复副本</Button>
-    <Button type="primary" loading={saving} disabled={!editable} onClick={() => void save()}>保存并返回文章</Button>
+    <Button type="primary" loading={saving} disabled={!editable || !leaseReady || !!latest.current.ai?.pending}
+            onClick={() => void save()}>保存并返回文章</Button>
   </Space>}>
     {modalContext}
     {error && <Alert type="warning" title={error}/>}
+    {!leaseReady &&
+      <Alert type="info" title="正在核对本机编辑资格。若此草稿已在其他标签页打开，请回到原标签页；也可下载已缓存副本。"/>}
     {state && <p role="status">{state}</p>}
     <Space wrap className="mb-2">
       <Input aria-label="画布标题" value={title} maxLength={200} disabled={frozen}
@@ -713,18 +853,23 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
                                    }}/>}
       <Button disabled={frozen} onClick={() => fileInput.current?.click()}>导入恢复副本</Button>
       <Button disabled={frozen} onClick={() => setPaste('')}>粘贴源内容</Button>
+      {aiEnabled && initial.canvasType !== 'whiteboard' &&
+        <Button disabled={saving || !!latest.current.pending} onClick={() => {
+          setAiStarted(true);
+          setAiOpen(true);
+        }}>AI 绘图</Button>}
       {error &&
         <Button disabled={frozen} loading={syncing} onClick={() => syncInBackground(true)}>重试同步草稿</Button>}
       {saveAsNew && <Button disabled={frozen} onClick={() => void (async () => {
         try {
           const saved = await snapshot();
-          await persistCanvasWork(saved);
+          await persistWork(saved);
           await reposition(saved);
         } catch (failure) {
           setError(errorText(failure));
         }
       })()}>保留草稿并作为新画布打开</Button>}
-      <input hidden ref={fileInput} type="file" accept=".drawio,.json,.zip" onChange={event => {
+      <input hidden ref={fileInput} type="file" accept=".drawio,.json,.excalidraw,.zip" onChange={event => {
         const file = event.currentTarget.files?.[0];
         if (file) importFile(file);
         event.currentTarget.value = '';
@@ -732,6 +877,23 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
     </Space>
     <div style={{pointerEvents: frozen ? 'none' : undefined}} inert={frozen}>
       <ArticleNativeCanvas key={mount} ref={native} kind={initial.canvasType} source={source}
+                           scope={initial.scope} whiteboardFiles={initial.whiteboardFiles}
+                           whiteboardView={initial.whiteboardView} whiteboardNative={initial.whiteboardNative}
+                           whiteboardPreferenceKey={`arte-article-whiteboard-finger:${subjectId}`}
+                           readAsset={asset => readCanvasDraftAsset({
+                             ...latest.current,
+                             canvasDraftId: latest.current.receipt?.canvasDraftId
+                           }, asset.fileId)}
+                           onWhiteboardCache={(files, view, native) => {
+                             if (!canUse()) return;
+                             latest.current = {
+                               ...latest.current,
+                               whiteboardFiles: files,
+                               whiteboardView: view,
+                               whiteboardNative: native
+                             };
+                             void persistWork(latest.current).catch(() => setError('本机草稿保存失败，请下载恢复副本。'));
+                           }}
                            page={initial.viewPage} zoom={initial.viewZoom} onChange={source => changed({source})}
                            onView={(page, zoom) => {
                              if (canUse() && !latest.current.pending) {
@@ -743,9 +905,54 @@ function CanvasWorkspace({work: initial, editable, articleVersion, close, reserv
                              }
                            }}/>
     </div>
+    {aiEnabled && aiStarted && leaseReady && initial.canvasType !== 'whiteboard' &&
+      <ArticleCanvasAiPanel work={latest.current} open={aiOpen}
+                            close={() => setAiOpen(false)} freeze={value => {
+        setAiFrozen(value);
+        window.clearTimeout(timer.current);
+      }}
+                            newPosition={newPosition} applyNew={applyNew}
+                            persist={async ai => {
+                              latest.current = {...latest.current, ai};
+                              await persistWork(latest.current);
+                            }}
+                            getDraft={async () => {
+                              window.clearTimeout(timer.current);
+                              await writing.current;
+                              await snapshot();
+                              const work = latest.current;
+                              const digest = (await canvasSource(work)).sourceDigest;
+                              const synced = work.receipt?.sourceDigest === digest && !work.pendingSync ? work : await sync(work);
+                              return {
+                                work: synced, draft: {
+                                  canvasDraftId: synced.receipt!.canvasDraftId,
+                                  canvasDraftVersion: synced.receipt!.canvasDraftVersion,
+                                  editorInstance: synced.editorInstance,
+                                  sourceDigest: synced.receipt!.sourceDigest,
+                                  targetNode: synced.position
+                                }
+                              };
+                            }}
+                            apply={async value => {
+                              if (!canUse()) throw new Error('账号或权限已变化，请重新打开文章。');
+                              latest.current = {
+                                ...latest.current, source: value.source, pendingSync: undefined,
+                                receipt: {
+                                  canvasDraftId: value.canvasDraftId, canvasDraftVersion: value.canvasDraftVersion,
+                                  sourceDigest: value.sourceDigest, updatedAt: new Date().toISOString()
+                                }
+                              };
+                              await persistWork(latest.current);
+                              touched.current = true;
+                              setSource(value.source);
+                              setMount(previous => previous + 1);
+                              setState(value.undoAvailable ? 'AI 候选已采纳到草稿，尚未更新正文' : '已撤销 AI 采纳，尚未更新正文');
+                            }}/>}
     {closing && <Modal open title="保留当前画布修改？" onCancel={() => setClosing(false)}
                        footer={<Space><Button onClick={() => setClosing(false)}>继续编辑</Button>
-                         <Button onClick={() => void keep()}>保留草稿并退出</Button>
+                         {leaseReady ? <Button onClick={() => void keep()}>保留草稿并退出</Button>
+                           : <><Button onClick={() => void download(true, true)}>下载此副本</Button><Button
+                             onClick={close}>关闭此副本</Button></>}
                          <Button type="primary" onClick={() => {
                            setClosing(false);
                            void save();
@@ -807,6 +1014,7 @@ function RenderCanvases({job, done}: { job: CanvasRender; done: () => void }) {
     return () => controller.abort();
   }, [job]);
   return <div aria-hidden inert style={{position: 'fixed', left: -10000, top: 0, width: 1024}}>
-    <ArticleNativeCanvas ref={native} kind={job.kind} source={job.source} readOnly/>
+    <ArticleNativeCanvas ref={native} kind={job.kind} source={job.source} scope={job.fixed.scope}
+                         readAsset={asset => readCanvasAsset(job.fixed, asset.fileId)} readOnly/>
   </div>;
 }

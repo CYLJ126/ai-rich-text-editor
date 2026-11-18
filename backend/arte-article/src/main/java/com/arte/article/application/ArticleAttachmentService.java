@@ -439,6 +439,55 @@ public final class ArticleAttachmentService implements AutoCloseable {
         store.link(target, COVER, target.articleId(), revision, new Reference("cover", attachmentId, "image"));
     }
 
+    /**
+     * 由画布服务在文章授权与事务门控内调用，固定素材生命周期。
+     */
+    void bindCanvas(TrustedActor actor, Target target, String kind, String reference, long version, String source, Target inherited) {
+        long pixels = 0;
+        for (ArticleWhiteboardSource.Asset asset : ArticleWhiteboardSource.validate(source)) {
+            Attachment attachment = requireReady(target.scope(), asset.attachmentId());
+            if (!attachment.mediaType().equals(asset.mediaType()) || attachment.size() != asset.size()
+                    || !attachment.digest().equals(asset.sha256())) {
+                throw ArticleFailure.invalidCanvas("assets." + asset.fileId() + ".metadata");
+            }
+            if (!store.canvasReferenced(target, asset.attachmentId()) && (inherited == null || !store.canvasReferenced(inherited, asset.attachmentId()))) {
+                commands.requireCurrent(actor, target.scope(), ref(target.scope(), attachment.id()), ARTICLE_ATTACHMENT_ATTACH);
+            }
+            Binary binary = bytes(target.scope(), asset.attachmentId());
+            try (ImageInputStream stream = ImageIO.createImageInputStream(new ByteArrayInputStream(binary.bytes()))) {
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+                if (!readers.hasNext()) {
+                    throw ArticleFailure.invalidCanvas("assets." + asset.fileId() + ".image");
+                }
+                ImageReader reader = readers.next();
+                try {
+                    reader.setInput(stream);
+                    pixels += (long) reader.getWidth(0) * reader.getHeight(0);
+                } finally {
+                    reader.dispose();
+                }
+            } catch (IOException failure) {
+                throw ArticleFailure.invalidCanvas("assets." + asset.fileId() + ".image");
+            }
+            if (pixels > 32_000_000L) {
+                throw ArticleFailure.invalidCanvas("assets.totalPixels");
+            }
+            store.link(target, kind, reference, version, new Reference(asset.fileId(), attachment.id(), "image"));
+        }
+        store.clearCanvasLinks(target, kind, reference, version);
+    }
+
+    void clearCanvasDraft(Target target, String id) {
+        store.clearCanvasLinks(target, "CANVAS_DRAFT", id, null);
+    }
+
+    Binary canvasAsset(Target target, String id, String kind, String reference, long version) {
+        if (!store.contains(target, kind, reference, version, id, false)) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return bytes(target.scope(), id);
+    }
+
     void bind(TrustedActor actor, Target target, ArticleDocumentCodec.Document content, String draftId, long version,
               long inheritedRevision, String inheritedDraft, Long inheritedDraftVersion) {
         var references = locatedReferences(content.json()).stream()

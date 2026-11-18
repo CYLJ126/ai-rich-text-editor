@@ -12,7 +12,7 @@ import {
   type SaveReceipt,
   submitArticleWrite
 } from '@/services/arte-article/writing';
-import {articleRecoveryEntries, useArticleWritingSession} from './useArticleWritingSession';
+import {articleRecoveryEntries, type RecoveryEntry, useArticleWritingSession} from './useArticleWritingSession';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-article/writing', () => ({
@@ -277,6 +277,90 @@ describe('AC1 save and recovery', () => {
     unmount();
     expect(articleRecoveryEntries('alice', detail.article)[0].value.markdown).toEqual(markdown);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  const recoveredContent = (): RecoveryEntry => ({
+    key: 'local-record', value: {
+      instance: 'recovered-editor', json: doc('恢复的本地正文'), title: '本地标题', articleVersion: 1, revisionNo: 1,
+      generation: 3, dirty: true,
+    }
+  });
+  const recoveryHead = (version = 5): ArticleDetail => ({
+    ...detail, article: {...detail.article, articleVersion: version, revisionNo: 4, title: '服务端标题'},
+    document: {...detail.document, canonicalJson: JSON.stringify(doc('服务端正文'))},
+  });
+
+  it('恢复过期基准后，确认按当前内容保存会提交本地正文和最新 CAS，保留媒体引用', async () => {
+    const recovery = recoveredContent();
+    recovery.value.json.content!.push({type: 'image', attrs: {nodeId: 'img', attachmentId: 'private-image', src: ''}});
+    send.mockResolvedValueOnce(receipt(6));
+    const {result} = renderHook(() => useArticleWritingSession('alice', recoveryHead(), recovery, loadDocument));
+    expect(result.current.status).toBe('conflict');
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(await result.current.saveCurrentContent(recoveryHead())).toBe(true);
+    });
+    expect(send.mock.calls[0][0].body).toMatchObject({
+      expectedVersion: 5, reason: 'MANUAL_SAVE', title: '本地标题', document: {json: recovery.value.json},
+    });
+    expect(result.current.status).toBe('saved');
+    expect(result.current.model.articleVersion).toBe(6);
+    expect(result.current.model.json.content!.some(node => node.attrs?.attachmentId === 'private-image')).toBe(true);
+    expect(loadDocument).not.toHaveBeenCalled();
+  });
+
+  it('确认后又有并发更新时保持当前内容，不绕过版本校验；重新核对后可再次保存', async () => {
+    send.mockRejectedValueOnce(new AiApiError(409, {message: '版本冲突'})).mockResolvedValueOnce(receipt(8));
+    const {result} = renderHook(() => useArticleWritingSession('alice', recoveryHead(), recoveredContent(), loadDocument));
+    await act(async () => {
+      expect(await result.current.saveCurrentContent(recoveryHead())).toBe(false);
+    });
+    expect(result.current.status).toBe('conflict');
+    expect(result.current.model.json).toEqual(doc('恢复的本地正文'));
+    await act(async () => {
+      expect(await result.current.saveCurrentContent(recoveryHead(7))).toBe(true);
+    });
+    expect(send.mock.calls[1][0].body).toMatchObject({expectedVersion: 7});
+    expect(send.mock.calls[1][0].key).not.toBe(send.mock.calls[0][0].key);
+    expect(result.current.status).toBe('saved');
+  });
+
+  it('当前内容保存丢失响应后仍核对原操作键，保留请求发出后的继续编辑', async () => {
+    send.mockRejectedValueOnce(new TypeError('response lost'));
+    lookup.mockResolvedValueOnce(receipt(6));
+    const {result} = renderHook(() => useArticleWritingSession('alice', recoveryHead(), recoveredContent(), loadDocument));
+    await act(async () => {
+      await result.current.saveCurrentContent(recoveryHead());
+    });
+    const original = send.mock.calls[0][0];
+    act(() => result.current.edit(doc('恢复后继续修改')));
+    await act(async () => {
+      expect(await result.current.saveCurrentContent(recoveryHead(7))).toBe(false);
+    });
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledWith(target.scope, original);
+    expect(result.current.model.json).toEqual(doc('恢复后继续修改'));
+    expect(result.current.status).toBe('dirty');
+  });
+
+  it.each(['scope', 'permission', 'offline'] as const)('核对结果不可用于保存时保留本地内容（%s）', async reason => {
+    const fresh = recoveryHead();
+    if (reason === 'scope') fresh.article = {...fresh.article, scope: {...fresh.article.scope, workspaceId: 'other'}};
+    if (reason === 'permission') fresh.editable = false;
+    if (reason === 'offline') vi.stubGlobal('navigator', {onLine: false});
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, recoveredContent(), loadDocument));
+    await act(async () => {
+      expect(await result.current.saveCurrentContent(fresh)).toBe(false);
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(result.current.model.json).toEqual(doc('恢复的本地正文'));
+    expect(result.current.model.articleVersion).toBe(1);
   });
 
   it.each([false, true])('checks the original private draft submission receipt and reloads formal content (no change: %s)', async noChange => {

@@ -172,7 +172,7 @@ public final class ArticleDocumentCodec {
                             || !canvas.isString() || !version.isString()
                             || !STABLE_ID.matcher(canvas.asString()).matches()
                             || !STABLE_ID.matcher(version.asString()).matches()
-                            || !Set.of("drawio", "mindmap").contains(attrs.path("canvasType").asString(""))
+                            || !Set.of("drawio", "mindmap", "whiteboard").contains(attrs.path("canvasType").asString(""))
                             || !attrs.path("data").asString("").isEmpty() || !attrs.path("sourceUrl").asString("").isEmpty()
                             || !attrs.path("preview").asString("").isEmpty()) {
                         throw issue("画布版本引用无效，请重新插入画布。");

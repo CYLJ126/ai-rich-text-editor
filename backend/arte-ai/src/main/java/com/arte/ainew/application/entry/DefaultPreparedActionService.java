@@ -70,6 +70,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private static final Duration PREVIEW_TTL = Duration.ofMinutes(5);
 
     private final Map<DefinitionRef, WritingActionDefinition> definitions;
+    private final Map<DefinitionRef, ActionOutputSchema> structuredSchemas;
     private final ActionConfigurationService configurations;
     private final JdbcPreparedActionStore tickets;
     private final AdmissionAuthorization authorization;
@@ -98,6 +99,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
                                         ExecutionResultStore results, ContextSnapshotStore snapshots, PublicTransactionRunner transactions, Scheduler scheduler, Clock clock) {
         this.definitions = definitions.stream().collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, Function.identity()));
+        this.structuredSchemas = definitions.stream().filter(definition -> definition.structuredOutput() != null)
+                .collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, definition -> new ActionOutputSchema(definition.structuredOutput().document())));
         this.configurations = configurations;
         this.tickets = tickets;
         this.authorization = authorization;
@@ -178,6 +181,13 @@ public final class DefaultPreparedActionService implements PreparedActionService
         }
         var definition = definitions.get(effective.active().definitionRef());
         if (definition == null) throw new AdmissionException(AI_ACTION_NOT_FOUND);
+        if (definition.structuredOutput() != null) {
+            if (!definition.structuredOutput().enabledForNew()) throw new AdmissionException(AI_CAPABILITY_DISABLED);
+            String prefix = definition.structuredOutput().targetRangePrefix();
+            if (prefix != null && (intent.target().rangeRef() == null || !intent.target().rangeRef().startsWith(prefix))) {
+                throw new AdmissionException(AI_INVALID_ACTION_INPUT);
+            }
+        }
         var now = clock.instant();
         var deadline = current.deadline().truncatedTo(ChronoUnit.MILLIS);
         if (!deadline.isAfter(now)) throw new AdmissionException(AI_DEADLINE_EXCEEDED);
@@ -204,7 +214,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                         var purpose = trial == null ? null : Purpose.TEMPLATE_TRIAL;
                         var candidate = assembled.getFirst();
                         var plan = new Plan(effective.active(), intent.capability(), binding.definition(), current.budgetRef(),
-                                current.releaseRef(), options, candidate.contentDigest(), definition.schema().reference(),
+                                current.releaseRef(), options, candidate.contentDigest(), definition.outputSchema(),
                                 maxCharacters, false, candidateCount, purpose, trial == null ? null
                                         : variantDigest(trial.variant().kind(), effective.active(), candidate, effective));
                         var guarded = guardPreview(plan, candidate, current, binding);
@@ -213,7 +223,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                         var baseline = assembled.getLast();
                         var system = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition.action(), null, true);
                         var basePlan = new Plan(system, intent.capability(), binding.definition(), current.budgetRef(), current.releaseRef(),
-                                options, baseline.contentDigest(), definition.schema().reference(), maxCharacters, false, candidateCount, purpose,
+                                options, baseline.contentDigest(), definition.outputSchema(), maxCharacters, false, candidateCount, purpose,
                                 variantDigest(ActionTemplateTrial.Kind.SYSTEM_DEFAULT, system, baseline, effective));
                         return guarded.then(guardPreview(basePlan, baseline, current, binding)).then(Mono.fromCallable(() ->
                                 transactions.required(() -> {
@@ -405,6 +415,10 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket, Runnable requireCurrentTarget) {
         var plan = ticket.plan();
+        WritingActionDefinition currentDefinition = definitions.get(plan.action().definitionRef());
+        if (currentDefinition == null || currentDefinition.structuredOutput() != null && !currentDefinition.structuredOutput().enabledForNew()) {
+            return Mono.error(new AdmissionException(AI_CAPABILITY_DISABLED));
+        }
         if (ticket.operationHash() != null || !ticket.expiry().isAfter(clock.instant()))
             return Mono.error(new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID));
         if (!Objects.equals(plan.budgetRef(), current.budgetRef()) || !Objects.equals(plan.releaseRef(), current.releaseRef())
@@ -521,7 +535,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 .map(value -> {
                     if (!(value instanceof InvocationResult.Generation output))
                         throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
-                    var checked = PreparedActionResults.validate(output.value(), ref.partial(), plan.schema(), plan.maxCharacters(), plan.candidateCount());
+                    var checked = PreparedActionResults.validate(output.value(), ref.partial(), plan.schema(), plan.maxCharacters(), plan.candidateCount(), structuredSchemas.get(generation.action()));
                     return new Result(id, generation.action(), plan.schema(), ref.contentDigest(), generation.sources(),
                             checked.reason() == null ? Status.VALID : Status.INVALID_OUTPUT, checked.value(), checked.reason());
                 });

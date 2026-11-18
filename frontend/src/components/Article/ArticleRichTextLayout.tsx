@@ -11,6 +11,7 @@ import {
   LayoutOutlined,
   MediumOutlined,
   PictureOutlined,
+  PlusSquareOutlined,
   SaveOutlined,
   SendOutlined,
   ShareAltOutlined,
@@ -19,7 +20,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {Button, Checkbox, Dropdown, Input, Popover, Slider, Splitter} from 'antd';
+import {Button, Checkbox, Dropdown, Input, Popover, Slider, Splitter, type MenuProps} from 'antd';
 import {type ClipboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import MyColorPicker from '@/components/MyColorPicker';
@@ -85,6 +86,7 @@ interface Props {
   coverDisabled?: boolean;
   hasCover: boolean;
   onInsertImage?: () => void;
+  insertItems?: MenuProps['items'];
   onShare?: () => void;
   onComment?: () => void;
   quickTasks?: { key: string; label: string }[];
@@ -121,6 +123,7 @@ export function ArticleRichTextLayout({
                                         coverDisabled,
                                         hasCover,
                                         onInsertImage,
+                                        insertItems,
                                         onShare,
                                         onComment,
                                         quickTasks,
@@ -192,6 +195,16 @@ export function ArticleRichTextLayout({
     }] : []),
     ...(onInsertImage ? [{
       key: 'insert-image', label: '插入图片', icon: <FileImageOutlined/>, onClick: onInsertImage,
+    }] : []),
+    ...(richEditable && insertItems?.length ? [{
+      key: 'insert', label: '插入', renderCustom: () =>
+        <Dropdown trigger={['click']} menu={{items: insertItems, 'aria-label': '文章插入'}}
+                  popupRender={menu => <div onMouseDown={event => event.preventDefault()}>{menu}</div>}>
+          <ArticleTooltip title="插入" placement="bottom">
+            <Button size="small" aria-label="插入" icon={<PlusSquareOutlined/>}
+                    onMouseDown={event => event.preventDefault()}/>
+          </ArticleTooltip>
+        </Dropdown>,
     }] : []),
     {
       key: 'view', label: title('00c51681'), renderCustom: () =>

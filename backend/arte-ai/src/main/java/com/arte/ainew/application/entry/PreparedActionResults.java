@@ -31,7 +31,7 @@ final class PreparedActionResults {
     private static final int MAX_JSON_CHARACTERS = 64 * 1024;
     private static final Pattern JSON_FENCE = Pattern.compile("(?is)^\\s*```(?:json)?[ \\t]*\\R(.*?)\\R```\\s*$");
     private static final JsonMapper STRICT_JSON = JsonMapper.builder(JsonFactory.builder()
-                    .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).build())
+                    .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(128).build())
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
@@ -45,6 +45,10 @@ final class PreparedActionResults {
     }
 
     static Checked validate(ModelResult result, boolean partial, DefinitionRef schema, int maxCharacters, Integer candidateCount) {
+        return validate(result, partial, schema, maxCharacters, candidateCount, null);
+    }
+
+    static Checked validate(ModelResult result, boolean partial, DefinitionRef schema, int maxCharacters, Integer candidateCount, ActionOutputSchema structured) {
         if (partial || !result.complete() || result.finishReason() != ModelResult.FinishReason.STOP)
             return Checked.invalid(INCOMPLETE);
         if (result.outputs().size() != 1) return Checked.invalid(SCHEMA_MISMATCH);
@@ -54,7 +58,7 @@ final class PreparedActionResults {
         var json = new StringBuilder();
         for (var part : output.content()) {
             if (!(part instanceof ChatMessage.Text text)) return Checked.invalid(SCHEMA_MISMATCH);
-            if ((long) json.length() + text.text().length() > MAX_JSON_CHARACTERS)
+            if ((long) json.length() + text.text().length() > (structured == null ? MAX_JSON_CHARACTERS : 512 * 1024))
                 return Checked.invalid(LIMIT_EXCEEDED);
             json.append(text.text());
         }
@@ -71,6 +75,12 @@ final class PreparedActionResults {
         }
         try {
             JsonNode root = STRICT_JSON.readTree(raw);
+            if (structured != null) {
+                if (root == null || !root.isObject() || !structured.valid(root)) {
+                    return Checked.invalid(SCHEMA_MISMATCH);
+                }
+                return new Checked(new StructuredData(root), null);
+            }
             if (root == null || !root.isObject() || root.size() != 1) return Checked.invalid(SCHEMA_MISMATCH);
             if (Schema.TITLES.reference().equals(schema)) return titles(root.path("titles"), maxCharacters, candidateCount);
             if (Schema.OUTLINE.reference().equals(schema)) return outline(root.path("sections"), maxCharacters, candidateCount);

@@ -66,7 +66,7 @@ function usePreview(fixed: FixedCanvas, page: number, size: PreviewSize, show: b
 export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download = true}: {
   fixed: FixedCanvas;
   title: string;
-  type: 'drawio' | 'mindmap';
+  type: 'drawio' | 'mindmap' | 'whiteboard';
   edit?: () => void;
   retry?: (page: number) => void;
   copy?: () => void;
@@ -127,7 +127,7 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
 
   const thumbnail = usePreview(fixed, cover, 'thumbnail', visible, attempt);
   const large = usePreview(fixed, page, 'large', open, attempt);
-  const showTitle = title || (type === 'drawio' ? 'Draw.io 画布' : '思维导图');
+  const showTitle = title || (type === 'drawio' ? 'Draw.io 画布' : type === 'whiteboard' ? '手绘白板' : '思维导图');
   const retryPage = (number: number) => {
     retry?.(number);
     setAttempt(value => value + 1);
@@ -136,8 +136,8 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
   async function downloadSource() {
     setError('');
     try {
-      const source = await readCanvasSource(fixed);
-      saveCanvasFile(new Blob([source]), showTitle + (type === 'drawio' ? '.drawio' : '.json'));
+      const source = await readCanvasSource(fixed, undefined, 'native');
+      saveCanvasFile(new Blob([source]), showTitle + (type === 'drawio' ? '.drawio' : type === 'whiteboard' ? '.excalidraw' : '.json'));
     } catch {
       setError('画布源文件暂不可下载。');
     }
@@ -156,7 +156,8 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
     <div className="grid min-h-32 place-items-center overflow-hidden rounded-md bg-white" style={{height: 180}}>
       {thumbnail.url ?
         <button type="button" className="size-full" aria-label={`查看 ${showTitle} 大图`} onClick={() => setOpen(true)}>
-          <img src={thumbnail.url} alt={showTitle} className="mx-auto size-full object-contain"/>
+          <img src={thumbnail.url} alt={showTitle} className="mx-auto object-contain"
+               style={{maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto'}}/>
         </button> :
         <span role="status" className="p-3 text-gray-600">{thumbnail.error ?? '画布已保存，正在生成预览。'}</span>}
     </div>
@@ -183,7 +184,7 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
         }}>＋</Button>
         <Button aria-label="缩小画布" onClick={() => {
           setFit(false);
-          setZoom(value => Math.max(0.25, value - 0.25));
+          setZoom(value => Math.max(0.1, value - 0.1));
         }}>－</Button>
         {pages.length > 1 && <>
           <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
@@ -235,7 +236,12 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
              pointers.current.delete(event.pointerId);
            }}>
         {large.url ? <img ref={picture} src={large.url} draggable={false} alt={`${showTitle}，第 ${page} 页`}
-                          style={fit ? {width: '100%'} : {maxWidth: 'none', zoom}}/>
+                          style={fit ? {
+                            width: 'auto',
+                            maxWidth: '100%',
+                            maxHeight: '100%',
+                            objectFit: 'contain'
+                          } : {maxWidth: 'none', zoom}}/>
           : <p role="status" className="p-4 text-gray-600">{large.error ?? '正在加载画布预览…'}</p>}
       </div>
     </Modal>}
@@ -246,7 +252,7 @@ export function ArticleFixedCanvasView(props: NodeViewProps) {
   const context = useContext(ArticleCanvasWorkspaceContext);
   const {node} = props;
   const {nodeId, canvasId, canvasVersionId, title, canvasType} = node.attrs;
-  if (!canvasId && (!context?.enabled || !nodeId || canvasType === 'whiteboard')) return <LazyCanvasBlockView {...props}/>;
+  if (!canvasId && (!context?.enabled || !nodeId)) return <LazyCanvasBlockView {...props}/>;
   if (!canvasId || !canvasVersionId || !context || !nodeId) return <NodeViewWrapper contentEditable={false}>
     <strong>{title || '画布'}</strong>
     {context?.editable && <Button size="small" onClick={() => context.open(nodeId)}>编辑画布</Button>}

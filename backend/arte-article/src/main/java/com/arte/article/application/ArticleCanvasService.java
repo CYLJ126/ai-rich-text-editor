@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvas.*;
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting;
@@ -17,6 +18,7 @@ import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -49,10 +51,21 @@ public final class ArticleCanvasService {
     private final PublicTransactionRunner tx;
     private final CommandReceiptStore receipts;
     private final boolean enabled;
+    private final boolean handwriting;
+    private final ArticleAttachmentService attachments;
 
     public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
                                 PublicTransactionRunner tx, CommandReceiptStore receipts, boolean enabled) {
+        this(store, articles, writing, codec, commands, tx, receipts, enabled, false, null);
+    }
+
+    public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+                                ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
+                                PublicTransactionRunner tx, CommandReceiptStore receipts, boolean enabled,
+                                boolean handwriting, ArticleAttachmentService attachments) {
+        this.handwriting = handwriting;
+        this.attachments = attachments;
         this.store = store;
         this.articles = articles;
         this.writing = writing;
@@ -65,6 +78,58 @@ public final class ArticleCanvasService {
 
     public boolean enabled() {
         return enabled;
+    }
+
+    public boolean handwritingEnabled() {
+        return enabled && handwriting;
+    }
+
+    public ArticleCanvasStore.Draft requireAiDraft(TrustedActor actor, Target target, Branch branch, String id,
+                                                   long expectedVersion, String digest, String instance, Position position) {
+        requireEnabled();
+        requireRead(actor, target);
+        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+        readBranch(actor, target, branch);
+        ArticleCanvasStore.Draft draft = ownDraft(actor, target, branch, id, tx.isTransactionActive() && !tx.isReadOnly());
+        if (draft.summary().receipt().canvasDraftVersion() != expectedVersion || !draft.source().sourceDigest().equals(digest)
+                || !draft.instance().equals(instance) || !draft.summary().targetNode().equals(position)) {
+            throw new ArticleFailure(DRAFT_CONFLICT);
+        }
+        ArticleWriting.Draft articleDraft = readBranch(actor, target, branch);
+        DocumentInput currentDocument;
+        if (articleDraft == null) {
+            ArticleWriting.Summary head = articles.head(target.scope().tenantId(), target.articleId(), false)
+                    .filter(value -> value.view().scope().equals(target.scope()) && "ACTIVE".equals(value.state()))
+                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+            currentDocument = revision(target, head.revisionNo());
+        } else {
+            currentDocument = articleDraft.document();
+        }
+        checkPosition(ArticleCanvasDocument.parse(currentDocument), position, draft.targetPathDigest());
+        return draft;
+    }
+
+    public DraftReceipt replaceAiDraft(TrustedActor actor, Target target, Branch branch, String id, long version,
+                                       String digest, String instance, Position position, Source source) {
+        tx.requireWritable();
+        ArticleCanvasStore.Draft draft = requireAiDraft(actor, target, branch, id, version, digest, instance, position);
+        if (!draft.source().canvasType().equals(source.canvasType())) {
+            throw new ArticleFailure(CANVAS_CONFLICT);
+        }
+        List<String> pages = ArticleCanvasSource.validate(source);
+        if (!store.updateDraft(id, version, source, pages, commands.now())) {
+            throw new ArticleFailure(DRAFT_CONFLICT);
+        }
+        return new DraftReceipt(id, version + 1, source.sourceDigest(), commands.now());
+    }
+
+    private void requireType(Source source) {
+        requireEnabled();
+        if ("whiteboard".equals(source.canvasType()) && !handwritingEnabled()) {
+            throw new ArticleFailure(CAPABILITY_NOT_READY);
+        }
     }
 
     private void requireEnabled() {
@@ -106,6 +171,59 @@ public final class ArticleCanvasService {
         });
     }
 
+    public Binary asset(TrustedActor actor, Location location, String canvasId, String versionId, String fileId) {
+        return tx.readOnly(() -> {
+            if (location.canvasDraftId() != null) {
+                requireRead(actor, location.target());
+                readBranch(actor, location.target(), location.branch());
+                ArticleCanvasStore.Draft draft = ownDraft(actor, location.target(), location.branch(), location.canvasDraftId(), false);
+                ArticleWhiteboardSource.Asset item = ArticleWhiteboardSource.validate(draft.source().source()).stream()
+                        .filter(value -> value.fileId().equals(fileId)).findFirst().orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+                if (attachments == null) {
+                    throw new ArticleFailure(NOT_FOUND);
+                }
+                return attachments.canvasAsset(location.target(), item.attachmentId(), "CANVAS_DRAFT", location.canvasDraftId(), draft.summary().receipt().canvasDraftVersion());
+            }
+            ArticleCanvasStore.Version version = exact(actor, location, canvasId, versionId, true);
+            if (!"whiteboard".equals(version.view().canvasType()) || attachments == null) {
+                throw new ArticleFailure(NOT_FOUND);
+            }
+            ArticleWhiteboardSource.Asset asset = ArticleWhiteboardSource.validate(version.source()).stream()
+                    .filter(value -> value.fileId().equals(fileId)).findFirst().orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            return attachments.canvasAsset(location.target(), asset.attachmentId(), "CANVAS_VERSION", versionId, version.number());
+        });
+    }
+
+    public byte[] nativeSource(TrustedActor actor, Location location, String canvasId, String versionId) {
+        Source source = source(actor, location, canvasId, versionId);
+        if (!"whiteboard".equals(source.canvasType())) {
+            return source.source().getBytes(StandardCharsets.UTF_8);
+        }
+        JsonNode root = JSON.readTree(source.source());
+        ObjectNode nativeFile = JSON.createObjectNode();
+        nativeFile.put("type", "excalidraw");
+        nativeFile.put("version", 2);
+        nativeFile.put("source", "arte-article");
+        nativeFile.set("elements", root.path("scene").path("elements"));
+        nativeFile.set("appState", root.path("scene").path("appState"));
+        ObjectNode files = JSON.createObjectNode();
+        for (ArticleWhiteboardSource.Asset item : ArticleWhiteboardSource.validate(source.source())) {
+            Binary binary = asset(actor, location, canvasId, versionId, item.fileId());
+            ObjectNode file = JSON.createObjectNode();
+            file.put("id", item.fileId());
+            file.put("mimeType", binary.mediaType());
+            file.put("dataURL", "data:" + binary.mediaType() + ";base64," + Base64.getEncoder().encodeToString(binary.bytes()));
+            file.put("created", 0);
+            files.set(item.fileId(), file);
+        }
+        nativeFile.set("files", files);
+        byte[] bytes = JSON.writeValueAsBytes(nativeFile);
+        if (bytes.length > 24 * 1024 * 1024) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
+        return bytes;
+    }
+
     public ArticleCanvasStore.Preview preview(TrustedActor actor, Location location, String canvasId, String versionId,
                                               int page, String size) {
         return tx.readOnly(() -> {
@@ -142,8 +260,15 @@ public final class ArticleCanvasService {
         }
     }
 
-    public CommandReceipt<DraftReceipt> saveDraft(TrustedActor actor, CommandMeta meta, SaveDraft input) {
-        requireEnabled();
+    public CommandReceipt<DraftReceipt> saveDraft(TrustedActor actor, CommandMeta meta, SaveDraft original) {
+        requireType(original.data());
+        ArticleCanvasSource.validate(original.data());
+        Source originalData = original.data();
+        String canonical = "whiteboard".equals(originalData.canvasType()) ? ArticleWhiteboardSource.canonical(originalData.source()) : originalData.source();
+        Source data = new Source(originalData.canvasType(), originalData.title(), canonical,
+                ArticleAnchors.digest(canonical.getBytes(StandardCharsets.UTF_8)), originalData.coverPage());
+        SaveDraft input = new SaveDraft(original.scope(), original.articleId(), original.branch(), original.targetNode(),
+                original.editorInstance(), original.canvasDraftId(), original.canvasDraftVersion(), data);
         var pages = ArticleCanvasSource.validate(input.data());
         Target target = input.target();
         return commands.execute(actor, target.scope(), meta, SAVE_DRAFT, ArticleCanvas.DRAFT_RESULT, DraftReceipt.class,
@@ -172,19 +297,22 @@ public final class ArticleCanvasService {
                             checkPosition(ArticleCanvasDocument.parse(branchDraft.document()), input.targetNode(), draft.targetPathDigest());
                         }
                         if (draft.source().equals(input.data())) {
-                            return new Result<>(draft.summary().receipt(), input.canvasDraftVersion());
+                            return new Result<>(new DraftReceipt(id, input.canvasDraftVersion(), data.sourceDigest(), now, canonical.equals(originalData.source()) ? null : canonical), input.canvasDraftVersion());
                         }
                         if (!store.updateDraft(id, input.canvasDraftVersion(), input.data(), pages, now)) {
                             throw new ArticleFailure(DRAFT_CONFLICT);
                         }
                     }
                     long next = input.canvasDraftVersion() + 1;
-                    return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now), next);
+                    if ("whiteboard".equals(data.canvasType()) && attachments != null) {
+                        attachments.bindCanvas(actor, target, "CANVAS_DRAFT", id, next, data.source(), target);
+                    }
+                    return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now, canonical.equals(originalData.source()) ? null : canonical), next);
                 });
     }
 
     public void validateSource(TrustedActor actor, Target target, Branch branch, Source source) {
-        requireEnabled();
+        requireType(source);
         requireRead(actor, target);
         if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
             throw new ArticleFailure(ACCESS_DENIED);
@@ -206,8 +334,11 @@ public final class ArticleCanvasService {
                             || !draft.summary().targetNode().equals(input.targetNode()))
                         throw new ArticleFailure(DRAFT_CONFLICT);
                     var receipt = apply(actor, target, input.branch(), input.targetNode(), draft.targetPathDigest(), draft.source(), draft.pages(),
-                            input.expectedArticleVersion(), input.expectedDraftRevision(), operation);
+                            input.expectedArticleVersion(), input.expectedDraftRevision(), operation, target);
                     store.deleteDraft(input.canvasDraftId());
+                    if (attachments != null) {
+                        attachments.clearCanvasDraft(target, input.canvasDraftId());
+                    }
                     return new Result<>(receipt, receipt.draftRevision() == null ? receipt.articleVersion() : receipt.draftRevision());
                 });
     }
@@ -229,13 +360,14 @@ public final class ArticleCanvasService {
                     var data = new Source(view.canvasType(), view.title(), from.source(), view.sourceDigest(), view.coverPage());
                     var result = apply(actor, target, input.branch(), input.targetNode(),
                             positionPath(actor, target, input.branch(), input.targetNode()), data, view.pages(),
-                            null, null, operation);
+                            null, null, operation, source);
                     return new Result<>(result, result.draftRevision() == null ? result.articleVersion() : result.draftRevision());
                 });
     }
 
     private CommitReceipt apply(TrustedActor actor, Target target, Branch branch, Position position, String targetPathDigest, Source source,
-                                List<String> pages, Long expectedVersion, Long expectedDraft, String operation) {
+                                List<String> pages, Long expectedVersion, Long expectedDraft, String operation, Target inherited) {
+        requireType(source);
         var head = articles.head(target.scope().tenantId(), target.articleId(), true)
                 .filter(value -> value.view().scope().equals(target.scope()) && "ACTIVE".equals(value.state()))
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
@@ -265,6 +397,9 @@ public final class ArticleCanvasService {
         String versionId = commands.id();
         long number = store.latestNumber(canvasId) + 1;
         store.createVersion(canvasId, versionId, number, position.previousCanvasVersionId(), source, pages, now);
+        if ("whiteboard".equals(source.canvasType()) && attachments != null) {
+            attachments.bindCanvas(actor, target, "CANVAS_VERSION", versionId, number, source.source(), inherited);
+        }
         var version = new VersionView(canvasId, versionId, source.canvasType(), source.title(), source.sourceDigest(), pages, source.coverPage());
         var document = codec.validate(ArticleCanvasDocument.patch(current, position, nodeId, version));
         store.link(target, branch.key(), revision + 1, nodeId, versionId);
@@ -339,7 +474,12 @@ public final class ArticleCanvasService {
         if (!"canvasBlock".equals(node.value().path("type").asString())) return null;
         String type = attrs.path("canvasType").asString();
         String encoded = attrs.path("data").asString("");
-        if (!List.of("drawio", "mindmap").contains(type) || encoded.isBlank()) return null;
+        if ("whiteboard".equals(type) && encoded.isBlank()) {
+            String empty = ArticleWhiteboardSource.empty();
+            return new Source(type, attrs.path("title").asString("手绘白板"), empty,
+                    ArticleAnchors.digest(empty.getBytes(StandardCharsets.UTF_8)), 1);
+        }
+        if (!List.of("drawio", "mindmap", "whiteboard").contains(type) || encoded.isBlank()) return null;
         try {
             byte[] bytes = Base64.getDecoder().decode(encoded);
             Source source = new Source(type, attrs.path("title").asString(""), new String(bytes, StandardCharsets.UTF_8),

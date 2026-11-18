@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
@@ -83,13 +84,32 @@ public class ArticleCanvasController {
     public ResponseEntity<byte[]> source(@RequestParam String tenantId, @RequestParam String workspaceId,
                                          @RequestParam String articleId, @RequestParam long revisionNo,
                                          @RequestParam(required = false) String draftId, @RequestParam String nodeId,
-                                         @RequestParam String canvasId, @RequestParam String canvasVersionId) {
-        var source = service.source(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                                         @RequestParam String canvasId, @RequestParam String canvasVersionId,
+                                         @RequestParam(defaultValue = "canonical") String format) {
+        if (!Set.of("canonical", "native").contains(format)) {
+            throw new IllegalArgumentException("invalid canvas source format");
+        }
+        Location location = location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId);
+        Source source = service.source(actors.currentActor(), location,
                 canvasId, canvasVersionId);
         boolean diagram = "drawio".equals(source.canvasType());
         String name = source.title().replaceAll("[\\p{Cntrl}/\\\\]", "_").strip();
-        return ArticleBinaryResponse.file(new Binary((name.isEmpty() ? "canvas" : name) + (diagram ? ".drawio" : ".json"),
-                "application/octet-stream", source.source().getBytes(StandardCharsets.UTF_8)), null, true);
+        boolean nativeWhiteboard = "whiteboard".equals(source.canvasType()) && "native".equals(format);
+        return ArticleBinaryResponse.file(new Binary((name.isEmpty() ? "canvas" : name) + (diagram ? ".drawio" : nativeWhiteboard ? ".excalidraw" : ".json"),
+                "application/octet-stream", "native".equals(format) ? service.nativeSource(actors.currentActor(), location, canvasId, canvasVersionId)
+                : source.source().getBytes(StandardCharsets.UTF_8)), null, true);
+    }
+
+    @GetMapping("/asset")
+    public ResponseEntity<byte[]> asset(@RequestParam String tenantId, @RequestParam String workspaceId,
+                                        @RequestParam String articleId, @RequestParam long revisionNo,
+                                        @RequestParam(required = false) String draftId, @RequestParam(required = false) String nodeId,
+                                        @RequestParam(required = false) String canvasDraftId,
+                                        @RequestParam(required = false) String canvasId, @RequestParam(required = false) String canvasVersionId, @RequestParam String fileId) {
+        Location at = new Location(new Scope(tenantId, workspaceId), articleId,
+                new Branch(draftId == null ? "FORMAL" : "DRAFT", revisionNo, draftId), nodeId, canvasDraftId);
+        return ArticleBinaryResponse.file(service.asset(actors.currentActor(),
+                at, canvasId, canvasVersionId, fileId), null, false);
     }
 
     @GetMapping("/preview")

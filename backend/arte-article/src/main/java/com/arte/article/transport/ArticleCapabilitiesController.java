@@ -43,6 +43,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<AgentRuntime> agents;
     private final ObjectProvider<ArticleTagAdapter> tags;
     private final ObjectProvider<ArticleCanvasService> canvases;
+    private final ObjectProvider<ArticleCanvasAiService> canvasAi;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
@@ -51,7 +52,7 @@ public class ArticleCapabilitiesController {
                                          ObjectProvider<ArticleGovernanceService> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
                                          ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController,
-                                         ObjectProvider<ArticleCanvasService> canvases) {
+                                         ObjectProvider<ArticleCanvasService> canvases, ObjectProvider<ArticleCanvasAiService> canvasAi) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
@@ -63,6 +64,7 @@ public class ArticleCapabilitiesController {
         this.agents = agents;
         this.tags = tags;
         this.canvases = canvases;
+        this.canvasAi = canvasAi;
     }
 
     /**
@@ -87,7 +89,9 @@ public class ArticleCapabilitiesController {
                 Map.entry("publication", collaborative), Map.entry("publicTags", tags.getIfAvailable() != null),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
-                Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", false),
-                Map.entry("canvasAi", false), Map.entry("canvasCopyAcrossWorkspaces", false), Map.entry("canvasPublicPreview", false))));
+                Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),
+                Map.entry("canvasAi", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().enabled()),
+                Map.entry("canvasAiHistory", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().historyAvailable()),
+                Map.entry("canvasCopyAcrossWorkspaces", false), Map.entry("canvasPublicPreview", false))));
     }
 }

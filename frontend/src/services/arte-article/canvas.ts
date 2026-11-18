@@ -3,7 +3,7 @@ import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_API, type ArticleScope} from './contract';
 import {articlePost, type ArticleTarget} from './writing';
 
-export type CanvasKind = 'drawio' | 'mindmap';
+export type CanvasKind = 'drawio' | 'mindmap' | 'whiteboard';
 export type CanvasBranch = { kind: 'FORMAL' | 'DRAFT'; revisionNo: number; draftId?: string };
 export type CanvasPosition =
   | { kind: 'REPLACE'; nodeId: string; canvasId?: string; previousCanvasVersionId?: string; nodeDigest: string }
@@ -38,6 +38,7 @@ export interface CanvasDraftReceipt {
   canvasDraftVersion: number;
   sourceDigest: string;
   updatedAt: string;
+  canonicalSource?: string;
 }
 
 export interface CanvasDraftSummary {
@@ -129,8 +130,31 @@ async function fixedRequest(path: string, fixed: FixedCanvas, query: Record<stri
   return result;
 }
 
-export const readCanvasSource = async (fixed: FixedCanvas, signal?: AbortSignal) =>
-  (await fixedRequest('source', fixed, {}, signal)).text();
+export const readCanvasSource = async (fixed: FixedCanvas, signal?: AbortSignal, format: 'canonical' | 'native' = 'canonical') =>
+  (await fixedRequest('source', fixed, {format}, signal)).text();
+
+export const readCanvasAsset = async (fixed: FixedCanvas, fileId: string, signal?: AbortSignal) =>
+  (await fixedRequest('asset', fixed, {fileId}, signal)).blob();
+
+export async function readCanvasDraftAsset(location: CanvasLocation, fileId: string) {
+  const credential = currentAiCredential();
+  const params = new URLSearchParams({
+    tenantId: location.scope.tenantId,
+    workspaceId: location.scope.workspaceId,
+    articleId: location.articleId,
+    revisionNo: String(location.branch.revisionNo),
+    canvasDraftId: location.canvasDraftId!,
+    fileId,
+    ...(location.branch.draftId ? {draftId: location.branch.draftId} : {})
+  });
+  const response = await fetch(`${ARTICLE_API}/canvases/asset?${params}`, {
+    cache: 'no-store',
+    headers: {Authorization: `Bearer ${credential}`}
+  });
+  if (credential !== currentAiCredential()) throw new Error('登录账号已变化。');
+  if (!response.ok) throw new AiApiError(response.status, await response.json().catch(() => null));
+  return response.blob();
+}
 
 export async function readCanvasPreview(fixed: FixedCanvas, page: number, size: PreviewSize, signal: AbortSignal) {
   const response = await fixedRequest('preview', fixed, {page: String(page), size}, signal);

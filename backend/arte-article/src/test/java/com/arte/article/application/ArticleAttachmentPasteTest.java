@@ -163,6 +163,37 @@ class ArticleAttachmentPasteTest {
                 assertTrue(store.contains(target, "REVISION", target.articleId(), 1, ref.id(), false));
                 assertFalse(store.contains(target, "REVISION", target.articleId(), 1, ids.getFirst(), false));
             }
+            var canvasImage = copied.attachments().get("image");
+            var imageFile = files.getFirst();
+            String whiteboard = "{\"format\":\"arte-whiteboard-v1\",\"scene\":{\"type\":\"excalidraw\",\"appState\":{\"viewBackgroundColor\":\"#ffffff\"},\"elements\":["
+                    + "{\"id\":\"picture\",\"type\":\"image\",\"fileId\":\"file-1\",\"x\":0,\"y\":0,\"width\":1,\"height\":1,\"angle\":0}]},\"assets\":["
+                    + "{\"fileId\":\"file-1\",\"attachmentId\":\"" + canvasImage.id() + "\",\"mediaType\":\"image/png\",\"size\":" + imageFile.bytes().length
+                    + ",\"sha256\":\"" + ArticleAnchors.digest(imageFile.bytes()) + "\"}]}";
+            denied.add(ARTICLE_ATTACHMENT_ATTACH);
+            assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class, () -> tx.required(() -> {
+                service.bindCanvas(actor, target, "CANVAS_DRAFT", "canvas-draft", 1, whiteboard, null);
+                return null;
+            })).code());
+            denied.clear();
+            tx.required(() -> {
+                service.bindCanvas(actor, target, "CANVAS_DRAFT", "canvas-draft", 1, whiteboard, null);
+                return null;
+            });
+            assertArrayEquals(imageFile.bytes(), service.canvasAsset(target, canvasImage.id(), "CANVAS_DRAFT", "canvas-draft", 1).bytes());
+            tx.required(() -> {
+                service.bindCanvas(actor, target, "CANVAS_DRAFT", "canvas-draft", 2, whiteboard, null);
+                return null;
+            });
+            assertFalse(store.contains(target, "CANVAS_DRAFT", "canvas-draft", 1, canvasImage.id(), false));
+            assertTrue(store.contains(target, "CANVAS_DRAFT", "canvas-draft", 2, canvasImage.id(), false));
+            tx.required(() -> {
+                service.bindCanvas(actor, target, "CANVAS_VERSION", "canvas-version", 0, whiteboard, null);
+                service.clearCanvasDraft(target, "canvas-draft");
+                return null;
+            });
+            assertFalse(store.contains(target, "CANVAS_DRAFT", "canvas-draft", 2, canvasImage.id(), false));
+            assertArrayEquals(imageFile.bytes(), service.canvasAsset(target, canvasImage.id(), "CANVAS_VERSION", "canvas-version", 0).bytes());
+            assertThrows(ArticleFailure.class, () -> service.canvasAsset(target, canvasImage.id(), "CANVAS_VERSION", "wrong-version", 0));
             assertEquals(copied, service.copyForPaste(actor, source, target, meta, ids.reversed()));
             assertEquals(NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> service.copyForPaste(actor, destination, target, meta, ids)).code());

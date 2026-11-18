@@ -78,6 +78,12 @@ export default defineConfig({
 
   publicPath: PUBLIC_PATH,
 
+  // 白板按需加载；固定 SDK 对应字体随应用部署，局域网不依赖外部 CDN。
+  copy: [{
+    from: 'node_modules/@excalidraw/excalidraw/dist/prod/fonts',
+    to: 'article-whiteboard/0.18.1/fonts'
+  }],
+
   /** 浏览器标签页图标 */
   favicons: [join(PUBLIC_PATH, 'logo.svg')],
 

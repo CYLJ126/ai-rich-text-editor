@@ -1,0 +1,62 @@
+.article-whiteboard-prototype {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: #fff;
+  color: #1e293b;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overscroll-behavior: contain;
+}
+
+.article-whiteboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.article-whiteboard-status {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.article-whiteboard-help {
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.article-whiteboard-surface {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.article-whiteboard-prototype .excalidraw {
+  --zIndex-modal: 2100;
+}
+
+.article-whiteboard-editor .ToolIcon__penMode {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .article-whiteboard-header button:not(.ant-switch) {
+    min-height: 40px;
+  }
+
+  .article-whiteboard-header label {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+}

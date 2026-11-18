@@ -69,7 +69,12 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     // 原操作是否完成仍待核对
     OPERATION_PENDING(202, "操作结果待确认"),
     // 当前无法核验授权事实
-    AUTHORITY_UNAVAILABLE(503, "无法确认当前授权");
+    AUTHORITY_UNAVAILABLE(503, "无法确认当前授权"),
+    CANVAS_AI_BASE_CHANGED(409, "画布草稿已变化，请比较候选或另存为新画布"),
+    CANVAS_AI_SCOPE_EXCEEDED(422, "此修改涉及选区外内容，请扩大选区后重新生成"),
+    CANVAS_AI_INVALID_OUTPUT(422, "模型结果未通过画布校验"),
+    CANVAS_AI_CANDIDATE_EXPIRED(410, "候选已过期，可基于当前草稿重新生成"),
+    CANVAS_AI_THREAD_BUSY(409, "当前画布对话仍有任务进行中");
 
     private final int httpStatus;
     @Getter

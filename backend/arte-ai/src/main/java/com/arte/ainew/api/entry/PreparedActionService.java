@@ -92,7 +92,18 @@ public interface PreparedActionService {
 
     enum InvalidReason {INCOMPLETE, INVALID_JSON, SCHEMA_MISMATCH, LIMIT_EXCEEDED}
 
-    sealed interface Output permits WritingText, WritingTitles, WritingOutline {
+    sealed interface Output permits WritingText, WritingTitles, WritingOutline, StructuredData {
+    }
+
+    record StructuredData(JsonNode data) implements Output {
+        public StructuredData {
+            data = Objects.requireNonNull(data).deepCopy();
+        }
+
+        @Override
+        public JsonNode data() {
+            return data.deepCopy();
+        }
     }
 
     record WritingText(String text) implements Output {

@@ -9,6 +9,8 @@ import {useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Tag, Typography} from 'antd';
 import {
   type ClipboardEvent,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -68,6 +70,7 @@ import {
   writeCanvasClipboard,
 } from './extension/canvas/ArticleCanvasWorkspace';
 import type {CanvasKind} from '@/services/arte-article/canvas';
+import {whiteboardPrototypeKey} from './extension/canvas/whiteboardPrototype';
 import {ArticleEditorMode} from './extension/articleEditorMode';
 import {MyKeyboardShortcuts} from './extension/MyKeyboardShortcuts';
 import {trackArticleUploadPosition} from './extension/articleUploadPosition';
@@ -132,6 +135,9 @@ import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
 import {ArticleAttachmentCoverModal} from './ArticleAttachmentCover';
 import editorStyles from './components/editor/RichTextArea.less';
 
+const ArticleWhiteboardPrototype = lazy(() => import('./extension/canvas/ArticleWhiteboardPrototype')
+  .then(module => ({default: module.ArticleWhiteboardPrototype})));
+
 export interface ArticleWritingEditorProps {
   detail: ArticleDetail;
   subjectId: string;
@@ -144,6 +150,8 @@ export interface ArticleWritingEditorProps {
   publicTags?: boolean;
   collaboration?: boolean;
   canvasWriting?: boolean;
+  canvasHandwriting?: boolean;
+  canvasAi?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
   aiSharedChat?: boolean;
@@ -207,7 +215,8 @@ export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
     <Alert type="warning" title="此文章使用更新的正文格式，请升级编辑器后打开。"/>
   </div>;
   if (!decided && detail.editable && entries.length) return <div className="p-5">
-    <Alert type="info" title="发现本地写作记录" description="恢复时会先核对原操作和文章版本。"/>
+    <Alert type="info" title="发现本地写作记录"
+           description="恢复时会核对原操作和文章版本；如基准已过期，可确认按恢复后的当前内容保存。"/>
     {recoveryError && <Alert type="warning" title={recoveryError}/>}
     <Space wrap className="mt-3">
       {entries.map(entry => <Button key={entry.key} disabled={recoveryBusy} onClick={() => void recover(entry)}>
@@ -242,6 +251,8 @@ function EditorSession({
                          publicTags,
                          collaboration,
                          canvasWriting,
+                         canvasHandwriting,
+                         canvasAi,
                          keywordSearch,
                          aiWriting,
                          aiSharedChat,
@@ -295,6 +306,7 @@ function EditorSession({
   const mode = modeAllowed ? selectedMode : highestMode;
   const editing = mode === 'edit';
   const [format, setFormat] = useState<'rich' | 'markdown' | 'split'>(recovered?.value.markdown ? 'split' : 'rich');
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const markdown = model.markdown?.text ?? derivedMarkdown;
   const markdownDirty = !!model.markdown;
   const [history, setHistory] = useState<RevisionSummary[]>();
@@ -312,7 +324,8 @@ function EditorSession({
   const [sharingOpen, setSharingOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const saveRef = useRef(writing.save);
-  saveRef.current = writing.save;
+  const currentSaveOpen = useRef(false);
+  const [currentSaveBusy, setCurrentSaveBusy] = useState(false);
   const pasteFiles = useRef<(files: File[], position?: number) => void>(() => undefined);
   const pasteReferences = useRef<(view: EditorView, slice: Slice, selection: Selection) => boolean>(() => false);
   const openImageAt = useRef<(range?: Range) => void>(() => undefined);
@@ -329,6 +342,8 @@ function EditorSession({
     return true;
   };
   const openCanvasAt = useRef<(type: CanvasKind, range?: Range) => void>(() => undefined);
+  const openCanvasAiAt = useRef<(type: 'drawio' | 'mindmap', range?: Range) => void>(() => undefined);
+  const openWhiteboardAt = useRef<(range?: Range) => void>(() => undefined);
   const canvasClipboard = useRef<{
     copy: (view: EditorView, data: DataTransfer) => boolean;
     paste: (clip: CanvasClipboard) => void;
@@ -342,9 +357,12 @@ function EditorSession({
     }), SlashCommand.configure({
       suggestion: getSuggestions(false, range => openImageAt.current(range), {
         enabled: () => slashAiEnabled.current, open: range => slashAi.current(range),
-      }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined),
+        }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined,
+        range => openWhiteboardAt.current(range), canvasHandwriting ? '手绘白板' : '手绘白板原型',
+        canvasWriting && canvasAi ? (type, range) => openCanvasAiAt.current(type, range) : undefined),
     })] : base;
-  }, [classicLayout, !!collaboration, !!canvasWriting, target.scope.tenantId, target.scope.workspaceId]);
+  }, [classicLayout, !!collaboration, !!canvasWriting, !!canvasHandwriting,
+    canvasAi, target.scope.tenantId, target.scope.workspaceId]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
     target.scope.workspaceId, target.articleId])}`;
   const scrollKey = `${positionKey}:scroll`;
@@ -567,6 +585,46 @@ function EditorSession({
       setUiError('无法读取编辑基准，本地内容已保留');
     }
   };
+
+  const requestSave = async () => {
+    if (status !== 'conflict' || model.draft || model.pending) return writing.save();
+    if (!canWrite || versionOpen || currentSaveOpen.current) return false;
+    currentSaveOpen.current = true;
+    setCurrentSaveBusy(true);
+    let opened = false;
+    try {
+      const credential = currentAiCredential();
+      const fresh = await getWritingArticle(target);
+      if (credential !== currentAiCredential()) return false;
+      if (!fresh.editable || fresh.article.articleId !== target.articleId
+        || fresh.article.scope.tenantId !== target.scope.tenantId || fresh.article.scope.workspaceId !== target.scope.workspaceId
+        || !supportsArticleSchema(fresh.document.schemaVersion)) throw new Error('无法核对当前文章或已无编辑权限，当前内容已保留。');
+      confirm.confirm({
+        title: '按当前内容保存', okText: '保存当前内容', cancelText: '继续编辑',
+        content: <div className="space-y-2">
+          <p>将编辑器当前的标题和正文保存为新的正式修订。</p>
+          <p>已核对服务端版本
+            v{fresh.article.articleVersion}（修订 {fresh.article.revisionNo}）。保存后以当前内容为准，原内容仍可在版本历史中查看。</p>
+          <p>如果确认期间服务端再次更新，本次保存会停止并保留当前内容。</p>
+        </div>,
+        onOk: () => writing.saveCurrentContent(fresh),
+        afterClose: () => {
+          currentSaveOpen.current = false;
+          setCurrentSaveBusy(false);
+        },
+      });
+      opened = true;
+    } catch (failure) {
+      setUiError(failure instanceof Error ? failure.message : '无法核对最新版本，当前内容已保留，请重试。');
+    } finally {
+      if (!opened) {
+        currentSaveOpen.current = false;
+        setCurrentSaveBusy(false);
+      }
+    }
+    return false;
+  };
+  saveRef.current = requestSave;
 
   const showDrafts = async () => {
     try {
@@ -1007,7 +1065,10 @@ function EditorSession({
   const readRevision = model.draft?.draftRevision ?? model.revisionNo;
   const draftId = model.draft?.draftId;
   const canvasWorkspace = useArticleCanvasWorkspace({
-    editor, enabled: !!canvasWriting, editable: !!canvasWriting && canWrite && format !== 'markdown' && !versionOpen,
+    editor,
+    enabled: !!canvasWriting,
+    aiEnabled: !!canvasAi,
+    editable: !!canvasWriting && canWrite && format !== 'markdown' && !versionOpen,
     subjectId, target, articleVersion: model.articleVersion,
     branch: draftId ? {kind: 'DRAFT', draftId, revisionNo: readRevision} : {kind: 'FORMAL', revisionNo: readRevision},
     reserve: writing.acquireCanvasWrite, applied: writing.acceptCanvasCommit,
@@ -1016,6 +1077,17 @@ function EditorSession({
     if (!canvasWorkspace.context.editable || !editor?.isEditable) return;
     if (range) editor.chain().focus().deleteRange(range).run();
     canvasWorkspace.openNew(type);
+  };
+  openCanvasAiAt.current = (type, range) => {
+    if (!canvasWorkspace.context.editable || !editor?.isEditable || !canvasAi) return;
+    if (range) editor.chain().focus().deleteRange(range).run();
+    canvasWorkspace.openNew(type, true);
+  };
+  openWhiteboardAt.current = range => {
+    if (!canWrite || format === 'markdown' || versionOpen || !editor?.isEditable) return;
+    if (range) editor.chain().focus().deleteRange(range).run();
+    if (canvasHandwriting && canvasWriting) canvasWorkspace.openNew('whiteboard');
+    else setWhiteboardOpen(true);
   };
   canvasClipboard.current = {
     copy(view, data) {
@@ -1635,6 +1707,10 @@ function EditorSession({
     ...(canvasWriting ? [
       {key: 'drawio', label: 'Draw.io', onClick: () => openCanvasAt.current('drawio')},
       {key: 'mindmap', label: '思维导图', onClick: () => openCanvasAt.current('mindmap')},
+      ...(canvasAi ? [
+        {key: 'drawio-ai', label: 'Draw.io AI 绘图', onClick: () => openCanvasAiAt.current('drawio')},
+        {key: 'mindmap-ai', label: '思维导图 AI 绘图', onClick: () => openCanvasAiAt.current('mindmap')},
+      ] : []),
       {key: 'canvas-recovery', label: '导入画布或恢复副本', onClick: canvasWorkspace.importSource},
       {key: 'canvas-drafts', label: '画布草稿', onClick: () => void canvasWorkspace.openDrafts()},
       {key: 'canvas-paste', label: '粘贴画布副本', onClick: () => void canvasWorkspace.paste()},
@@ -1643,6 +1719,11 @@ function EditorSession({
       label: '画布数据',
       onClick: () => editor.chain().focus().insertCanvasBlock({canvasType: 'drawio'}).run()
     }]),
+    {
+      key: 'whiteboard-prototype',
+      label: canvasHandwriting ? '手绘白板' : '手绘白板原型',
+      onClick: () => openWhiteboardAt.current()
+    },
     {key: 'image', label: '插入图片', onClick: () => openImageAt.current()},
     ...(['audio', 'video', 'link'] as const).map((type, index) =>
       ({
@@ -1711,6 +1792,9 @@ function EditorSession({
     {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>
       {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
+      {status === 'conflict' && !model.draft && !model.pending && <Button type="primary" loading={currentSaveBusy}
+                                                                          disabled={!canWrite || versionOpen}
+                                                                          onClick={() => void requestSave()}>按当前内容保存</Button>}
       <Button onClick={() => void compareRemote()}>对比服务端版本</Button>
       <Button onClick={() => void compareBase()}>对比编辑基准</Button>
       {status === 'conflict' && <Button
@@ -1729,11 +1813,20 @@ function EditorSession({
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented) {
         event.preventDefault();
-        if (canWrite && !versionOpen) void writing.save();
+        if (canWrite && !versionOpen) void saveRef.current();
       }
     }}>
     {modalContext}
     {canvasWorkspace.ui}
+    {whiteboardOpen && canWrite && format !== 'markdown' && !versionOpen && <Suspense
+      fallback={<Modal open footer={null} title="手绘白板原型"
+                       onCancel={() => setWhiteboardOpen(false)}>正在加载白板…</Modal>}>
+      <ArticleWhiteboardPrototype key={whiteboardPrototypeKey(subjectId, tenantId, workspaceId, articleId, draftId)}
+                                  draftKey={whiteboardPrototypeKey(subjectId, tenantId, workspaceId, articleId, draftId)}
+                                  preferenceKey={`arte-article-whiteboard-finger:${subjectId}`}
+                                  articleAnchor={editor?.view.dom}
+                                  onClose={() => setWhiteboardOpen(false)}/>
+    </Suspense>}
     {quickAllowed && quick.entry && (quick.entry.task !== 'WRITE_AT_CURSOR' || slashCardHost) &&
       <ArticleQuickAiCard key={JSON.stringify(quick.entry)} ai={quick}
                           container={slashAnchorId ? slashCardHost : undefined}
@@ -1752,12 +1845,13 @@ function EditorSession({
                              format={format} onFormat={selectFormat} markdown={markdown} markdownDirty={markdownDirty}
                              onMarkdown={setMarkdownText} onMarkdownPaste={pasteMarkdownFiles}
                              onApplyMarkdown={applyMarkdown} onResetMarkdown={resetMarkdown}
-                             onLeave={backHome} onSave={() => void writing.save()}
+                               onLeave={backHome} onSave={() => void saveRef.current()}
                                hasCover={!!(currentDetail.metadata.cover || currentDetail.metadata.coverAttachmentId)}
                                coverDisabled={!canWrite || !clean}
                                onCover={editing && currentDetail.editable && !model.draft
                                  ? () => setCoverOpen(true) : undefined}
                                onInsertImage={canInsertImage ? () => openImageAt.current() : undefined}
+                               insertItems={insertMenu}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                                onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
                                quickTasks={quickAllowed ? Object.entries(quickTaskLabels)
@@ -1979,8 +2073,8 @@ function EditorSession({
           {editing ? '阅读模式' : '编辑模式'}
         </Button>}
       {detail.editable &&
-        <Button type="primary" loading={status === 'saving'} disabled={markdownDirty || status === 'conflict'}
-                onClick={() => void writing.save()}>立即保存</Button>}
+        <Button type="primary" loading={status === 'saving' || currentSaveBusy} disabled={markdownDirty}
+                onClick={() => void saveRef.current()}>立即保存</Button>}
     </Space>
     <Input value={model.title} aria-label="文章标题" placeholder="未命名文章" maxLength={500}
            readOnly={!canWrite || !!model.draft} onChange={event => writing.edit(model.json, event.target.value)}/>

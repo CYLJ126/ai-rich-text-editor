@@ -41,6 +41,15 @@ public final class ArticleFailure extends RuntimeException {
         return new ArticleFailure(ArticleErrorCode.INVALID_DOCUMENT, new DocumentIssue(List.copyOf(path), reason));
     }
 
+    public static ArticleFailure invalidCanvas(String path) {
+        return new ArticleFailure(ArticleErrorCode.CANVAS_INVALID_SOURCE,
+                new DocumentIssue(List.of(), "白板内容无效：" + path));
+    }
+
+    public static ArticleFailure invalidCanvasAi(String path, String reason) {
+        return new ArticleFailure(ArticleErrorCode.CANVAS_AI_INVALID_OUTPUT, new DocumentIssue(List.of(), path + "：" + reason));
+    }
+
     /**
      * 正文中从一开始计数的子节点路径，以及不含正文原文的校验说明。
      */

@@ -56,6 +56,8 @@ function ArticleWritingContent({
     governance?: boolean;
     collaboration?: boolean;
     canvasWriting?: boolean;
+    canvasHandwriting?: boolean;
+    canvasAi?: boolean;
     keywordSearch?: boolean;
     esProjection?: boolean;
     subjectId?: string;
@@ -96,6 +98,8 @@ function ArticleWritingContent({
             governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
             canvasWriting: capabilities.data.capabilities.canvasWriting,
+            canvasHandwriting: capabilities.data.capabilities.canvasHandwriting,
+            canvasAi: capabilities.data.capabilities.canvasAi || capabilities.data.capabilities.canvasAiHistory,
             keywordSearch: capabilities.data.capabilities.keywordSearch,
             esProjection: capabilities.data.capabilities.esProjection,
             subjectId: session.data.subjectId,
@@ -159,6 +163,8 @@ function ArticleWritingContent({
       governance={!!entry.governance}
       collaboration={!!entry.collaboration}
       canvasWriting={!!entry.canvasWriting}
+      canvasHandwriting={!!entry.canvasHandwriting}
+      canvasAi={!!entry.canvasAi}
       keywordSearch={!!entry.keywordSearch}
       esProjection={!!entry.esProjection}
       router={router}

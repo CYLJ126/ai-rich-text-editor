@@ -353,24 +353,42 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
 
 const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void,
                         articleAi?: { enabled: () => boolean; open: (range: Range) => void },
-                        articleCanvas?: (type: 'drawio' | 'mindmap', range: Range) => void): SuggestionType => {
+                        articleCanvas?: (type: 'drawio' | 'mindmap', range: Range) => void,
+                        articleWhiteboard?: (range: Range) => void,
+                        whiteboardTitle = '手绘白板原型',
+                        canvasAi?: (type: 'drawio' | 'mindmap', range: Range) => void): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
-      const items = articleAi?.enabled() ? [{
+      const base = articleAi?.enabled() ? [{
         ...list[0], title: 'AI 任务', keywords: ['ai', '写作', '提问'],
         description: '在正文中提问或生成内容',
         command: ({range}: { range: Range }) => articleAi.open(range),
       }, ...list.slice(1)] : list;
+      const items: CommandSuggestionItem[] = canvasAi ? [...base, ...(['drawio', 'mindmap'] as const).map(type => ({
+        id: `${type}-ai`,
+        title: type === 'drawio' ? 'Draw.io AI 绘图' : '思维导图 AI 绘图',
+        description: '描述需求，预检资料后生成可编辑候选',
+        keywords: ['ai', type, '绘图', '生成', type === 'drawio' ? '流程图' : '思维导图'],
+        icon: SparklesIcon,
+        command: ({range}: { range: Range }) => canvasAi(type, range),
+      }))] : base;
       const filterFun = (item: CommandSuggestionItem) => {
-        if (articleCanvas && item.id === 'whiteboard') return false;
-        if (!includeAiWriter && item.id === 'aiWriter' && items === list) return false;
-        return [item.title, ...item.keywords].some((value) =>
+        if (articleCanvas && item.id === 'whiteboard' && !articleWhiteboard) return false;
+        if (!includeAiWriter && item.id === 'aiWriter' && !articleAi?.enabled()) return false;
+        return [item.title, ...item.keywords, ...(item.id === 'whiteboard' && articleWhiteboard ? ['手绘', '白板'] : [])].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );
       };
       return items.filter(filterFun).map(item => {
         const type = item.id;
+        if (type === 'whiteboard' && articleWhiteboard) return {
+          ...item,
+          title: whiteboardTitle,
+          description: whiteboardTitle === '手绘白板原型' ? '手写、图形和文字；保存在本机，可下载继续编辑' : '绘制后保存到文章，支持图片素材和持久预览',
+          keywords: [...item.keywords, '手绘', '白板'],
+          command: ({range}: { range: Range }) => articleWhiteboard(range)
+        };
         if (!articleCanvas || (type !== 'drawio' && type !== 'mindmap')) return item;
         return {...item, command: ({range}: { range: Range }) => articleCanvas(type, range)};
       });

@@ -75,6 +75,7 @@ class ArticleCanvasServiceTest {
             var allowed = new AtomicBoolean(true);
             when(decision.allowed()).thenAnswer(call -> allowed.get());
             when(access.check(any(), any())).thenReturn(decision);
+            when(access.batchCheck(any(), anyList())).thenAnswer(call -> call.<List<?>>getArgument(1).stream().map(ignored -> decision).toList());
             var guard = mock(WorkspaceWriteGuard.class);
             when(guard.inCurrentTransaction(any(), anyList(), any())).thenAnswer(call -> {
                 if (!allowed.get()) throw new ArticleFailure(ACCESS_DENIED);
@@ -191,6 +192,31 @@ class ArticleCanvasServiceTest {
             var personalDocument = articles.draft(target, privateDraft.draftId(), "author", false).orElseThrow().document();
             assertEquals(CANVAS_SCHEMA_VERSION, personalDocument.schemaVersion());
             assertTrue(personalDocument.canonicalJson().contains("私有草稿文字"));
+
+            ArticleCanvasService whiteboards = new ArticleCanvasService(data, articles, writing, codec, commands, tx, receipts, true, true, null);
+            Branch copiedBranch = new Branch("FORMAL", 2, null);
+            Position whiteboardPosition = whiteboards.get(actor, location(other, copiedBranch, "anchor")).targetNode();
+            String whiteboard = ArticleWhiteboardSource.empty();
+            DraftReceipt whiteboardDraft = save(whiteboards, actor, other, copiedBranch, whiteboardPosition, "whiteboard", whiteboard);
+            Commit whiteboardCommit = new Commit(other.scope(), other.articleId(), copiedBranch, whiteboardPosition,
+                    whiteboardDraft.canvasDraftId(), whiteboardDraft.canvasDraftVersion(), 2L, null);
+            CommitReceipt savedWhiteboard = whiteboards.commit(actor, meta("whiteboard"), whiteboardCommit).value();
+            Location whiteboardLocation = location(other, new Branch("FORMAL", savedWhiteboard.revisionNo(), null), savedWhiteboard.nodeId());
+            assertEquals("whiteboard", whiteboards.get(actor, whiteboardLocation).version().canvasType());
+            assertTrue(whiteboards.source(actor, whiteboardLocation, savedWhiteboard.version().canvasId(),
+                    savedWhiteboard.version().canvasVersionId()).source().contains("arte-whiteboard-v1"));
+            assertTrue(new String(whiteboards.nativeSource(actor, whiteboardLocation, savedWhiteboard.version().canvasId(),
+                    savedWhiteboard.version().canvasVersionId()), StandardCharsets.UTF_8).contains("excalidraw"));
+            whiteboards.putPreview(actor, whiteboardLocation, savedWhiteboard.version().canvasId(), savedWhiteboard.version().canvasVersionId(), 1, "thumbnail", image.toByteArray());
+            assertEquals("READY", whiteboards.preview(actor, whiteboardLocation, savedWhiteboard.version().canvasId(), savedWhiteboard.version().canvasVersionId(), 1, "thumbnail").state());
+            assertEquals(CAPABILITY_NOT_READY, assertThrows(ArticleFailure.class, () -> save(service, actor, other,
+                    new Branch("FORMAL", savedWhiteboard.revisionNo(), null), whiteboards.get(actor, whiteboardLocation).targetNode(), "whiteboard", whiteboard)).code());
+
+            String aiDdl = Files.readString(Path.of("scripts/arte-article-ac11-b2-canvas-ddl-mysql.sql"));
+            aiDdl = aiDdl.substring(aiDdl.indexOf("create table if not exists arte_article_canvas_ai_material"))
+                    .replace(" character set ascii collate ascii_bin", "").replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1");
+            ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(aiDdl.getBytes(StandardCharsets.UTF_8)));
+            ArticleCanvasAiFlowFixture.exercise(context, tx, service, writing, commands, actor, other, clock, allowed);
 
             var disabled = new ArticleCanvasService(data, articles, writing, codec, commands, tx, receipts, false);
             assertEquals("READY", disabled.preview(actor, firstLocation, fixedVersion.canvasId(),

@@ -26,6 +26,8 @@ export default function ArticleWritingPage({
                                              governance,
                                              collaboration,
                                              canvasWriting,
+                                             canvasHandwriting,
+                                             canvasAi,
                                              keywordSearch,
                                              esProjection,
                                              aiWriting,
@@ -47,6 +49,8 @@ export default function ArticleWritingPage({
   automationAgent?: boolean;
   collaboration: boolean;
   canvasWriting?: boolean;
+  canvasHandwriting?: boolean;
+  canvasAi?: boolean;
   keywordSearch: boolean;
   esProjection: boolean;
   router: ArticleWritingRouter;
@@ -152,6 +156,8 @@ export default function ArticleWritingPage({
           governance,
           collaboration,
           canvasWriting,
+          canvasHandwriting,
+          canvasAi,
           keywordSearch,
           onOpenArticle: open,
           onOpenCopy: async (title, document) => {

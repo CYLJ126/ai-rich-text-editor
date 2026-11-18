@@ -27,6 +27,9 @@ public final class ArticleAiExecutionContext {
     public enum Operation {
         // 发起单次写作动作
         ACTION(Set.of(AdmissionAuthorization.INVOKE)),
+        CANVAS_ACTION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
+        CANVAS_RECOVERY(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
+        CANVAS_READ(Set.of(AdmissionAuthorization.READ)),
         // 登记或推进文章自动化任务
         AUTOMATION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
         // 发起或继续文章 AI 对话
@@ -65,8 +68,8 @@ public final class ArticleAiExecutionContext {
         ExecutionContextRequest request = new ExecutionContextRequest(actual.scope().tenantId(), actual.scope().workspaceId(),
                 operation.scopes, timeout, null, budgetRef, releaseRef, operationKey);
         return switch (operation) {
-            case ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
-            case ACTION_RECEIPT, CHAT_RECEIPT, PREPARED_ACTION_RECEIPT ->
+            case ACTION, CANVAS_ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
+            case ACTION_RECEIPT, CANVAS_READ, CANVAS_RECOVERY, CHAT_RECEIPT, PREPARED_ACTION_RECEIPT ->
                     factory.read(authentication, request, false, work);
         };
     }

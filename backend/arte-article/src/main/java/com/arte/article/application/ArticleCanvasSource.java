@@ -52,7 +52,13 @@ final class ArticleCanvasSource {
         if (bytes.length > MAX_SOURCE) throw new ArticleFailure(LIMIT_EXCEEDED);
         if (!ArticleAnchors.digest(bytes).equals(source.sourceDigest())) throw invalid();
         try {
-            List<String> pages = "drawio".equals(source.canvasType()) ? drawio(source.source()) : mindmap(source.source());
+            List<String> pages;
+            if ("whiteboard".equals(source.canvasType())) {
+                ArticleWhiteboardSource.validate(source.source());
+                pages = List.of("手绘白板");
+            } else {
+                pages = "drawio".equals(source.canvasType()) ? drawio(source.source()) : mindmap(source.source());
+            }
             if (source.coverPage() > pages.size()) throw invalid();
             return pages;
         } catch (ArticleFailure failure) {

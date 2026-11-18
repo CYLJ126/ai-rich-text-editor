@@ -10,6 +10,18 @@ import {
   type CanvasSource,
 } from '@/services/arte-article/canvas';
 import type {ArticleTarget} from '@/services/arte-article/writing';
+import type {BinaryFiles} from '@excalidraw/excalidraw/types';
+import type {CanvasEditorView} from './canvasEditorAdapter';
+import {canonicalWhiteboard, fileDataUrl, parseWhiteboardSource} from './whiteboardSource';
+import type {WhiteboardNative} from './whiteboardPrototype';
+import {parseWhiteboard} from './whiteboardPrototype';
+import type {
+  CanvasAiAdoption,
+  CanvasAiDraft,
+  CanvasAiInputs,
+  CanvasAiOperation,
+  CanvasAiPending
+} from '@/services/arte-article/canvasAi';
 
 const MAX_SOURCE = 4 * 1024 * 1024;
 const MAX_PACKAGE = 24 * 1024 * 1024;
@@ -25,6 +37,18 @@ export interface CanvasWork extends ArticleTarget {
   coverPage: number;
   viewPage?: number;
   viewZoom?: number;
+  whiteboardFiles?: BinaryFiles;
+  whiteboardView?: CanvasEditorView;
+  whiteboardNative?: WhiteboardNative;
+  prototypeMigrationKey?: string;
+  openAi?: boolean;
+  ai?: {
+    operation?: CanvasAiOperation;
+    targetDraft?: CanvasAiDraft;
+    pending?: CanvasAiPending;
+    adoption?: CanvasAiAdoption;
+    inputs?: CanvasAiInputs
+  };
   receipt?: CanvasDraftReceipt;
   pending?: { key: string; request: CanvasCommitRequest };
   pendingSync?: { key: string; request: CanvasDraftRequest };
@@ -33,11 +57,50 @@ export interface CanvasWork extends ArticleTarget {
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('arte-article-canvas', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('drafts');
-    request.onsuccess = () => resolve(request.result);
+    const request = indexedDB.open('arte-article-canvas', 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('drafts')) request.result.createObjectStore('drafts');
+      if (!request.result.objectStoreNames.contains('leases')) request.result.createObjectStore('leases');
+    };
+    let blocked = false;
+    request.onsuccess = () => {
+      if (blocked) request.result.close(); else resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('本机草稿库正在升级，请关闭其他文章标签页后重试。'));
+    };
   });
+}
+
+/** 跨标签页的单写租约；同一 IndexedDB 写事务内比较和续租，局域网 HTTP 同样可用。 */
+export async function canvasEditorLease(key: string, owner: string, release = false): Promise<boolean> {
+  const db = await database();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction('leases', 'readwrite');
+      const store = transaction.objectStore('leases');
+      const request = store.get(key);
+      let acquired = false;
+      request.onsuccess = () => {
+        const previous = request.result as { owner: string; expires: number } | undefined;
+        if (release) {
+          if (previous?.owner === owner) store.delete(key);
+          return;
+        }
+        if (!previous || previous.owner === owner || previous.expires <= Date.now()) {
+          store.put({owner, expires: Date.now() + 30000}, key);
+          acquired = true;
+        }
+      };
+      transaction.oncomplete = () => resolve(acquired);
+      transaction.onerror = () => reject(transaction.error ?? new Error('无法取得本机编辑资格。'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('本机编辑资格已失效。'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 async function withDrafts<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -93,24 +156,70 @@ export function saveCanvasFile(blob: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const sourcePath = (type: CanvasKind) => type === 'drawio' ? 'source/diagram.drawio' : 'source/mindmap.json';
+const sourcePath = (type: CanvasKind) => type === 'drawio' ? 'source/diagram.drawio' : type === 'whiteboard' ? 'source/whiteboard.json' : 'source/mindmap.json';
 
 export async function createCanvasRecovery(work: CanvasWork): Promise<Blob> {
+  if (work.canvasType === 'whiteboard' && work.whiteboardNative) {
+    const assets = [];
+    for (const [fileId, file] of Object.entries(work.whiteboardNative.files)) {
+      const blob = await (await fetch(file.dataURL)).blob();
+      assets.push({
+        fileId, attachmentId: 'local-' + fileId.slice(0, 58), mediaType: file.mimeType, size: blob.size,
+        sha256: await canvasDigest(new Uint8Array(await blob.arrayBuffer()))
+      });
+    }
+    work = {
+      ...work,
+      source: canonicalWhiteboard(work.whiteboardNative, assets),
+      whiteboardFiles: work.whiteboardNative.files
+    };
+  }
   const source = await canvasSource(work);
   const bytes = new TextEncoder().encode(source.source);
   const zip = new JSZip();
   const path = sourcePath(work.canvasType);
   zip.file(path, bytes, {createFolders: false});
-  zip.file('manifest.json', JSON.stringify({
-    format: 'arte-canvas-recovery', version: 1, canvasType: work.canvasType, title: work.title,
+  const assets: (CanvasRecoveryAsset & { present: boolean })[] = [];
+  let expanded = bytes.length;
+  if (work.canvasType === 'whiteboard') {
+    for (const asset of parseWhiteboardSource(work.source).assets) {
+      const file = work.whiteboardFiles?.[asset.fileId];
+      if (file) {
+        const blob = await (await fetch(file.dataURL)).blob();
+        if (blob.size !== asset.size || await canvasDigest(new Uint8Array(await blob.arrayBuffer())) !== asset.sha256) throw new Error(`素材 ${asset.fileId} 校验失败。`);
+        zip.file(`assets/${asset.sha256}`, await blob.arrayBuffer(), {createFolders: false});
+        expanded += blob.size;
+        if (expanded > MAX_PACKAGE) throw new Error('恢复包展开后超过 24 MiB，请先下载原生源文件。');
+      }
+      assets.push({
+        ref: asset.fileId,
+        name: asset.fileId,
+        mediaType: asset.mediaType,
+        sha256: asset.sha256,
+        size: asset.size,
+        present: !!file
+      });
+    }
+  }
+  const manifest = JSON.stringify({
+    format: 'arte-canvas-recovery',
+    version: work.canvasType === 'whiteboard' ? 2 : 1,
+    canvasType: work.canvasType,
+    title: work.title,
     exportedAt: new Date().toISOString(), coverPage: work.coverPage,
     source: {
       path, size: bytes.length, sha256: source.sourceDigest,
       mediaType: work.canvasType === 'drawio' ? 'application/xml' : 'application/json'
     },
     origin: {scope: work.scope, articleId: work.articleId, branch: work.branch, targetNode: work.position},
-    view: {page: work.viewPage ?? work.coverPage, zoom: work.viewZoom}, assets: [],
-  }));
+    view: work.canvasType === 'whiteboard' ? work.whiteboardView : {
+      page: work.viewPage ?? work.coverPage,
+      zoom: work.viewZoom
+    },
+    assets,
+  });
+  if (expanded + new TextEncoder().encode(manifest).length > MAX_PACKAGE) throw new Error('恢复包展开后超过 24 MiB，请下载原生源文件。');
+  zip.file('manifest.json', manifest);
   const file = await zip.generateAsync({type: 'blob', compression: 'DEFLATE'});
   if (file.size > MAX_PACKAGE) throw new Error('恢复包超过 24 MiB。');
   return file;
@@ -123,6 +232,8 @@ export interface CanvasImport {
   coverPage: number;
   viewPage?: number;
   viewZoom?: number;
+  whiteboardFiles?: BinaryFiles;
+  whiteboardView?: CanvasEditorView;
   origin?: ArticleTarget & { branch: CanvasBranch; targetNode: CanvasPosition };
   missing: CanvasRecoveryAsset[];
 }
@@ -146,6 +257,18 @@ export async function repairCanvasAsset(imported: CanvasImport, asset: CanvasRec
   if (file.size !== asset.size || file.size > MAX_PACKAGE) throw new Error('补选的素材大小不匹配。');
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (await canvasDigest(bytes) !== asset.sha256) throw new Error('补选的素材与恢复包摘要不匹配。');
+  if (imported.canvasType === 'whiteboard') return {
+    ...imported, whiteboardFiles: {
+      ...imported.whiteboardFiles,
+      [asset.ref]: {
+        id: asset.ref,
+        mimeType: asset.mediaType,
+        dataURL: await fileDataUrl(file),
+        created: 0
+      } as BinaryFiles[string]
+    },
+    missing: imported.missing.filter(item => item.ref !== asset.ref)
+  };
   return {
     ...imported, source: embeddedAsset(imported.source, asset, bytes),
     missing: imported.missing.filter(item => item.ref !== asset.ref)
@@ -209,7 +332,7 @@ function checkZipDirectory(bytes: ArrayBuffer) {
     const next = offset + 46 + nameSize + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
     if (next > end) throw invalid();
     const name = decoder.decode(new Uint8Array(bytes, offset + 46, nameSize));
-    if (!/^(?:manifest\.json|source\/(?:diagram\.drawio|mindmap\.json)?|assets\/(?:[0-9a-f]{64})?)$/.test(name)
+    if (!/^(?:manifest\.json|source\/(?:diagram\.drawio|mindmap\.json|whiteboard\.json)?|assets\/(?:[0-9a-f]{64})?)$/.test(name)
       || names.has(name)) throw invalid();
     names.add(name);
     offset = next;
@@ -218,6 +341,14 @@ function checkZipDirectory(bytes: ArrayBuffer) {
 }
 
 export async function readCanvasImport(file: File): Promise<CanvasImport> {
+  if (/\.excalidraw$/i.test(file.name)) {
+    if (file.size > 40 * 1024 * 1024) throw new Error('白板原生文件超过 40 MiB。');
+    const native = parseWhiteboard(await file.text(), true);
+    return {
+      canvasType: 'whiteboard', title: file.name.replace(/\.excalidraw$/i, '').slice(0, 200),
+      source: canonicalWhiteboard(native), whiteboardFiles: native.files, coverPage: 1, missing: []
+    };
+  }
   if (file.size > MAX_PACKAGE) throw new Error('恢复包超过 24 MiB。');
   if (!/\.zip$/i.test(file.name)) {
     if (file.size > MAX_SOURCE) throw new Error('画布源文件超过 4 MiB。');
@@ -237,8 +368,8 @@ export async function readCanvasImport(file: File): Promise<CanvasImport> {
   const manifestBytes = await readEntry(manifestFile, 64 * 1024);
   const manifest = JSON.parse(decoder.decode(manifestBytes));
   const {canvasType, source, assets} = manifest;
-  if (manifest.format !== 'arte-canvas-recovery' || manifest.version !== 1 ||
-    (canvasType !== 'drawio' && canvasType !== 'mindmap') || source?.path !== sourcePath(canvasType) ||
+  if (manifest.format !== 'arte-canvas-recovery' || manifest.version !== (canvasType === 'whiteboard' ? 2 : 1) ||
+    !['drawio', 'mindmap', 'whiteboard'].includes(canvasType) || source?.path !== sourcePath(canvasType) ||
     !Array.isArray(assets) || assets.length > 32 || typeof manifest.title !== 'string') {
     throw new Error('恢复包清单无效。');
   }
@@ -249,13 +380,14 @@ export async function readCanvasImport(file: File): Promise<CanvasImport> {
   const allowed = new Set(['manifest.json', source.path, 'source/', 'assets/']);
   let remaining = MAX_PACKAGE - manifestBytes.length - bytes.length;
   let restored = decoder.decode(bytes);
+  const files: BinaryFiles = {};
   const missing: CanvasRecoveryAsset[] = [];
   const refs = new Set<string>();
   for (const asset of assets) {
     if (typeof asset?.name !== 'string' || typeof asset.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.present !== 'boolean'
-      || typeof asset.ref !== 'string' || asset.ref.length < 6 || asset.ref.length > 1024 || refs.has(asset.ref)
-      || !['image/png', 'image/jpeg', 'image/gif'].includes(asset.mediaType)
+      || typeof asset.ref !== 'string' || (canvasType === 'whiteboard' ? !/^[A-Za-z0-9_-]{1,64}$/.test(asset.ref) : asset.ref.length < 6 || asset.ref.length > 1024) || refs.has(asset.ref)
+      || !(canvasType === 'whiteboard' ? ['image/png', 'image/jpeg'] : ['image/png', 'image/jpeg', 'image/gif']).includes(asset.mediaType)
       || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > MAX_PACKAGE) {
       throw new Error('画布素材清单无效。');
     }
@@ -268,8 +400,17 @@ export async function readCanvasImport(file: File): Promise<CanvasImport> {
       const data = await readEntry(entry, remaining);
       remaining -= data.length;
       if (data.length !== asset.size || await canvasDigest(data) !== asset.sha256) throw new Error('画布素材校验失败。');
-      restored = embeddedAsset(restored, asset, data);
+      if (canvasType === 'whiteboard') files[asset.ref] = {
+        id: asset.ref, mimeType: asset.mediaType,
+        dataURL: await fileDataUrl(new Blob([Uint8Array.from(data)], {type: asset.mediaType})), created: 0
+      } as BinaryFiles[string];
+      else restored = embeddedAsset(restored, asset, data);
     }
+  }
+  if (canvasType === 'whiteboard') {
+    const declared = parseWhiteboardSource(restored).assets;
+    if (declared.length !== assets.length || declared.some(item => !assets.some(asset => asset.ref === item.fileId
+      && asset.size === item.size && asset.sha256 === item.sha256 && asset.mediaType === item.mediaType))) throw new Error('白板源文件与素材清单不一致。');
   }
   if (Object.values(zip.files).some(entry => !allowed.has(entry.name) ||
     (!entry.dir && entry.unsafeOriginalName !== undefined && entry.unsafeOriginalName !== entry.name))) {
@@ -285,5 +426,6 @@ export async function readCanvasImport(file: File): Promise<CanvasImport> {
     viewZoom: typeof manifest.view?.zoom === 'number' && manifest.view.zoom >= 0.05 && manifest.view.zoom <= 8
       ? manifest.view.zoom : undefined,
     missing,
+    ...(canvasType === 'whiteboard' ? {whiteboardFiles: files, whiteboardView: manifest.view} : {}),
   };
 }

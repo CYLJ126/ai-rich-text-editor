@@ -84,7 +84,7 @@ public final class ArticleCanvas {
 
     public record Source(String canvasType, String title, String source, String sourceDigest, int coverPage) {
         public Source {
-            if (!Set.of("drawio", "mindmap").contains(canvasType) || source == null || title == null
+            if (!Set.of("drawio", "mindmap", "whiteboard").contains(canvasType) || source == null || title == null
                     || title.length() > 200 || coverPage < 1)
                 throw new IllegalArgumentException("invalid canvas source");
             digest(sourceDigest);
@@ -144,7 +144,11 @@ public final class ArticleCanvas {
         }
     }
 
-    public record DraftReceipt(String canvasDraftId, long canvasDraftVersion, String sourceDigest, Instant updatedAt) {
+    public record DraftReceipt(String canvasDraftId, long canvasDraftVersion, String sourceDigest, Instant updatedAt,
+                               String canonicalSource) {
+        public DraftReceipt(String canvasDraftId, long canvasDraftVersion, String sourceDigest, Instant updatedAt) {
+            this(canvasDraftId, canvasDraftVersion, sourceDigest, updatedAt, null);
+        }
     }
 
     public record DraftSummary(DraftReceipt receipt, Position targetNode, long baseRevision, String canvasType,

@@ -8,7 +8,7 @@ import {storageKey, writeValue} from '@/features/ainew/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
-import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import {ARTICLE_SCHEMA, articleRecoveryKey} from '@/services/arte-article/contract';
 import {
   type Anchor,
   collaborationWrite,
@@ -93,6 +93,12 @@ vi.mock('@monaco-editor/react', async () => {
 });
 
 vi.mock('@umijs/max', () => ({request: vi.fn(), history: {listen: vi.fn()}, useModel: () => ({})}));
+vi.mock('./extension/canvas/ArticleWhiteboardPrototype', () => ({
+  ArticleWhiteboardPrototype: ({onClose}: { onClose: () => void }) =>
+    <div role="dialog" aria-label="手绘白板原型"><p>本机白板工作区</p>
+      <button onClick={onClose}>返回文章</button>
+    </div>,
+}));
 vi.mock('@/services/arte-ai', async original => ({
   ...await original<typeof import('@/services/arte-ai')>(),
   discoverChatOptions: vi.fn(async () => ({body: {data: {modelOptions: []}}})),
@@ -178,7 +184,7 @@ const attachmentTable = {
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
                      organization = false, publicTags = false, queryClient = new QueryClient(), aiSharedChat = false,
-                     keywordSearch = false) {
+                     keywordSearch = false, canvasWriting = false) {
   return <QueryClientProvider client={queryClient}><LayoutMenuContextProvider>
     <ArticleSidebarLayout viewingArticle navigation={navigation}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
@@ -186,6 +192,7 @@ function articlePage(articleId: string, collaboration: boolean, setParams = vi.f
                           collaboration={collaboration}
                           governance aiWriting aiSharedChat={aiSharedChat} automation keywordSearch={keywordSearch}
                           esProjection={false}
+                          canvasWriting={canvasWriting}
                           router={{
                             params: new URLSearchParams({articleId, workspaceId: 'from-list'}),
                             hash: '',
@@ -195,10 +202,10 @@ function articlePage(articleId: string, collaboration: boolean, setParams = vi.f
   </LayoutMenuContextProvider></QueryClientProvider>;
 }
 
-function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = false, organization = false) {
+function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = false, organization = false, canvasWriting = false) {
   vi.mocked(locateWritingArticle).mockResolvedValue({...detail, ...overrides});
   const setParams = vi.fn();
-  render(articlePage('doc', collaboration, setParams, undefined, organization));
+  render(articlePage('doc', collaboration, setParams, undefined, organization, false, undefined, false, false, canvasWriting));
   return setParams;
 }
 
@@ -218,6 +225,95 @@ function addTag(input: HTMLElement, name: string) {
 }
 
 describe('原版文章内容页', () => {
+  it.each([
+    {entry: '保存文章内容', cancel: false}, {entry: '按当前内容保存', cancel: false}, {
+      entry: '按当前内容保存',
+      cancel: true
+    },
+  ])('恢复本地基准后可从「$entry」保存编辑器当前内容（取消=$cancel）', async ({entry, cancel}) => {
+    const local = {
+      instance: 'recover-local', json: {
+        type: 'doc', content: [{
+          type: 'paragraph', attrs: {nodeId: 'local-p'},
+          content: [{type: 'text', text: '恢复的本地内容'}]
+        }]
+      }, title: '恢复的本地标题',
+      articleVersion: 95, revisionNo: 90, generation: 1, dirty: true,
+    };
+    localStorage.setItem(articleRecoveryKey('owner', detail.article.scope, detail.article.articleId, local.instance), JSON.stringify(local));
+    const fresh = {...detail, article: {...detail.article, articleVersion: 96, revisionNo: 91}};
+    vi.mocked(getWritingArticle).mockResolvedValue(fresh);
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'save-restored', status: 1, delivery: 0, resultVersion: 97,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {
+        articleId: detail.article.articleId,
+        articleVersion: 97,
+        revisionNo: 92,
+        contentDigest: 'saved',
+        noChange: false
+      },
+    } as never);
+    openArticle(fresh);
+    fireEvent.click(await screen.findByRole('button', {name: '恢复本地正文 · 基准 v95'}));
+    const paragraph = await screen.findByText('恢复的本地内容');
+    const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    fireEvent.click(await screen.findByRole('button', {name: entry}));
+    const confirmation = within(await screen.findByRole('dialog', {name: '按当前内容保存'}));
+    expect(confirmation.getByText(/服务端版本 v96/)).toBeInTheDocument();
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+    if (cancel) {
+      fireEvent.click(confirmation.getByRole('button', {name: '继续编辑'}));
+      expect(submitArticleWrite).not.toHaveBeenCalled();
+      expect(articleRecoveryEntries('owner', detail.article)[0].value.articleVersion).toBe(95);
+      expect(area.editor.getText()).toBe('恢复的本地内容');
+      return;
+    }
+    act(() => {
+      area.editor.commands.insertContentAt(1, '确认前继续编辑：');
+    });
+    fireEvent.click(confirmation.getByRole('button', {name: '保存当前内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save', body: expect.objectContaining({
+        expectedVersion: 96, title: local.title, document: expect.objectContaining({json: area.editor.getJSON()}),
+      }),
+    })));
+    expect(area.editor.getText()).toContain('确认前继续编辑：恢复的本地内容');
+  });
+
+  it.each([false, true])('经典工具栏插入菜单可打开本机白板原型（后端画布=%s）', async canvasWriting => {
+    openArticle({}, false, false, canvasWriting);
+    await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.click(screen.getByRole('button', {name: /^插入$/}));
+    fireEvent.click(await screen.findByRole('menuitem', {name: '手绘白板原型'}));
+    expect(await screen.findByText('本机白板工作区')).toBeVisible();
+    expect(screen.getByRole('dialog', {name: '手绘白板原型'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '返回文章'}));
+    await waitFor(() => expect(screen.queryByRole('dialog', {name: '手绘白板原型'})).not.toBeInTheDocument());
+    expect(screen.getByText('原来的正文')).toBeVisible();
+  });
+
+  it.each([false, true])('斜杠搜索手绘打开本机白板而不插入占位块（后端画布=%s）', async canvasWriting => {
+    openArticle({}, false, false, canvasWriting);
+    const paragraph = await screen.findByText('原来的正文');
+    const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => {
+      area.editor.commands.insertContentAt(4, '/手绘');
+    });
+    await screen.findByText('手绘白板原型');
+    fireEvent.keyDown(area, {key: 'Enter'});
+    expect(await screen.findByText('本机白板工作区')).toBeVisible();
+    expect(area.editor.getText({blockSeparator: ''})).toBe('原来的正文');
+    expect(JSON.stringify(area.editor.getJSON())).not.toContain('canvasBlock');
+  });
+
+  it('只读文章不提供白板原型插入入口', async () => {
+    openArticle({editable: false});
+    await screen.findByRole('textbox', {name: '文章标题'});
+    expect(screen.queryByRole('button', {name: /^插入$/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', {name: '手绘白板原型'})).not.toBeInTheDocument();
+  });
+
   it('局域网 HTTP 缺少安全上下文 API 时仍能打开文章和编辑器', async () => {
     const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
     vi.stubGlobal('crypto', {getRandomValues});
@@ -1143,7 +1239,14 @@ describe('原版文章内容页', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('修改音频');
     fireEvent.blur(editAudio);
     fireEvent.click(screen.getByRole('button', {name: '编辑模式'}));
-    fireEvent.click(await screen.findByText('修订模式'));
+    // Popover 会保留已隐藏的旧菜单；只操作当前可见实例。
+    let revise: HTMLElement | undefined;
+    await waitFor(() => {
+      const options = screen.getAllByText('修订模式').filter(element => !element.closest('.ant-popover-hidden'));
+      expect(options).toHaveLength(1);
+      revise = options[0];
+    });
+    fireEvent.click(revise!);
     expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(0);
   });
 

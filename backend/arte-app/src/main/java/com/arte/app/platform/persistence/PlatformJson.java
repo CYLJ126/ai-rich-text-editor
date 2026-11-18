@@ -48,6 +48,8 @@ public final class PlatformJson {
                     Map.entry(ArticleWriting.SAVE_RESULT_SCHEMA, ArticleContracts.SaveReceipt.class),
                     Map.entry(ArticleCanvas.DRAFT_RESULT, ArticleCanvas.DraftReceipt.class),
                     Map.entry(ArticleCanvas.COMMIT_RESULT, ArticleCanvas.CommitReceipt.class),
+                    Map.entry(ArticleCanvasAi.OPERATION_RESULT, ArticleCanvasAi.Operation.class),
+                    Map.entry(ArticleCanvasAi.ADOPTION_RESULT, ArticleCanvasAi.Adoption.class),
                     Map.entry(ArticleWriting.DRAFT_RESULT_SCHEMA, ArticleWriting.DraftReceipt.class),
                     Map.entry(ArticleWriting.CHECKPOINT_RESULT_SCHEMA, ArticleWriting.Checkpoint.class),
                     Map.entry(ArticleOrganization.COLLECTION_RESULT, ResourceCollection.class),

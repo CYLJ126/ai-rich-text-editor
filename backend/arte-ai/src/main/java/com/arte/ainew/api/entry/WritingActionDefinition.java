@@ -14,7 +14,33 @@ import java.util.Objects;
  * @since 2026/11/16 11:40 ✾
  */
 public record WritingActionDefinition(DefinitionRef action, String systemTemplate, int maximumCharacters,
-                                      int adjacentTokenLimit, Schema schema) {
+                                      int adjacentTokenLimit, Schema schema, StructuredOutput structuredOutput) {
+
+    public record StructuredOutput(DefinitionRef reference, JsonNode document, boolean enabledForNew,
+                                   String targetRangePrefix) {
+        public StructuredOutput(DefinitionRef reference, JsonNode document) {
+            this(reference, document, true, null);
+        }
+
+        public StructuredOutput {
+            Objects.requireNonNull(reference).requireType("schema");
+            document = Objects.requireNonNull(document).deepCopy();
+            ContractChecks.require(targetRangePrefix == null || targetRangePrefix.matches("[A-Za-z0-9_-]{1,64}"), "Invalid fixed target range prefix");
+        }
+
+        @Override
+        public JsonNode document() {
+            return document.deepCopy();
+        }
+    }
+
+    public WritingActionDefinition(DefinitionRef action, String systemTemplate, int maximumCharacters, int adjacentTokenLimit, Schema schema) {
+        this(action, systemTemplate, maximumCharacters, adjacentTokenLimit, schema, null);
+    }
+
+    public DefinitionRef outputSchema() {
+        return structuredOutput == null ? schema.reference() : structuredOutput.reference();
+    }
 
     private static final String LENGTH = "{{@task.target_chars@}}";
 
@@ -24,7 +50,8 @@ public record WritingActionDefinition(DefinitionRef action, String systemTemplat
     public enum Schema {
         TEXT(OUTPUT_SCHEMA), TITLES(new DefinitionRef("schema", "writing-titles", "1")),
         OUTLINE(new DefinitionRef("schema", "writing-outline", "1")),
-        INLINE_COMPLETION(new DefinitionRef("schema", "writing-inline-completion", "1"));
+        INLINE_COMPLETION(new DefinitionRef("schema", "writing-inline-completion", "1")),
+        STRUCTURED(new DefinitionRef("schema", "structured-data", "1"));
 
         private final DefinitionRef reference;
 
@@ -42,7 +69,7 @@ public record WritingActionDefinition(DefinitionRef action, String systemTemplat
     }
 
     public WritingActionDefinition(DefinitionRef action, String systemTemplate, int maximumCharacters, int adjacentTokenLimit) {
-        this(action, systemTemplate, maximumCharacters, adjacentTokenLimit, Schema.TEXT);
+        this(action, systemTemplate, maximumCharacters, adjacentTokenLimit, Schema.TEXT, null);
     }
 
     public WritingActionDefinition {
@@ -51,6 +78,7 @@ public record WritingActionDefinition(DefinitionRef action, String systemTemplat
         ContractChecks.range(maximumCharacters, "maximumCharacters", 1, 4096);
         ContractChecks.range(adjacentTokenLimit, "adjacentTokenLimit", 0, 100_000);
         Objects.requireNonNull(schema);
+        ContractChecks.require((schema == Schema.STRUCTURED) == (structuredOutput != null), "Structured action requires a fixed output schema");
         ContractChecks.require(!systemTemplate.replace(LENGTH, "").replace(schema.hasCandidates() ? COUNT : LENGTH, "").contains("{{@"),
                 "Unregistered system template placeholder");
     }

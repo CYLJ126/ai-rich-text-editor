@@ -214,4 +214,19 @@ public final class ArticleAttachmentStore {
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), attachment.attachmentId(),
                 kind, reference, version, attachment.nodeId());
     }
+
+    public boolean canvasReferenced(Target target, String attachment) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM arte_article_attachment_link WHERE "
+                        + SCOPE + "article_id=? AND attachment_id=? AND reference_kind IN ('CANVAS_DRAFT','CANVAS_VERSION'))",
+                Boolean.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), attachment));
+    }
+
+    public void clearCanvasLinks(Target target, String kind, String reference, Long keepVersion) {
+        String sql = "DELETE FROM arte_article_attachment_link WHERE " + SCOPE + "article_id=? AND reference_kind=? AND reference_id=?";
+        if (keepVersion == null) {
+            jdbc.update(sql, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference);
+        } else {
+            jdbc.update(sql + " AND reference_version<>?", target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference, keepVersion);
+        }
+    }
 }
