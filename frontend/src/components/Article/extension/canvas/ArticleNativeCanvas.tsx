@@ -7,6 +7,7 @@ import type {BinaryFiles} from '@excalidraw/excalidraw/types';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import type {WhiteboardAsset} from './whiteboardSource';
 import type {WhiteboardNative} from './whiteboardPrototype';
+import {applyCanvasFrameScrollbars} from './canvasScrollbars';
 
 const MindMapEditor = lazy(() => import('./mindmap-editor').then(module => ({default: module.MindMapEditor})));
 const Whiteboard = lazy(() => import('./ArticleWhiteboardCanvas').then(module => ({default: module.ArticleWhiteboardCanvas})));
@@ -100,9 +101,14 @@ export const ArticleNativeCanvas = forwardRef<NativeCanvasHandle, NativeCanvasPr
         }
         if (!value || typeof value !== 'object') return;
         if (value.event === 'init') {
+          const savedZoom = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : undefined;
           post({
             action: 'load', xml: readOnly && page ? singlePage(source, page) : source, autosave: readOnly ? 0 : 1,
-            readOnly: !!readOnly, zoomEvents: !readOnly, ...(zoom !== undefined ? {scale: zoom} : {}),
+            readOnly: !!readOnly, zoomEvents: !readOnly,
+            ...(readOnly ? (savedZoom !== undefined ? {scale: savedZoom} : {}) : {
+              scale: savedZoom ?? 1,
+              scaleBorder: 24
+            }),
             hidePages: false, noExitBtn: true, noSaveBtn: true
           });
         }
@@ -203,13 +209,24 @@ export const ArticleNativeCanvas = forwardRef<NativeCanvasHandle, NativeCanvasPr
                     throw new Error('无法读取白板素材，请重新打开画布。');
                   })}/>
     </Suspense>;
-    return kind === 'drawio' ? <>
-      {!loaded && <p role="status">正在加载 Draw.io…</p>}
+    return kind === 'drawio' ? <div className="article-canvas-drawio-host tiny-scrollbar-scope"
+                                    style={{
+                                      position: 'relative',
+                                      width: '100%',
+                                      overflow: 'hidden',
+                                      height: fillContainer ? '100%' : 'min(65vh, 650px)',
+                                      minHeight: fillContainer ? 0 : 240
+                                    }}>
+      {!loaded && <p role="status" style={{
+        position: 'absolute', top: 12, insetInlineStart: 12,
+        zIndex: 1, pointerEvents: 'none'
+      }}>正在加载 Draw.io…</p>}
       <iframe ref={iframe} title={readOnly ? 'Draw.io 预览渲染' : 'Draw.io 画布编辑器'}
+              onLoad={event => applyCanvasFrameScrollbars(event.currentTarget)}
               src={`/drawio/?embed=1&proto=json&ui=atlas&noSaveBtn=1&noExitBtn=1&readOnly=${readOnly ? 1 : 0}${!readOnly && page ? `&page=${Math.max(0, page - 1)}` : ''}`}
               className="w-full border-0"
-              style={fillContainer ? {height: '100%', minHeight: 0} : {height: 'min(65vh, 650px)', minHeight: 240}}/>
-    </> : <div className="w-full overflow-hidden"
+              style={{display: 'block', height: '100%'}}/>
+    </div> : <div className="w-full overflow-hidden"
                style={fillContainer ? {height: '100%', minHeight: 0} : {height: 'min(65vh, 650px)', minHeight: 240}}>
       <Suspense fallback={<p role="status">正在加载思维导图…</p>}>
         <MindMapEditor ref={mind} data={mindData!} isDark={false} editable={!readOnly}

@@ -22,7 +22,8 @@ import {
   type ModelFields,
   modelFieldsSchema,
   type ModelListFilter,
-  modelListFilterSchema
+  modelListFilterSchema,
+  type PublicationOption
 } from '@/services/platform/model';
 import type {ModelUsageChecks} from '@/services/platform/modelUsage';
 import type {ModelSelection} from '@/services/platform/ai';
@@ -55,6 +56,8 @@ interface Props {
 }
 
 type Fields = Omit<ModelFields, 'planRef'> & { template: string };
+const planOptionLabel = (option: PublicationOption) =>
+  `${option.displayName} · 方案 ${option.planRef.version}（${option.planRef.id}） · 连接 ${option.connection.id}@${option.connection.version}`;
 export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOutlined'};
 const stateName = {DRAFT: '草稿', PUBLISHED: '已发布', DISABLED: '已停用'};
 const commandName = {
@@ -496,7 +499,8 @@ function ModelManager({
                 <Form.Item name="template" label="审核模型方案" rules={[{required: true}]}><Select
                   aria-label="审核模型方案" options={detail.options.map(item => ({
                   value: refKey(item.planRef),
-                  label: item.displayName
+                  label: planOptionLabel(item),
+                  title: planOptionLabel(item)
                 }))}/></Form.Item>
                 {draft && <details>
                   <summary>审核方案技术详情</summary>
@@ -614,7 +618,8 @@ function ModelManager({
                         disabled
                         options={detail.options.map(item => ({
                           value: refKey(item.planRef),
-                          label: item.displayName
+                          label: planOptionLabel(item),
+                          title: planOptionLabel(item)
                         }))}/>
 
                 {!detail.options.length && <Typography.Text

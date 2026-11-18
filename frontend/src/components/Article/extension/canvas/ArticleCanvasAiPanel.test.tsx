@@ -205,6 +205,29 @@ describe('画布 AI 的准备、采纳和原操作恢复', () => {
     expect(mocks.execute).not.toHaveBeenCalled();
   });
 
+  it('响应超限时显示结果不完整，保留 UNKNOWN 原操作而不自动重发', async () => {
+    const limited: CanvasAiOperation = {
+      ...operation, turn: {
+        ...operation.turn,
+        executionState: 'UNKNOWN', candidateState: 'PENDING', candidateId: undefined,
+        invocationId: 'limited-invocation', failureCode: 'RESPONSE_LIMIT_EXCEEDED'
+      }
+    };
+    mocks.receipt.mockResolvedValue(limited);
+    const props = open({...work, ai: {operation: limited, targetDraft}});
+    await screen.findByText(/本轮未获得完整响应，无法生成可采纳的完整候选/);
+    expect(screen.getAllByText('响应超限，结果不完整').length).toBeGreaterThan(0);
+    expect(screen.queryByText('模型执行状态尚未确认，正在核对原操作。')).toBeNull();
+    expect(screen.queryByText('执行状态待核对')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: '核对原操作'}));
+    await waitFor(() => expect(mocks.receipt).toHaveBeenCalledWith(expect.anything(), limited.turn.operationKey));
+    expect(props.persist.mock.calls.at(-1)![0].operation?.turn).toMatchObject({
+      executionState: 'UNKNOWN', invocationId: 'limited-invocation', failureCode: 'RESPONSE_LIMIT_EXCEEDED',
+    });
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+
   it.each([401, 403])('回执查询遇到 %s 时暂停自动核对，保留原键并允许手工恢复', async status => {
     const pending: CanvasAiPending = {
       kind: 'submit', key: 'keep-original-key',

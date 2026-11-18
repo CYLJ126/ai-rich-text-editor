@@ -4,6 +4,7 @@ import {useArticleCanvasWorkspace} from './ArticleCanvasWorkspace';
 import type {CanvasWork} from './articleCanvasRecovery';
 import {canvasWorkKey, persistCanvasWork, removeCanvasWork} from './articleCanvasRecovery';
 import {commitCanvas, getCanvas, syncCanvasDraft} from '@/services/arte-article/canvas';
+import type {CanvasAiAdoption} from '@/services/arte-article/canvasAi';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/request', () => ({
@@ -13,6 +14,14 @@ vi.mock('@/services/arte-ai/request', () => ({
 }));
 const store = vi.hoisted(() => new Map<string, CanvasWork>());
 const snapshots = vi.hoisted(() => vi.fn());
+const adoptedSource = vi.hoisted(() => '<mxfile><diagram id="new" name="新图"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>');
+vi.mock('./ArticleCanvasAiPanel', () => ({
+  ArticleCanvasAiPanel: ({apply}: { apply: (value: CanvasAiAdoption) => Promise<void> }) => <button
+    onClick={() => void apply({
+      adoptionId: 'adoption', threadVersion: 3, canvasDraftId: 'draft', canvasDraftVersion: 2,
+      sourceDigest: 'digest', source: adoptedSource, editorInstance: 'local', undoAvailable: true,
+    })}>采纳测试图</button>,
+}));
 vi.mock('./articleCanvasRecovery', async original => ({
   ...await original<typeof import('./articleCanvasRecovery')>(),
   canvasEditorLease: vi.fn(async () => true),
@@ -36,13 +45,15 @@ vi.mock('@/services/arte-article/canvas', async original => ({
     }
   })),
 }));
-vi.mock('./ArticleNativeCanvas', async () => {
+vi.mock('./ArticleNativeCanvas', async original => {
   const {forwardRef, useImperativeHandle, useRef, useState} = await import('react');
+  const actual = await original<typeof import('./ArticleNativeCanvas')>();
   return {
-    emptyMindMap: '{}', emptyDiagram: '', drawioPages: () => [], canvasPng: vi.fn(),
-    ArticleNativeCanvas: forwardRef(({source, onChange}: {
+    emptyMindMap: '{}', emptyDiagram: '', drawioPages: actual.drawioPages, canvasPng: vi.fn(),
+    ArticleNativeCanvas: forwardRef(({source, onChange, page, zoom}: {
       source: string;
-      onChange: (source: string) => void
+      onChange: (source: string) => void;
+      page?: number; zoom?: number;
     }, ref) => {
       const current = useRef(source);
       const edits = useRef(0);
@@ -53,7 +64,7 @@ vi.mock('./ArticleNativeCanvas', async () => {
           return current.current;
         }
       }));
-      return <div><p data-testid="canvas-source">{display}</p>
+      return <div><p data-testid="canvas-source" data-page={page} data-zoom={zoom}>{display}</p>
         <button onClick={() => {
           current.current = JSON.stringify({topic: `当前未提交修改 ${++edits.current}`});
           setDisplay(current.current);
@@ -83,9 +94,9 @@ const local: CanvasWork = {
   title: '本机草稿', source: source('本机草稿').source, canvasType: 'mindmap', coverPage: 1, updatedAt: Date.now()
 };
 
-function Harness() {
+function Harness({aiEnabled = false}: { aiEnabled?: boolean }) {
   const canvas = useArticleCanvasWorkspace({
-    editor: null, enabled: true, editable: true, subjectId: 'owner', target, branch, articleVersion: 1,
+    editor: null, enabled: true, aiEnabled, editable: true, subjectId: 'owner', target, branch, articleVersion: 1,
     reserve: () => () => {
     }, applied: async () => true
   });
@@ -147,6 +158,50 @@ it('编辑直接进入文章版本，选择器位于导入前，仅显示当前�
   fireEvent.mouseDown(picker);
   await screen.findByText(/本机草稿.*本机/, {selector: '.ant-select-item-option-content'});
   expect(screen.queryByText(/其他节点草稿|其他空间草稿/)).not.toBeInTheDocument();
+});
+
+it('Draw.io 复用全屏分栏工作区，去除标题和底部操作栏', async () => {
+  vi.mocked(getCanvas).mockResolvedValueOnce({
+    editable: true,
+    source: {canvasType: 'drawio', title: '流程图', source: '<mxGraphModel/>', sourceDigest: 'digest', coverPage: 1},
+    targetNode: position,
+    drafts: [],
+  });
+  render(<Harness/>);
+  fireEvent.click(screen.getByText('编辑现有画布'));
+  await screen.findByText('<mxGraphModel/>');
+  const workspace = document.querySelector('.article-canvas-workspace-fullscreen')!;
+  expect(workspace.querySelector('.ant-modal-title')).toBeNull();
+  expect(workspace.querySelector('.ant-modal-footer')).toBeNull();
+  expect(workspace.querySelector('.ant-splitter')).not.toBeNull();
+  const toolbar = workspace.querySelector('.article-canvas-workspace-toolbar')!;
+  expect([...toolbar.querySelectorAll('button')].map(button => button.textContent)).toEqual(expect.arrayContaining([
+    '下载当前源文件', '下载恢复副本', '保存并返回文章',
+  ]));
+});
+
+it('采纳 Draw.io 新图清除旧缩放和页码，刷新页列表并保存可读视图', async () => {
+  const oldSource = adoptedSource.replace('</mxfile>', '<diagram id="second" name="第二页"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>');
+  store.set(local.key, {...local, canvasType: 'drawio', source: oldSource, viewZoom: 0.25, viewPage: 2, coverPage: 2});
+  vi.mocked(getCanvas).mockResolvedValue({
+    editable: true, source: {
+      canvasType: 'drawio', title: '流程图', source: oldSource,
+      sourceDigest: 'digest', coverPage: 2
+    }, targetNode: position, drafts: []
+  });
+  render(<Harness aiEnabled/>);
+  fireEvent.click(screen.getByText('编辑现有画布'));
+  await screen.findByText(oldSource);
+  await waitFor(() => expect(screen.getByRole('combobox', {name: '草稿版本'})).toBeEnabled());
+  await choose(/本机草稿.*本机/);
+  await waitFor(() => expect(screen.getByTestId('canvas-source')).toHaveAttribute('data-zoom', '0.25'));
+  await waitFor(() => expect(screen.getByRole('combobox', {name: '草稿版本'})).toBeEnabled());
+  fireEvent.click(screen.getByText('采纳测试图'));
+  await waitFor(() => expect(screen.getByTestId('canvas-source')).toHaveTextContent(adoptedSource));
+  expect(screen.getByTestId('canvas-source')).toHaveAttribute('data-zoom', '1');
+  expect(screen.getByTestId('canvas-source')).toHaveAttribute('data-page', '1');
+  expect(screen.queryByRole('combobox', {name: '正文封面页'})).toBeNull();
+  expect(store.get(local.key)).toMatchObject({source: adoptedSource, viewZoom: 1, viewPage: 1, coverPage: 1});
 });
 it('切换本机草稿前保留当前修改，切回文章版本时不覆盖草稿', async () => {
   await open();

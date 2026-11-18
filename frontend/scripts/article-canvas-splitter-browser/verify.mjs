@@ -1,5 +1,5 @@
 // 真实工作区、Splitter 和 Mind Elixir 的隔离布局验收；HTTP 使用替身，不调用模型。
-import {createServer} from 'node:http';
+import {createServer, request as requestHttp} from 'node:http';
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
@@ -30,7 +30,17 @@ await require('esbuild').build({
 const fixture = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://fixture').pathname;
   try {
-    if (path.startsWith('/bundle/')) {
+    if (path.startsWith('/drawio/') && process.env.DRAWIO_BROWSER_TARGET) {
+      const upstream = requestHttp(new URL(req.url, process.env.DRAWIO_BROWSER_TARGET), response => {
+        res.writeHead(response.statusCode ?? 502, response.headers);
+        response.pipe(res);
+      });
+      upstream.on('error', () => {
+        res.writeHead(502);
+        res.end();
+      });
+      upstream.end();
+    } else if (path.startsWith('/bundle/')) {
       res.setHeader('Content-Type', {
         '.js': 'application/javascript',
         '.css': 'text/css'
@@ -134,7 +144,7 @@ try {
   assert(!size.overflow, 'AI panel horizontal overflow');
   assert(await evaluate("!document.querySelector('.article-canvas-workspace-fullscreen .ant-modal-body > .ant-alert, .article-canvas-workspace-fullscreen .ant-modal-body > [role=status]')"), 'Workspace still inserts a top notice');
   assert(await evaluate("getComputedStyle(document.querySelector('.article-canvas-ai-pane-body')).scrollbarWidth==='none' && getComputedStyle(document.querySelector('.article-canvas-ai-pane-body'),'::-webkit-scrollbar').display==='none' && document.querySelector('[aria-label=\"绘图要求\"]').classList.contains('tiny-scrollbar')"), 'AI panel scrollbar is visible or input lost tiny scrollbar');
-  await evaluate(`window.originalTopic=document.querySelector('me-tpc');const input=document.querySelector('[aria-label="绘图要求"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'保留 AI 绘图要求');input.dispatchEvent(new Event('input',{bubbles:true}));`);
+  await evaluate(`(()=>{window.originalTopic=document.querySelector('me-tpc');const input=document.querySelector('[aria-label="绘图要求"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'保留 AI 绘图要求');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const separator = await evaluate("(()=>{const r=document.querySelector('[role=separator]').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()");
   for (const [type, offset, buttons] of [['mousePressed', 0, 1], ['mouseMoved', -200, 1], ['mouseReleased', -200, 0]]) await call('Input.dispatchMouseEvent', {
     type,
@@ -175,15 +185,16 @@ try {
     const trigger = await evaluate("(()=>{const r=document.querySelector('[aria-label=\"草稿版本\"]').closest('.ant-select').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()");
     await call('Input.dispatchMouseEvent', {type: 'mousePressed', ...trigger, button: 'left', clickCount: 1});
     await call('Input.dispatchMouseEvent', {type: 'mouseReleased', ...trigger, button: 'left', clickCount: 1});
-    await wait("[...document.querySelectorAll('.article-canvas-select-popup')].some(popup=>popup.getBoundingClientRect().width>0 && popup.querySelector('.ant-select-dropdown-list-scrollbar-thumb') && [...popup.querySelectorAll('.ant-select-item-option-content')].some(node=>node.textContent.includes(" + JSON.stringify(label) + ")))");
-    const scroll = await evaluate(`(()=>{const popup=[...document.querySelectorAll('.article-canvas-select-popup')].find(node=>node.getBoundingClientRect().width>0);
+    const activePopup = "document.getElementById(document.querySelector('[aria-label=\"草稿版本\"]').getAttribute('aria-controls'))?.closest('.article-canvas-select-popup')";
+    await wait("(()=>{const popup=" + activePopup + ";return popup?.getBoundingClientRect().width>0 && popup.querySelector('.ant-select-dropdown-list-scrollbar-thumb') && [...popup.querySelectorAll('.ant-select-item-option-content')].some(node=>node.textContent.includes(" + JSON.stringify(label) + "));})()");
+    const scroll = await evaluate(`(()=>{const popup=${activePopup};
       const thumb=popup?.querySelector('.ant-select-dropdown-list-scrollbar-thumb');
       return {list:!!popup?.querySelector('.tiny-scrollbar'),virtual:!!thumb,color:thumb&&getComputedStyle(thumb).backgroundColor};})()`);
     assert(scroll.list && scroll.virtual && scroll.color === 'rgb(217, 217, 217)', 'Virtual dropdown tiny scrollbar: ' + JSON.stringify(scroll));
     await evaluate("document.documentElement.classList.add('dark'); document.querySelectorAll('.article-canvas-select-popup').forEach(node=>node.style.setProperty('--ant-color-border','#595959'))");
     await wait("[...document.querySelectorAll('.article-canvas-select-popup')].filter(node=>node.getBoundingClientRect().width>0).some(node=>getComputedStyle(node.querySelector('.ant-select-dropdown-list-scrollbar-thumb')).backgroundColor==='rgb(89, 89, 89)')");
     await evaluate("document.documentElement.classList.remove('dark'); document.querySelectorAll('.article-canvas-select-popup').forEach(node=>node.style.removeProperty('--ant-color-border'))");
-    await evaluate("[...document.querySelectorAll('.article-canvas-select-popup')].filter(popup=>popup.getBoundingClientRect().width>0).flatMap(popup=>[...popup.querySelectorAll('.ant-select-item-option-content')]).find(node=>node.textContent.includes(" + JSON.stringify(label) + ")).click()");
+    await evaluate("[...(" + activePopup + ").querySelectorAll('.ant-select-item-option-content')].find(node=>node.textContent.includes(" + JSON.stringify(label) + ")).click()");
   }
 
   await chooseDraft('本机草稿');
@@ -224,6 +235,73 @@ try {
   const remaining = await evaluate(draftKeys);
   assert(!remaining.some(key => String(key).endsWith(':remote-editor')), 'Exit retained current local draft');
   assert(remaining.some(key => String(key).endsWith(':saved-local')), 'Exit removed another draft');
+  if (process.env.DRAWIO_BROWSER_TARGET) {
+    await call('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 1, mobile: false});
+    await evaluate("document.querySelector('#drawio').click()");
+    await wait("!!document.querySelector('iframe[title=\"Draw.io 画布编辑器\"]')?.contentDocument?.querySelector('.geDiagramContainer') && !document.body.textContent.includes('正在加载 Draw.io…')");
+    await wait("!!document.querySelector('.article-canvas-ai-pane textarea')");
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const drawioMetrics = () => evaluate(`(()=>{const modal=document.querySelector('.article-canvas-workspace-fullscreen'),editor=modal.querySelector('.article-canvas-workspace-editor'),pane=modal.querySelector('.article-canvas-ai-pane'),frame=modal.querySelector('iframe'),body=pane.querySelector('.article-canvas-ai-pane-body');const m=modal.getBoundingClientRect(),e=editor.getBoundingClientRect(),p=pane.getBoundingClientRect(),f=frame.getBoundingClientRect();return{width:m.width,height:m.height,ratio:e.width/(e.width+p.width),editorHeight:e.height,frameHeight:f.height,bodyRight:getComputedStyle(body).paddingRight,hiddenBar:getComputedStyle(body).scrollbarWidth==='none'&&getComputedStyle(body,'::-webkit-scrollbar').display==='none',iframeBar:getComputedStyle(frame.contentDocument.querySelector('.geDiagramContainer'),'::-webkit-scrollbar').width,hasFrameStyle:!!frame.contentDocument.querySelector('style[data-article-canvas-scrollbars]')};})()`);
+    let drawio = await drawioMetrics();
+    assert(Math.abs(drawio.width - 1180) < 2 && Math.abs(drawio.height - 820) < 2 && Math.abs(drawio.ratio - 0.8) < 0.02, 'Draw.io fullscreen ratio: ' + JSON.stringify(drawio));
+    assert(Math.abs(drawio.frameHeight - drawio.editorHeight) < 2 && drawio.editorHeight > 500, 'Draw.io iframe height: ' + JSON.stringify(drawio));
+    assert(drawio.bodyRight === '0px' && drawio.hiddenBar && drawio.iframeBar === '8px' && drawio.hasFrameStyle, 'Draw.io scrollbar styles: ' + JSON.stringify(drawio));
+    assert(await evaluate("!document.querySelector('.article-canvas-workspace-fullscreen .ant-modal-header, .article-canvas-workspace-fullscreen .ant-modal-footer, .ant-drawer')"), 'Draw.io kept heading/footer or separate drawer');
+    const drawioButtons = await evaluate("[...document.querySelectorAll('.article-canvas-workspace-toolbar button')].map(button=>button.textContent)");
+    const toggle = drawioButtons.indexOf('收起 AI 绘图');
+    assert(JSON.stringify(drawioButtons.slice(toggle + 1, toggle + 4)) === JSON.stringify(['下载当前源文件', '下载恢复副本', '保存并返回文章']), 'Draw.io toolbar order: ' + JSON.stringify(drawioButtons));
+    assert(await evaluate("!!document.querySelector('[aria-label=\"正文封面页\"]')"), 'Draw.io multipage selection lost');
+    await evaluate(`(()=>{window.drawioFrame=document.querySelector('iframe[title="Draw.io 画布编辑器"]');window.drawioDocument=window.drawioFrame.contentDocument;window.fixtureDownloads=[];HTMLAnchorElement.prototype.click=function(){if(this.download){fetch(this.href).then(response=>response.text()).then(text=>window.fixtureDownloads.push(text));}};const input=document.querySelector('[aria-label="绘图要求"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'保留 Draw.io AI 输入');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await evaluate("[...document.querySelectorAll('.article-canvas-workspace-toolbar button')].find(button=>button.textContent==='下载当前源文件').click()");
+    await wait("window.fixtureDownloads.length===1");
+    assert(await evaluate("window.fixtureDownloads[0].includes('Drawio分栏测试') && window.fixtureDownloads[0].includes('第二页')"), 'Draw.io initial native export');
+    const divider = await evaluate("(()=>{const r=document.querySelector('[role=separator]').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()");
+    for (const [type, offset, buttons] of [['mousePressed', 0, 1], ['mouseMoved', -160, 1], ['mouseReleased', -160, 0]]) await call('Input.dispatchMouseEvent', {
+      type,
+      x: divider.x + offset,
+      y: divider.y,
+      button: 'left',
+      buttons
+    });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    drawio = await drawioMetrics();
+    assert(drawio.ratio < 0.7 && Math.abs(drawio.frameHeight - drawio.editorHeight) < 2, 'Draw.io drag: ' + JSON.stringify(drawio));
+    const drawioRatio = drawio.ratio;
+    await evaluate("document.querySelector('[aria-label=\"收起 AI 绘图面板\"]').click()");
+    await wait("document.querySelector('.article-canvas-ai-pane').hidden");
+    assert(await evaluate("document.querySelector('iframe[title=\"Draw.io 画布编辑器\"]')===window.drawioFrame && window.drawioFrame.contentDocument===window.drawioDocument"), 'Draw.io collapse reloaded iframe');
+    await evaluate("[...document.querySelectorAll('.article-canvas-workspace-toolbar button')].find(button=>button.textContent==='AI 绘图').click()");
+    await wait("!document.querySelector('.article-canvas-ai-pane').hidden");
+    assert(Math.abs((await drawioMetrics()).ratio - drawioRatio) < 0.02, 'Draw.io reopen lost ratio');
+    assert(await evaluate("document.querySelector('[aria-label=\"绘图要求\"]').value==='保留 Draw.io AI 输入'"), 'Draw.io reopen lost AI input');
+    await call('Emulation.setDeviceMetricsOverride', {width: 1024, height: 600, deviceScaleFactor: 1, mobile: false});
+    await new Promise(resolve => setTimeout(resolve, 200));
+    drawio = await drawioMetrics();
+    assert(Math.abs(drawio.height - 600) < 2 && Math.abs(drawio.frameHeight - drawio.editorHeight) < 2 && drawio.editorHeight > 300, 'Draw.io short viewport: ' + JSON.stringify(drawio));
+    await evaluate("[...document.querySelectorAll('.article-canvas-workspace-toolbar button')].find(button=>button.textContent==='下载当前源文件').click()");
+    await wait("window.fixtureDownloads.length===2");
+    const exported = await evaluate(`(()=>{const cells=xml=>{const document=new DOMParser().parseFromString(xml,'application/xml');return [...document.querySelectorAll('diagram')].map(page=>({id:page.getAttribute('id'),name:page.getAttribute('name'),cells:[...page.querySelectorAll('mxCell')].map(cell=>new XMLSerializer().serializeToString(cell))}));};return{sameDocument:window.drawioFrame.contentDocument===window.drawioDocument,before:cells(window.fixtureDownloads[0]),after:cells(window.fixtureDownloads[1])};})()`);
+    // Draw.io 会更新导出时间与视口尺寸，图页、节点和几何数据应保持一致。
+    assert(exported.sameDocument && JSON.stringify(exported.before) === JSON.stringify(exported.after), 'Draw.io resize changed document or graph: ' + JSON.stringify(exported));
+    await evaluate(`(()=>{window.drawioLoads=[];window.addEventListener('message',event=>{try{const value=typeof event.data==='string'?JSON.parse(event.data):event.data;if(value?.event==='load'&&event.source===document.querySelector('iframe[title="Draw.io 画布编辑器"]')?.contentWindow)window.drawioLoads.push(value);}catch{}});const input=document.querySelector('[aria-label="绘图要求"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'按主要朝代顺序生成纵向流程图');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await wait("[...document.querySelectorAll('button')].some(button=>button.textContent==='预检本轮资料'&&!button.disabled)");
+    await evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='预检本轮资料').click()");
+    await wait("[...document.querySelectorAll('button')].some(button=>button.textContent==='确认发送并生成'&&!button.disabled)");
+    await evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='确认发送并生成').click()");
+    await wait("[...document.querySelectorAll('button')].some(button=>button.textContent==='采纳到当前草稿'&&!button.disabled)");
+    await evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='采纳到当前草稿').click()");
+    await wait("window.drawioLoads.length>0 && document.body.textContent.includes('撤销本次采纳')");
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const adoption = await evaluate(`(()=>{const frame=document.querySelector('iframe[title="Draw.io 画布编辑器"]'),frameDocument=frame.contentDocument,container=frameDocument.querySelector('.geDiagramContainer');const texts=frameDocument.createTreeWalker(container,NodeFilter.SHOW_TEXT);let text;while((text=texts.nextNode())&&text.nodeValue?.trim()!=='秦'){}const rect=text?.parentElement?.getBoundingClientRect(),viewport=container.getBoundingClientRect();return{scale:window.drawioLoads.at(-1).scale,labelHeight:rect?.height,firstVisible:!!rect&&rect.bottom>viewport.top&&rect.top<viewport.bottom,page:window.drawioLoads.at(-1).currentPage};})()`);
+    console.log('Draw.io AI adoption view', adoption);
+    assert(adoption.scale >= 0.75 && adoption.labelHeight >= 10 && adoption.firstVisible, 'Draw.io adoption shrank text or hid beginning: ' + JSON.stringify(adoption));
+    assert(Math.abs((await drawioMetrics()).ratio - drawioRatio) < 0.02, 'Adoption changed splitter ratio');
+    if (process.env.DRAWIO_SPLIT_SCREENSHOT) {
+      const png = await call('Page.captureScreenshot', {format: 'png'});
+      await writeFile(process.env.DRAWIO_SPLIT_SCREENSHOT, Buffer.from(png.data, 'base64'));
+    }
+    console.log('PASS real Draw.io iframe: full viewport, 8:2 splitter, drag/collapse/resize without reload, AI input retention, native XML exports, inner tiny scrollbar and outer hidden scrollbar');
+  }
   assert(!errors.length, 'Browser exceptions: ' + errors.join('\n'));
   if (process.env.CANVAS_SPLIT_SCREENSHOT) {
     const png = await call('Page.captureScreenshot', {format: 'png'});

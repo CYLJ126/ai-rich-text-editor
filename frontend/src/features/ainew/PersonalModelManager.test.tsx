@@ -246,6 +246,32 @@ it('saves against the draft version instead of the management or credential vers
     request: expect.objectContaining({scope, resourceId: 'model', expectedVersion: 4, name: '新草稿名称'})
   }), undefined));
 });
+
+it('同名审核方案显示方案与连接版本，选择后按精确方案版本保存', async () => {
+  const options: api.PublicationOption[] = ['v1', 'v2'].map(version => ({
+    planRef: ref('model-plan', 'reviewed-model', version),
+    rate: ref('rate', 'reviewed-price', version),
+    catalogRevision: 7,
+    contextWindowTokens: 8192,
+    displayName: 'Reviewed',
+    connection: ref('connection', 'reviewed', version),
+    remoteModel: 'reviewed-model',
+    features: ['TEXT_INPUT', 'STREAMING'],
+  }));
+  vi.mocked(api.listPublicationOptions).mockResolvedValue(response(options));
+  manager();
+  await open();
+  expect(screen.getByRole('combobox', {name: '审核发布方案'}).closest('.ant-select')).toHaveTextContent('方案 v1');
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
+  await screen.findByText('Reviewed · 方案 v1（reviewed-model） · 连接 reviewed@v1', {selector: '.ant-select-item-option-content'});
+  const choice = await screen.findByText('Reviewed · 方案 v2（reviewed-model） · 连接 reviewed@v2', {selector: '.ant-select-item-option-content'});
+  fireEvent.click(choice);
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'save', request: expect.objectContaining({settings: expect.objectContaining({planRef: options[1].planRef})}),
+  }), undefined));
+  expect(vi.mocked(api.executeModelCommand).mock.calls.some(([command]) => command.kind === 'publish')).toBe(false);
+});
 it('does not overwrite after a draft CAS conflict and requires an explicit reread', async () => {
   vi.mocked(api.executeModelCommand).mockRejectedValueOnce(new AiApiError(409, {code: 'PLATFORM_VERSION_CONFLICT'}));
   manager();

@@ -65,6 +65,7 @@ const stateLabels: Record<string, string> = {
   PENDING: '等待结果',
   VALIDATING: '正在校验结果'
 };
+const responseLimitText = '响应超限，结果不完整';
 
 /** 候选预览、采纳和多轮均绑定当前个人画布草稿；不直接修改正文。 */
 export function ArticleCanvasAiPanel(props: Props) {
@@ -124,6 +125,7 @@ export function ArticleCanvasAiPanel(props: Props) {
   const [material, setMaterial] = useState<unknown>();
   const active = !!ai.operation && !canvasAiSettled(ai.operation.turn);
   const pending = !!ai.pending;
+  const responseExceeded = ai.operation?.turn.failureCode === 'RESPONSE_LIMIT_EXCEEDED';
   const availableTask = tasks.find(value => value.canvasType === kind && value.task === task);
   const inputKey = JSON.stringify([instruction, task, modelKey, budget, limits, history, basis, selection, pageId, nodes, rootNodeId, references]);
   const latestInputKey = useRef(inputKey);
@@ -437,15 +439,18 @@ export function ArticleCanvasAiPanel(props: Props) {
         <Alert type="warning" showIcon
                title="本轮受理权限校验未通过。"
                description="请检查当前文章、参考资料和 AI 执行权限后核对原操作。原操作记录已保留，请勿重复发起生成。"/>}
-      {!error && ai.operation?.turn.executionState === 'UNKNOWN' && ai.operation.turn.failureCode !== 'ACCESS_DENIED' &&
+      {!error && responseExceeded && <Alert type="warning" showIcon title={responseLimitText}
+                                            description="本轮未获得完整响应，无法生成可采纳的完整候选。请检查该模型已发布版本的连接响应字节上限；原操作和用量记录仍保留待核对。"/>}
+      {!error && !responseExceeded && ai.operation?.turn.executionState === 'UNKNOWN' && ai.operation.turn.failureCode !== 'ACCESS_DENIED' &&
         <Alert type="info"
                title={ai.operation.turn.invocationId ? '模型执行状态尚未确认，正在核对原操作。' : '尚未确认模型受理，正在核对原操作。'}
                description="原操作记录已保留，请勿重复发起生成。"/>}
       {ai.operation?.turn.executionState === 'EXPIRED' && <Alert type="warning"
                                                                  title={ai.operation.turn.invocationId ? '本轮生成已过期，请重新预检后生成。' : '本轮尚未受理，准备已过期，请重新预检后生成。'}/>}
       {(active || pending) &&
-        <Space wrap><Tag color="processing">{ai.pending?.kind === 'adopt' || ai.pending?.kind === 'undo'
-          ? '正在确认是否已应用到草稿' : ai.pending?.kind === 'cancel' ? '正在确认取消' : stateLabels[ai.operation?.turn.executionState ?? 'SUBMITTING']}</Tag>
+        <Space wrap><Tag
+          color={responseExceeded ? 'warning' : 'processing'}>{ai.pending?.kind === 'adopt' || ai.pending?.kind === 'undo'
+          ? '正在确认是否已应用到草稿' : ai.pending?.kind === 'cancel' ? '正在确认取消' : responseExceeded ? responseLimitText : stateLabels[ai.operation?.turn.executionState ?? 'SUBMITTING']}</Tag>
           {ai.operation?.turn.candidateState === 'VALIDATING' && <Tag color="processing">正在校验结果</Tag>}
           <Button loading={busy} onClick={() => void run(recover)}>核对原操作</Button>
           {active && !pending && <Button disabled={busy} onClick={() => void run(() => perform({
@@ -599,7 +604,7 @@ export function ArticleCanvasAiPanel(props: Props) {
                 })}>确认发送并生成</Button>
       </section>}
       {ai.operation && canvasAiSettled(ai.operation.turn) && ai.operation.turn.executionState !== 'EXPIRED' && <section>
-        <Tag>{stateLabels[ai.operation.turn.executionState]}</Tag><Tag>{stateLabels[ai.operation.turn.candidateState] || ai.operation.turn.candidateState}</Tag>
+        <Tag>{responseExceeded ? responseLimitText : stateLabels[ai.operation.turn.executionState]}</Tag><Tag>{stateLabels[ai.operation.turn.candidateState] || ai.operation.turn.candidateState}</Tag>
         {ai.operation.turn.failureCode &&
           <Alert type="warning" title={`本轮未产生可用候选：${ai.operation.turn.failureCode}`}
                  description={ai.operation.turn.validation ? `${ai.operation.turn.validation.reason}（${ai.operation.turn.validation.path}）。原图仍保留。` : '原图仍保留，可调整要求后开启下一轮。'}/>}
@@ -694,7 +699,7 @@ export function ArticleCanvasAiPanel(props: Props) {
                                        })}>{new Date(thread.updatedAt).toLocaleString()} · {thread.id.slice(-8)}</Button>)}
         {turns.map(turn => <div key={turn.id}><Button disabled={busy || active || pending}
                                                       onClick={() => void run(() => viewTurn(turn))}>
-          {new Date(turn.createdAt).toLocaleString()} · {stateLabels[turn.candidateState] || stateLabels[turn.executionState]}</Button>
+          {new Date(turn.createdAt).toLocaleString()} · {turn.failureCode === 'RESPONSE_LIMIT_EXCEEDED' ? responseLimitText : stateLabels[turn.candidateState] || stateLabels[turn.executionState]}</Button>
           <Button onClick={() => void run(async () => {
             const value = await canvasAiMaterials(target, turn.materialId);
             if (valid()) setMaterial(value);

@@ -545,6 +545,7 @@ function CanvasWorkspace({
   const latest = useRef(initial);
   const [messageApi, messageContext] = message.useMessage();
   const [source, setSource] = useState(initial.source);
+  const [editorView, setEditorView] = useState({page: initial.viewPage, zoom: initial.viewZoom});
   const [mount, setMount] = useState(0);
   const [title, setTitle] = useState(initial.title);
   const [error, setError] = useState('');
@@ -556,10 +557,10 @@ function CanvasWorkspace({
   const [saving, setSaving] = useState(false);
   const [saveAsNew, setSaveAsNew] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const splitMindMap = initial.canvasType === 'mindmap';
+  const splitCanvas = initial.canvasType === 'mindmap' || initial.canvasType === 'drawio';
   const [editorPercent, setEditorPercent] = useState(80);
-  const [aiOpen, setAiOpen] = useState(splitMindMap && aiEnabled || !!initial.openAi || !!initial.ai?.pending);
-  const [aiStarted, setAiStarted] = useState(splitMindMap && aiEnabled || !!initial.openAi || !!initial.ai);
+  const [aiOpen, setAiOpen] = useState(splitCanvas && aiEnabled || !!initial.openAi || !!initial.ai?.pending);
+  const [aiStarted, setAiStarted] = useState(splitCanvas && aiEnabled || !!initial.openAi || !!initial.ai);
   const [aiFrozen, setAiFrozen] = useState(initial.ai?.pending?.kind === 'adopt' || initial.ai?.pending?.kind === 'undo');
   const [paste, setPaste] = useState<string>();
   const [draftChoices, setDraftChoices] = useState<CanvasDraftChoice[]>([]);
@@ -975,10 +976,10 @@ function CanvasWorkspace({
   const frozen = saving || exiting || switchingDraft || aiFrozen || !leaseReady || !!latest.current.pending || !editable;
 
   const aiVisible = aiEnabled && aiOpen;
-  const editorPane = <div className={splitMindMap ? 'article-canvas-workspace-editor' : undefined}
+  const editorPane = <div className={splitCanvas ? 'article-canvas-workspace-editor' : undefined}
                           style={{pointerEvents: frozen ? 'none' : undefined}} inert={frozen}>
       <ArticleNativeCanvas key={mount} ref={native} kind={initial.canvasType} source={source}
-                           fillContainer={splitMindMap} scope={initial.scope} whiteboardFiles={initial.whiteboardFiles}
+                           fillContainer={splitCanvas} scope={initial.scope} whiteboardFiles={initial.whiteboardFiles}
                            whiteboardView={initial.whiteboardView} whiteboardNative={initial.whiteboardNative}
                            whiteboardPreferenceKey={`arte-article-whiteboard-finger:${subjectId}`}
                            readAsset={asset => readCanvasDraftAsset({
@@ -995,7 +996,7 @@ function CanvasWorkspace({
                              };
                              void persistWork(latest.current).catch(() => setError('本机草稿保存失败，请下载恢复副本。'));
                            }}
-                           page={initial.viewPage} zoom={initial.viewZoom} onChange={source => changed({source})}
+                           page={editorView.page} zoom={editorView.zoom} onChange={source => changed({source})}
                            onView={(page, zoom) => {
                              if (canUse() && !latest.current.pending) {
                                latest.current = {
@@ -1007,7 +1008,7 @@ function CanvasWorkspace({
                            }}/>
   </div>;
   const aiPane = aiEnabled && aiStarted && leaseReady && initial.canvasType !== 'whiteboard' &&
-    <ArticleCanvasAiPanel embedded={splitMindMap} work={latest.current} open={aiOpen}
+    <ArticleCanvasAiPanel embedded={splitCanvas} work={latest.current} open={aiOpen}
                             close={() => setAiOpen(false)} freeze={value => {
         setAiFrozen(value);
         window.clearTimeout(timer.current);
@@ -1036,8 +1037,11 @@ function CanvasWorkspace({
                             }}
                             apply={async value => {
                               if (!canUse()) throw new Error('账号或权限已变化，请重新打开文章。');
+                              const adoptedPages = initial.canvasType === 'drawio' ? drawioPages(value.source) : [];
+                              const nextCover = Math.min(latest.current.coverPage, Math.max(1, adoptedPages.length));
                               latest.current = {
-                                ...latest.current, source: value.source, pendingSync: undefined,
+                                ...latest.current, source: value.source, pendingSync: undefined, coverPage: nextCover,
+                                ...(initial.canvasType === 'drawio' ? {viewPage: 1, viewZoom: 1} : {}),
                                 receipt: {
                                   canvasDraftId: value.canvasDraftId, canvasDraftVersion: value.canvasDraftVersion,
                                   sourceDigest: value.sourceDigest, updatedAt: new Date().toISOString()
@@ -1045,6 +1049,11 @@ function CanvasWorkspace({
                               };
                               await persistWork(latest.current);
                               touched.current = true;
+                              if (initial.canvasType === 'drawio') {
+                                setEditorView({page: 1, zoom: 1});
+                                setPages(adoptedPages);
+                                setCoverPage(nextCover);
+                              }
                               setSource(value.source);
                               setMount(previous => previous + 1);
                             }}/>;
@@ -1058,17 +1067,17 @@ function CanvasWorkspace({
   </>;
 
   return <Modal classNames={canvasModalScrollbars} open
-                width={splitMindMap || initial.canvasType === 'whiteboard' ? '100vw' : 1120}
-                title={splitMindMap ? undefined : '编辑画布'}
-                aria-label={splitMindMap ? '思维导图编辑工作区' : undefined}
-                transitionName={splitMindMap ? '' : undefined} maskTransitionName={splitMindMap ? '' : undefined}
-                className={splitMindMap ? 'article-canvas-workspace-fullscreen' : undefined}
-                style={splitMindMap || initial.canvasType === 'whiteboard' ? {
+                width={splitCanvas || initial.canvasType === 'whiteboard' ? '100vw' : 1120}
+                title={splitCanvas ? undefined : '编辑画布'}
+                aria-label={splitCanvas ? `${initial.canvasType === 'drawio' ? 'Draw.io' : '思维导图'}编辑工作区` : undefined}
+                transitionName={splitCanvas ? '' : undefined} maskTransitionName={splitCanvas ? '' : undefined}
+                className={splitCanvas ? 'article-canvas-workspace-fullscreen' : undefined}
+                style={splitCanvas || initial.canvasType === 'whiteboard' ? {
                   top: 0,
                   maxWidth: '100vw',
-                  paddingBottom: 0, ...(splitMindMap ? {margin: 0} : {})
+                  paddingBottom: 0, ...(splitCanvas ? {margin: 0} : {})
                 } : undefined}
-                styles={splitMindMap ? {
+                styles={splitCanvas ? {
                   container: {height: '100dvh', display: 'flex', flexDirection: 'column', borderRadius: 0},
                   header: {flexShrink: 0},
                   body: {flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden'},
@@ -1084,11 +1093,11 @@ function CanvasWorkspace({
                   else close();
                 }}
                 closable={!saving} keyboard={!saving} mask={{closable: false}}
-                footer={splitMindMap ? null : <Space>{saveActions}</Space>}>
+                footer={splitCanvas ? null : <Space>{saveActions}</Space>}>
     {modalContext}
     {messageContext}
     <Space wrap className="mb-2 article-canvas-workspace-toolbar"
-           style={splitMindMap ? {flexShrink: 0, paddingInlineEnd: 40} : undefined}>
+           style={splitCanvas ? {flexShrink: 0, paddingInlineEnd: 40} : undefined}>
       <Input aria-label="画布标题" value={title} maxLength={200} disabled={frozen}
              onChange={event => {
                setTitle(event.target.value);
@@ -1117,9 +1126,9 @@ function CanvasWorkspace({
       {aiEnabled && initial.canvasType !== 'whiteboard' &&
         <Button disabled={saving || !!latest.current.pending} onClick={() => {
           setAiStarted(true);
-          setAiOpen(previous => splitMindMap ? !previous : true);
-        }}>{splitMindMap && aiOpen ? '收起 AI 绘图' : 'AI 绘图'}</Button>}
-      {splitMindMap && saveActions}
+          setAiOpen(previous => splitCanvas ? !previous : true);
+        }}>{splitCanvas && aiOpen ? '收起 AI 绘图' : 'AI 绘图'}</Button>}
+      {splitCanvas && saveActions}
       {error &&
         <Button disabled={frozen} loading={syncing} onClick={() => syncInBackground(true)}>重试同步草稿</Button>}
       {saveAsNew && <Button disabled={frozen} onClick={() => void (async () => {
@@ -1137,8 +1146,8 @@ function CanvasWorkspace({
         event.currentTarget.value = '';
       }}/>
     </Space>
-    <div className={splitMindMap ? 'article-canvas-workspace-split-host' : undefined}>
-      {splitMindMap ? <Splitter className="article-canvas-workspace-splitter" destroyOnHidden={false}
+    <div className={splitCanvas ? 'article-canvas-workspace-split-host' : undefined}>
+      {splitCanvas ? <Splitter className="article-canvas-workspace-splitter" destroyOnHidden={false}
                                 onResize={sizes => {
                                   const total = sizes[0] + sizes[1];
                                   if (aiVisible && total > 0) setEditorPercent(sizes[0] / total * 100);
@@ -1176,7 +1185,11 @@ function CanvasWorkspace({
           // Validation is performed before mounting untrusted data in the native editor.
           await validateCanvasSource({scope: next.scope, articleId: next.articleId, branch: next.branch, data});
           if (!canUse() || latest.current.pending) return;
-          changed({source: paste, coverPage: 1});
+          changed({
+            source: paste, coverPage: 1,
+            ...(initial.canvasType === 'drawio' ? {viewPage: 1, viewZoom: 1} : {})
+          });
+          if (initial.canvasType === 'drawio') setEditorView({page: 1, zoom: 1});
           setCoverPage(1);
           setSource(paste);
           setMount(value => value + 1);

@@ -20,6 +20,7 @@ function Harness() {
   });
   return <>
     <button id="open" onClick={() => canvas.openNew('mindmap')}>打开思维导图</button>
+    <button id="drawio" onClick={() => canvas.context.open('drawio-node')}>编辑 Draw.io</button>
     <button id="edit" onClick={() => void (async () => {
       const target = {scope: {tenantId: 'tenant', workspaceId: 'workspace'}, articleId: 'article'};
       const branch = {kind: 'FORMAL' as const, revisionNo: 1};
