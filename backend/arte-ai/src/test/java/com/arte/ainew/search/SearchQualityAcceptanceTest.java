@@ -195,11 +195,11 @@ public class SearchQualityAcceptanceTest {
         for (String id : List.of("foreign-user", "foreign-space")) {
             var owner = new ExecutionOwner(OWNER.tenantId(), id.equals("foreign-space") ? "other-space" : OWNER.workspaceId(), id.equals("foreign-user") ? "bob" : OWNER.subjectId());
             var c = new Conversation(id, owner, "灰度验收 旅行 行程 端口冲突", 0, null, List.of(), Conversation.State.ACTIVE, AT, AT);
-            f.jdbc.update("INSERT INTO arte_ai_conversation_new(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), f.codec.encode(c));
+            f.jdbc.update("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), f.codec.encode(c));
             targets.put(id, SearchIndexRecord.title(owner, id, c.title(), AT, 1));
         }
         var metadata = new ArrayList<Object[]>();
-        for (var raw : f.jdbc.queryForList("SELECT workspace_snapshot FROM arte_ai_conversation_new", String.class)) {
+        for (var raw : f.jdbc.queryForList("SELECT workspace_snapshot FROM arte_ai_conversation", String.class)) {
             var c = f.codec.decode(raw, Conversation.class);
             long micros = AT.getEpochSecond() * 1_000_000 + AT.getNano() / 1000;
             metadata.add(new Object[]{key(c.conversationId()), key(c.owner().tenantId(), c.owner().workspaceId(), c.owner().subjectId()), c.conversationId(), c.title(), micros, micros});

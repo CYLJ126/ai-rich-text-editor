@@ -354,7 +354,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         try {
             String lateId = java.util.stream.IntStream.range(0, 10000).mapToObj(i -> "late-" + i).filter(id -> key(id).compareTo(key("conv")) < 0).findFirst().orElseThrow();
             var late = new Conversation(lateId, OWNER, "late committed title", 0, null, List.of(), Conversation.State.ACTIVE, AT.minusSeconds(3600), AT.minusSeconds(3600));
-            try (var statement = connection.prepareStatement("INSERT INTO arte_ai_conversation_new(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)")) {
+            try (var statement = connection.prepareStatement("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)")) {
                 statement.setString(1, key(lateId));
                 statement.setString(2, key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()));
                 statement.setString(3, f.codec.encode(late));

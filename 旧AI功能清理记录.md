@@ -199,6 +199,8 @@ ES 数据没有删除或迁移；当前实现与全新初始化不再依赖退�
 
 ### 2026-11-18 · 台账 13 退役表核对
 
+以下为会话表改名前的历史记录。当前 `arte_ai_conversation` 是由 `arte_ai_conversation_new` 重命名后继续使用的会话表，须保留。
+
 对照退役前的 `arte-rt-ddl-mysql.sql`、`arte-ai-ddl-mysql.sql`
 和[当前初始化清单](deploy/mysql/sql/arte-current-schema.sql)，并只读查询本机 `arte` 库的表名和外键元数据。下列 18
 张表均存在于本机库，当前初始化均不创建，生产源码及部署脚本无对应表名引用。

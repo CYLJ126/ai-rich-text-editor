@@ -66,7 +66,7 @@ arte_ai_acceptance
 arte_ai_event
 arte_ai_operation
 arte_ai_outbox
-arte_ai_conversation_new
+arte_ai_conversation
 arte_ai_turn
 arte_ai_account
 arte_ai_reservation
@@ -253,7 +253,7 @@ arte_ai_tool_schema
 - arte_rbac_*：账号、角色、菜单及权限关系。
 - 文章、编辑器、知识库等本轮无关业务表。
 - 旧 AI 模块的 arte_ai_assistant、arte_ai_conversation、arte_ai_model 等表，除非另行决定连旧模块也清理。特别注意，新会话表为
-  arte_ai_conversation_new。
+  arte_ai_conversation。
 
 因此不要按 `arte_ai_%` 通配符批量 DROP／TRUNCATE，也不要整库清空。 保留的租户／空间 `version`、`authEpoch`、成员代次和偏好不回退为
 0；新页面会重新读取其当前版本。`arte_ai_control_head.version=0` 只表示审核目录未初始化，不是公共空间版本的重置指令。

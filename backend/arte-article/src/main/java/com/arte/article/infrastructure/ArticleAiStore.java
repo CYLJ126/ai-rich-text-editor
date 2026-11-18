@@ -212,7 +212,7 @@ public final class ArticleAiStore {
     private static final String DIRECTORY_FROM = """
             FROM arte_article_ai_conversation r
             JOIN arte_ai_conversation_metadata m ON m.owner_key=? AND m.conversation_id=r.conversation_id
-            JOIN arte_ai_conversation_new c ON c.id_key=m.id_key AND c.owner_key=m.owner_key
+            JOIN arte_ai_conversation c ON c.id_key=m.id_key AND c.owner_key=m.owner_key
             LEFT JOIN arte_ai_chat_command pending ON pending.active_key=m.id_key
             WHERE r.tenant_id=? AND r.workspace_id=? AND r.subject_id=? AND r.article_id=?
               AND m.active=true

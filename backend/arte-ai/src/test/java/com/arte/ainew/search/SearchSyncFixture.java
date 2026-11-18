@@ -76,13 +76,13 @@ final class SearchSyncFixture implements AutoCloseable {
 
     Conversation conversation(String id, String title) {
         var c = new Conversation(id, OWNER, title, 0, null, List.of(), Conversation.State.ACTIVE, AT, AT);
-        jdbc.update("INSERT INTO arte_ai_conversation_new(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()), codec.encode(c));
+        jdbc.update("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()), codec.encode(c));
         return c;
     }
 
     void rename(String id, String title) {
-        var c = codec.decode(jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation_new WHERE id_key=?", String.class, key(id)), Conversation.class);
-        jdbc.update("UPDATE arte_ai_conversation_new SET workspace_snapshot=? WHERE id_key=?", codec.encode(new Conversation(id, c.owner(), title, c.version(), null, List.of(), c.state(), c.createdAt(), c.updatedAt())), key(id));
+        var c = codec.decode(jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key=?", String.class, key(id)), Conversation.class);
+        jdbc.update("UPDATE arte_ai_conversation SET workspace_snapshot=? WHERE id_key=?", codec.encode(new Conversation(id, c.owner(), title, c.version(), null, List.of(), c.state(), c.createdAt(), c.updatedAt())), key(id));
     }
 
     Turn turn(String conv, String id, String user, List<String> invocationIds) {

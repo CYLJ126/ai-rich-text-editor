@@ -10,7 +10,7 @@
         </constructor>
     </resultMap>
     <select id="conversations" resultMap="Conversation" useCache="false">
-        SELECT c.id_key,c.workspace_snapshot,m.title AS current_title,m.active FROM arte_ai_conversation_new c
+        SELECT c.id_key,c.workspace_snapshot,m.title AS current_title,m.active FROM arte_ai_conversation c
         LEFT JOIN arte_ai_conversation_metadata m ON c.id_key=m.id_key AND c.owner_key=m.owner_key
         WHERE c.owner_key=#{owner} AND c.id_key IN
         <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>

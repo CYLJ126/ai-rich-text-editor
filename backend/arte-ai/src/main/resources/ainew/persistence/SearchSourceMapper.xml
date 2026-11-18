@@ -3,7 +3,7 @@
 <mapper namespace="com.arte.ainew.persistence.mybatis.mapper.SearchSourceMapper">
     <sql id="table">
         <choose>
-            <when test='kind == "C"'>arte_ai_conversation_new</when>
+            <when test='kind == "C"'>arte_ai_conversation</when>
             <when test='kind == "T"'>arte_ai_turn</when>
             <otherwise>arte_ai_invocation</otherwise>
         </choose>

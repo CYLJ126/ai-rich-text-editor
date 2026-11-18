@@ -122,7 +122,7 @@ public class ToolChatHistoryStoreTest {
         }
 
         Object gate() {
-            return r.jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class);
+            return r.jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class);
         }
 
         ToolChatCommands.Advance finish(ToolChatRun.State state, ResultRef result) {
@@ -342,7 +342,7 @@ public class ToolChatHistoryStoreTest {
             c.accept();
             long version = c.executions.conversationMetadata(c.r.owner, "conversation").block(WAIT).metadataVersion();
             assertTrue(c.executions.changeConversationMetadata(c.r.owner, new ConversationList.Command("conversation", version, "renamed", null, "rename")).block(WAIT).successful());
-            assertEquals("TOOL_CHAT_RUN", c.r.jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation_new", String.class));
+            assertEquals("TOOL_CHAT_RUN", c.r.jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation", String.class));
             assertEquals(key("run"), c.gate());
             var child = c.finalModel(ModelResult.FinishReason.STOP);
             assertTrue(c.r.advance(c.finish(ToolChatRun.State.SUCCEEDED, child.result())).successful());

@@ -164,7 +164,7 @@ CALL arte_doc_model_reset_delete('arte_ai_acceptance', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_event', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_operation', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_outbox', FALSE);
-CALL arte_doc_model_reset_delete('arte_ai_conversation_new', FALSE);
+CALL arte_doc_model_reset_delete('arte_ai_conversation', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_turn', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_account', FALSE);
 CALL arte_doc_model_reset_delete('arte_ai_reservation', FALSE);

@@ -119,7 +119,7 @@ public class ConversationHttpIntegrationTest {
         assertFalse(busy.has("request"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Long.class).longValue());
         // 模拟后续终态事务只解除 gate：同版本的新读取必须看到空闲。ER-1 本身不修改终态释放规则。
-        jdbc.update("UPDATE arte_ai_conversation_new SET active_invocation=NULL WHERE id_key=?", com.arte.ainew.serialization.CanonicalJson.key(id));
+        jdbc.update("UPDATE arte_ai_conversation SET active_invocation=NULL WHERE id_key=?", com.arte.ainew.serialization.CanonicalJson.key(id));
         var released = sidebar("getConversationExecutionState", fields, null, 200).path("data");
         assertEquals(busy.path("version"), released.path("version"));
         assertTrue(released.path("activeExecution").isNull());
@@ -136,9 +136,9 @@ public class ConversationHttpIntegrationTest {
     public void corruptActiveReferenceDoesNotBecomeAnIdleResponse() throws Exception {
         var id = createId("bad state", "bad-state");
         var key = com.arte.ainew.serialization.CanonicalJson.key(id);
-        jdbc.update("UPDATE arte_ai_conversation_new SET active_invocation=?,active_kind='INVOCATION' WHERE id_key=?", "missing", key);
+        jdbc.update("UPDATE arte_ai_conversation SET active_invocation=?,active_kind='INVOCATION' WHERE id_key=?", "missing", key);
         assertThrows(IllegalStateException.class, () -> fixture.conversations.executionState(id, fixture.context("alice", "read-state")).block());
-        jdbc.update("UPDATE arte_ai_conversation_new SET active_kind='UNSUPPORTED' WHERE id_key=?", key);
+        jdbc.update("UPDATE arte_ai_conversation SET active_kind='UNSUPPORTED' WHERE id_key=?", key);
         assertThrows(IllegalStateException.class, () -> fixture.conversations.executionState(id, fixture.context("alice", "read-state")).block());
     }
 
@@ -154,18 +154,18 @@ public class ConversationHttpIntegrationTest {
 
     @Test
     public void diagnosticsIncludeMissingTableCauseSqlAndAsyncRequestContext() throws Exception {
-        assertDatabaseFailureDiagnostics("DROP TABLE arte_ai_conversation_new", "42S02", "countConversations", "owner_key=?");
+        assertDatabaseFailureDiagnostics("DROP TABLE arte_ai_conversation", "42S02", "countConversations", "owner_key=?");
     }
 
     @Test
     public void diagnosticsIncludeMissingColumnCauseWithoutLoggingBoundValues() throws Exception {
-        assertDatabaseFailureDiagnostics("ALTER TABLE arte_ai_conversation_new DROP COLUMN owner_key", "42S22", "countConversations", "owner_key=?");
+        assertDatabaseFailureDiagnostics("ALTER TABLE arte_ai_conversation DROP COLUMN owner_key", "42S22", "countConversations", "owner_key=?");
     }
 
     @Test
     public void diagnosticsIdentifySnapshotColumnFailureAfterCountSucceeds() throws Exception {
         createId("snapshot column", "create-snapshot");
-        assertDatabaseFailureDiagnostics("ALTER TABLE arte_ai_conversation_new DROP COLUMN workspace_snapshot",
+        assertDatabaseFailureDiagnostics("ALTER TABLE arte_ai_conversation DROP COLUMN workspace_snapshot",
                 "42S22", "conversationSnapshots", "SELECT workspace_snapshot");
     }
 
@@ -365,7 +365,7 @@ public class ConversationHttpIntegrationTest {
         assertTrue(first.path("data").has("createdAt"));
         assertEquals(ResultCodeEnum.SUCCESS.getDesc(Locale.ENGLISH), first.path("desc").asString());
         assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT.getCode(), create("changed", "same-key", 409).path("code").asString());
-        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_new", Long.class).longValue());
+        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation", Long.class).longValue());
     }
 
     @Test
@@ -435,7 +435,7 @@ public class ConversationHttpIntegrationTest {
             assertTrue(failed.has("records"));
         }
         send(post(ROOT + "queryTurnsOfConversation").content("{" + SCOPE + ",\"conversationId\":\"test\"}"), 400);
-        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_new", Long.class).longValue());
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation", Long.class).longValue());
     }
 
     @Test
@@ -473,7 +473,7 @@ public class ConversationHttpIntegrationTest {
         var conversation = new Conversation("ordered", AdmissionFixture.owner("alice-id"), "ordered", 3, null, List.of(),
                 Conversation.State.ACTIVE, now, now);
         fixture.executions.createConversation(conversation).block();
-        String key = jdbc.queryForObject("SELECT id_key FROM arte_ai_conversation_new", String.class);
+        String key = jdbc.queryForObject("SELECT id_key FROM arte_ai_conversation", String.class);
         for (int sequence : new int[]{3, 1, 2}) {
             var turn = new Turn("turn-" + sequence, "ordered", sequence, null, null,
                     new ChatMessage("message-" + sequence, ChatMessage.Role.USER, List.of(new ChatMessage.Text("text-" + sequence)), List.of(), null),

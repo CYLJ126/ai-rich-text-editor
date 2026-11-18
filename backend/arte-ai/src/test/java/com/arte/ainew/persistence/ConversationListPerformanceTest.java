@@ -57,7 +57,7 @@ public class ConversationListPerformanceTest {
             String owner = CanonicalJson.key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId());
             // 故意去掉历史与快照表：目录读取不能依赖它们，即使真实系统历史很大也保持同样 SQL 成本。
             jdbc.execute("DROP TABLE arte_ai_turn");
-            jdbc.execute("DROP TABLE arte_ai_conversation_new");
+            jdbc.execute("DROP TABLE arte_ai_conversation");
             for (int size : List.of(1_000, 10_000))
                 for (int pins : List.of(0, 7)) {
                     jdbc.update("DELETE FROM arte_ai_conversation_metadata");

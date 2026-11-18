@@ -199,7 +199,7 @@ class DatabaseAiControlIntegrationTest {
                     assertNotNull(replayed);
                     assertEquals(created.conversationId(), replayed.conversationId());
                     assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_chat_link", Integer.class));
-                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_new", Integer.class));
+                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation", Integer.class));
                     assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_chat_defaults", Integer.class));
                     assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_creation", Integer.class));
                 });

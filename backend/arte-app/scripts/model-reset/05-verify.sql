@@ -22,8 +22,8 @@ UNION ALL
 SELECT 'arte_ai_outbox' AS table_name, COUNT(*) AS row_count
 FROM arte_ai_outbox
 UNION ALL
-SELECT 'arte_ai_conversation_new' AS table_name, COUNT(*) AS row_count
-FROM arte_ai_conversation_new
+SELECT 'arte_ai_conversation' AS table_name, COUNT(*) AS row_count
+FROM arte_ai_conversation
 UNION ALL
 SELECT 'arte_ai_turn' AS table_name, COUNT(*) AS row_count
 FROM arte_ai_turn

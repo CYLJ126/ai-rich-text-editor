@@ -26,12 +26,12 @@ public class ToolChatHistoryMigrationTest {
             new ResourceDatabasePopulator(baseline).execute(source);
             jdbc.execute("DROP TABLE arte_ai_tool_chat_run_event");
             jdbc.execute("DROP TABLE arte_ai_tool_chat_link");
-            jdbc.execute("ALTER TABLE arte_ai_conversation_new DROP COLUMN active_kind");
-            jdbc.update("INSERT INTO arte_ai_conversation_new(id_key,owner_key,version_no,active_invocation,workspace_snapshot) VALUES('conv','owner',4,'old-invocation','old-snapshot')");
+            jdbc.execute("ALTER TABLE arte_ai_conversation DROP COLUMN active_kind");
+            jdbc.update("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,active_invocation,workspace_snapshot) VALUES('conv','owner',4,'old-invocation','old-snapshot')");
             new ResourceDatabasePopulator(migration).execute(source);
-            assertEquals("INVOCATION", jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation_new", String.class));
-            assertEquals("old-invocation", jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
-            assertEquals("old-snapshot", jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation_new", String.class));
+            assertEquals("INVOCATION", jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation", String.class));
+            assertEquals("old-invocation", jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
+            assertEquals("old-snapshot", jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation", String.class));
         } finally {
             jdbc.execute("DROP ALL OBJECTS");
         }

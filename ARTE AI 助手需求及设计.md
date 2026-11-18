@@ -143,7 +143,7 @@ Invocation 的权威结果为准。发布证据验证已受理且成功的同一
 |--------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | `arte_platform_resource_access`、`arte_platform_resource_grant`    | 登记助手资源归属及初始 ACL，沿用现有权限存储                                                             |
 | `arte_platform_command`、`arte_platform_audit`                     | 保存创建、复制、草稿保存、发布、停用的版本化回执及审计，成功回执与业务写入同事务                         |
-| `arte_ai_conversation_new`、`arte_ai_conversation_creation`        | 复用会话载荷的 `chatProfile` 和现有建会话幂等记录                                                        |
+| `arte_ai_conversation`、`arte_ai_conversation_creation`            | 复用会话载荷的 `chatProfile` 和现有建会话幂等记录                                                        |
 | `arte_ai_context_snapshot`、`arte_ai_invocation`、`arte_ai_result` | 在上下文快照的版本化载荷保存固定发布或试用来源，沿用 Invocation 的快照引用、执行状态、结果和现有预算结算 |
 
 首版的 `ChatProfile` 随发布行解析。工具、Skill、Workflow 和文章绑定另列增量，届时根据实际引用关系评审存储结构。现有会话及快照通过可选字段和兼容解码读取，新建表与载荷扩展分开验证。

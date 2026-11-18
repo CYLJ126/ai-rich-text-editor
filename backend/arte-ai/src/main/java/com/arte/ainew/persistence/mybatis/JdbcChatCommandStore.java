@@ -291,7 +291,7 @@ public final class JdbcChatCommandStore {
     }
 
     private Gate lockConversation(String conversationKey) {
-        return one(jdbc.query("SELECT workspace_snapshot,active_invocation FROM arte_ai_conversation_new WHERE id_key=? FOR UPDATE",
+        return one(jdbc.query("SELECT workspace_snapshot,active_invocation FROM arte_ai_conversation WHERE id_key=? FOR UPDATE",
                 (rs, i) -> new Gate(codec.decode(rs.getString(1), Conversation.class), rs.getString(2)), conversationKey));
     }
 

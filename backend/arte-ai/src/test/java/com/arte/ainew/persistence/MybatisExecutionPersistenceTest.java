@@ -181,7 +181,7 @@ public class MybatisExecutionPersistenceTest {
         try {
             assertTrue(readStarted.await(5, java.util.concurrent.TimeUnit.SECONDS));
             var advanced = new Conversation(original.conversationId(), OWNER, "state", 1, null, List.of(), Conversation.State.ACTIVE, at, at);
-            jdbc.update("UPDATE arte_ai_conversation_new SET version_no=1,workspace_snapshot=? WHERE id_key=?",
+            jdbc.update("UPDATE arte_ai_conversation SET version_no=1,workspace_snapshot=? WHERE id_key=?",
                     codec.encode(advanced), com.arte.ainew.serialization.CanonicalJson.key(original.conversationId()));
         } finally {
             resumeRead.countDown();
@@ -415,7 +415,7 @@ public class MybatisExecutionPersistenceTest {
         assertEquals(0, count("arte_ai_turn"));
         assertEquals(0, count("arte_ai_acceptance"));
         assertEquals(0, count("arte_ai_outbox"));
-        assertEquals(Long.valueOf(0), jdbc.queryForObject("SELECT version_no FROM arte_ai_conversation_new", Long.class));
+        assertEquals(Long.valueOf(0), jdbc.queryForObject("SELECT version_no FROM arte_ai_conversation", Long.class));
         assertEquals(APPLIED, first.accept(new Accept(invocation, turn)).block().code());
         var busy = candidate("busy", "other-key", null, new Invocation.ConversationLink("conversation", 1, "other-turn"));
         var busyTurn = new Turn("other-turn", "conversation", 2, null, null, turn.userMessage(), List.of("busy"), null, 0, at, at);
@@ -1029,15 +1029,15 @@ public class MybatisExecutionPersistenceTest {
         create("inv");
         first.reserve(reserveCommand("inv", "10")).block();
         dispatch("inv");
-        var oldGate = jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class);
+        var oldGate = jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class);
         first.requestControl(OWNER, cancel("inv", "stop")).block();
         var completion = stoppedCompletion("inv");
         assertEquals(APPLIED, first.commitCompletion(completion).block().code());
-        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
+        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
         if (legacyGate) {
-            jdbc.update("UPDATE arte_ai_conversation_new SET active_invocation=?", oldGate);
+            jdbc.update("UPDATE arte_ai_conversation SET active_invocation=?", oldGate);
             assertEquals(CONVERSATION_BUSY, second.accept(conversationInvocation("next", 1, null, true)).block().code());
-            assertEquals(oldGate, jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
+            assertEquals(oldGate, jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
             assertEquals(money("10"), second.account(OWNER, "budget").block().held());
             return;
         }
@@ -1134,7 +1134,7 @@ public class MybatisExecutionPersistenceTest {
     @Test
     public void acceptanceRejectsGateVersionThatDisagreesWithLockedConversation() {
         sidebarConversation("conversation", Instant.now());
-        jdbc.update("UPDATE arte_ai_conversation_new SET version_no=1");
+        jdbc.update("UPDATE arte_ai_conversation SET version_no=1");
         var next = conversationInvocation("next", 1, null, true);
         var turn = new Turn(next.turn().turnId(), "conversation", 1, null, null, next.turn().userMessage(), List.of("next"), null,
                 0, next.turn().createdAt(), next.turn().updatedAt());
@@ -1142,7 +1142,7 @@ public class MybatisExecutionPersistenceTest {
         assertEquals(0, count("arte_ai_invocation"));
         assertEquals(0, count("arte_ai_turn"));
         assertEquals(0, first.findConversation(OWNER, "conversation").block().version());
-        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
+        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
     }
 
     @Test
@@ -1235,7 +1235,7 @@ public class MybatisExecutionPersistenceTest {
         long events = count("arte_ai_event"), outbox = count("arte_ai_outbox"), operations = count("arte_ai_operation");
         var failing = faulty(value -> value instanceof ExecutionEvent<?> event && event.kind() == ExecutionEvent.Kind.TERMINAL);
         assertThrows(IllegalStateException.class, () -> failing.commitCompletion(completion).block());
-        jdbc.execute("ALTER TABLE arte_ai_conversation_new ADD CONSTRAINT deny_gate_release CHECK(active_invocation IS NOT NULL)");
+        jdbc.execute("ALTER TABLE arte_ai_conversation ADD CONSTRAINT deny_gate_release CHECK(active_invocation IS NOT NULL)");
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> first.commitCompletion(completion).block());
         assertEquals(invocation, second.find(OWNER, "inv").block());
         assertEquals(attempt, second.findAttempt(OWNER, "inv", "attempt-inv").block());
@@ -1245,7 +1245,7 @@ public class MybatisExecutionPersistenceTest {
         assertEquals(before, second.account(OWNER, "budget").block());
         assertEquals("inv", second.conversationExecutionState(OWNER, "conversation").block().activeExecution().executionId());
         assertEquals(CONVERSATION_BUSY, second.accept(conversationInvocation("next", 1, null, true)).block().code());
-        jdbc.execute("ALTER TABLE arte_ai_conversation_new DROP CONSTRAINT deny_gate_release");
+        jdbc.execute("ALTER TABLE arte_ai_conversation DROP CONSTRAINT deny_gate_release");
         assertEquals(APPLIED, second.commitCompletion(completion).block().code());
         assertNull(first.conversationExecutionState(OWNER, "conversation").block().activeExecution());
     }
@@ -1258,11 +1258,11 @@ public class MybatisExecutionPersistenceTest {
         var stale = guard("inv");
         var attempt = first.findAttempt(OWNER, "inv", "attempt-inv").block();
         Thread.sleep(1100);
-        jdbc.execute("ALTER TABLE arte_ai_conversation_new ADD CONSTRAINT deny_gate_release CHECK(active_invocation IS NOT NULL)");
+        jdbc.execute("ALTER TABLE arte_ai_conversation ADD CONSTRAINT deny_gate_release CHECK(active_invocation IS NOT NULL)");
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> first.stopExpired(stale.invocation()).block());
         assertEquals(attempt, second.findAttempt(OWNER, "inv", "attempt-inv").block());
         assertEquals(Invocation.State.RUNNING, second.find(OWNER, "inv").block().state());
-        jdbc.execute("ALTER TABLE arte_ai_conversation_new DROP CONSTRAINT deny_gate_release");
+        jdbc.execute("ALTER TABLE arte_ai_conversation DROP CONSTRAINT deny_gate_release");
         assertEquals(APPLIED, second.stopExpired(stale.invocation()).block().code());
         assertEquals(Invocation.State.UNKNOWN, first.find(OWNER, "inv").block().state());
         assertTrue(first.findAttempt(OWNER, "inv", "attempt-inv").block().fencingToken() > stale.fencingToken());
@@ -1278,10 +1278,10 @@ public class MybatisExecutionPersistenceTest {
         create("inv");
         dispatch("inv");
         var key = com.arte.ainew.serialization.CanonicalJson.key("inv");
-        jdbc.update("UPDATE arte_ai_conversation_new SET active_kind='TOOL_CHAT_RUN'");
+        jdbc.update("UPDATE arte_ai_conversation SET active_kind='TOOL_CHAT_RUN'");
         assertEquals(APPLIED, first.commitCompletion(unknownCompletion("inv")).block().code());
-        assertEquals(key, jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
-        assertEquals("TOOL_CHAT_RUN", jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation_new", String.class));
+        assertEquals(key, jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
+        assertEquals("TOOL_CHAT_RUN", jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation", String.class));
     }
 
     private Accept nonOrdinaryInvocation(String id, String variant) {
@@ -1326,7 +1326,7 @@ public class MybatisExecutionPersistenceTest {
             var state = second.conversationExecutionState(OWNER, command.turn().conversationId()).block();
             assertEquals(variant, state.activeExecution().executionId());
             // 只在隔离夹具清空 gate，独立验证来源资格；生产受理没有此清理路径。
-            jdbc.update("UPDATE arte_ai_conversation_new SET active_invocation=NULL WHERE id_key=?",
+            jdbc.update("UPDATE arte_ai_conversation SET active_invocation=NULL WHERE id_key=?",
                     com.arte.ainew.serialization.CanonicalJson.key(command.turn().conversationId()));
             assertEquals(RECONCILIATION_REQUIRED, second.accept(regeneration(variant, "replacement-" + variant, 1)).block().code());
             assertEquals(Invocation.State.UNKNOWN, second.find(OWNER, variant).block().state());
@@ -1364,7 +1364,7 @@ public class MybatisExecutionPersistenceTest {
         dispatch("inv");
         jdbc.update("DELETE FROM arte_ai_turn");
         assertEquals(APPLIED, first.commitCompletion(unknownCompletion("inv")).block().code());
-        assertNotNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
+        assertNotNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
         assertEquals(CONVERSATION_BUSY, second.accept(conversationInvocation("next", 1, null, true)).block().code());
     }
 
@@ -1377,7 +1377,7 @@ public class MybatisExecutionPersistenceTest {
         Thread.sleep(1100);
         var completed = second.stopExpired(guard("inv").invocation()).block().value();
         assertTrue(completed.userStoppedGeneration());
-        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation_new", String.class));
+        assertNull(jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class));
         assertEquals(APPLIED, second.accept(conversationInvocation("next", 1, null, true)).block().code());
     }
 

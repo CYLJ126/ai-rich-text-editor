@@ -95,7 +95,7 @@ create table arte_ai_outbox
 create index idx_arte_ai_outbox_pending
     on arte_ai_outbox (kind, delivered, lease_until);
 
-create table arte_ai_conversation_new
+create table arte_ai_conversation
 (
     id_key            char(64) not null comment '会话 ID 哈希'
         primary key,
@@ -638,7 +638,7 @@ create table arte_ai_tool_chat_run_command
 ) engine=InnoDB comment '推进命令防重，与检查点、步骤和工作项同事务提交';
 -- S4-03：已有 S4-02 库停写、备份后显式执行；新装完整基线已包含，不重复执行。
 -- Turn 新写 schemaVersion=2；读取兼容 v1。所有新 AI 节点协调升级后再恢复写入，不混跑旧节点。
-alter table arte_ai_conversation_new
+alter table arte_ai_conversation
     add column active_kind varchar(32) not null default 'INVOCATION' comment '活动根类型；active_invocation 为该类型根 ID 的摘要';
 
 create table arte_ai_tool_chat_link

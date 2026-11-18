@@ -339,13 +339,13 @@ public class ToolChatLoopTest {
             var current = new ExecutionContext("create", "trace", r.context.authorization(),
                     r.context.deadline(), null, null, "release", "linked-create");
             String digest = "e".repeat(64);
-            var before = r.count("arte_ai_conversation_new");
+            var before = r.count("arte_ai_conversation");
             assertThrows(IllegalStateException.class, () -> r.conversations.createLinked("Draft chat", digest, current, conversation -> {
                 store.initializeDefaults(conversation, settings);
                 r.f.jdbc.update("INSERT INTO test_chat_link VALUES (?)", conversation.conversationId());
                 throw new IllegalStateException("association failed");
             }).block(WAIT));
-            assertEquals(before, r.count("arte_ai_conversation_new"));
+            assertEquals(before, r.count("arte_ai_conversation"));
             assertEquals(0, r.count("arte_ai_chat_defaults"));
             assertEquals(0, r.count("test_chat_link"));
             var created = r.conversations.createLinked("Draft chat", digest, current, conversation -> {

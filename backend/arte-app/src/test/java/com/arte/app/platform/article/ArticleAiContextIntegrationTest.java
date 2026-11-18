@@ -490,7 +490,7 @@ class ArticleAiContextIntegrationTest {
     @Test
     void articleDirectoryFiltersBeforePaginationAndKeepsWorkspacePinState() {
         jdbc.execute("""
-                CREATE TABLE arte_ai_conversation_new(id_key VARCHAR(64) PRIMARY KEY, owner_key VARCHAR(64),
+                CREATE TABLE arte_ai_conversation(id_key VARCHAR(64) PRIMARY KEY, owner_key VARCHAR(64),
                   active_invocation VARCHAR(64), active_kind VARCHAR(32))
                 """);
         jdbc.execute("""
@@ -527,7 +527,7 @@ class ArticleAiContextIntegrationTest {
 
     private void insertDirectoryRow(String owner, String id, String title, long time, boolean pinned) {
         String key = ContentDigests.key(id);
-        jdbc.update("INSERT INTO arte_ai_conversation_new VALUES (?,?,NULL,NULL)", key, owner);
+        jdbc.update("INSERT INTO arte_ai_conversation VALUES (?,?,NULL,NULL)", key, owner);
         jdbc.update("""
                 INSERT INTO arte_ai_conversation_metadata VALUES (?,?,?,?,true,0,?,true,true,NULL,0,NULL,?,?,true)
                 """, key, owner, id, title, pinned, time, time);

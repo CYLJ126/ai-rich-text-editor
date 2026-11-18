@@ -232,7 +232,7 @@ public class AdmissionIntegrationTest {
         }, 8).collectList().block();
         assertEquals(1, created.stream().map(Conversation::conversationId).distinct().count());
         assertEquals(1, count("arte_ai_conversation_creation"));
-        assertEquals(1, count("arte_ai_conversation_new"));
+        assertEquals(1, count("arte_ai_conversation"));
         submit(created.getFirst(), "submit", "hello");
         var replay = second.conversations.create("test", null, List.of(), second.context("alice", "same-create")).block();
         assertEquals(created.getFirst().conversationId(), replay.conversationId());

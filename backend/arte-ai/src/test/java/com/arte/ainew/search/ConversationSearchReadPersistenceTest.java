@@ -64,8 +64,8 @@ public class ConversationSearchReadPersistenceTest {
         assertEquals(List.of("t2", "t3", "t4"), earlier.records().stream().map(Turn::turnId).toList());
         assertEquals(SearchFailure.Code.INVALID_CURSOR, assertThrows(SearchFailure.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("other", null, null, 3, page.laterCursor()), q.context()).block()).code());
         assertEquals(SearchFailure.Code.INVALID_CURSOR, assertThrows(SearchFailure.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("conv", null, null, 2, page.laterCursor()), q.context()).block()).code());
-        var c = q.f.codec.decode(q.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation_new WHERE id_key=?", String.class, key("conv")), Conversation.class);
-        q.f.jdbc.update("UPDATE arte_ai_conversation_new SET workspace_snapshot=? WHERE id_key=?", q.f.codec.encode(new Conversation(c.conversationId(), c.owner(), c.title(), 1, null, List.of(), c.state(), AT, AT)), key("conv"));
+        var c = q.f.codec.decode(q.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key=?", String.class, key("conv")), Conversation.class);
+        q.f.jdbc.update("UPDATE arte_ai_conversation SET workspace_snapshot=? WHERE id_key=?", q.f.codec.encode(new Conversation(c.conversationId(), c.owner(), c.title(), 1, null, List.of(), c.state(), AT, AT)), key("conv"));
         assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("conv", null, null, 3, page.laterCursor()), q.context()).block()).getResultCode());
     }
 
