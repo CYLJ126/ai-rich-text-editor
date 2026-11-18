@@ -1,78 +1,40 @@
 -- Fresh database baseline. Module DDL is authoritative.
 -- Run once after base, home and RBAC initialization.
-SOURCE
-/arte-schema/app/arte-platform-identity-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-workspace-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-personal-policy-template-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-resource-acl-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-workspace-lifecycle-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-membership-invitation-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-tag-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-platform-ai-control-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-resource-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-acl-scope-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-draft-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-publication-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-sharing-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-egress-policy-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-assistant-ddl-mysql.sql;
-SOURCE
-/arte-schema/ai/arte-ai-new-ddl-mysql.sql;
-SOURCE
-/arte-schema/ai/arte-ai-new-search-sync-migration.sql;
-SOURCE
-/arte-schema/ai/arte-ai-action-configuration-migration.sql;
-SOURCE
-/arte-schema/ai/arte-ai-action-preparation-migration.sql;
-SOURCE
-/arte-schema/ai/arte-ai-writing-automation-ac10-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac0-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac2-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac3-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac4-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac6-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ai-preparation-migration-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-semantic-search-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac9-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac11-canvas-ddl-mysql.sql;
-SOURCE
-/arte-schema/article/arte-article-ac11-b2-canvas-ddl-mysql.sql;
-SOURCE
-/arte-schema/app/arte-environment-menu-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-menu-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-model-egress-rbac-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-tool-menu-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-tool-rbac-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-tool-approval-rbac-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-ai-budget-reconciliation-rbac-dml-mysql.sql;
-SOURCE
-/arte-schema/app/arte-tenant-governance-rbac-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-identity-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-workspace-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-personal-policy-template-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-resource-acl-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-workspace-lifecycle-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-membership-invitation-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-tag-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-platform-ai-control-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-resource-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-acl-scope-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-draft-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-publication-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-sharing-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-egress-policy-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-assistant-ddl-mysql.sql;
+SOURCE /arte-schema/ai/arte-ai-new-ddl-mysql.sql;
+SOURCE /arte-schema/ai/arte-ai-new-search-sync-migration.sql;
+SOURCE /arte-schema/ai/arte-ai-action-configuration-migration.sql;
+SOURCE /arte-schema/ai/arte-ai-action-preparation-migration.sql;
+SOURCE /arte-schema/ai/arte-ai-writing-automation-ac10-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac0-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac2-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac3-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac4-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac6-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ai-preparation-migration-mysql.sql;
+SOURCE /arte-schema/article/arte-article-semantic-search-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac9-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac11-canvas-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-ac11-b2-canvas-ddl-mysql.sql;
+SOURCE /arte-schema/app/arte-environment-menu-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-menu-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-model-egress-rbac-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-tool-menu-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-tool-rbac-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-tool-approval-rbac-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-ai-budget-reconciliation-rbac-dml-mysql.sql;
+SOURCE /arte-schema/app/arte-tenant-governance-rbac-dml-mysql.sql;

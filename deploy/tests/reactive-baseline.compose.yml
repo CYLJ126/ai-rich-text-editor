@@ -1,0 +1,33 @@
+# Load after deploy/docker-compose.yml and start only mysql, redis and elasticsearch.
+services:
+  mysql:
+    image: mysql:8.4@sha256:6ea90827b1100f8f2ae306a539f86d2c264a26ed435a2a9f75551dd5c3aeb242
+    environment:
+      MYSQL_DATABASE: arte
+      MYSQL_USER: arte
+      MYSQL_ROOT_PASSWORD: ${ARTE_R0_MYSQL_ROOT_PASSWORD:?set a disposable MySQL root password}
+      MYSQL_PASSWORD: ${ARTE_R0_MYSQL_PASSWORD:?set a disposable MySQL application password}
+    ports:
+      - "127.0.0.1::3306"
+
+  redis:
+    image: redis:7.4-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    ports:
+      - "127.0.0.1::6379"
+
+  elasticsearch:
+    image: arte-reactive-baseline-elasticsearch:9.4.9-ik
+    build:
+      context: ./tests
+      dockerfile_inline: |
+        FROM docker.elastic.co/elasticsearch/elasticsearch:9.4.9@sha256:c8383efdb3af3bd32fad8604989d31db92c41f5d05fb85b52537cbe672dff8c2
+        ADD --chmod=0644 --checksum=sha256:07b2868b6b7e9e034c587a8bde336a2357b27b7428b03e8c24082fd2baf85279 https://get.infini.cloud/elasticsearch/analysis-ik/9.4.9 /tmp/analysis-ik.zip
+        RUN bin/elasticsearch-plugin install --batch file:///tmp/analysis-ik.zip \
+            && test "$(bin/elasticsearch-plugin list)" = analysis-ik
+    environment:
+      ELASTIC_PASSWORD: ${ARTE_R0_ES_PASSWORD:?set a disposable Elasticsearch password}
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      node.processors: 2
+      xpack.ml.enabled: "false"
+    ports:
+      - "127.0.0.1::9200"

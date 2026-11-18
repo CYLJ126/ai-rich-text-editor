@@ -1,0 +1,289 @@
+模块	目标发现范围	当前引擎	源码测试注解数	文件
+arte-ai	failsafe	JUnit 4	2	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchInfrastructureIntegrationTest.java
+arte-ai	failsafe	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/search/ConversationSearchInfrastructureIntegrationTest.java
+arte-ai	failsafe	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchRedisSessionIntegrationTest.java
+arte-ai	failsafe	JUnit 4	9	backend/arte-ai/src/test/java/com/arte/ainew/admission/ExecutionPolicyGuardIntegrationTest.java
+arte-ai	failsafe	JUnit 4	10	backend/arte-ai/src/test/java/com/arte/ainew/admission/DispatchPreparationIntegrationTest.java
+arte-ai	failsafe	JUnit 4	10	backend/arte-ai/src/test/java/com/arte/ainew/admission/DispatchWorkerIntegrationTest.java
+arte-ai	failsafe	JUnit 4	10	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/HttpToolIntegrationTest.java
+arte-ai	failsafe	JUnit 4	12	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchSyncInfrastructureIntegrationTest.java
+arte-ai	failsafe	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/admission/AdmissionIntegrationTest.java
+arte-ai	failsafe	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/admission/ConfigurationHttpIntegrationTest.java
+arte-ai	failsafe	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/persistence/FreeDispatchPreparationIntegrationTest.java
+arte-ai	failsafe	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/WorkflowToolIntegrationTest.java
+arte-ai	failsafe	JUnit 4	14	backend/arte-ai/src/test/java/com/arte/ainew/admission/BudgetHttpIntegrationTest.java
+arte-ai	failsafe	JUnit 4	17	backend/arte-ai/src/test/java/com/arte/ainew/admission/ResourceContextIntegrationTest.java
+arte-ai	failsafe	JUnit 4	18	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/McpToolIntegrationTest.java
+arte-ai	failsafe	JUnit 4	19	backend/arte-ai/src/test/java/com/arte/ainew/admission/ConversationHttpIntegrationTest.java
+arte-ai	failsafe	JUnit 4	21	backend/arte-ai/src/test/java/com/arte/ainew/admission/ChatHttpIntegrationTest.java
+arte-ai	failsafe	JUnit 4	22	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolApprovalIntegrationTest.java
+arte-ai	failsafe	JUnit 4	22	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolObservationIntegrationTest.java
+arte-ai	failsafe	JUnit 4	25	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolBillingIntegrationTest.java
+arte-ai	failsafe	JUnit 4	30	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolInvocationIntegrationTest.java
+arte-ai	failsafe	JUnit 4	31	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolAdmissionIntegrationTest.java
+arte-ai	failsafe	JUnit 4	34	backend/arte-ai/src/test/java/com/arte/ainew/admission/RegenerationReconciliationIntegrationTest.java
+arte-ai	failsafe	JUnit 4	35	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolDispatchIntegrationTest.java
+arte-ai	failsafe	JUnit 4	37	backend/arte-ai/src/test/java/com/arte/ainew/admission/DispatchIntegrationTest.java
+arte-ai	failsafe	JUnit 4	37	backend/arte-ai/src/test/java/com/arte/ainew/admission/InvocationHttpIntegrationTest.java
+arte-ai	failsafe	JUnit 4	40	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolSchedulingIntegrationTest.java
+arte-ai	failsafe	JUnit 4	41	backend/arte-ai/src/test/java/com/arte/ainew/tool/gateway/ToolGatewayIntegrationTest.java
+arte-ai	manual	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolBrowserAcceptance.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/control/HttpModelConnectionValidatorTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ConversationListPerformanceTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolChatBudgetMigrationTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolChatHistoryMigrationTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolChatRunMigrationTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolOutcomeMigrationTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolReviewMigrationTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchQualityAcceptanceTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolAdmissionObservationTest.java
+arte-ai	manual	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolRunBrowserAcceptanceTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolSubmissionExecutionTest.java
+arte-ai	surefire	JUnit 4	1	backend/arte-ai/src/test/java/com/arte/ainew/web/NewAiSseWebConfigurationTest.java
+arte-ai	surefire	JUnit 4	2	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolApprovalRecoveryTest.java
+arte-ai	surefire	JUnit 4	2	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolSetServiceTest.java
+arte-ai	surefire	JUnit 4	2	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatRunAssemblyTest.java
+arte-ai	surefire	JUnit 4	2	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolDiscoveryContractTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/admission/DispatchWakeupTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/admission/GenerationEgressTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/admission/ProfileConfigurationTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/application/entry/ActionOutputSchemaTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/application/entry/PreparedActionResultsTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/config/NewAiLocalEmbeddingConfigurationTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/context/ExecutionContextTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/persistence/TurnCandidateCodecTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatProfileConfigurationTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/tool/discovery/StaticToolDiscoveryPersistenceTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolChatRuntimeAssemblyTest.java
+arte-ai	surefire	JUnit 4	3	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolManagementExceptionHandlerTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/admission/ControlPreparationTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/admission/HttpRuntimeConfigurationTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/admission/ReadOperationSnapshotTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/contract/DispatchBillingContractTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ExecutionSqlSessionFactoryTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchInvocationVisibilityTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolChatBudgetSelectorTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolSubmissionHttpTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatHttpTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolChatCommandHttpTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolSchedulingRoundTripTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolManagementAssemblyTest.java
+arte-ai	surefire	JUnit 4	4	backend/arte-ai/src/test/java/com/arte/ainew/workspace/WorkspaceRetentionInspectorTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/admission/GenerationAssemblyTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/execution/LiveTextNotifierTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/search/ConversationSearchHttpTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/search/ConversationSearchReadPersistenceTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolAdmissionContractTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/tool/binding/ToolBindingConstraintsTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/FailureDiagnosticsTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolChatFrontendContractTest.java
+arte-ai	surefire	JUnit 4	5	backend/arte-ai/src/test/java/com/arte/ainew/tool/gateway/ToolGatewayAssemblyTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/contract/InvocationApiContractsTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/contract/PublicContractMigrationTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/conversation/ConversationExecutionPolicyTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/execution/GenerationOutputBatchesTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/persistence/mybatis/ExecutionSqlDiagnosticsTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatBudgetContractTest.java
+arte-ai	surefire	JUnit 4	6	backend/arte-ai/src/test/java/com/arte/ainew/tool/discovery/StaticToolDiscoveryAssemblyTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/admission/AdmissionExceptionTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/admission/ControlReadPortsTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/admission/ExecutionAssemblyTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/context/ExecutionContextFactoryTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/persistence/mybatis/SearchSyncLeaseClockTest.java
+arte-ai	surefire	JUnit 4	7	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolApprovalFlowTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/admission/ConfigurationAssemblyTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/admission/ControlPlaneAssemblyCompatibilityTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/contract/ExecutionIdentityMigrationTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/contract/ExecutionTargetContractsTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/tool/admission/ToolInvocationPreviewTest.java
+arte-ai	surefire	JUnit 4	8	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolExecutionAssemblyTest.java
+arte-ai	surefire	JUnit 4	9	backend/arte-ai/src/test/java/com/arte/ainew/config/ConversationSearchPollingTest.java
+arte-ai	surefire	JUnit 4	9	backend/arte-ai/src/test/java/com/arte/ainew/context/ReactiveExecutionContextTest.java
+arte-ai	surefire	JUnit 4	9	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolManagementValuesTest.java
+arte-ai	surefire	JUnit 4	10	backend/arte-ai/src/test/java/com/arte/ainew/admission/AiResourceEntitlementServiceTest.java
+arte-ai	surefire	JUnit 4	11	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchSyncPollingTest.java
+arte-ai	surefire	JUnit 4	12	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchConfigurationTest.java
+arte-ai	surefire	JUnit 4	12	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchContractsTest.java
+arte-ai	surefire	JUnit 4	12	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatHistoryStoreTest.java
+arte-ai	surefire	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/contract/DataContractsTest.java
+arte-ai	surefire	JUnit 4	13	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ResolvedBindingCodecTest.java
+arte-ai	surefire	JUnit 4	14	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatBudgetStoreTest.java
+arte-ai	surefire	JUnit 4	14	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatProtocolTest.java
+arte-ai	surefire	JUnit 4	16	backend/arte-ai/src/test/java/com/arte/ainew/search/ConversationSearchServiceTest.java
+arte-ai	surefire	JUnit 4	16	backend/arte-ai/src/test/java/com/arte/ainew/tool/chat/ToolChatRunStoreTest.java
+arte-ai	surefire	JUnit 4	18	backend/arte-ai/src/test/java/com/arte/ainew/contract/ToolDefinitionContractsTest.java
+arte-ai	surefire	JUnit 4	20	backend/arte-ai/src/test/java/com/arte/ainew/tool/execution/ToolChatLoopTest.java
+arte-ai	surefire	JUnit 4	22	backend/arte-ai/src/test/java/com/arte/ainew/admission/GenerationGatewayTest.java
+arte-ai	surefire	JUnit 4	22	backend/arte-ai/src/test/java/com/arte/ainew/search/SearchSyncWorkerTest.java
+arte-ai	surefire	JUnit 4	31	backend/arte-ai/src/test/java/com/arte/ainew/tool/discovery/StaticToolDiscoveryTest.java
+arte-ai	surefire	JUnit 4	32	backend/arte-ai/src/test/java/com/arte/ainew/persistence/ToolCatalogStoreTest.java
+arte-ai	surefire	JUnit 4	33	backend/arte-ai/src/test/java/com/arte/ainew/tool/release/ToolReleaseTest.java
+arte-ai	surefire	JUnit 4	34	backend/arte-ai/src/test/java/com/arte/ainew/tool/schema/ToolSchemaValidatorTest.java
+arte-ai	surefire	JUnit 4	38	backend/arte-ai/src/test/java/com/arte/ainew/tool/management/ToolManagementHttpTest.java
+arte-ai	surefire	JUnit 4	39	backend/arte-ai/src/test/java/com/arte/ainew/tool/binding/ToolBindingStoreTest.java
+arte-ai	surefire	JUnit 4	64	backend/arte-ai/src/test/java/com/arte/ainew/persistence/MybatisExecutionPersistenceTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/AssistantExecutionIntegrationTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/InvitationIdentificationMigrationIntegrationTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelStoreProxyIntegrationTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolChatAccessIntegrationTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolObservationAccessIntegrationTest.java
+arte-app	failsafe	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolPhaseObservationIntegrationTest.java
+arte-app	failsafe	Jupiter	2	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolBillingIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelAclHttpRuntimeIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelAclRuntimeIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelDraftAssemblyIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/TenantModelUsagePreparationIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolDeadlinePolicyIntegrationTest.java
+arte-app	failsafe	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolTextTimeoutIntegrationTest.java
+arte-app	failsafe	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelConfigurationM5IntegrationTest.java
+arte-app	failsafe	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformHttpToolIntegrationTest.java
+arte-app	failsafe	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformMcpToolIntegrationTest.java
+arte-app	failsafe	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/RedisPlatformPersistenceIntegrationTest.java
+arte-app	failsafe	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/WorkspaceTimeMigrationIntegrationTest.java
+arte-app	failsafe	Jupiter	5	backend/arte-app/src/test/java/com/arte/app/platform/ai/ActionConfigurationIntegrationTest.java
+arte-app	failsafe	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/persistence/AssistantControlIntegrationTest.java
+arte-app	failsafe	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelConfigurationM2IntegrationTest.java
+arte-app	failsafe	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ResourceTagIntegrationTest.java
+arte-app	failsafe	Jupiter	7	backend/arte-app/src/test/java/com/arte/app/platform/persistence/BudgetAccountAccessIntegrationTest.java
+arte-app	failsafe	Jupiter	8	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolReviewIntegrationTest.java
+arte-app	failsafe	Jupiter	8	backend/arte-app/src/test/java/com/arte/app/platform/persistence/WorkspaceAiGovernanceIntegrationTest.java
+arte-app	failsafe	Jupiter	9	backend/arte-app/src/test/java/com/arte/app/platform/persistence/DatabaseModelPlanIntegrationTest.java
+arte-app	failsafe	Jupiter	10	backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleAiContextIntegrationTest.java
+arte-app	failsafe	Jupiter	10	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolExecutionIntegrationTest.java
+arte-app	failsafe	Jupiter	11	backend/arte-app/src/test/java/com/arte/app/platform/persistence/DatabaseConnectionIntegrationTest.java
+arte-app	failsafe	Jupiter	11	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolOutcomeIntegrationTest.java
+arte-app	failsafe	Jupiter	11	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolWriteIntegrationTest.java
+arte-app	failsafe	Jupiter	13	backend/arte-app/src/test/java/com/arte/app/platform/persistence/TenantModelSharingIntegrationTest.java
+arte-app	failsafe	Jupiter	15	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelUsagePreparationIntegrationTest.java
+arte-app	failsafe	Jupiter	15	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PersonalModelPublicationIntegrationTest.java
+arte-app	failsafe	Jupiter	17	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelDraftIntegrationTest.java
+arte-app	failsafe	Jupiter	18	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformWorkspaceAssemblyIntegrationTest.java
+arte-app	failsafe	Jupiter	20	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelManagementHttpIntegrationTest.java
+arte-app	failsafe	Jupiter	20	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelResourceIntegrationTest.java
+arte-app	failsafe	Jupiter	21	backend/arte-app/src/test/java/com/arte/app/platform/persistence/DatabaseAiControlIntegrationTest.java
+arte-app	failsafe	Jupiter	22	backend/arte-app/src/test/java/com/arte/app/platform/persistence/WorkspaceHttpIntegrationTest.java
+arte-app	failsafe	Jupiter	25	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformPersistenceIntegrationTest.java
+arte-app	failsafe	Jupiter	59	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ResourceAclIntegrationTest.java
+arte-app	manual	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/ainew/NewAiManualIT.java
+arte-app	surefire	JUnit 4	1	backend/arte-app/src/test/java/com/arte/app/service/home/website/NewsListEscapeStrParserTest.java
+arte-app	surefire	JUnit 4	1	backend/arte-app/src/test/java/com/arte/app/service/home/website/NewsListFetcherTest.java
+arte-app	surefire	JUnit 4	1	backend/arte-app/src/test/java/com/arte/app/service/home/website/WebsiteInfoServiceImplTest.java
+arte-app	surefire	JUnit 4	2	backend/arte-app/src/test/java/com/arte/app/service/base/SummaryServiceImplTest.java
+arte-app	surefire	JUnit 4	3	backend/arte-app/src/test/java/com/arte/app/service/home/website/NewsListStringParserTest.java
+arte-app	surefire	JUnit 4	17	backend/arte-app/src/test/java/com/arte/app/service/home/website/NewsListJsonParserTest.java
+arte-app	surefire	JUnit 4	23	backend/arte-app/src/test/java/com/arte/app/service/home/website/NewsListHtmlParserTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/ai/ToolManifestCalculatorTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleKnowledgeMcpToolsTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacToolDefinitionScriptTest.java
+arte-app	manual	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ArticleTagBrowserAcceptanceTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/DirectoryCursorStorageTest.java
+arte-app	manual	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ModelConfigurationBrowserAcceptanceTest.java
+arte-app	manual	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PersonalModelBrowserAcceptanceTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolMySqlMigrationAcceptanceTest.java
+arte-app	manual	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolPlatformBrowserAcceptanceTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/platform/persistence/WorkspaceDirectoryBaselineTest.java
+arte-app	surefire	Jupiter	1	backend/arte-app/src/test/java/com/arte/app/service/UserServiceImplTest.java
+arte-app	surefire	Jupiter	2	backend/arte-app/src/test/java/com/arte/app/ainew/NewAiManualConfigurationTest.java
+arte-app	surefire	Jupiter	2	backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleAssemblyTest.java
+arte-app	surefire	Jupiter	2	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolDevResetMySqlTest.java
+arte-app	surefire	Jupiter	2	backend/arte-app/src/test/java/com/arte/app/platform/persistence/ToolLocalBaselineTest.java
+arte-app	surefire	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/ainew/NewAiWebScanningTest.java
+arte-app	surefire	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/identity/PlatformIdentityConfigurationTest.java
+arte-app	surefire	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformBindingJsonTest.java
+arte-app	surefire	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/platform/workspace/WorkspaceDirectoryBrowserTest.java
+arte-app	surefire	Jupiter	3	backend/arte-app/src/test/java/com/arte/app/web/advice/PlatformExceptionHandlerTest.java
+arte-app	surefire	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformPersistenceConfigurationTest.java
+arte-app	surefire	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/workspace/PlatformProfileConfigurationTest.java
+arte-app	surefire	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/platform/workspace/ReactiveWorkspaceOperationsTest.java
+arte-app	surefire	Jupiter	4	backend/arte-app/src/test/java/com/arte/app/web/advice/GlobalExceptionHandlerTest.java
+arte-app	surefire	Jupiter	5	backend/arte-app/src/test/java/com/arte/app/platform/ai/Sm4ModelCredentialCipherTest.java
+arte-app	surefire	Jupiter	5	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacAccountIdSerializationTest.java
+arte-app	surefire	Jupiter	5	backend/arte-app/src/test/java/com/arte/app/platform/workspace/PlatformWorkspaceConfigurationTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/diagnostics/NewAiRequestObservationTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/automation/AutomationRuntimeTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacAuthorizationReadsTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacLoginIdentityTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/platform/persistence/AuditSinkServiceTest.java
+arte-app	surefire	Jupiter	6	backend/arte-app/src/test/java/com/arte/app/web/aspect/WebAspectTest.java
+arte-app	surefire	Jupiter	7	backend/arte-app/src/test/java/com/arte/app/config/WebSecurityConfigTest.java
+arte-app	surefire	Jupiter	9	backend/arte-app/src/test/java/com/arte/app/config/WebSecurityAsyncAuthenticationTest.java
+arte-app	surefire	Jupiter	9	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacAccountReaderTest.java
+arte-app	surefire	Jupiter	9	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformMybatisConfigurationTest.java
+arte-app	surefire	Jupiter	11	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacSessionIdentityTest.java
+arte-app	surefire	Jupiter	19	backend/arte-app/src/test/java/com/arte/app/platform/identity/RbacIdentityProviderTest.java
+arte-app	surefire	Jupiter	33	backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformToolManagementAccessTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleAttachmentPasteTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleCanvasServiceTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleCollectionQaTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleCommentAnchorsTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleMediaTypeTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleRemoteImageServiceTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/application/ArticleSemanticProjectionTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/configuration/ArticleCanvasAiConfigurationTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/configuration/ArticleDependencyTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/infrastructure/ArticleDdlTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/infrastructure/ArticleSemanticStoreTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/infrastructure/LocalArticleEmbeddingTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/infrastructure/search/ArticleElasticsearchSemanticIndexTest.java
+arte-article	surefire	Jupiter	1	backend/arte-article/src/test/java/com/arte/article/transport/ArticleBinaryResponseTest.java
+arte-article	surefire	Jupiter	2	backend/arte-article/src/test/java/com/arte/article/application/ArticleCoverAttachmentTest.java
+arte-article	surefire	Jupiter	2	backend/arte-article/src/test/java/com/arte/article/application/ArticleUploadFileTest.java
+arte-article	surefire	Jupiter	2	backend/arte-article/src/test/java/com/arte/article/application/ArticleWhiteboardSourceTest.java
+arte-article	surefire	Jupiter	2	backend/arte-article/src/test/java/com/arte/article/infrastructure/search/ArticleElasticsearchIndexTest.java
+arte-article	surefire	Jupiter	3	backend/arte-article/src/test/java/com/arte/article/contract/ArticleDocumentCodecTest.java
+arte-article	surefire	Jupiter	4	backend/arte-article/src/test/java/com/arte/article/application/ArticleAttachmentDownloadTest.java
+arte-article	surefire	Jupiter	4	backend/arte-article/src/test/java/com/arte/article/application/ArticleCanvasAiSourceTest.java
+arte-article	surefire	Jupiter	5	backend/arte-article/src/test/java/com/arte/article/application/ArticleSemanticSearchTest.java
+arte-article	surefire	Jupiter	5	backend/arte-article/src/test/java/com/arte/article/contract/ArticleContractTest.java
+arte-article	surefire	Jupiter	6	backend/arte-article/src/test/java/com/arte/article/application/TiptapJsonParserTest.java
+arte-article	surefire	Jupiter	12	backend/arte-article/src/test/java/com/arte/article/application/ArticleAiDocumentTest.java
+arte-core	surefire	JUnit 4	1	backend/arte-core/src/test/java/com/arte/core/utils/Jackson3Test.java
+arte-core	surefire	JUnit 4	1	backend/arte-core/src/test/java/com/arte/core/utils/QRCodeUtilTest.java
+arte-core	surefire	JUnit 4	2	backend/arte-core/src/test/java/com/arte/core/utils/IpUtilTest.java
+arte-core	surefire	JUnit 4	2	backend/arte-core/src/test/java/com/arte/core/utils/RarUtilTest.java
+arte-core	surefire	JUnit 4	2	backend/arte-core/src/test/java/com/arte/core/utils/TimeExtractUtilTest.java
+arte-core	surefire	JUnit 4	5	backend/arte-core/src/test/java/com/arte/core/utils/FormatUtilTest.java
+arte-core	surefire	JUnit 4	5	backend/arte-core/src/test/java/com/arte/core/utils/mytime/MyDateUtilTest.java
+arte-core	surefire	Jupiter	1	backend/arte-core/src/test/java/com/arte/core/application/workspace/TenantDirectoryTest.java
+arte-core	surefire	Jupiter	1	backend/arte-core/src/test/java/com/arte/core/exception/CommonExceptionTest.java
+arte-core	surefire	Jupiter	1	backend/arte-core/src/test/java/com/arte/core/pojo/PublicContractBoundaryTest.java
+arte-core	surefire	Jupiter	1	backend/arte-core/src/test/java/com/arte/core/utils/crypto/Sm2UtilForSmCryptoTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/diagnostics/SafeExceptionDiagnosticsTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/pojo/PageViewTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/pojo/platform/PlatformPackageBoundaryTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/utils/crypto/RsaUtilTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/utils/crypto/Sm2UtilTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/utils/crypto/Sm3UtilTest.java
+arte-core	surefire	Jupiter	2	backend/arte-core/src/test/java/com/arte/core/utils/crypto/Sm4UtilTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/application/workspace/ContentWriteGatePrototypeTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/interceptor/MybatisPlusInterceptorCompatibilityTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/pojo/ResultContextTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/pojo/collection/CollectionMemberChangeTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/pojo/platform/ExecutionOwnerTest.java
+arte-core	surefire	Jupiter	3	backend/arte-core/src/test/java/com/arte/core/serialize/CanonicalJsonTest.java
+arte-core	surefire	Jupiter	4	backend/arte-core/src/test/java/com/arte/core/pojo/ResultWrapTest.java
+arte-core	surefire	Jupiter	4	backend/arte-core/src/test/java/com/arte/core/utils/MybatisPagesTest.java
+arte-core	surefire	Jupiter	4	backend/arte-core/src/test/java/com/arte/core/utils/PdfUtilTest.java
+arte-core	surefire	Jupiter	4	backend/arte-core/src/test/java/com/arte/core/utils/crypto/Sm4GcmTest.java
+arte-core	surefire	Jupiter	5	backend/arte-core/src/test/java/com/arte/core/diagnostics/OperationObservationTest.java
+arte-core	surefire	Jupiter	5	backend/arte-core/src/test/java/com/arte/core/pojo/ResultSerializationTest.java
+arte-core	surefire	Jupiter	5	backend/arte-core/src/test/java/com/arte/core/pojo/platform/PlatformEnumSerializationTest.java
+arte-core	surefire	Jupiter	6	backend/arte-core/src/test/java/com/arte/core/application/workspace/DefaultCommandReceiptQueryServiceTest.java
+arte-core	surefire	Jupiter	6	backend/arte-core/src/test/java/com/arte/core/i18n/ResponseLocaleTest.java
+arte-core	surefire	Jupiter	6	backend/arte-core/src/test/java/com/arte/core/utils/ExceptionUtilTest.java
+arte-core	surefire	Jupiter	7	backend/arte-core/src/test/java/com/arte/core/application/workspace/DefaultWorkspacePolicyServiceTest.java
+arte-core	surefire	Jupiter	7	backend/arte-core/src/test/java/com/arte/core/application/workspace/TenantAvailabilityAuthorizationTest.java
+arte-core	surefire	Jupiter	7	backend/arte-core/src/test/java/com/arte/core/application/workspace/WorkspaceTimePolicyTest.java
+arte-core	surefire	Jupiter	7	backend/arte-core/src/test/java/com/arte/core/pojo/PublicContractsTest.java
+arte-core	surefire	Jupiter	7	backend/arte-core/src/test/java/com/arte/core/pojo/RangeJsonFormatTest.java
+arte-core	surefire	Jupiter	9	backend/arte-core/src/test/java/com/arte/core/application/workspace/DefaultCommandExecutorReceiptTest.java
+arte-core	surefire	Jupiter	9	backend/arte-core/src/test/java/com/arte/core/application/workspace/WorkspaceBrowseTest.java
+arte-core	surefire	Jupiter	9	backend/arte-core/src/test/java/com/arte/core/application/workspace/WorkspaceCandidateScanTest.java
+arte-core	surefire	Jupiter	10	backend/arte-core/src/test/java/com/arte/core/pojo/BaseParamTest.java
+arte-core	surefire	Jupiter	12	backend/arte-core/src/test/java/com/arte/core/application/workspace/CurrentReadWorkspaceServicesTest.java
+arte-core	surefire	Jupiter	13	backend/arte-core/src/test/java/com/arte/core/application/workspace/TenantAuthorizationServicesTest.java
+arte-core	surefire	Jupiter	13	backend/arte-core/src/test/java/com/arte/core/interceptor/MybatisInterceptorTest.java
+arte-core	surefire	Jupiter	15	backend/arte-core/src/test/java/com/arte/core/pojo/platform/PlatformContractTest.java
+arte-core	surefire	Jupiter	16	backend/arte-core/src/test/java/com/arte/core/application/workspace/WorkspaceBatchAuthorizationTest.java
+arte-core	surefire	Jupiter	19	backend/arte-core/src/test/java/com/arte/core/application/workspace/TransactionGovernanceLocksTest.java
+arte-core	surefire	Jupiter	24	backend/arte-core/src/test/java/com/arte/core/application/workspace/DefaultWorkspaceServicesTest.java
