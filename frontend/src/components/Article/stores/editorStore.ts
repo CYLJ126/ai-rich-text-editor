@@ -1,7 +1,6 @@
 import {create} from 'zustand';
 import {ArticlePanelType, OperationMode} from "@/types/rt.type";
 import {Editor} from "@tiptap/core";
-import type {FloatingResultState} from "@/components/Article/extension";
 
 // ---------- 状态类型 ----------
 interface EditorState {
@@ -12,7 +11,6 @@ interface EditorState {
   sizes: number[]; // 编辑区域与侧边栏比例
   viewSize: number; // 页面视图大小，只在单屏模式（即非 split 下）生效
   operationMode: OperationMode; // 操作模式：打开已有文章默认阅读，新建文章打开后默认编辑
-  floatingState: FloatingResultState; // 浮动结果展示状态
 
   // 动作
   setEditor: (editor: Editor | undefined) => void; // 设置编辑器实例
@@ -22,7 +20,6 @@ interface EditorState {
   setEditAreaHeight: (editAreaHeight: number) => void; // 设置编辑区域高度
   setSizes: (sizes: number[]) => void; // 设置左右面板尺寸
   setViewSize: (viewSize: number) => void; // 设置页面视图大小
-  setFloatingState: (floatingState: FloatingResultState | undefined) => void; // 设置浮动结果展示状态
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -33,13 +30,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   editAreaHeight: window.innerHeight - 118,
   sizes: [80, 20],
   viewSize: 0,
-  floatingState: {
-    visible: false,
-    content: '',
-    position: null,
-    selectionFrom: 0,
-    selectionTo: 0,
-  },
 
   // 动作
   setEditor: (editor: Editor | undefined) => {
@@ -62,8 +52,5 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
   setViewSize: (viewSize: number) => {
     set(() => ({viewSize}));
-  },
-  setFloatingState: (floatingState: FloatingResultState | undefined) => {
-    set(() => ({floatingState}));
   },
 }));

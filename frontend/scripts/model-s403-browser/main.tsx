@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Alert, Button, ConfigProvider, Flex, Typography} from 'antd';
 import 'antd/dist/reset.css';
-import PersonalModelManager from '../../src/features/ainew/PersonalModelManager';
+import ModelManager from '../../src/features/ainew/ModelManager';
 import type {ChatModelOption} from '../../src/services/arte-ai/types';
 
 const context = await fetch('/fixture/info').then(value => value.json());
@@ -28,7 +28,7 @@ function Acceptance() {
             .then(value => value.json()).then(value => setResult(`${value.state} · ${value.settlement.includes('SETTLED') ? 'SETTLED' : value.settlement}`))}>执行一次隔离聊天</Button>}
       </Flex>)}
       {result && <Alert type="success" title={`真实执行与结算：${result}`}/>}
-      <PersonalModelManager context={context} onUpdated={() => setOptions([])}/>
+      <ModelManager context={context} onUpdated={() => setOptions([])}/>
     </main>
   </ConfigProvider>;
 }

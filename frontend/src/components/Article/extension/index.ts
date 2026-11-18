@@ -4,7 +4,6 @@ export * from './ContentHelper';
 export * from './canvas';
 export * from './comments';
 export { defaultExtensions } from './defaultExtensions';
-export * from './FloatingResult';
 export * from './MathFormula';
 export {
   type KeyboardShortcutsOptions,

@@ -57,7 +57,7 @@
 24 个文件、200 项测试通过，Vitest 报告耗时 18.64 秒。覆盖配置/导航协调器、顶部标签、空间目录与表单、政策与恢复、模型/密钥/发布/授权/使用准备、三个配置页面。
 
 ```sh
-npm test -- src/components/TabsLayout/index.test.tsx src/features/configuration src/features/workspace src/features/ainew/PersonalModelManager.test.tsx src/features/ainew/ConnectionManager.test.tsx src/features/ainew/ModelPlanManager.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/features/ainew/ModelSharingManager.test.tsx src/features/ainew/ModelUsagePreparationPanel.test.tsx src/features/ainew/WorkspaceAiUsagePanel.test.tsx src/features/ainew/aiNavigation.test.ts src/pages/Workspace/Policies/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/pages/AI/Models/index.test.tsx
+npm test -- src/components/TabsLayout/index.test.tsx src/features/configuration src/features/workspace src/features/ainew/ModelManager.test.tsx src/features/ainew/ConnectionManager.test.tsx src/features/ainew/ModelPlanManager.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/features/ainew/ModelSharingManager.test.tsx src/features/ainew/ModelUsagePreparationPanel.test.tsx src/features/ainew/WorkspaceAiUsagePanel.test.tsx src/features/ainew/aiNavigation.test.ts src/pages/Workspace/Policies/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/pages/AI/Models/index.test.tsx
 ```
 
 新增关键证据：

@@ -136,7 +136,7 @@ function ArticleWorkspace({userId}: { userId: string }) {
                        tagSelection={tagSelection} onTagSelection={setTagSelection} readingArticle={viewingArticle}/>
         </div>
         {viewingArticle && <Suspense fallback={<Spin/>}>
-          <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId} legacy={null}
+          <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId}
                                onArticleLoaded={setLoadedArticle}
                                router={{params, setParams, hash: location.hash}}/>
         </Suspense>}

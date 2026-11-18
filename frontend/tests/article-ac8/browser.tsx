@@ -14,7 +14,7 @@ createRoot(root).render(
     <LayoutMenuContextProvider>
       <BrowserRouter>
         {location.pathname === '/AI/ChatNew' ? <ChatNewPage/>
-          : <ArticleWritingEntry identity={account} legacy={<div>旧入口夹具</div>}/>}
+          : <ArticleWritingEntry identity={account}/>}
       </BrowserRouter>
     </LayoutMenuContextProvider>
   </QueryClientProvider>,

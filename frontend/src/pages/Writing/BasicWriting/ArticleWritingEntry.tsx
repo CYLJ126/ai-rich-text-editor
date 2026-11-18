@@ -1,5 +1,5 @@
 import {Alert, Button, Spin} from 'antd';
-import {type ReactNode, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
 import {ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import {currentAiCredential} from '@/services/arte-ai/request';
@@ -15,7 +15,6 @@ export interface ArticleWritingRouter {
 interface ArticleWritingEntryProps {
   identity?: string;
   chatUserId?: string;
-  legacy: ReactNode;
   router?: ArticleWritingRouter;
   onArticleLoaded?: (article: ArticleTarget) => void;
 }
@@ -37,7 +36,6 @@ function StandaloneArticleWritingEntry(props: ArticleWritingEntryProps) {
 function ArticleWritingContent({
                                  identity,
                                  chatUserId,
-                                 legacy,
                                  router,
                                  onArticleLoaded,
                                }: ArticleWritingEntryProps & { router: ArticleWritingRouter }) {
@@ -126,16 +124,11 @@ function ArticleWritingContent({
         <Button onClick={() => setAttempt((value) => value + 1)}>重试</Button>
       </div>
     );
-  const articleId = params.get('articleId');
-  const modernLink =
-    params.has('aiConversation') ||
-    (articleId !== null &&
-      (!/^\d+$/.test(articleId) || !Number.isSafeInteger(Number(articleId))));
-  if (!entry.writing && modernLink) {
+  if (!entry.writing || !entry.subjectId) {
     return (
       <div className="space-y-3 p-5">
-        <Alert type="warning" title="此链接需要启用新文章工作台" showIcon/>
-        <Button
+        <Alert type="warning" title="文章工作台未启用" showIcon/>
+        {(params.has('articleId') || params.has('aiConversation') || params.has('node')) && <Button
           onClick={() => {
             const next = new URLSearchParams(params);
             next.delete('articleId');
@@ -145,11 +138,11 @@ function ArticleWritingContent({
           }}
         >
           返回主页
-        </Button>
+        </Button>}
       </div>
     );
   }
-  return entry.writing && entry.subjectId ? (
+  return (
     <ArticleWritingPage
       key={entry.subjectId}
       subjectId={entry.subjectId}
@@ -170,7 +163,5 @@ function ArticleWritingContent({
       router={router}
       onArticleLoaded={onArticleLoaded}
     />
-  ) : (
-    legacy
   );
 }

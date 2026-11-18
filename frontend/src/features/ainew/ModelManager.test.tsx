@@ -6,7 +6,7 @@ import * as usage from '@/services/platform/modelUsage';
 import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import {AiApiError} from '@/services/arte-ai/request';
-import PersonalModelManager from './PersonalModelManager';
+import ModelManager from './ModelManager';
 import {storageKey} from './storage';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 
@@ -108,7 +108,7 @@ const updated = vi.fn();
 const unsafe = vi.fn();
 
 function manager(value = context) {
-  return render(<PersonalModelManager context={value} onUpdated={updated} onUnsafeChange={unsafe}/>);
+  return render(<ModelManager context={value} onUpdated={updated} onUnsafeChange={unsafe}/>);
 }
 
 async function open() {
@@ -171,7 +171,7 @@ function ChangeTarget({done}: { done: () => void }) {
 it('saves only an ordinary model draft before a guarded target change', async () => {
   const done = vi.fn();
   render(<ConfigurationBoundary userId={context.userId}>
-    <PersonalModelManager context={context} onUpdated={updated}/><ChangeTarget done={done}/>
+    <ModelManager context={context} onUpdated={updated}/><ChangeTarget done={done}/>
   </ConfigurationBoundary>);
   await open();
   fireEvent.change(screen.getByLabelText('模型展示名称'), {target: {value: '保存的草稿'}});
@@ -185,7 +185,7 @@ it('saves only an ordinary model draft before a guarded target change', async ()
 it('clears temporary secret input only after explicit discard, without submitting credentials', async () => {
   const done = vi.fn();
   render(<ConfigurationBoundary userId={context.userId}>
-    <PersonalModelManager context={context} onUpdated={updated}/><ChangeTarget done={done}/>
+    <ModelManager context={context} onUpdated={updated}/><ChangeTarget done={done}/>
   </ConfigurationBoundary>);
   await open();
   fireEvent.change(screen.getByLabelText('个人 API 密钥'), {target: {value: 'temporary-test-input'}});
@@ -396,7 +396,7 @@ it('retains the temporary credential when the same account and scope receive a n
   fireEvent.click(screen.getByRole('button', {name: '保存或替换本人密钥'}));
   await screen.findByRole('button', {name: '重试确认原操作'});
   const original = vi.mocked(api.executeModelCommand).mock.calls[0];
-  page.rerender(<PersonalModelManager context={{...context, scope: {...scope}}} onUpdated={updated}/>);
+  page.rerender(<ModelManager context={{...context, scope: {...scope}}} onUpdated={updated}/>);
   await waitFor(() => expect(screen.getByRole('button', {name: '重试确认原操作'})).toBeEnabled());
   fireEvent.click(screen.getByRole('button', {name: '重试确认原操作'}));
   await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledTimes(2));
@@ -424,7 +424,7 @@ it('resets pagination when search changes without losing an open model draft', a
   vi.mocked(api.listManagedModels).mockResolvedValueOnce(response({records: [model], nextCursor: 'old'}))
     .mockResolvedValueOnce(response({records: [], nextCursor: 'filtered'}))
     .mockResolvedValueOnce(response({records: [], nextCursor: null}));
-  render(<PersonalModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
+  render(<ModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
   await open();
   fireEvent.change(screen.getByRole('textbox', {name: '模型展示名称'}), {target: {value: '保留的草稿'}});
   const search = screen.getByRole('searchbox', {name: '搜索模型名称'});
@@ -441,7 +441,7 @@ it('resets pagination when search changes without losing an open model draft', a
   await waitFor(() => expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, 'filtered', expect.anything(), {search: '目标'}));
 });
 it('applies ownership and status filters immediately after selection', async () => {
-  render(<PersonalModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
+  render(<ModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
   await screen.findByRole('button', {name: '管理 我的模型'});
 
   async function selectFilter(label: string, option: string) {
@@ -461,8 +461,8 @@ it('applies ownership and status filters immediately after selection', async () 
   });
 });
 it('restores all filters in the first list request after a remount, including a pending search', async () => {
-  const component = <PersonalModelManager context={context} scopeFilter={<span>管理空间选择</span>}
-                                          onUpdated={updated}/>;
+  const component = <ModelManager context={context} scopeFilter={<span>管理空间选择</span>}
+                                  onUpdated={updated}/>;
   const page = render(component);
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '筛选模型归属'}));
   fireEvent.click(await screen.findByText('个人模型', {selector: '.ant-select-item-option-content'}));
@@ -480,8 +480,8 @@ it('restores all filters in the first list request after a remount, including a 
     search: '目标', modelKind: 'PERSONAL', state: 'PUBLISHED'
   });
   const other = {...context, scope: {...scope, workspaceId: 'other'}};
-  restored.rerender(<PersonalModelManager context={other} scopeFilter={<span>管理空间选择</span>}
-                                          onUpdated={updated}/>);
+  restored.rerender(<ModelManager context={other} scopeFilter={<span>管理空间选择</span>}
+                                  onUpdated={updated}/>);
   expect(screen.getByRole('searchbox', {name: '搜索模型名称'})).toHaveValue('');
   expect(api.listManagedModels).toHaveBeenLastCalledWith(other.scope, null, expect.anything(), {});
 });
@@ -494,7 +494,7 @@ it('discards late reads after scope changes and never shows another scope respon
   fireEvent.click(await screen.findByRole('button', {name: '管理 我的模型'}));
   const other = {...context, scope: {...scope, workspaceId: 'other'}};
   vi.mocked(api.listManagedModels).mockResolvedValue(response({records: [], nextCursor: null}));
-  page.rerender(<PersonalModelManager context={other} onUpdated={updated}/>);
+  page.rerender(<ModelManager context={other} onUpdated={updated}/>);
   await screen.findByText('没有匹配的可读模型。');
   await act(async () => finish(response(draft)));
   expect(screen.queryByLabelText('模型展示名称')).not.toBeInTheDocument();
@@ -566,9 +566,9 @@ it('reads and refreshes returned execution B while preserving management M and m
     state: 'PUBLISHED',
     bindingId: release.binding.id
   }));
-  render(<PersonalModelManager context={context} executionScope={execution}
-                               initialModel={{resourceId: release.resourceId, binding: release.binding}}
-                               onUpdated={updated}/>);
+  render(<ModelManager context={context} executionScope={execution}
+                       initialModel={{resourceId: release.resourceId, binding: release.binding}}
+                       onUpdated={updated}/>);
   await waitFor(() => expect(readUsage).toHaveBeenCalledWith({
     scope: execution,
     resourceId: 'model',

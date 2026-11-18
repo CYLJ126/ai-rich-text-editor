@@ -1,5 +1,5 @@
 // 主页文章卡片
-export {default as ArticleCard} from './ArticleCard';
+export {ArticleCardPreview} from './ArticleCard';
 // 文章封面修改弹窗
 // 文章元信息组件
 export {default as ArticleMetaInfo} from './ArticleMetaInfo';
@@ -11,6 +11,6 @@ export {default as ArticleSkeleton} from './ArticleSkeleton';
 // 字符计数组件
 export {default as CharacterCount} from './CharacterCount';
 
-export type {ArticleCardProps} from './ArticleCard';
+export type {ArticleCardPreviewProps} from './ArticleCard';
 export type {ArticleSkeletonProps} from './ArticleSkeleton';
 export {type CharacterCountProps, MAX_CHARACTER_COUNT} from './CharacterCount';

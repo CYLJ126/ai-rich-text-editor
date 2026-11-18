@@ -251,3 +251,20 @@ AI 集成共 46 项通过。真实文章的数据库检查仅查询了字段类�
 
 干净 Maven 打包和 42 项定向回归通过，覆盖执行上下文、模拟 MCP 服务、宿主装配和正式工具清单。启动 JAR 中已无三个退役类，正式
 Bing 适配器仍包含在产物中。本轮未请求真实 Bing 服务。测试日志见 `/private/tmp/arte-removed-manual-bridge-tests.log`。
+
+### 2026-11-18 · 前端在用文件的旧实现剥离
+
+- 删除未注册的 `FloatingResult` 扩展、插件和视图，以及 `editorStore` 中对应的状态、更新方法和统一导出；保留当前行内 AI 预览。
+- 移除旧默认 `ArticleCard` 和 `ArticlePopover`，卡片接口直接定义为 `ArticleCardPreviewProps`；保留当前首页卡片预览、封面和高亮渲染。
+- 登录标签初始化不再查询或缓存旧文章标签，删除其专用映射函数；日课、便笺和资讯标签初始化保留。
+- 退出旧文章、目录、检索、分享与历史 DTO，保留现行消费者仍使用的保存状态、章节结构、面板和编辑器类型。
+- 删除文章入口的 `legacy` 回退和数字 ID 新旧判断。写作能力关闭时统一显示“文章工作台未启用”，返回主页时清除文章目标并保留其他筛选参数；读取失败仍可重试。
+- 删除 `PersonalModelManager` 转导出，原模型管理测试改名为 `ModelManager.test.tsx`
+  ；测试、浏览器验收脚本和文档中的测试路径使用当前管理器。同步移除上述退出实现专用的三语言翻译共 54 条。
+
+验证结果：生产构建通过；定向回归分组复核共 7 个文件、187 项通过，其中其余 6 个文件 181 项、文章入口独立复核 6 项。 TypeScript
+清理前后均为 94 条诊断，新增 0 条，全量检查仍未通过。源码、测试、脚本及构建产物中的本轮退役实现引用检查和
+`git diff --check` 通过。“下一批清理候选”及既有代理配置改动保持原样；未部署或调用真实模型。
+
+日志：`/private/tmp/arte-frontend-strip-tests.log`、`arte-frontend-strip-entry-final.log`、`arte-frontend-strip-build.log`、
+`arte-frontend-strip-before-tsc.log`、`arte-frontend-strip-final-tsc.log`。

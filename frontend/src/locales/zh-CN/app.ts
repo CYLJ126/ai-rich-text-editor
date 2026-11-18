@@ -196,11 +196,9 @@ export default {
   'app.article.article.articlehome.createUnconfirmed': '创建结果待确认，请在此空间再次点击「新建文章」以重试原请求。',
 
   // components/Article/components/article/ArticleCard.tsx
-  'app.article.article.articlecard.4ff7fa02': '作为检索候选',
   'app.article.article.articlecard.63d211db': '文章封面',
   'app.article.article.articlecard.90c2ecec': '未命名文章',
   'app.article.article.articlecard.a934b067': '暂无摘要',
-  'app.article.article.articlecard.cf59b962': '在新标签中打开',
 
   // components/Article/components/article/ArticleMetaInfo.tsx
   'app.article.article.articlemetainfo.24e1530f': '可编辑',
@@ -224,14 +222,6 @@ export default {
   'app.article.article.articlemetainfo.newFeature': '新功能',
   'app.article.article.articlemetainfo.guide': '使用指南',
   'app.article.article.articlemetainfo.feedback': '问题反馈',
-
-  // components/Article/components/article/ArticlePopover.tsx
-  'app.article.article.articlepopover.259e9393': '字',
-  'app.article.article.articlepopover.6d310fb2': '更新时间',
-  'app.article.article.articlepopover.e788c7ff': '字数',
-  'app.article.article.articlepopover.e93b6a84': '相关内容',
-  'app.article.article.articlepopover.f9f765cb': '作者',
-  'app.article.article.articlepopover.fafb71d2': '创建时间',
 
   // components/Article/components/article/ArticleSearch.tsx
   'app.article.article.articlesearch.05708f44': '展开',
@@ -671,15 +661,6 @@ export default {
   // components/Article/extension/canvas/mindmap-editor.tsx
   'app.article.canvas.mindmapeditor.4013c274': '请先选择一个非中心主题节点',
   'app.article.canvas.mindmapeditor.978b1c69': '思维导图编辑器尚未初始化',
-
-  // components/Article/extension/FloatingResult/FloatingResultExtension.ts
-  'app.article.floatingresult.floatingresultextension.5a9848b1': '结果',
-
-  // components/Article/extension/FloatingResult/FloatingResultView.tsx
-  'app.article.floatingresult.floatingresultview.2d210a33': '复制',
-  'app.article.floatingresult.floatingresultview.467e545f': '结果',
-  'app.article.floatingresult.floatingresultview.4effdc77': '关闭',
-  'app.article.floatingresult.floatingresultview.f4eae5f5': '已复制',
 
   // components/Article/extension/image/image-input-dialog.tsx
   'app.article.image.imageinputdialog.087fcf11': '图片高度',
@@ -1955,13 +1936,6 @@ export default {
   'app.common.services.upload.729aaf7c': '文件删除失败',
   'app.common.services.upload.b38b2539': '文件读取失败',
   'app.common.services.upload.d77586ac': '上传失败',
-
-  // types/rt.article.type.ts
-  'app.common.types.rt.article.type.2817ece5': '博客',
-  'app.common.types.rt.article.type.2f3a3e0a': '笔记',
-  'app.common.types.rt.article.type.9ad2d392': '小说',
-  'app.common.types.rt.article.type.bc62506e': '通用类型',
-  'app.common.types.rt.article.type.be56f6e8': '散文',
 
   // types/rt.editor.type.ts
   'app.common.types.rt.editor.type.3b8decd9': '楷体',

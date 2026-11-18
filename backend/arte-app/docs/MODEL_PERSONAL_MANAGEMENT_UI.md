@@ -79,7 +79,7 @@ TypeScript 仍有原有 106 项错误；与本批前的诊断一致，本批文�
 前端目录执行：
 
 ```shell
-npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ainew/PersonalModelManager.test.tsx src/features/ainew/ChatConfigurationForm.test.tsx src/pages/AI/ChatNew/index.test.tsx
+npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/features/ainew/ChatConfigurationForm.test.tsx src/pages/AI/ChatNew/index.test.tsx
 npm run build
 ```
 

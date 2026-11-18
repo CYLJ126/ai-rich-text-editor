@@ -199,11 +199,9 @@ export default {
   'app.article.article.articlehome.createUnconfirmed': 'Creation could not be confirmed. Click New Article again in this workspace to retry the same request.',
 
   // components/Article/components/article/ArticleCard.tsx
-  'app.article.article.articlecard.4ff7fa02': 'Use as Retrieval Candidate',
   'app.article.article.articlecard.63d211db': 'Article Cover',
   'app.article.article.articlecard.90c2ecec': 'Untitled Article',
   'app.article.article.articlecard.a934b067': 'No Summary',
-  'app.article.article.articlecard.cf59b962': 'Open in New Tab',
 
   // components/Article/components/article/ArticleMetaInfo.tsx
   'app.article.article.articlemetainfo.24e1530f': 'Editable',
@@ -227,14 +225,6 @@ export default {
   'app.article.article.articlemetainfo.newFeature': 'What\'s New​',
   'app.article.article.articlemetainfo.guide': 'Tutorial',
   'app.article.article.articlemetainfo.feedback': 'Feedback',
-
-  // components/Article/components/article/ArticlePopover.tsx
-  'app.article.article.articlepopover.259e9393': 'character',
-  'app.article.article.articlepopover.6d310fb2': 'Updated At',
-  'app.article.article.articlepopover.e788c7ff': 'Character Count',
-  'app.article.article.articlepopover.e93b6a84': 'Related Content',
-  'app.article.article.articlepopover.f9f765cb': 'Author',
-  'app.article.article.articlepopover.fafb71d2': 'Created At',
 
   // components/Article/components/article/ArticleSearch.tsx
   'app.article.article.articlesearch.05708f44': 'Expand',
@@ -694,15 +684,6 @@ export default {
     'Select a non-central topic node first',
   'app.article.canvas.mindmapeditor.978b1c69':
     'The mind map editor has not been initialized',
-
-  // components/Article/extension/FloatingResult/FloatingResultExtension.ts
-  'app.article.floatingresult.floatingresultextension.5a9848b1': 'Result',
-
-  // components/Article/extension/FloatingResult/FloatingResultView.tsx
-  'app.article.floatingresult.floatingresultview.2d210a33': 'Copy',
-  'app.article.floatingresult.floatingresultview.467e545f': 'Result',
-  'app.article.floatingresult.floatingresultview.4effdc77': 'Close',
-  'app.article.floatingresult.floatingresultview.f4eae5f5': 'Copied',
 
   // components/Article/extension/image/image-input-dialog.tsx
   'app.article.image.imageinputdialog.087fcf11': 'Image Height',
@@ -2041,13 +2022,6 @@ export default {
   'app.common.services.upload.729aaf7c': 'Failed to Delete File',
   'app.common.services.upload.b38b2539': 'Failed to Read File',
   'app.common.services.upload.d77586ac': 'Upload Failed',
-
-  // types/rt.article.type.ts
-  'app.common.types.rt.article.type.2817ece5': 'Blog',
-  'app.common.types.rt.article.type.2f3a3e0a': 'Note',
-  'app.common.types.rt.article.type.9ad2d392': 'Novel',
-  'app.common.types.rt.article.type.bc62506e': 'General',
-  'app.common.types.rt.article.type.be56f6e8': 'Essay',
 
   // types/rt.editor.type.ts
   'app.common.types.rt.editor.type.3b8decd9': 'KaiTi',

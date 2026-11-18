@@ -1,42 +1,26 @@
 import {i18nText} from '@/utils/i18n';
-import React, {type FC} from 'react';
-import {Card, Checkbox, Typography} from "antd";
-import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import type React from 'react';
+import {Card, Typography} from "antd";
 import {createStyles} from "antd-style";
-import {ActiveSelectedInfo, ArticleType} from "@/types/rt.type";
-import {Dayjs} from "dayjs";
-import {ExportOutlined, FileTextOutlined} from "@ant-design/icons";
-import ArticlePopover from "./ArticlePopover";
+import {FileTextOutlined} from "@ant-design/icons";
 
-export interface ArticleCardProps {
-  showType: 'card' | 'list' | 'popover';
-  key: number | string;
-  id: number;
+export interface ArticleCardPreviewProps {
+  showType: 'card' | 'list';
   chunkId?: string;
-  nodeId?: string;
-  sectionHeading?: string;
-  sectionHeadingId?: string;
   breadcrumb?: string;
   content?: string;
   cover?: string;
   title?: string;
   summary?: string;
   highlights?: string[];
-  characterCount?: number;
-  createBy?: string;
-  createTime?: Dayjs;
-  updateBy?: string;
-  updateTime?: Dayjs;
-  tags?: number[];
-  catalogId?: number;
-  author?: string;
-  articleType?: ArticleType;
-  onArticleSelect?: (activeSelectedInfo: ActiveSelectedInfo) => void | Promise<void>;
+  coverContent?: React.ReactNode;
+  keyword?: string;
+  onClick?: () => void;
 }
 
 const {Title, Paragraph} = Typography;
 
-const useStyles = createStyles(({token}) => ({
+const useStyles = createStyles(() => ({
   cardCard: {
     '& .ant-card-body': {
       padding: '16px',
@@ -48,17 +32,6 @@ const useStyles = createStyles(({token}) => ({
       gridTemplateColumns: '180px minmax(0, 1fr)',
       gap: '16px',
       alignItems: 'center',
-    },
-  },
-  minimalistsCard: {
-    '& .ant-card-head': {
-      minHeight: '30px !important',
-      maxHeight: '30px !important',
-      paddingLeft: '10px',
-      paddingRight: '10px',
-    },
-    '& .ant-card-body': {
-      padding: '10px',
     },
   },
 }));
@@ -135,14 +108,6 @@ export const renderHighlightedText = (highlights?: string[], chunkId?: string) =
   );
 };
 
-type ArticleCardPreviewProps = Pick<ArticleCardProps,
-  'chunkId' | 'breadcrumb' | 'content' | 'cover' | 'title' | 'highlights' | 'summary'> & {
-  showType: 'card' | 'list';
-  coverContent?: React.ReactNode;
-  keyword?: string;
-  onClick?: () => void;
-};
-
 function highlightExcerpt(content: string, keyword?: string) {
   if (!keyword) return content;
   const literal = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -202,64 +167,3 @@ export function ArticleCardPreview({
     </Card>
   );
 }
-
-const ArticleCard: FC<ArticleCardProps> = (props) => {
-  const {showType, id, chunkId, nodeId, sectionHeading, sectionHeadingId, breadcrumb, content, cover, title, highlights,
-    summary, characterCount, createBy, createTime, updateBy, updateTime, tags, catalogId, author, articleType,
-    onArticleSelect} = props;
-  const {styles} = useStyles();
-
-  if (showType !== 'popover') {
-    const selection = {checked: true, articleId: id, chunkId};
-    return <ArticleCardPreview showType={showType} chunkId={chunkId} breadcrumb={breadcrumb} cover={cover}
-                               title={title} highlights={highlights} summary={summary}
-                               content={showType === 'card' ? content : undefined}
-                               onClick={() => onArticleSelect?.(showType === 'list'
-                                 ? {...selection, nodeId, sectionHeading, sectionHeadingId} : selection)}/>;
-  }
-
-  const handleOpenArticle = () => {
-    window.open(`/Article?${new URLSearchParams({articleId: String(id)})}`, '_blank', 'noopener');
-  };
-
-  return <Card
-    title={title || i18nText("app.article.article.articlecard.90c2ecec")}
-    className={`w-full ${styles.minimalistsCard} `}
-    extra={<div className="flex items-center gap-1">
-      <ArticleTooltip title={i18nText("app.article.article.articlecard.4ff7fa02")}>
-        <Checkbox onChange={(e) => {
-          onArticleSelect?.({checked: e.target.checked, articleId: id, chunkId});
-        }}/>
-      </ArticleTooltip>
-      <ArticleTooltip title={i18nText("app.article.article.articlecard.cf59b962")}>
-        <ExportOutlined
-          style={{fontSize: 16, color: 'var(--ant-color-border)'}}
-          onClick={handleOpenArticle}/>
-      </ArticleTooltip>
-    </div>}>
-    <ArticlePopover
-      width={500}
-      title={title || i18nText("app.article.article.articlecard.90c2ecec")}
-      breadcrumb={breadcrumb}
-      cover={cover}
-      chunkId={chunkId}
-      highlights={highlights}
-      summary={summary}
-      characterCount={characterCount}
-      createBy={createBy}
-      createTime={createTime}
-      updateBy={updateBy}
-      updateTime={updateTime}
-      tags={tags}
-      catalogId={catalogId}
-      author={author}
-      articleType={articleType}
-    >
-      <Paragraph type="secondary" ellipsis={{rows: 2}} className="!mb-0">
-        {highlights ? renderHighlightedText(highlights, chunkId) : summary || content || i18nText("app.article.article.articlecard.a934b067")}
-      </Paragraph>
-    </ArticlePopover>
-  </Card>
-}
-
-export default ArticleCard;
