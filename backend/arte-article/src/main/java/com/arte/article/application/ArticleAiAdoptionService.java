@@ -379,6 +379,10 @@ public final class ArticleAiAdoptionService {
 
     private CommandReceipt<Adopted> apply(TrustedActor actor, Apply input, CommandMeta meta, ArticleAiService.Evidence evidence) {
         ArticleAiService.Proposal proposal = evidence.proposal();
+        if (input.translationPlacement() != null && (proposal.task() != Task.TRANSLATE
+                || input.destination() != Destination.EDITOR || proposal.selection().range() == null)) {
+            throw new IllegalArgumentException("Translation placement requires an editor translation with a fixed range");
+        }
         if (proposal.resultStatus() != null
                 && (proposal.resultStatus() != Status.VALID
                 && (proposal.rawResult() == null || input.edited() == null))) {
@@ -508,7 +512,9 @@ public final class ArticleAiAdoptionService {
             return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
         }
         Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;
-        DocumentInput document = validated(proposal.task() != null && proposal.task().insertsAtCursor()
+        DocumentInput document = validated(input.translationPlacement() != null
+                ? ArticleAiDocument.translate(canonical, range, input.translationPlacement(), text)
+                : proposal.task() != null && proposal.task().insertsAtCursor()
                 ? ArticleAiDocument.insertAtCursor(canonical, proposal.selection().insertion(), proposal.task() == Task.INLINE_COMPLETE, text)
                 : proposal.task() == Task.OUTLINE && proposal.resultStatus() != null
                 ? ArticleAiDocument.insertOutline(canonical, proposal.selection(), text)

@@ -1,9 +1,6 @@
 package com.arte.article.application;
 
-import com.arte.article.contract.ArticleAi.Base;
-import com.arte.article.contract.ArticleAi.Material;
-import com.arte.article.contract.ArticleAi.Range;
-import com.arte.article.contract.ArticleAi.Selection;
+import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
@@ -35,6 +32,69 @@ class ArticleAiDocumentTest {
               {"type":"heading","attrs":{"nodeId":"other","level":1},"content":[{"type":"text","text":"第二章"}]}
             ]}
             """;
+
+    @Test
+    void quickTranslationPreservesOriginalMarksAndInsertsOnlyAtTheFixedRange() {
+        Range range = new Range("paragraph", 3, 5);
+        ArticleDocumentCodec.Document appended = codec.validate(
+                ArticleAiDocument.translate(DOCUMENT, range, TranslationPlacement.APPEND_INLINE, "target"));
+        assertEquals("前🙂目标（target）后", ArticleAnchors.nodeText(appended.json(), "paragraph"));
+        JsonNode content = json.readTree(appended.json()).path("content").get(1).path("content");
+        assertEquals("bold", content.get(0).path("marks").get(0).path("type").asString());
+        ArticleDocumentCodec.Document replaced = codec.validate(
+                ArticleAiDocument.translate(DOCUMENT, range, TranslationPlacement.REPLACE, "target"));
+        assertEquals("前🙂target后", ArticleAnchors.nodeText(replaced.json(), "paragraph"));
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.translate(DOCUMENT,
+                new Range("paragraph", 2, 5), TranslationPlacement.APPEND_INLINE, "target"));
+    }
+
+    @Test
+    void quickTranslationCanSaveAnArticleWithPreviouslyPersistedCanvasDefaults() {
+        String source = """
+                {"type":"doc","content":[
+                  {"type":"paragraph","attrs":{"nodeId":"p"},"content":[{"type":"text","text":"原文"}]},
+                  {"type":"canvasBlock","attrs":{"nodeId":"embedded","canvasType":"mindmap","title":"脑图",
+                    "data":"e30=","aiConversationId":"","aiModelId":0,"aiModelName":""}},
+                  {"type":"canvasBlock","attrs":{"nodeId":"fixed","canvasType":"drawio",
+                    "canvasId":"drawing","canvasVersionId":"drawing-v1",
+                    "aiConversationId":"","aiModelId":0,"aiModelName":""}}
+                ]}
+                """;
+        DocumentInput translated = ArticleAiDocument.translate(source, new Range("p", 0, 2),
+                TranslationPlacement.APPEND_INLINE, "original");
+        ArticleDocumentCodec.Document saved = codec.validate(translated);
+        assertEquals("原文（original）", ArticleAnchors.nodeText(saved.json(), "p"));
+        assertEquals(ArticleContracts.CANVAS_SCHEMA_VERSION, saved.schemaVersion());
+        JsonNode blocks = json.readTree(saved.json()).path("content");
+        JsonNode embedded = blocks.get(1).path("attrs");
+        assertEquals("e30=", embedded.path("data").asString());
+        assertEquals("脑图", embedded.path("title").asString());
+        JsonNode fixed = blocks.get(2).path("attrs");
+        assertEquals("drawing", fixed.path("canvasId").asString());
+        assertEquals("drawing-v1", fixed.path("canvasVersionId").asString());
+        for (String retired : List.of("aiConversationId", "aiModelId", "aiModelName")) {
+            assertFalse(embedded.has(retired));
+            assertFalse(fixed.has(retired));
+        }
+        assertEquals(saved, codec.validate(new DocumentInput(saved.schemaVersion(), saved.json())));
+        String invalid = source.replace("\"aiModelId\":0", "\"unknownCanvasAttribute\":0");
+        assertThrows(ArticleFailure.class, () -> codec.validate(ArticleAiDocument.translate(invalid,
+                new Range("p", 0, 2), TranslationPlacement.APPEND_INLINE, "original")));
+    }
+
+    @Test
+    void quickTranslationQuoteIsASiblingAndKeepsTheOriginalParagraph() {
+        Range range = new Range("paragraph", 0, 6);
+        ArticleDocumentCodec.Document changed = codec.validate(
+                ArticleAiDocument.translate(DOCUMENT, range, TranslationPlacement.INSERT_QUOTE, "translated\nsecond line"));
+        JsonNode blocks = json.readTree(changed.json()).path("content");
+        JsonNode original = json.readTree(codec.validate(new DocumentInput(ArticleContracts.SCHEMA_VERSION, DOCUMENT)).json()).path("content");
+        assertEquals(original.get(1), blocks.get(1));
+        assertEquals(original.get(2), blocks.get(3));
+        assertEquals("blockquote", blocks.get(2).path("type").asString());
+        assertFalse(blocks.get(2).path("attrs").path("nodeId").asString().isBlank());
+        assertEquals("translated", blocks.get(2).path("content").get(0).path("content").get(0).path("text").asString());
+    }
 
     @Test
     void editorQuickTasksKeepAnEmptyInsertionPointAndInlineSpacing() {

@@ -41,6 +41,13 @@ public final class ArticleAi {
     }
 
     /**
+     * 翻译结果在原文中的应用位置。
+     */
+    public enum TranslationPlacement {
+        REPLACE, APPEND_INLINE, INSERT_QUOTE
+    }
+
+    /**
      * 文章 AI 提供的写作任务。
      */
     public enum Task {
@@ -384,10 +391,19 @@ public final class ArticleAi {
      * @param editorInstance 编辑器实例标识
      * @param existing 选中的已有目标文章
      * @param existingBase 已有目标文章的版本基准
+     * @param titleCandidate 选择的标题候选序号
+     * @param translationPlacement 快捷翻译的应用位置，未指定时沿用任务默认行为
      */
     public record Apply(Target target, String invocationId, String resultDigest, Destination destination,
                         String edited, String title, String editorInstance, Target existing, Base existingBase,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer titleCandidate) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer titleCandidate,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) TranslationPlacement translationPlacement) {
+        public Apply(Target target, String invocationId, String resultDigest, Destination destination,
+                     String edited, String title, String editorInstance, Target existing, Base existingBase,
+                     Integer titleCandidate) {
+            this(target, invocationId, resultDigest, destination, edited, title, editorInstance, existing, existingBase,
+                    titleCandidate, null);
+        }
         public Apply(Target target, String invocationId, String resultDigest, Destination destination,
                      String edited, String title, String editorInstance, Target existing, Base existingBase) {
             this(target, invocationId, resultDigest, destination, edited, title, editorInstance, existing, existingBase, null);

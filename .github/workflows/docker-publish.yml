@@ -85,9 +85,20 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           zip -r "ai-rich-text-editor-deploy-${RELEASE_TAG}.zip" deploy \
-            docs/public/118-ARTE简介.md docs/public/119-ARTE全部特性.md \
             -x "deploy/backend/artifacts/*" "deploy/frontend/artifacts/*" \
                "deploy/.env" "deploy/certs/*" "deploy/validation.local/*"
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+          archive = f"ai-rich-text-editor-deploy-{os.environ['RELEASE_TAG']}.zip"
+          with ZipFile(archive, "a") as bundle:
+              for line in Path("deploy/mysql/sql/arte-current-schema.sql").read_text().splitlines():
+                  if line.startswith("SOURCE "):
+                      module, name = line.removeprefix("SOURCE /arte-schema/").removesuffix(";").split("/", 1)
+                      path = Path("backend") / f"arte-{module}" / "scripts" / name
+                      bundle.write(path, str(path))
+          PYTHON
 
       - name: Upload release asset
         env:

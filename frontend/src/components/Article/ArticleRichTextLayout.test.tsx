@@ -1028,7 +1028,7 @@ describe('原版文章内容页', () => {
     expect(address).toHaveValue(url);
     expect(editor.getJSON()).toEqual(before);
     fireEvent.click(run);
-    expect(dialog.getByRole('button', {name: /^插\s*入$/})).toBeDisabled();
+    await waitFor(() => expect(dialog.getByRole('button', {name: /^插\s*入$/})).toBeDisabled());
     finishRead(new Blob(['image'], {type: 'image/png'}));
     expect(await dialog.findByRole('status')).toHaveTextContent('已导入图片，链接地址已更新');
     expect(dialog.getByRole('textbox', {name: '图片地址'})).toBe(address);
@@ -1790,7 +1790,82 @@ describe('原版文章内容页', () => {
     const dialog = within(await screen.findByRole('dialog', {name: '续写'}));
     expect(await dialog.findByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
     expect(dialog.getByRole('button', {name: '打开 AI 侧栏'})).toBeVisible();
-    expect(submitArticleWrite).not.toHaveBeenCalled();
+    expect(submitArticleWrite).not.toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({reason: 'MANUAL_SAVE'}),
+    }));
+    expect(prepareModelUsage).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/article\/ai\/(prepare|submit)$/), expect.anything(),
+    );
+  });
+
+  it.each([
+    ['翻译选中内容', 2], ['翻译并替换选中内容', 2], ['翻译并插入选中内容', 2],
+    ['翻译本段', 5], ['翻译并替换本段', 5], ['翻译并插入引用', 5],
+  ])('快捷翻译菜单恢复%s，直接沿用右侧模型与目标语言', async (label, to) => {
+    const scope = detail.article.scope;
+    const configKey = storageKey({userId: 'owner', scope}, 'article-ai-config', 'doc');
+    const languageKey = storageKey({userId: 'owner', scope}, 'article-quick-ai-language', scope.workspaceId);
+    const config = {
+      ...scope, capabilityId: 'text', capabilityVersion: 'v1', bindingId: 'translation-model',
+      bindingVersion: 'v2', budgetRef: 'translation-budget', maxInputTokens: 2048, maxOutputTokens: 128,
+      timeoutSeconds: 30, temperature: null, topP: null
+    };
+    writeValue(configKey, config);
+    writeValue(languageKey, '日文');
+    vi.mocked(discoverChatOptions).mockResolvedValue({
+      httpStatus: 200, body: {
+        success: true, code: 'OK', desc: '', data: {
+          modelOptions: [{
+            displayName: '翻译模型', resourceId: 'translation-model',
+            binding: {type: 'binding', id: 'translation-model', version: 'v2'},
+            capability: {type: 'capability', id: 'text', version: 'v1'}, contextWindowTokens: 4096,
+            defaults: {maxInputTokens: 2048, maxOutputTokens: 128, timeoutSeconds: 30},
+            limits: {
+              maxInputTokens: 2048,
+              maxOutputTokens: 512,
+              maxInputBytes: 4096,
+              maxOutputBytes: 4096,
+              maxTimeoutSeconds: 60
+            },
+            budgetRefs: ['translation-budget'],
+          }]
+        }
+      }
+    });
+    vi.mocked(request).mockImplementation(async url => {
+      if (url === '/arte/article/ai/tasks') return {
+        status: 200, data: {success: true, code: '200', desc: '', data: [{task: 'TRANSLATE', available: true}]},
+      };
+      throw new Error('测试在任务准备处停止');
+    });
+    try {
+      openArticle();
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      act(() => {
+        area.focus();
+        area.editor.commands.setTextSelection({from: 1, to: 3});
+      });
+      fireEvent.mouseEnter(screen.getAllByRole('button', {name: '快捷翻译'})[0]);
+      fireEvent.click(await screen.findByText(label, {selector: 'span'}));
+      const translation = within(await screen.findByRole('dialog', {name: '翻译'}));
+      expect(await translation.findByRole('alert')).toHaveTextContent('测试在任务准备处停止');
+      await waitFor(() => expect(request).toHaveBeenCalledWith('/arte/article/ai/prepare', expect.objectContaining({
+        data: expect.objectContaining({
+          task: 'TRANSLATE', text: '目标语言：日文', binding: {type: 'binding', id: 'translation-model', version: 'v2'},
+          budgetRef: 'translation-budget', selection: expect.objectContaining({range: {nodeId: 'p1', from: 0, to}}),
+        }),
+      })));
+      expect(screen.queryByRole('button', {name: '确认提交'})).not.toBeInTheDocument();
+    } finally {
+      sessionStorage.removeItem(configKey);
+      sessionStorage.removeItem(languageKey);
+      vi.mocked(request).mockReset();
+      vi.mocked(discoverChatOptions).mockResolvedValue({
+        httpStatus: 200,
+        body: {success: true, code: 'OK', desc: '', data: {modelOptions: []}}
+      });
+    }
   });
 
   it.each<[string, JSONContent]>([

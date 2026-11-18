@@ -25,9 +25,15 @@ The example file contains local-development service passwords. Replace the MySQL
 
 An empty database is seeded with the `admin` account (initial password: `Aa111111`), enabled roles and menus. Change this password immediately after first login. `JWT_DEFAULT_PASSWORD` controls the application's reset/new-user default; it does not change the password hash in the seed SQL.
 
-The first initialization also creates the public `ARTE 使用指南` catalog and imports `118-ARTE简介.md` and `119-ARTE全部特性.md`. A one-shot Compose service writes their search metadata to Elasticsearch before the frontend starts. The release bundle contains both source files. If you copy `deploy` directly, preserve the repository's adjacent `docs/public` directory structure.
+Fresh initialization uses base and RBAC seed files followed by `mysql/sql/arte-current-schema.sql`. That manifest
+sources the platform, ainew and article module schemas in dependency order. The release bundle includes the referenced
+SQL under its adjacent `backend/arte-*/scripts` paths. Preserve that layout when extracting or copying a deployment
+bundle. SQL errors stop initialization.
 
-The initialization DDL and DML only run on an empty MySQL volume. Updating these files does not update an existing database; do not delete a real database to apply them. Fresh MySQL initialization leaves a one-time marker for the Elasticsearch service, which is removed after the two documents are indexed, so subsequent starts skip this step. It does not backfill the articles into an existing MySQL database. This revision fixes the disabled seed roles, the article column name (`character_count`) and the MySQL client character set to preserve Chinese seed text. Existing installations need a reviewed migration for outdated schema/data or already-corrupted text; the new character-set setting does not repair stored text.
+Local embedding is disabled by default. Enable the packaged BGE Small model through
+`ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED` and `ARTE_AI_NEW_LOCAL_EMBEDDING_PROVIDER`. Chat model connections, credentials,
+publication, space enablement and user budgets are configured through the current model-management flow. Article
+attachments use the article storage configuration and authenticated API.
 
 ## Persistent encryption keys
 

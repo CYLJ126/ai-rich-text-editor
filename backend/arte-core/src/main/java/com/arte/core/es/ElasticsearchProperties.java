@@ -21,30 +21,11 @@ public record ElasticsearchProperties(
         @DefaultValue("30s") Duration connectTimeout,
         @DefaultValue("60s") Duration socketTimeout,
         @DefaultValue("10s") Duration connectionRequestTimeout,
-        Pool pool,
-        Bulk bulk,
-        Index index
+        Pool pool
 ) {
     public record Pool(
             @DefaultValue("20") int maxConnTotal,
             @DefaultValue("10") int maxConnPerRoute
-    ) {
-    }
-
-    public record Bulk(
-            @DefaultValue("500") int batchSize,
-            @DefaultValue("5242880") long maxBytesPerBatch, // 5MB
-            @DefaultValue("30s") Duration flushInterval
-    ) {
-    }
-
-    public record Index(
-            @DefaultValue("articles") String documentIndex,
-            @DefaultValue("article_chunks") String chunkIndex,
-            @DefaultValue("3") int documentShards,
-            @DefaultValue("1") int documentReplicas,
-            @DefaultValue("5") int chunkShards,
-            @DefaultValue("1") int chunkReplicas
     ) {
     }
 }

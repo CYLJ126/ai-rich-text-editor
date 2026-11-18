@@ -21,15 +21,6 @@ elasticsearch.socket-timeout=60s
 elasticsearch.connection-request-timeout=10s
 elasticsearch.pool.max-conn-total=40
 elasticsearch.pool.max-conn-per-route=20
-elasticsearch.bulk.batch-size=500
-elasticsearch.bulk.max-bytes-per-batch=5242880
-elasticsearch.bulk.flush-interval=15s
-elasticsearch.index.document-index=articles
-elasticsearch.index.chunk-index=article_chunks
-elasticsearch.index.document-shards=3
-elasticsearch.index.document-replicas=1
-elasticsearch.index.chunk-shards=5
-elasticsearch.index.chunk-replicas=1
 # ======================== 安全配置 ========================
 security.sm2.privateKey=your-sm2-private-key-here
 security.sm2.publicKey=your-sm2-public-key-here
@@ -61,42 +52,25 @@ logging.level.com.arte.app.diagnostics.NewAiHttpObservationFilter=INFO
 # 修改后需重新生成 Maven 资源并重启后端。
 # ======================== 文章相关配置 ========================
 # 历史版本最大数量
-rich-text.history.max-versions=20
 # ES 同步延迟时间，单位毫秒
-rich-text.es-sync.delay-ms=300000
 # ES 同步扫描间隔，单位毫秒
-rich-text.es-sync.scan-interval-ms=10000
 # ES 同步重试延迟时间，单位毫秒
-rich-text.es-sync.retry-delay-ms=60000
 # ES 同步批量大小
-rich-text.es-sync.batch-size=100
 # 存储类型
-rich-text.storage.type=QINIU
-rich-text.storage.local.image-path=your-local-image-path-here
-rich-text.storage.local.file-path=your-local-file-path-here
-rich-text.storage.qiniu.access-key=your-qiniu-access-key-here
-rich-text.storage.qiniu.secret-key=your-qiniu-secret-key-here
-rich-text.storage.qiniu.bucket=your-qiniu-bucket-here
-rich-text.storage.qiniu.domain=your-qiniu-domain-here
-rich-text.storage.qiniu.image-expire-days=7
 # ======================== 嵌入模型配置 ========================
 # bge-large（1024 维度）或 bge-small（Bge 512 维度），bge 需要配置 onnx 文件
-spring.ai.embedding.provider=bge-large
+arte.ai-new-local-embedding.provider=bge-large
 # 注：在 bge-small 时需要
-spring.ai.embedding.exclude=
 # 注：以下配置在 bge-large 时需
 # onnx文件
-spring.ai.embedding.transformer.onnx.model-uri=file://your-onnx-model-path-here
-spring.ai.embedding.transformer.tokenizer.uri=file://your-tokenizer-path-here
+arte.ai-new-local-embedding.model-uri=file://your-onnx-model-path-here
+arte.ai-new-local-embedding.tokenizer-uri=file://your-tokenizer-path-here
 # -1 表示使用 CPU，Mac 上可尝试 0 调用 GPU（需配合 CoreML）
-spring.ai.embedding.transformer.onnx.gpu-device-id=-1
+arte.ai-new-local-embedding.gpu-device-id=-1
 # 重要，防止输入长度不一致报错
-spring.ai.embedding.transformer.tokenizer.options.padding=true
 # ======================== Spring AI 配置 ========================
 # 旧版 Spring AI 从应用进程的环境变量读取密钥，构建资源只保存变量引用。
-spring.ai.deepseek.api-key=${ARTE_DEEPSEEK_API_KEY}
 # ======================== MCP 客户端配置 ========================
-spring.ai.mcp.client.name=arte-mcp-client
 # ======================== MCP 服务端配置 ========================
 spring.ai.mcp.server.name=arte-mcp-server
 # 配置路径为 项目根路径加端点路径，如 http://localhost:8000/arte/mcp
@@ -156,7 +130,7 @@ arte.article.attachments.qiniu.domain=
 # 已有政策通过受权的治理操作修改。
 
 # ======================== 新版 AI 数据库模式配置 ========================
-# Maven 将本段过滤到 classpath:ainew/config/application.properties，由 application-ai.yml 导入。
+# Maven 将本段过滤到 classpath:ainew/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
 # 1. 启动前在 appDataSource 所用 MySQL 库安装新 AI 执行、控制面和模型表。
 #    依赖和安装顺序见 ../arte-app/docs/MODEL_CONFIGURATION_M5.md 的「新装和部署边界」。
@@ -258,3 +232,5 @@ arte.ai-new-model-sharing.enabled=true
 # arte.article.canvas.enabled=true
 # arte.article.canvas.handwriting.enabled=true
 # arte.article.canvas.ai.enabled=true
+
+arte.ai-new-local-embedding.enabled=false

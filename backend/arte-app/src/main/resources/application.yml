@@ -23,9 +23,14 @@ threadPool:
 # Spring 应用配置
 spring:
   config:
-    import: classpath:platform/config/application.properties
+    import:
+      - classpath:platform/config/application.properties
+      - classpath:ainew/config/application.properties
+      - classpath:ainew/config/conversation-search.properties
+      - classpath:ainew/config/local-embedding.properties
+      - classpath:mcp/config/application.properties
   profiles:
-    include: core, ai
+    include: core
   application:
     name: @spring.application.name@
   servlet:
@@ -94,17 +99,6 @@ elasticsearch:
   pool:
     max-conn-total: @elasticsearch.pool.max-conn-total@
     max-conn-per-route: @elasticsearch.pool.max-conn-per-route@
-  bulk:
-    batch-size: @elasticsearch.bulk.batch-size@
-    max-bytes-per-batch: @elasticsearch.bulk.max-bytes-per-batch@
-    flush-interval: @elasticsearch.bulk.flush-interval@
-  index:
-    document-index: @elasticsearch.index.document-index@
-    chunk-index: @elasticsearch.index.chunk-index@
-    document-shards: @elasticsearch.index.document-shards@
-    document-replicas: @elasticsearch.index.document-replicas@
-    chunk-shards: @elasticsearch.index.chunk-shards@
-    chunk-replicas: @elasticsearch.index.chunk-replicas@
 
 # 首页资讯配置（公共平台配置由 platform/config/application.properties 导入）
 arte:
@@ -152,33 +146,6 @@ jwt:
   default-password: @jwt.default-password@
 
 # 富文本文件存储配置
-rich-text:
-  history:
-    max-versions: @rich-text.history.max-versions@
-  es-sync:
-    # 同一篇文章首次变更后，最多每 5 分钟同步一次 ES
-    delay-ms: @rich-text.es-sync.delay-ms@
-    # 扫描到期任务的间隔
-    scan-interval-ms: @rich-text.es-sync.scan-interval-ms@
-    # ES 写入失败后的重试间隔
-    retry-delay-ms: @rich-text.es-sync.retry-delay-ms@
-    # 单次扫描最多处理的文章数量
-    batch-size: @rich-text.es-sync.batch-size@
-  storage:
-    # 可选：QINIU / LOCAL
-    type: @rich-text.storage.type@
-    local:
-      # 本地图片保存目录
-      image-path: @rich-text.storage.local.image-path@
-      # 本地文件保存目录
-      file-path: @rich-text.storage.local.file-path@
-    qiniu:
-      access-key: @rich-text.storage.qiniu.access-key@
-      secret-key: @rich-text.storage.qiniu.secret-key@
-      bucket: @rich-text.storage.qiniu.bucket@
-      domain: @rich-text.storage.qiniu.domain@
-      image-expire-days: @rich-text.storage.qiniu.image-expire-days@
-
 # 登录相关配置
 login:
   # 登录缓存

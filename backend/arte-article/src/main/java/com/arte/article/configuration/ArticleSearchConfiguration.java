@@ -1,6 +1,6 @@
 package com.arte.article.configuration;
 
-import com.arte.ai.api.EmbeddingService;
+import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
@@ -29,7 +29,7 @@ import java.time.Clock;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.search", name = "enabled", havingValue = "true")
-@Import(ArticleSearchConfiguration.Semantic.class)
+@Import({ArticleSearchConfiguration.Semantic.class, ArticleSearchIndexConfiguration.class, com.arte.article.transport.ArticleKnowledgeMcpTools.class})
 class ArticleSearchConfiguration {
 
     @Configuration(proxyBeanMethods = false)
@@ -49,9 +49,9 @@ class ArticleSearchConfiguration {
 
         @Bean
         @ConditionalOnProperty(prefix = "arte.article.search.semantic", name = "enabled", havingValue = "true")
-        LocalArticleEmbedding localArticleEmbedding(EmbeddingService model, ResourceLoader resources,
-                @Value("${spring.ai.embedding.transformer.onnx.model-uri:}") String weights,
-                @Value("${spring.ai.embedding.transformer.tokenizer.uri:}") String tokenizer) throws IOException {
+        LocalArticleEmbedding localArticleEmbedding(LocalEmbeddingModel model, ResourceLoader resources,
+                                                    @Value("${arte.ai-new-local-embedding.model-uri:}") String weights,
+                                                    @Value("${arte.ai-new-local-embedding.tokenizer-uri:}") String tokenizer) throws IOException {
             return new LocalArticleEmbedding(model, resources.getResource(weights), resources.getResource(tokenizer));
         }
 

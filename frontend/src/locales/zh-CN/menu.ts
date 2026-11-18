@@ -87,6 +87,5 @@ export default {
   'menu.Administration.RoleManagement': '角色管理',
   'menu.Writing': '写作管理',
   'menu.Writing.BasicWriting': '基础写作',
-  'menu.AI.ChatManagement': 'AI 助手',
   'menu.AI.Chat': 'AI 对话测试',
 };

@@ -15,71 +15,6 @@
     lodash.debounce "^4.0.8"
     lodash.throttle "^4.1.1"
 
-"@ai-sdk/deepseek@^3.0.12":
-  version "3.0.36"
-  resolved "https://registry.npmmirror.com/@ai-sdk/deepseek/-/deepseek-3.0.36.tgz#a74dbaa01e348a55fa9f625f9b63bab67f3c427b"
-  integrity sha512-W7GntNu2hsPBgimJl7/rKFviikILz2VP+7KnlN4ij9+8PEnwJrM7Dnm/2/vPoG/CHba2ZU6uczTR4DBBC0g7Zg==
-  dependencies:
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
-
-"@ai-sdk/gateway@4.0.68":
-  version "4.0.68"
-  resolved "https://registry.npmmirror.com/@ai-sdk/gateway/-/gateway-4.0.68.tgz#4ac8f9fb6c11555cc44907461f5ec14177f38f84"
-  integrity sha512-XKvZv6HFoMOWK64zXMaQatk4SxBzBDkGg7enXPWsCkxqPP4zDhFewOoBKasf3FPnZP9ceE+Yj3BgW925blAWtw==
-  dependencies:
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
-    "@vercel/oidc" "3.2.0"
-
-"@ai-sdk/mcp@2.0.40":
-  version "2.0.40"
-  resolved "https://registry.npmmirror.com/@ai-sdk/mcp/-/mcp-2.0.40.tgz#09c40df76af3cd33363308fad82d65e8f4966091"
-  integrity sha512-BMDJ50IHlMe/bSOQ9Pk46g/yybrN+TD3hz49ryMthBo0e+CQ54ZWOsU+x/Cl7zKYoZzRECD4CRm7iu76GVq17g==
-  dependencies:
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
-    cross-spawn "^7.0.6"
-    pkce-challenge "^5.0.1"
-
-"@ai-sdk/openai@^4.0.16":
-  version "4.0.51"
-  resolved "https://registry.npmmirror.com/@ai-sdk/openai/-/openai-4.0.51.tgz#7439c618ec2c9efbb41282c3e6b8deacad7f7261"
-  integrity sha512-ByLpf4FrmiAFFV/hI2f3EwtuRR+e0AWttik2UsUgTpS10KIGEOvdO6RSMcMcDINQyqIQh8iCb9V7MC/6RtmDsg==
-  dependencies:
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
-
-"@ai-sdk/provider-utils@5.0.33":
-  version "5.0.33"
-  resolved "https://registry.npmmirror.com/@ai-sdk/provider-utils/-/provider-utils-5.0.33.tgz#c0b14308fa4d1a1dcbf302c1638c845379ea347e"
-  integrity sha512-TfjJqJmRsQyxAlb+3hGmP1o1xLUIT79yhOgtJuTF4hqsB37IC3CufGsuFhU04EeTOg7R9iptQ6Bzm0MW0n/c3g==
-  dependencies:
-    "@ai-sdk/provider" "4.0.8"
-    "@standard-schema/spec" "^1.1.0"
-    "@workflow/serde" "4.1.0"
-    eventsource-parser "^3.0.8"
-    undici "^7.28.0"
-
-"@ai-sdk/provider@4.0.8":
-  version "4.0.8"
-  resolved "https://registry.npmmirror.com/@ai-sdk/provider/-/provider-4.0.8.tgz#d3f6c72db71098363e18c2e384945fbc7a983c19"
-  integrity sha512-aWO7iwhFUGf347tCwNGggggfmZigaSu7TF739IZSrWWABUp7zkb4Cr3fMqvBe5EIS7ABJJu3Cadn0g/zs1G0QQ==
-  dependencies:
-    json-schema "^0.4.0"
-
-"@ai-sdk/react@^4.0.34":
-  version "4.0.87"
-  resolved "https://registry.npmmirror.com/@ai-sdk/react/-/react-4.0.87.tgz#b15635cae302fc039a7addd3b91d8c1745963553"
-  integrity sha512-IvL0uz6RwxVCRveiIhsHuxoNH7DC3QXMTUEtPb2tVkB+3trL5pD63HiovJ34FAQ9YSgzhkdj5oQlbUXJ4zFpoQ==
-  dependencies:
-    "@ai-sdk/mcp" "2.0.40"
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
-    ai "7.0.84"
-    swr "^2.4.1"
-    throttleit "2.1.0"
-
 "@alloc/quick-lru@^5.2.0":
   version "5.2.0"
   resolved "https://registry.npmmirror.com/@alloc/quick-lru/-/quick-lru-5.2.0.tgz#7bf68b20c0a350f936915fcae06f58e32007ce30"
@@ -3033,11 +2968,6 @@
   dependencies:
     "@nodelib/fs.scandir" "2.1.5"
     fastq "^1.6.0"
-
-"@openrouter/ai-sdk-provider@^3.0.0":
-  version "3.0.0"
-  resolved "https://registry.npmmirror.com/@openrouter/ai-sdk-provider/-/ai-sdk-provider-3.0.0.tgz#712c0a6e0088055483af96d8d6a03a37adab5e83"
-  integrity sha512-m9XTSWoODH2RM5OsZpaGiN7QRR8cdP5paBWq699Tu3JVmGPBKT8xF8XwV0ZBVVsjikD/JgWfak4VSsTR4wAVbg==
 
 "@opentelemetry/api-logs@0.220.0":
   version "0.220.0"
@@ -7132,15 +7062,6 @@ ahooks@3.7.8:
     resize-observer-polyfill "^1.5.1"
     screenfull "^5.0.0"
     tslib "^2.4.1"
-
-ai@7.0.84, ai@^7.0.31:
-  version "7.0.84"
-  resolved "https://registry.npmmirror.com/ai/-/ai-7.0.84.tgz#29eb57d4bdfadd6d39a1255ef3b2128c35bb150b"
-  integrity sha512-znHNBWADOy79k8EK7636kDm5LmnjF4tMzegC2TfmlLDobDZbs0z0OXD2sxtH3eDTp5Re+pJQESvjinWJ6+kadQ==
-  dependencies:
-    "@ai-sdk/gateway" "4.0.68"
-    "@ai-sdk/provider" "4.0.8"
-    "@ai-sdk/provider-utils" "5.0.33"
 
 ajv-formats@^3.0.1:
   version "3.0.1"

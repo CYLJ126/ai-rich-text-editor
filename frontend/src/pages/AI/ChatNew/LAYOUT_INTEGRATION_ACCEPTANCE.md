@@ -100,7 +100,7 @@ lint无警告；包含公共WorkspacePicker的检查保留其4项既有非空断
 
 ## 2026-10-15 收起入口补充
 
-参照 ChatManagement，在左右栏收起时显示对应边缘的半圆悬浮按钮，展开后隐藏。按钮使用 DynamicIcon 的
+在左右栏收起时显示对应边缘的半圆悬浮按钮，展开后隐藏。按钮使用 DynamicIcon 的
 MessageOutlined／SettingOutlined，带提示与键盘焦点；展开沿用同一布局状态和宽度恢复逻辑。后续移除顶部导航后的焦点规则见本文末节。
 
 定向回归 `npm test -- src/features/ainew/ChatWorkspaceLayout.test.tsx src/pages/AI/ChatNew`

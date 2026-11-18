@@ -11,6 +11,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -54,6 +55,10 @@ public final class ArticleDocumentCodec {
     private static final Pattern STABLE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Set<String> NODE_KEYS = Set.of("type", "attrs", "content", "text", "marks");
     private static final Set<String> MARK_KEYS = Set.of("type", "attrs");
+    private static final Map<String, JsonNode> RETIRED_CANVAS_DEFAULTS = Map.of(
+            "aiConversationId", JsonNodeFactory.instance.stringNode(""),
+            "aiModelId", JsonNodeFactory.instance.numberNode(0),
+            "aiModelName", JsonNodeFactory.instance.stringNode(""));
     private final ArticleContentLimits limits;
     private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -164,6 +169,12 @@ public final class ArticleDocumentCodec {
             }
             String label = nodeLabel(type);
             if ("canvasBlock".equals(type) && node.path("attrs") instanceof ObjectNode attrs) {
+                // 旧修订中的空占位属性可在下次写入时清除，画布内容和版本引用继续正常校验。
+                RETIRED_CANVAS_DEFAULTS.forEach((key, value) -> {
+                    if (value.equals(attrs.get(key))) {
+                        attrs.remove(key);
+                    }
+                });
                 var canvas = attrs.remove("canvasId");
                 var version = attrs.remove("canvasVersionId");
                 boolean fixed = canvas != null && !canvas.isNull() || version != null && !version.isNull();

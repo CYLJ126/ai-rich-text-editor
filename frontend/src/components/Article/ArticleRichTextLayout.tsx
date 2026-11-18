@@ -20,7 +20,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {Button, Checkbox, Dropdown, Input, Popover, Slider, Splitter, type MenuProps} from 'antd';
+import {Button, Checkbox, Dropdown, Input, type MenuProps, Popover, Slider, Splitter} from 'antd';
 import {type ClipboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import MyColorPicker from '@/components/MyColorPicker';
@@ -34,7 +34,7 @@ import {FloatingQuickActions} from './components/editor/FloatingQuickActions';
 import {BubbleToolbarButton} from './components/editor/menus/BubbleToolbarButton';
 import {DropdownToolbarButton} from './components/editor/menus/DropdownToolbarButton';
 import ToolbarButtonGroup from './components/editor/menus/ToolbarButtonGroup';
-import {useRichTextToolbar} from './components/editor/RichTextContext';
+import {type QuickTranslationOperation, useRichTextToolbar} from './components/editor/RichTextContext';
 import rawStyles from './components/editor/RawTextArea.less';
 import TableOfContents from './components/sidebar/TableOfContents';
 import {useInsertTable} from './extension/table/InsertTableModal';
@@ -91,6 +91,8 @@ interface Props {
   onComment?: () => void;
   quickTasks?: { key: string; label: string }[];
   onQuickTask?: (key: string) => void;
+  onQuickTranslate?: (operation: QuickTranslationOperation) => void;
+  translationDisabled?: boolean;
   onExport?: (value: 'markdown' | 'pdf') => void;
   markdownExportable: boolean;
   editable: boolean;
@@ -128,6 +130,8 @@ export function ArticleRichTextLayout({
                                         onComment,
                                         quickTasks,
                                         onQuickTask,
+                                        onQuickTranslate,
+                                        translationDisabled,
                                         onExport,
                                         markdownExportable,
                                         editable,
@@ -159,10 +163,10 @@ export function ArticleRichTextLayout({
                 onMouseDown={event => event.preventDefault()}/>
       </Dropdown>,
   } : undefined;
-  const editorButtons = useRichTextToolbar(editorRef, onComment, aiTools);
+  const editorButtons = useRichTextToolbar(editorRef, onComment, aiTools,
+    onQuickTranslate ? {run: onQuickTranslate, disabled: !!translationDisabled} : undefined);
   const richEditable = canWrite && format !== 'markdown';
-  const formatting = editorButtons.filter(({key}) => key !== 'text-translate'
-    && (key !== 'add-comment' || !!onComment));
+  const formatting = editorButtons.filter(({key}) => key !== 'add-comment' || !!onComment);
   const commentButtons = formatting.filter(({key}) => key === 'add-comment');
   const bubbleButtons = richEditable ? formatting : commentButtons;
   const modeOptions = [

@@ -1,6 +1,5 @@
 package com.arte.app.config;
 
-import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
 import co.elastic.clients.transport.TransportUtils;
@@ -14,10 +13,10 @@ import org.apache.hc.client5.http.impl.routing.DefaultProxyRoutePlanner;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.client5.http.ssl.TrustAllStrategy;
-import org.apache.hc.core5.ssl.SSLContextBuilder;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.ssl.SSLContextBuilder;
 import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.NonNull;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -78,22 +77,12 @@ public class ElasticsearchConfig {
     }
 
     /**
-     * 同步客户端，供 ElasticsearchTemplate、IndexManager 直接注入使用。
+     * 同步客户端，供保留的 ES 基础设施直接注入使用。
      */
     @Bean
     public ElasticsearchClient elasticsearchClient(Rest5Client rest5Client) {
         Rest5ClientTransport transport = new Rest5ClientTransport(rest5Client, new Jackson3JsonpMapper(ELASTICSEARCH_OBJECT_MAPPER));
         return new ElasticsearchClient(transport);
-    }
-
-    /**
-     * 异步客户端，供 ElasticsearchTemplate、BulkProcessor 的异步方法使用。
-     */
-    @Bean
-    public ElasticsearchAsyncClient elasticsearchAsyncClient(Rest5Client rest5Client) {
-        Rest5ClientTransport transport = new Rest5ClientTransport(
-                rest5Client, new Jackson3JsonpMapper(ELASTICSEARCH_OBJECT_MAPPER));
-        return new ElasticsearchAsyncClient(transport);
     }
 
     /**

@@ -8,8 +8,6 @@ import {articleV1Extensions} from './articleV1Extensions';
 import {articleMarkdownProjection, removedCanvasReferences} from './articleEditorMarkdown';
 
 // 只替换 IO／NodeView，不替换提供 Schema 的真实编辑器扩展。
-vi.mock('@/services/upload', () => ({uploadImage: vi.fn(), uploadFile: vi.fn()}));
-vi.mock('@/components/AI/MarkdownRenderer', () => ({default: () => null}));
 vi.mock('./canvas/canvas-block-view', () => ({CanvasBlockView: () => null}));
 vi.mock('./image/image-view', () => ({ImageView: () => null}));
 vi.mock('./audio/audio-view', () => ({AudioView: () => null}));

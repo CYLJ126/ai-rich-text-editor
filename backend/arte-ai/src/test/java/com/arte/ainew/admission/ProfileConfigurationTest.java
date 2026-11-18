@@ -8,7 +8,6 @@ import com.arte.ainew.config.*;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import org.junit.Test;
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
-import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
@@ -104,12 +103,13 @@ public class ProfileConfigurationTest {
     }
 
     @Test
-    public void aiProfileImportsRuntimeConfigurationAndKeepsCredentialAsEnvironmentReference() throws Exception {
-        var profile = new ClassPathResource("application-ai.yml");
-        var sources = new YamlPropertySourceLoader().load("ai-profile", profile);
-        assertEquals("classpath:" + RESOURCE, sources.getFirst().getProperty("spring.config.import[0]"));
-        var text = profile.getContentAsString(StandardCharsets.UTF_8);
-        assertTrue("Legacy key must stay a runtime environment reference", text.contains("${ARTE_DEEPSEEK_API_KEY}"));
-        assertFalse("Credential values must not enter application resource", Pattern.compile("sk-[a-zA-Z0-9]{20,}").matcher(text).find());
+    public void hostImportsRuntimeConfigurationWithoutLegacyProviderAutoConfiguration() throws Exception {
+        var host = Files.readString(Path.of("../arte-app/src/main/resources/application.yml"));
+        assertTrue(host.contains("classpath:" + RESOURCE));
+        assertTrue(host.contains("classpath:ainew/config/local-embedding.properties"));
+        assertFalse(new ClassPathResource("application-ai.yml").exists());
+        var runtime = new ClassPathResource(RESOURCE).getContentAsString(StandardCharsets.UTF_8);
+        assertFalse("Credential values must not enter application resource",
+                Pattern.compile("sk-[a-zA-Z0-9]{20,}").matcher(runtime).find());
     }
 }

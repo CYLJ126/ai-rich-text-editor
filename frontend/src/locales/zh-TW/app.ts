@@ -117,313 +117,6 @@ export default {
   // app.tsx
   'app.common.app.223c3ddf': 'OpenAPI 文檔',
 
-  // components/AI/AssistantSider/AssistantEditForm.tsx
-  'app.ai.assistantsider.assistanteditform.11eda565': '請選擇關聯知識庫',
-  'app.ai.assistantsider.assistanteditform.11f99d0c': '排序只能輸入自然數',
-  'app.ai.assistantsider.assistanteditform.184f3007': '請選擇模型',
-  'app.ai.assistantsider.assistanteditform.1bb46147': '頻率懲罰',
-  'app.ai.assistantsider.assistanteditform.29139660': '名稱',
-  'app.ai.assistantsider.assistanteditform.2e9efc22': '上下文窗口數',
-  'app.ai.assistantsider.assistanteditform.31f9d90f': '加載中...',
-  'app.ai.assistantsider.assistanteditform.32b24e67': '排序',
-  'app.ai.assistantsider.assistanteditform.45964902': '模型提供商',
-  'app.ai.assistantsider.assistanteditform.48848d89': '是否開啟查詢重寫功能',
-  'app.ai.assistantsider.assistanteditform.507fe7c4': '文本類型',
-  'app.ai.assistantsider.assistanteditform.523a0aed': '創建',
-  'app.ai.assistantsider.assistanteditform.5f90c572': '頭像',
-  'app.ai.assistantsider.assistanteditform.64612d40': '請選擇文本類型',
-  'app.ai.assistantsider.assistanteditform.69412fd9': '請輸入系統提示詞',
-  'app.ai.assistantsider.assistanteditform.6a06c9d2': '更新',
-  'app.ai.assistantsider.assistanteditform.6bc38fd6': '上下文策略',
-  'app.ai.assistantsider.assistanteditform.74cb1c86': '請選擇模型提供商',
-  'app.ai.assistantsider.assistanteditform.850250a0': '溫度',
-  'app.ai.assistantsider.assistanteditform.90ac8f4c': '取消',
-  'app.ai.assistantsider.assistanteditform.9138e5ac': '最大 Token 數',
-  'app.ai.assistantsider.assistanteditform.9dab7d2e': '請輸入排序值',
-  'app.ai.assistantsider.assistanteditform.a65186f6': '系統提示詞',
-  'app.ai.assistantsider.assistanteditform.aadb1845': '啟用',
-  'app.ai.assistantsider.assistanteditform.b8f87b98': '描述',
-  'app.ai.assistantsider.assistanteditform.bdd27c6f': '推理力度',
-  'app.ai.assistantsider.assistanteditform.be19244b': '請選擇推理力度',
-  'app.ai.assistantsider.assistanteditform.ce644caf': '存在懲罰',
-  'app.ai.assistantsider.assistanteditform.d10cecd7': '請輸入描述',
-  'app.ai.assistantsider.assistanteditform.de86d311': '模型',
-  'app.ai.assistantsider.assistanteditform.e2f16e48': '請選擇上下文策略',
-  'app.ai.assistantsider.assistanteditform.e99cb099': '請輸入助手名稱',
-  'app.ai.assistantsider.assistanteditform.f18ca8e1': '額外參數',
-  'app.ai.assistantsider.assistanteditform.f2f9da7e': '狀態',
-  'app.ai.assistantsider.assistanteditform.f33aab5b': '關聯知識庫',
-  'app.ai.assistantsider.assistanteditform.f78d585f': '請選擇頭像',
-  'app.ai.assistantsider.assistanteditform.fdc4f734': '是否開啟全局記憶功能',
-  'app.ai.assistantsider.assistanteditform.ff41fea7': '禁用',
-
-  // components/AI/AssistantSider/index.tsx
-  'app.ai.assistantsider.194f73c6': '未命名助手',
-  'app.ai.assistantsider.1e93d851': '置頂',
-  'app.ai.assistantsider.2cbcebe1': '添加助手',
-  'app.ai.assistantsider.3ea5581a': '設為默認',
-  'app.ai.assistantsider.4d7df07f': '啟用',
-  'app.ai.assistantsider.77356810': '編輯',
-  'app.ai.assistantsider.78e32761': '編輯助手',
-  'app.ai.assistantsider.a7802f68': '禁用',
-  'app.ai.assistantsider.b9d095bb': '默認助手',
-  'app.ai.assistantsider.da9a1203': '刪除',
-  'app.ai.assistantsider.ed37ce7f': '取消置頂',
-  'app.ai.assistantsider.fdac443f': '暫無助手',
-
-  // components/AI/ChatContext.tsx
-  'app.ai.ai.chatcontext.4de0880b': '生成失敗',
-  'app.ai.ai.chatcontext.59457b9c': '未找到可重試的用戶消息',
-  'app.ai.ai.chatcontext.8bf7b2ac': '生成失敗：{value0}',
-  'app.ai.ai.chatcontext.906732b5': '未知錯誤',
-
-  // components/AI/ChatInput/index.tsx
-  'app.ai.chatinput.024309b7': '引用',
-  'app.ai.chatinput.36b0293e': '上傳文件',
-  'app.ai.chatinput.36f4a4dc': '發送',
-  'app.ai.chatinput.377a72a8': '視覺',
-  'app.ai.chatinput.3b36c153': '深思',
-  'app.ai.chatinput.3d1e59a1': '生成圖片',
-  'app.ai.chatinput.5d73cd74': '聯網搜索',
-  'app.ai.chatinput.6056ef00': '深度思考（使用 thinking 模型）',
-  'app.ai.chatinput.84a6ca33': '停止',
-  'app.ai.chatinput.b4975a10': '輸入消息... (Enter 發送，Shift+Enter 換行)',
-  'app.ai.chatinput.b81bd99e': '生圖',
-  'app.ai.chatinput.c5b56cce': '啟用視覺（上傳圖片）',
-  'app.ai.chatinput.cc513812': '聯網',
-  'app.ai.chatinput.f9af39e3': '上傳圖片',
-
-  // components/AI/ChattingSider/AIMessagesAndSend.tsx
-  'app.ai.chattingsider.aimessagesandsend.0b329198':
-    '請先在會話或助手上配置模型',
-  'app.ai.chattingsider.aimessagesandsend.3c8eef1a': '隨便聊聊歷史唄',
-  'app.ai.chattingsider.aimessagesandsend.4b73734d': '來點編程乾貨',
-  'app.ai.chattingsider.aimessagesandsend.58cb572f': 'AI 方向的內容來一波',
-  'app.ai.chattingsider.aimessagesandsend.5f052c3e':
-    '週末想看電影，有影評參考嗎',
-  'app.ai.chattingsider.aimessagesandsend.87cf7332':
-    '自律得自由，健身計劃有木有',
-  'app.ai.chattingsider.aimessagesandsend.ad681f39':
-    '職場那些事兒，庫裡聊了多少',
-  'app.ai.chattingsider.aimessagesandsend.b3d53dd3':
-    '最近想去旅行，有攻略推薦不',
-  'app.ai.chattingsider.aimessagesandsend.ba144aa6':
-    '輸入消息... (Enter 發送，Shift+Enter 換行)',
-  'app.ai.chattingsider.aimessagesandsend.d302e450': '請先選擇一個對話',
-  'app.ai.chattingsider.aimessagesandsend.d915adaf': '書法相關的文章都有啥',
-  'app.ai.chattingsider.aimessagesandsend.ffc90320':
-    '讓我來看看庫裡有哪些美食推薦',
-
-  // components/AI/ChattingSider/ChattingSider.tsx
-  'app.ai.chattingsider.chattingsider.12a37b37': '助手配置',
-  'app.ai.chattingsider.chattingsider.52b5a4b2': '新對話',
-  'app.ai.chattingsider.chattingsider.6928e7b6': '會話列表',
-  'app.ai.chattingsider.chattingsider.c473f194': '會話配置',
-  'app.ai.chattingsider.chattingsider.edc1c0f9': '消息列表',
-
-  // components/AI/ConversationEditSider/index.tsx
-  'app.ai.conversationeditsider.0687c731': '請選擇會話助手',
-  'app.ai.conversationeditsider.07ec8e9f': '請選擇知識庫',
-  'app.ai.conversationeditsider.0ab0f18f': '默認',
-  'app.ai.conversationeditsider.12a65d45': '頻率懲罰 (Frequency Penalty)',
-  'app.ai.conversationeditsider.231cea64': '請選擇上下文策略',
-  'app.ai.conversationeditsider.334a9280': '收起',
-  'app.ai.conversationeditsider.41891402': '推理力度',
-  'app.ai.conversationeditsider.41e6fd93': '請選擇文本類型（默認繼承助手配置）',
-  'app.ai.conversationeditsider.42d80d37': '開啟後將跨會話保留用戶記憶偏好',
-  'app.ai.conversationeditsider.4d85a313': '文本類型',
-  'app.ai.conversationeditsider.58427c4b': '會話模型',
-  'app.ai.conversationeditsider.58867126': '知識庫',
-  'app.ai.conversationeditsider.5fdc5eae': '統計信息',
-  'app.ai.conversationeditsider.62ff5ba2': '請選擇推理力度（默認繼承助手配置）',
-  'app.ai.conversationeditsider.6662039e': '展開',
-  'app.ai.conversationeditsider.6c6afe30': '最大生成 Token 數',
-  'app.ai.conversationeditsider.6f24e3da':
-    '控制輸出隨機性，值越高越有創意，值越低越確定',
-  'app.ai.conversationeditsider.6f5745a2': '溫度 (Temperature)',
-  'app.ai.conversationeditsider.813d269c': '會話助手',
-  'app.ai.conversationeditsider.825004cb': '請輸入最大 Token 數',
-  'app.ai.conversationeditsider.882e3e5c':
-    '正值鼓勵模型討論新話題，減少重複內容，範圍 -2 ~ 2',
-  'app.ai.conversationeditsider.88ce2098': '最新消息時間',
-  'app.ai.conversationeditsider.8b16a937':
-    '正值降低模型逐字重複相同內容的可能性，範圍 -2 ~ 2',
-  'app.ai.conversationeditsider.9510816f': '會話名稱',
-  'app.ai.conversationeditsider.9711270d': '開啟後將做查詢重寫',
-  'app.ai.conversationeditsider.97c91e97': '系統提示詞',
-  'app.ai.conversationeditsider.99776c3b': 'Top K 解碼採樣參數',
-  'app.ai.conversationeditsider.9f4ed39f': '請輸入會話名稱',
-  'app.ai.conversationeditsider.a0ecc096': '額外模型參數',
-  'app.ai.conversationeditsider.a195d9c8':
-    'top P 核採樣概率閾值，與 Temperature 建議只調其一',
-  'app.ai.conversationeditsider.b487910f': '上下文窗口大小',
-  'app.ai.conversationeditsider.bfe6a5c4': '上下文策略',
-  'app.ai.conversationeditsider.c1e2ab7f': '存在懲罰 (Presence Penalty)',
-  'app.ai.conversationeditsider.cd1cfaa9': '請輸入系統提示詞',
-  'app.ai.conversationeditsider.da22cddd': '請選擇會話模型',
-  'app.ai.conversationeditsider.e71aa4e5': '查詢重寫功能',
-  'app.ai.conversationeditsider.f8e418d5': '全局記憶功能',
-  'app.ai.conversationeditsider.fbd7966f': '總消息條數',
-  'app.ai.conversationeditsider.ff28b9a5': '總消息條數：',
-
-  // components/AI/ConversationSider/ConversationItem.tsx
-  'app.ai.conversationsider.conversationitem.0d5aead2': '歸檔',
-  'app.ai.conversationsider.conversationitem.0f5b6c47': '暫無消息',
-  'app.ai.conversationsider.conversationitem.18dc6285': '刪除',
-  'app.ai.conversationsider.conversationitem.2784005e': '更多操作',
-  'app.ai.conversationsider.conversationitem.4ba1bf3f': '重命名',
-  'app.ai.conversationsider.conversationitem.7fc567bc': '新會話',
-  'app.ai.conversationsider.conversationitem.c287471d': '編輯',
-  'app.ai.conversationsider.conversationitem.c48f7be6': '取消置頂',
-  'app.ai.conversationsider.conversationitem.de1f7f60': '置頂會話',
-
-  // components/AI/ConversationSider/index.tsx
-  'app.ai.conversationsider.15836fee': '刪除',
-  'app.ai.conversationsider.1f94196e': '未命名會話',
-  'app.ai.conversationsider.3ebb1bab': '暫無會話',
-  'app.ai.conversationsider.457448ca': '歸檔',
-  'app.ai.conversationsider.4b00b34b': '取消置頂',
-  'app.ai.conversationsider.5e946133': '編輯',
-  'app.ai.conversationsider.ae76d902': '新建會話',
-  'app.ai.conversationsider.e6531ed9': '置頂',
-
-  // components/AI/MessageList/index.tsx
-  'app.ai.messagelist.02de627d': '編輯(暫不支持)',
-  'app.ai.messagelist.05108a38': '刪除',
-  'app.ai.messagelist.0713d7de': '重新生成',
-  'app.ai.messagelist.0d82f2b9': '選擇或新建一個對話',
-  'app.ai.messagelist.0f53d91f': '已複製到剪貼板',
-  'app.ai.messagelist.13230391': '幫我寫一段 Python 代碼',
-  'app.ai.messagelist.16275bbd': '幫我優化這段 SQL 查詢',
-  'app.ai.messagelist.17a4f1a6': '回到底部',
-  'app.ai.messagelist.1eec5711': '複製',
-  'app.ai.messagelist.20b10ebc': '踩',
-  'app.ai.messagelist.25ac4727': '查看優化內容',
-  'app.ai.messagelist.38e21bae': '從左側選擇已有對話，或點擊「新建」開始',
-  'app.ai.messagelist.483d3123': '寫一封正式的商務郵件',
-  'app.ai.messagelist.860b4fea': '新對話',
-  'app.ai.messagelist.936ef569': '贊',
-  'app.ai.messagelist.a2fddccc': '分析一下當前 AI 發展趨勢',
-  'app.ai.messagelist.a3385fd8': '引用(暫不支持)',
-  'app.ai.messagelist.aed36983': '給我推薦一份健康的早餐食譜',
-  'app.ai.messagelist.b91ea936': '已複製',
-  'app.ai.messagelist.c7cb946f': '查看原內容',
-  'app.ai.messagelist.d18769a8': '已加載全部消息',
-  'app.ai.messagelist.d714de45': '複製失敗',
-  'app.ai.messagelist.d8e49c27': '開始你的第一條消息',
-  'app.ai.messagelist.fad04a49': '用簡潔的語言解釋量子計算',
-
-  // components/AI/MessageList/MessageBubble.tsx
-  'app.ai.messagelist.messagebubble.25583446': '重試',
-  'app.ai.messagelist.messagebubble.75e8d98a': '消息發送失敗，請重試',
-
-  // components/AI/ModelSelector/index.tsx
-  'app.ai.modelselector.2152358c': '選擇模型',
-
-  // components/AI/ModelSider/index.tsx
-  'app.ai.modelsider.0a9ab3f2': '暫無模型',
-  'app.ai.modelsider.0d4f4305': '編輯模型',
-  'app.ai.modelsider.2bfc5643': '取消置頂',
-  'app.ai.modelsider.3e8d9edb': '設為默認',
-  'app.ai.modelsider.3f982cb6': '刪除',
-  'app.ai.modelsider.6e61d44b': '啟用',
-  'app.ai.modelsider.71c9c6d0': '置頂',
-  'app.ai.modelsider.764a9874': '添加模型',
-  'app.ai.modelsider.896ba845': '模型',
-  'app.ai.modelsider.baefd5e8': '禁用',
-  'app.ai.modelsider.cc8fb513': '編輯',
-  'app.ai.modelsider.ce802c5c': '未命名模型',
-  'app.ai.modelsider.d91788c0': '請設置一個默認模型！',
-  'app.ai.modelsider.ed41fa9b': '默認模型',
-
-  // components/AI/ModelSider/ModelEditForm.tsx
-  'app.ai.modelsider.modeleditform.0795c3e4': '請選擇模型提供商',
-  'app.ai.modelsider.modeleditform.0aed44a0': '貨幣單位',
-  'app.ai.modelsider.modeleditform.0dcb5e49': '上下文窗口大小',
-  'app.ai.modelsider.modeleditform.110bd4b4': '請選擇貨幣單位',
-  'app.ai.modelsider.modeleditform.13459154': '請選擇是否支持思考',
-  'app.ai.modelsider.modeleditform.15696882': '請輸入模型 ID',
-  'app.ai.modelsider.modeleditform.1a077c0b': '最大輸出 token 數',
-  'app.ai.modelsider.modeleditform.28d1eb62': '最大重試次數',
-  'app.ai.modelsider.modeleditform.2a8c9b2a': '請輸入輸入單價',
-  'app.ai.modelsider.modeleditform.2af436d1': '禁用',
-  'app.ai.modelsider.modeleditform.301d9e41': '組織 ID 1',
-  'app.ai.modelsider.modeleditform.345c1867': '請輸入模型名稱',
-  'app.ai.modelsider.modeleditform.39c90149': '請輸入代理',
-  'app.ai.modelsider.modeleditform.3ea69b66': '取消',
-  'app.ai.modelsider.modeleditform.3f2b7a7d': 'API 密鑰',
-  'app.ai.modelsider.modeleditform.420de5ba': '是否支持搜索',
-  'app.ai.modelsider.modeleditform.44a1b9eb': '請輸入併發請求數限制',
-  'app.ai.modelsider.modeleditform.4af5509c': '是否支持視覺',
-  'app.ai.modelsider.modeleditform.4f11f17f': '每日最大請求數',
-  'app.ai.modelsider.modeleditform.535e21e7': '啟用',
-  'app.ai.modelsider.modeleditform.6892fb9f': '請輸入排序值',
-  'app.ai.modelsider.modeleditform.6a0f084a': '是否支持思考',
-  'app.ai.modelsider.modeleditform.6bfbd6d0': '請選擇是否支持搜索',
-  'app.ai.modelsider.modeleditform.6dadd797': '組織 ID 2',
-  'app.ai.modelsider.modeleditform.6fcc72fc': '請輸入請求超時時間（秒）',
-  'app.ai.modelsider.modeleditform.72aa0f0c': '請選擇是否支持函數',
-  'app.ai.modelsider.modeleditform.743ba271': '名稱',
-  'app.ai.modelsider.modeleditform.7a726839': '默認參數',
-  'app.ai.modelsider.modeleditform.7e8f8c2f': '是否支持提示緩存',
-  'app.ai.modelsider.modeleditform.818065d1':
-    '請輸入每分鐘最大 Token 數（TPM）',
-  'app.ai.modelsider.modeleditform.82e55cff': '請求超時時間（秒）',
-  'app.ai.modelsider.modeleditform.8363b67c': '狀態',
-  'app.ai.modelsider.modeleditform.8716d64a': '每分鐘最大 Token 數（TPM）',
-  'app.ai.modelsider.modeleditform.8c89526c': '請輸入輸出單價',
-  'app.ai.modelsider.modeleditform.8f23ef75': '代理',
-  'app.ai.modelsider.modeleditform.948c1217': '輸出單價',
-  'app.ai.modelsider.modeleditform.9f5b8505': '請輸入最大重試次數',
-  'app.ai.modelsider.modeleditform.a16a06e4': '請輸入組織 ID',
-  'app.ai.modelsider.modeleditform.a223d373': '描述',
-  'app.ai.modelsider.modeleditform.a46c7b8a': '加載中...',
-  'app.ai.modelsider.modeleditform.b1e6a82c': '請選擇是否支持視覺',
-  'app.ai.modelsider.modeleditform.b2b54bc3': '否',
-  'app.ai.modelsider.modeleditform.b32031aa': '模型 ID',
-  'app.ai.modelsider.modeleditform.b41d4008': '請輸入 API 密鑰',
-  'app.ai.modelsider.modeleditform.b598ad3b': '請輸入 API 版本',
-  'app.ai.modelsider.modeleditform.b9ed74af': '請輸入 API 基礎 URL',
-  'app.ai.modelsider.modeleditform.bae60abc': '組織 ID',
-  'app.ai.modelsider.modeleditform.bb3d9ba5': '模型提供商',
-  'app.ai.modelsider.modeleditform.be1c57f4': '更新',
-  'app.ai.modelsider.modeleditform.c0c098dc': '創建',
-  'app.ai.modelsider.modeleditform.d94dc205': '排序',
-  'app.ai.modelsider.modeleditform.de3083d4': '輸入單價',
-  'app.ai.modelsider.modeleditform.de79ea68': '請輸入每分鐘最大請求數（RPM）',
-  'app.ai.modelsider.modeleditform.e0874fdf': '併發請求數限制',
-  'app.ai.modelsider.modeleditform.e53e93df': '請選擇是否支持提示緩存',
-  'app.ai.modelsider.modeleditform.e8843de3': '是否支持函數',
-  'app.ai.modelsider.modeleditform.e95e2bdd': 'API 版本',
-  'app.ai.modelsider.modeleditform.eebd8105': '請輸入每日最大請求數',
-  'app.ai.modelsider.modeleditform.f013f731': '排序只能輸入自然數',
-  'app.ai.modelsider.modeleditform.f4aea1c2': '請輸入描述',
-  'app.ai.modelsider.modeleditform.f8d44568': '是',
-  'app.ai.modelsider.modeleditform.fb4b43e1': 'API 基礎 URL',
-  'app.ai.modelsider.modeleditform.fb74f081': '每分鐘最大請求數（RPM）',
-
-  // components/AI/PromptSider/index.tsx
-  'app.ai.promptsider.d9ac182e': '提示詞側邊欄',
-
-  // components/AI/RagSider/ArticleRagSider.tsx
-  'app.ai.ragsider.articleragsider.44bf3769': '搜索中...',
-  'app.ai.ragsider.articleragsider.5f6fc64e': '已加載全部結果',
-  'app.ai.ragsider.articleragsider.84187a13': '暫無相關文章',
-  'app.ai.ragsider.articleragsider.9b6eab23': '加載更多...',
-
-  // components/AI/RagSider/index.tsx
-  'app.ai.ragsider.8c8e1f9b': '暫不支持',
-
-  // components/AI/ThinkingBlock/index.tsx
-  'app.ai.thinkingblock.88d59063': '正在思考中...',
-  'app.ai.thinkingblock.beb4c75f': '思考過程',
-
-  // components/AI/TokenBadge/index.tsx
-  'app.ai.tokenbadge.129dce39': '輸出：',
-  'app.ai.tokenbadge.9adaac0b': '提示詞：',
-  'app.ai.tokenbadge.bbaec5f9': '思考：',
-  'app.ai.tokenbadge.c668c14a': '合計：',
-
   // components/Article/ArticleHome.tsx
   'app.article.article.articlehome.importChooseFile': '選擇檔案',
   'app.article.article.articlehome.importNoFile': '未選擇任何檔案',
@@ -509,22 +202,6 @@ export default {
   'app.article.article.articlecard.a934b067': '暫無摘要',
   'app.article.article.articlecard.cf59b962': '在新標籤中打開',
 
-  // components/Article/components/article/ArticleCoverModal.tsx
-  'app.article.article.articlecovermodal.15c989b4': '封面保存失敗',
-  'app.article.article.articlecovermodal.20028740': '封面已保存',
-  'app.article.article.articlecovermodal.2eb6f68a': '封面已清除',
-  'app.article.article.articlecovermodal.3480ee81': '設置文章封面',
-  'app.article.article.articlecovermodal.37b367c7': '封面上傳成功',
-  'app.article.article.articlecovermodal.404e21e3': '清除封面',
-  'app.article.article.articlecovermodal.5ef295fa': '暫無封面',
-  'app.article.article.articlecovermodal.6907f718': '取消',
-  'app.article.article.articlecovermodal.707ea8b9': '上傳封面',
-  'app.article.article.articlecovermodal.73a463b2': '請選擇圖片文件',
-  'app.article.article.articlecovermodal.799b2c41': '文章封面',
-  'app.article.article.articlecovermodal.84318691': '請先打開一篇文章',
-  'app.article.article.articlecovermodal.d18c4b48': '封面上傳失敗',
-  'app.article.article.articlecovermodal.f29e631f': '保存封面',
-
   // components/Article/components/article/ArticleMetaInfo.tsx
   'app.article.article.articlemetainfo.24e1530f': '可編輯',
   'app.article.article.articlemetainfo.3add4155': '最後修改時間：',
@@ -593,10 +270,6 @@ export default {
   'app.article.editor.floatingquickactions.c2376a49': '到底部',
   'app.article.editor.floatingquickactions.d0d913a9': '文章快捷操作',
 
-  // components/Article/components/editor/RawTextArea.tsx
-  'app.article.editor.rawtextarea.5b329fd3': '圖片上傳失敗',
-  'app.article.editor.rawtextarea.c123c525': '文件上傳失敗',
-
   // components/Article/components/editor/RichTextArea.tsx
   'app.article.editor.richtextarea.772414d7': '添加批註',
   'app.article.editor.richtextarea.ab02172a': '正在加載編輯器……',
@@ -656,172 +329,8 @@ export default {
   'app.article.editor.searchreplacebar.cda6279d': '收起替換',
   'app.article.editor.searchreplacebar.f9152b29': '區分大小寫',
 
-  // components/Article/components/sidebar/CatalogTreeSidebar.tsx
-  'app.article.sidebar.catalogtreesidebar.01fb9674':
-    '只有管理員可以在公共空間中新建根目錄',
-  'app.article.sidebar.catalogtreesidebar.0211f860': '目錄名稱不能為空',
-  'app.article.sidebar.catalogtreesidebar.06b6ac39': '目錄已刪除',
-  'app.article.sidebar.catalogtreesidebar.0827a64a': '修改文章標題',
-  'app.article.sidebar.catalogtreesidebar.11b4a1d0': '移動目錄失敗',
-  'app.article.sidebar.catalogtreesidebar.1250a36b': '與我分享',
-  'app.article.sidebar.catalogtreesidebar.17318c0b': '公共空間',
-  'app.article.sidebar.catalogtreesidebar.180cab67':
-    '選擇這些文章要移動到的目標目錄。',
-  'app.article.sidebar.catalogtreesidebar.183b962e': '已在本地匹配',
-  'app.article.sidebar.catalogtreesidebar.18c9d0ce':
-    '成功導入 {value0} 篇 Markdown 文章',
-  'app.article.sidebar.catalogtreesidebar.1b387b9e': '批量刪除文章',
-  'app.article.sidebar.catalogtreesidebar.1ee37afb': '刪除文章',
-  'app.article.sidebar.catalogtreesidebar.23142b3c': '文章 #{value0}',
-  'app.article.sidebar.catalogtreesidebar.240fb806': '請選擇目標目錄',
-  'app.article.sidebar.catalogtreesidebar.27ff4125': '文章 {value0}',
-  'app.article.sidebar.catalogtreesidebar.29f43e74': '目錄順序已更新',
-  'app.article.sidebar.catalogtreesidebar.2b756ee2': '移動文章到目錄',
-  'app.article.sidebar.catalogtreesidebar.2c103490': '操作失敗',
-  'app.article.sidebar.catalogtreesidebar.2f5c8c67': '文章標題',
-  'app.article.sidebar.catalogtreesidebar.325c7985': '重命名目錄',
-  'app.article.sidebar.catalogtreesidebar.33a7e8cc': '{value0} 篇文章',
-  'app.article.sidebar.catalogtreesidebar.347cd9d3': '退出批量',
-  'app.article.sidebar.catalogtreesidebar.3828305e': '批量移動失敗',
-  'app.article.sidebar.catalogtreesidebar.3a8a9393':
-    '正在導入 Markdown 壓縮包…',
-  'app.article.sidebar.catalogtreesidebar.3ad589f1':
-    '壓縮包中沒有 Markdown 文件',
-  'app.article.sidebar.catalogtreesidebar.419b3908': '文章已移動',
-  'app.article.sidebar.catalogtreesidebar.4b407ec6': 'Markdown 壓縮包導入失敗',
-  'app.article.sidebar.catalogtreesidebar.4da89de3': '新建子目錄',
-  'app.article.sidebar.catalogtreesidebar.4e2e8c7a': '獲取目錄樹失敗',
-  'app.article.sidebar.catalogtreesidebar.544545a8':
-    '確定要刪除目錄"{value0}"嗎？其下所有子目錄和文章將被一併刪除，此操作不可恢復。',
-  'app.article.sidebar.catalogtreesidebar.55e850ef':
-    '個目錄/文章，點擊“搜索正文”進入主頁深度搜索',
-  'app.article.sidebar.catalogtreesidebar.5ae3afc5': '子目錄創建成功',
-  'app.article.sidebar.catalogtreesidebar.5ca16f2e': '標題修改成功',
-  'app.article.sidebar.catalogtreesidebar.5febc6e1': '已複製到我的空間',
-  'app.article.sidebar.catalogtreesidebar.645da5fa': '刪除目錄',
-  'app.article.sidebar.catalogtreesidebar.65fe10a7': '搜索目錄',
-  'app.article.sidebar.catalogtreesidebar.6b1d69c4': '文章"{value0}"創建成功',
-  'app.article.sidebar.catalogtreesidebar.6d740c66':
-    '確定要刪除文章"{value0}"嗎？此操作不可恢復。',
-  'app.article.sidebar.catalogtreesidebar.7021bd0c': '子目錄名稱',
-  'app.article.sidebar.catalogtreesidebar.70367c34': '取消',
-  'app.article.sidebar.catalogtreesidebar.792ec85d': '文章“{value0}”導入成功',
-  'app.article.sidebar.catalogtreesidebar.7ab460dd': '批量刪除失敗',
-  'app.article.sidebar.catalogtreesidebar.7c224c9b': '複製失敗',
-  'app.article.sidebar.catalogtreesidebar.7f6d4b42': '已刪除 {value0} 篇文章',
-  'app.article.sidebar.catalogtreesidebar.80381937': '已撤回公共狀態',
-  'app.article.sidebar.catalogtreesidebar.820a16e1': '新建根目錄',
-  'app.article.sidebar.catalogtreesidebar.85eef335': '創建子目錄失敗',
-  'app.article.sidebar.catalogtreesidebar.89801373': '目錄名稱',
-  'app.article.sidebar.catalogtreesidebar.98a6be5b': '重命名失敗',
-  'app.article.sidebar.catalogtreesidebar.98bcffda':
-    '只能移動到自己創建的公共目錄',
-  'app.article.sidebar.catalogtreesidebar.9a21ac76': '文章已刪除',
-  'app.article.sidebar.catalogtreesidebar.9c31861b':
-    '請選擇複製到您的私有空間中的目標目錄：',
-  'app.article.sidebar.catalogtreesidebar.a03ad4ba': '創建目錄失敗',
-  'app.article.sidebar.catalogtreesidebar.a424aa2f': '確認刪除',
-  'app.article.sidebar.catalogtreesidebar.a57d8df5':
-    '確定刪除選中的 {value0} 篇文章嗎？此操作不可恢復。',
-  'app.article.sidebar.catalogtreesidebar.a8739d38': '撤回失敗',
-  'app.article.sidebar.catalogtreesidebar.ab9f1b64': '複製操作需要選擇目標目錄',
-  'app.article.sidebar.catalogtreesidebar.ac8cee4e': '刪除目錄失敗',
-  'app.article.sidebar.catalogtreesidebar.afb24336': '已移動 {value0} 篇文章',
-  'app.article.sidebar.catalogtreesidebar.b08df0b3': 'Markdown 文章導入失敗',
-  'app.article.sidebar.catalogtreesidebar.b93805da': '撤回公共狀態',
-  'app.article.sidebar.catalogtreesidebar.bb1317b8': '修改標題失敗',
-  'app.article.sidebar.catalogtreesidebar.be63f4fa': '已導出 {value0} 篇文章',
-  'app.article.sidebar.catalogtreesidebar.c0034784': '目錄創建成功',
-  'app.article.sidebar.catalogtreesidebar.c7b1216b': '文章順序已更新',
-  'app.article.sidebar.catalogtreesidebar.c896d7d9': '批量移動文章',
-  'app.article.sidebar.catalogtreesidebar.c9315cff':
-    '已導入 {value0} 篇，後續內容導入失敗',
-  'app.article.sidebar.catalogtreesidebar.d3e3a6f3': '目錄已重命名',
-  'app.article.sidebar.catalogtreesidebar.d413cdcc': '調整文章順序失敗',
-  'app.article.sidebar.catalogtreesidebar.d4fac406': '創建文章失敗',
-  'app.article.sidebar.catalogtreesidebar.dac7b73b':
-    '不能把目錄移動到自己的子目錄中',
-  'app.article.sidebar.catalogtreesidebar.db2ac64b': '文章標題不能為空',
-  'app.article.sidebar.catalogtreesidebar.e288954c': '已發佈至公共空間',
-  'app.article.sidebar.catalogtreesidebar.eb13ae75': '新建文章',
-  'app.article.sidebar.catalogtreesidebar.ebc0b300': '刪除文章失敗',
-  'app.article.sidebar.catalogtreesidebar.eccd2f1e': '我的空間（私有）',
-  'app.article.sidebar.catalogtreesidebar.ed355c6e': '複製到我的空間',
-  'app.article.sidebar.catalogtreesidebar.edc62e31': '目錄 #{value0}',
-  'app.article.sidebar.catalogtreesidebar.f2eb2c96': '請選擇撤回後的私有目錄',
-  'app.article.sidebar.catalogtreesidebar.f424c6c4':
-    '請選擇撤回後的目標目錄（不選則放在根目錄下）：',
-  'app.article.sidebar.catalogtreesidebar.f731ddbc': '移動文章失敗',
-  'app.article.sidebar.catalogtreesidebar.f8e63045': '未命名文章',
-  'app.article.sidebar.catalogtreesidebar.f978a3e4': '選擇目標目錄',
-  'app.article.sidebar.catalogtreesidebar.fb9c9ede': '導出文章失敗',
-  'app.article.sidebar.catalogtreesidebar.fbb37314': '批量操作',
-
-  // components/Article/components/sidebar/CommentsPanel/CommentCard.tsx
-  'app.article.commentspanel.commentcard.021cb45d': '取消',
-  'app.article.commentspanel.commentcard.1e23fd30': '編輯',
-  'app.article.commentspanel.commentcard.2baaa25a': '匿名用戶',
-  'app.article.commentspanel.commentcard.40327ef8': '保存',
-  'app.article.commentspanel.commentcard.68b5a5b1': '評論已刪除',
-  'app.article.commentspanel.commentcard.fbf3488d': '刪除',
-
-  // components/Article/components/sidebar/CommentsPanel/index.tsx
-  'app.article.commentspanel.090fdf48': '條',
-  'app.article.commentspanel.099efd24': '文章正在保存，請稍後再添加批註',
-  'app.article.commentspanel.1dfa2171': '當前用戶沒有批註權限',
-  'app.article.commentspanel.29e3dc27': '請先選擇文章',
-  'app.article.commentspanel.2c8a502f': '請重新選擇需要批註的內容',
-  'app.article.commentspanel.36857387': '已選中文本',
-  'app.article.commentspanel.3abafc40': '切換到編輯或修訂模式後可添加批註',
-  'app.article.commentspanel.4c3e55da': '暫無進行中的批註',
-  'app.article.commentspanel.550110b0': '暫無已解決批註',
-  'app.article.commentspanel.5de5651e': '請先輸入批註內容',
-  'app.article.commentspanel.605e86df': '文章高亮標記同步失敗，請稍後重試',
-  'app.article.commentspanel.6fa3af44': '批註',
-  'app.article.commentspanel.76614cbe': '輸入批註內容，並在正文中選中一段文本',
-  'app.article.commentspanel.7c1a276a': '進行中',
-  'app.article.commentspanel.802c3792': '批註創建失敗，請稍後重試',
-  'app.article.commentspanel.854c2fd4': '已解決',
-  'app.article.commentspanel.945ef85b': '當前未選中文本',
-  'app.article.commentspanel.a9a21514': '請先保存當前文章，再添加批註',
-  'app.article.commentspanel.bd406a8b': '添加批註',
-  'app.article.commentspanel.e4bf81a9': '批註擴展未加載，請刷新後重試',
-  'app.article.commentspanel.e6ffee38': '請先在正文中選中需要批註的內容',
-  'app.article.commentspanel.e721f0a4': '請先選中文本',
-
-  // components/Article/components/sidebar/CommentsPanel/ReplyComposer.tsx
-  'app.article.commentspanel.replycomposer.663d32ba': '回覆',
-  'app.article.commentspanel.replycomposer.dcf0fecd': '回覆這個批註線程...',
-
-  // components/Article/components/sidebar/CommentsPanel/ThreadItem.tsx
-  'app.article.commentspanel.threaditem.0c7ad594': '解決',
-  'app.article.commentspanel.threaditem.1650959b': '已解決',
-  'app.article.commentspanel.threaditem.16f6df6c': '刪除',
-  'app.article.commentspanel.threaditem.28165fbc': '當前用戶沒有批註權限',
-  'app.article.commentspanel.threaditem.5e0613b9': '匿名用戶',
-  'app.article.commentspanel.threaditem.6538a581': '條回覆',
-  'app.article.commentspanel.threaditem.8779bb88': '進行中',
-  'app.article.commentspanel.threaditem.97b77a92': '解決於',
-  'app.article.commentspanel.threaditem.c7e5e32e': '請先選擇文章',
-  'app.article.commentspanel.threaditem.f72272d7': '重新打開',
-
-  // components/Article/components/sidebar/CommentsPanel/utils.ts
-  'app.article.commentspanel.utils.37494f5e': '匿名用戶',
-
   // components/Article/components/sidebar/EmptySidebar.tsx
   'app.article.sidebar.emptysidebar.bb2aac16': '請先選擇一篇文章',
-
-  // components/Article/components/sidebar/HistorySidebar/ArticleHistoryCompare.tsx
-  'app.article.historysidebar.articlehistorycompare.1146d73c': '上一個差異',
-  'app.article.historysidebar.articlehistorycompare.1df0ad4d':
-    '當前文章還沒有可對比的歷史版本',
-  'app.article.historysidebar.articlehistorycompare.5a096142': '對比',
-  'app.article.historysidebar.articlehistorycompare.84f7e479': '當前版本',
-  'app.article.historysidebar.articlehistorycompare.9fa8804d': '無差異',
-  'app.article.historysidebar.articlehistorycompare.b24c8a0a': '右側文章版本',
-  'app.article.historysidebar.articlehistorycompare.f6f6809a': '下一個差異',
-  'app.article.historysidebar.articlehistorycompare.fd9a5c58': '左側文章版本',
-  'app.article.historysidebar.articlehistorycompare.ffa54d79': '返回文章',
 
   // components/Article/components/sidebar/HistorySidebar/ArticleHistoryPanel.tsx
   'app.article.historysidebar.articlehistorypanel.3cc868ab': '未知用戶',
@@ -979,63 +488,6 @@ export default {
   'app.article.drafts.publicationCopied': '發布成功，文章網址已複製到剪貼簿',
   'app.article.drafts.publicationCopyFailed': '發布成功，請在公開連結卡片中手動複製文章網址',
 
-  // components/Article/components/sidebar/PublishToPublicModal.tsx
-  'app.article.sidebar.publishtopublicmodal.1457d415':
-    '發佈至公共空間 — "{value0}"',
-  'app.article.sidebar.publishtopublicmodal.2e50661f':
-    '請選擇公共空間中的目標目錄',
-  'app.article.sidebar.publishtopublicmodal.369c1b48': '發佈',
-  'app.article.sidebar.publishtopublicmodal.4473dfbc': '請選擇',
-  'app.article.sidebar.publishtopublicmodal.55aadc8d': '加載中...',
-  'app.article.sidebar.publishtopublicmodal.5a696bdf': '目錄',
-  'app.article.sidebar.publishtopublicmodal.6400bd3c':
-    '在公共空間中的目標位置：',
-  'app.article.sidebar.publishtopublicmodal.688555dc': '文章',
-  'app.article.sidebar.publishtopublicmodal.a870e400': '發佈失敗',
-  'app.article.sidebar.publishtopublicmodal.b6d39045': '取消',
-  'app.article.sidebar.publishtopublicmodal.caac65d1': '已發佈至公共空間',
-  'app.article.sidebar.publishtopublicmodal.fce6d565': '獲取公共空間目錄失敗',
-
-  // components/Article/components/sidebar/SelectTargetCatalogModal.tsx
-  'app.article.sidebar.selecttargetcatalogmodal.264963dc': '確定',
-  'app.article.sidebar.selecttargetcatalogmodal.30ec6af4': '加載中...',
-  'app.article.sidebar.selecttargetcatalogmodal.4bdf2d62': '取消',
-  'app.article.sidebar.selecttargetcatalogmodal.9256b9f4': '操作失敗',
-  'app.article.sidebar.selecttargetcatalogmodal.b18e9e7f': '獲取目標目錄失敗',
-
-  // components/Article/components/sidebar/ShareSettingModal.tsx
-  'app.article.sidebar.sharesettingmodal.056e97c7': '可批註',
-  'app.article.sidebar.sharesettingmodal.07b876ab': '分享設置 - "{value0}"',
-  'app.article.sidebar.sharesettingmodal.0e062413': '文章權限',
-  'app.article.sidebar.sharesettingmodal.0f9528ad': '複製文章鏈接',
-  'app.article.sidebar.sharesettingmodal.110bda0f': '添加權限',
-  'app.article.sidebar.sharesettingmodal.13aed24a': '輸入角色編碼或名稱搜索',
-  'app.article.sidebar.sharesettingmodal.1cc01d34': '保存',
-  'app.article.sidebar.sharesettingmodal.1ee7ac1c': '可新建子內容',
-  'app.article.sidebar.sharesettingmodal.2f7bb1b0': '完全控制',
-  'app.article.sidebar.sharesettingmodal.3b96ca3d': '移除失敗',
-  'app.article.sidebar.sharesettingmodal.4993527a': '可讀',
-  'app.article.sidebar.sharesettingmodal.51571f1f': '加載分享列表失敗',
-  'app.article.sidebar.sharesettingmodal.53a2285b': '請選擇角色',
-  'app.article.sidebar.sharesettingmodal.5d90aa2f': '已有文章權限',
-  'app.article.sidebar.sharesettingmodal.61929b75': '關閉',
-  'app.article.sidebar.sharesettingmodal.652f9ab6': '目錄權限',
-  'app.article.sidebar.sharesettingmodal.92329e10': '文章鏈接已複製到剪貼板',
-  'app.article.sidebar.sharesettingmodal.925ad117': '移除',
-  'app.article.sidebar.sharesettingmodal.93f4c10e': '已添加的權限',
-  'app.article.sidebar.sharesettingmodal.946c2d4a': '輸入用戶名或郵箱搜索',
-  'app.article.sidebar.sharesettingmodal.a1891177': '可編輯',
-  'app.article.sidebar.sharesettingmodal.a9234faf': '權限已更新',
-  'app.article.sidebar.sharesettingmodal.a95fadad': '角色',
-  'app.article.sidebar.sharesettingmodal.ae4048a6': '權限更新失敗',
-  'app.article.sidebar.sharesettingmodal.bc122df2': '用戶',
-  'app.article.sidebar.sharesettingmodal.cfb12895': '可訪問',
-  'app.article.sidebar.sharesettingmodal.df36575a': '請選擇用戶',
-  'app.article.sidebar.sharesettingmodal.e0f5b9c3': '已移除 {value0} 的權限',
-  'app.article.sidebar.sharesettingmodal.edeabb46': '分享成功',
-  'app.article.sidebar.sharesettingmodal.f2eca02d': '複製失敗',
-  'app.article.sidebar.sharesettingmodal.fdb1c8a3': '分享失敗',
-
   // components/Article/components/sidebar/SpaceTree.tsx
   'app.article.sidebar.spacetree.1166af46': '可訪問',
   'app.article.sidebar.spacetree.171ba34e': '刪除目錄',
@@ -1081,27 +533,6 @@ export default {
   'app.article.sidebar.tableofcontents.5738d1de': '章節列表',
   'app.article.sidebar.tableofcontents.66440a48': '摺疊',
   'app.article.sidebar.tableofcontents.b037db96': '展開',
-
-  // components/Article/components/sidebar/WritingManager.tsx
-  'app.article.sidebar.writingmanager.10ca2c0a': '續寫字數上限',
-  'app.article.sidebar.articlesummary.9e7f2eed': '總結字數上限',
-  'app.article.sidebar.writingmanager.5e5f07aa': '前文佔比',
-  'app.article.sidebar.writingmanager.72fe37cb': '保存成功',
-  'app.article.sidebar.writingmanager.91c75304': '續寫或翻譯時攜帶的上下文數量',
-  'app.article.sidebar.writingmanager.cb6fbd7f': '後文佔比',
-  'app.article.sidebar.writingmanager.dd1ba7a2': '上下文字數',
-
-  // components/Article/extension/ai-completion/AiCompletionPlugin.ts
-  'app.article.aicompletion.aicompletionplugin.6d39fe2a': 'AI 補全失敗',
-
-  // components/Article/extension/ai-completion/context-builder.ts
-  'app.article.aicompletion.contextbuilder.99a16105': '[圖片: {value0}]',
-
-  // components/Article/extension/ai-writer/AiWriterView.tsx
-  'app.article.aiwriter.aiwriterview.1ecb6975': '請輸入你的提示內容',
-  'app.article.aiwriter.aiwriterview.48938e9c': '生成',
-  'app.article.aiwriter.aiwriterview.5c597642': '插入',
-  'app.article.aiwriter.aiwriterview.d5ec04e7': '取消',
 
   // components/Article/extension/audio/audio-input-dialog.tsx
   'app.article.audio.audioinputdialog.0cd920cf': 'none - 不預加載',
@@ -1292,12 +723,6 @@ export default {
   'app.article.image.imageview.e8bd64ae': '拖動右上角調整圖片大小',
   'app.article.image.imageview.fe15423f': '拖動左上角調整圖片大小',
 
-  // components/Article/extension/InsecureImagePasteHandler.ts
-  'app.article.extension.insecureimagepastehandler.a81cc2f4':
-    '有 {value0} 張 HTTP 圖片轉存失敗，已保留原始地址。',
-  'app.article.extension.insecureimagepastehandler.cbf7c27c':
-    'HTTP 圖片轉存失敗',
-
   // components/Article/extension/MathFormula/MathFormulaModal.tsx
   'app.article.mathformula.mathformulamodal.00f836fe': '塊級公式',
   'app.article.mathformula.mathformulamodal.1c3452c2': '預覽：',
@@ -1363,10 +788,6 @@ export default {
   'app.article.mymention.suggestion.7acd9bb8': '周八',
   'app.article.mymention.suggestion.92a0dd0f': '李四',
   'app.article.mymention.suggestion.f359f44e': '張老三',
-
-  // components/Article/extension/MyTranslatorExtension.ts
-  'app.article.extension.mytranslatorextension.743079c2': '翻譯結果',
-  'app.article.extension.mytranslatorextension.fb70510c': 'AI 翻譯失敗',
 
   // components/Article/extension/table/InsertTableModal.tsx
   'app.article.table.inserttablemodal.2aeb002e': '列數',
@@ -1473,22 +894,6 @@ export default {
   'app.article.article.richtexteditor.ef5831a5': '保存並打開',
   'app.article.article.richtexteditor.f6ca8ac8': '保存失敗，請處理後再切換文章',
   'app.article.article.richtexteditor.ff88c1b3': '包含字體',
-
-  // components/Article/stores/articleInfoStore.ts
-  'app.article.stores.articleinfostore.02987a0c':
-    '編輯器實例不存在，無法保存文章',
-  'app.article.stores.articleinfostore.1e7b0d05':
-    '文章 ID 不存在，無法保存到後端',
-  'app.article.stores.articleinfostore.384a3815': '文章在保存中，請勿重複保存',
-  'app.article.stores.articleinfostore.526657be': '文章保存失敗，請聯繫管理員',
-  'app.article.stores.articleinfostore.58fae5ff':
-    '當前文章為只讀權限，無法保存',
-  'app.article.stores.articleinfostore.778a7882': '文章內容沒有變化，無需保存',
-  'app.article.stores.articleinfostore.a0aae622':
-    '內容未改變或小於 10 個字符，不予保存',
-  'app.article.stores.articleinfostore.ac77322b': '創建文章[{value0}]失敗',
-  'app.article.stores.articleinfostore.b33c4f48': '文章保存成功',
-  'app.article.stores.articleinfostore.cd6ea56b': '原始文本內容為空，無法保存',
 
   // components/ArticleListContent/index.tsx
   'app.common.articlelistcontent.fea05c1d': '發佈在',
@@ -2131,7 +1536,6 @@ export default {
   'app.administration.usermanagement.userform.f98b0a91': '請輸入正確的郵箱格式',
   'app.administration.usermanagement.userform.fcd81126': '只能上傳圖片文件！',
 
-  // pages/AI/ChatManagement/index.tsx
   'app.ai.chatmanagement.01a924f4': '展開設置面板',
   'app.ai.chatmanagement.0f538c46': '助手',
   'app.ai.chatmanagement.a0b69878': '展開會話列表',
@@ -2649,4 +2053,29 @@ export default {
   'app.article.canvas.ai.failed': '生成失敗，請調整需求後重試。',
   'app.article.canvas.ai.historyError': '無法讀取或建立對話，請稍後重試。',
   'app.article.canvas.ai.articleSaveFailed': '文章儲存失敗，請重試或手動儲存後再繼續。',
+  // 当前文章组件继续复用的翻译条目。
+  'app.article.article.articlecovermodal.15c989b4': '封面保存失敗',
+  'app.article.article.articlecovermodal.20028740': '封面已保存',
+  'app.article.article.articlecovermodal.2eb6f68a': '封面已清除',
+  'app.article.article.articlecovermodal.3480ee81': '設置文章封面',
+  'app.article.article.articlecovermodal.37b367c7': '封面上傳成功',
+  'app.article.article.articlecovermodal.404e21e3': '清除封面',
+  'app.article.article.articlecovermodal.5ef295fa': '暫無封面',
+  'app.article.article.articlecovermodal.6907f718': '取消',
+  'app.article.article.articlecovermodal.707ea8b9': '上傳封面',
+  'app.article.article.articlecovermodal.73a463b2': '請選擇圖片文件',
+  'app.article.article.articlecovermodal.799b2c41': '文章封面',
+  'app.article.article.articlecovermodal.84318691': '請先打開一篇文章',
+  'app.article.article.articlecovermodal.d18c4b48': '封面上傳失敗',
+  'app.article.article.articlecovermodal.f29e631f': '保存封面',
+  'app.article.historysidebar.articlehistorycompare.1146d73c': '上一個差異',
+  'app.article.historysidebar.articlehistorycompare.1df0ad4d':
+    '當前文章還沒有可對比的歷史版本',
+  'app.article.historysidebar.articlehistorycompare.5a096142': '對比',
+  'app.article.historysidebar.articlehistorycompare.84f7e479': '當前版本',
+  'app.article.historysidebar.articlehistorycompare.9fa8804d': '無差異',
+  'app.article.historysidebar.articlehistorycompare.b24c8a0a': '右側文章版本',
+  'app.article.historysidebar.articlehistorycompare.f6f6809a': '下一個差異',
+  'app.article.historysidebar.articlehistorycompare.fd9a5c58': '左側文章版本',
+  'app.article.historysidebar.articlehistorycompare.ffa54d79': '返回文章',
 };

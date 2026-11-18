@@ -5,7 +5,6 @@
 
 import {mergeAttributes} from '@tiptap/core';
 import {Details, DetailsContent, DetailsSummary,} from '@tiptap/extension-details';
-import FileHandler from '@tiptap/extension-file-handler';
 import Heading from '@tiptap/extension-heading';
 import {Highlight} from '@tiptap/extension-highlight';
 import {TaskItem, TaskList} from '@tiptap/extension-list';
@@ -19,7 +18,6 @@ import {MAX_CHARACTER_COUNT} from '@/components/Article/components/article/Chara
 import {CustomCodeBlock} from '@/components/Article/extension/CodeBlock';
 import {ContentHelperExtension} from '@/components/Article/extension/ContentHelper';
 import {CanvasBlock} from '@/components/Article/extension/canvas';
-import {InsecureImagePasteHandler} from '@/components/Article/extension/InsecureImagePasteHandler';
 import {TiptapImage} from '@/components/Article/extension/image';
 import {configureMathFormula} from '@/components/Article/extension/MathFormula';
 import {configureLink} from '@/components/Article/extension/MyLink';
@@ -33,7 +31,6 @@ import {TiptapSubscript} from '@/components/Article/extension/subscript';
 import {TiptapSuperscript} from '@/components/Article/extension/superscript';
 import {CustomTable, TiptapTableCell, TiptapTableHeader} from '@/components/Article/extension/table';
 import {cn} from '@/lib/utils';
-import {uploadFile, uploadImage} from '@/services/upload';
 import {SearchHighlight} from "@/components/Article/extension/SearchHighlight";
 
 export {TiptapTableCell, TiptapTableHeader};
@@ -200,123 +197,6 @@ const isMp3File = (file: File) =>
 const isVideoFile = (file: File) =>
   VIDEO_MIME_TYPES.includes(file.type) || VIDEO_FILE_PATTERN.test(file.name);
 
-export const fileHandlerExtension = FileHandler.configure({
-  // Keep this unrestricted: unknown or extensionless files often have an empty
-  // MIME type and should fall through to the generic attachment branch.
-  onDrop: (currentEditor, files, pos) => {
-    for (const file of files) {
-      if (file.type.startsWith('image/')) {
-        uploadImage(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(pos, {
-              type: 'image',
-              attrs: { src: url },
-            })
-            .focus()
-            .run();
-        });
-      } else if (isMp3File(file)) {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(pos, {
-              type: 'audio',
-              attrs: {
-                src: url,
-                controls: true,
-                preload: 'metadata',
-                controlslist: 'nodownload',
-              },
-            })
-            .focus()
-            .run();
-        });
-      } else if (isVideoFile(file)) {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(pos, {
-              type: 'video',
-              attrs: { src: url },
-            })
-            .focus()
-            .run();
-        });
-      } else {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(pos, {
-              type: 'text',
-              marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }],
-              text: file.name,
-            })
-            .focus()
-            .run();
-        });
-      }
-    }
-  },
-  onPaste: (currentEditor, files, htmlContent) => {
-    if (htmlContent) return false;
-    for (const file of files) {
-      if (file.type.startsWith('image/')) {
-        uploadImage(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(currentEditor.state.selection.anchor, {
-              type: 'image',
-              attrs: { src: url },
-            })
-            .focus()
-            .run();
-        });
-      } else if (isMp3File(file)) {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(currentEditor.state.selection.anchor, {
-              type: 'audio',
-              attrs: {
-                src: url,
-                controls: true,
-                preload: 'metadata',
-                controlslist: 'nodownload',
-              },
-            })
-            .focus()
-            .run();
-        });
-      } else if (isVideoFile(file)) {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(currentEditor.state.selection.anchor, {
-              type: 'video',
-              attrs: { src: url },
-            })
-            .focus()
-            .run();
-        });
-      } else {
-        uploadFile(file).then((url) => {
-          currentEditor
-            .chain()
-            .insertContentAt(currentEditor.state.selection.anchor, {
-              type: 'text',
-              marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }],
-              text: file.name,
-            })
-            .focus()
-            .run();
-        });
-      }
-    }
-    return true;
-  },
-});
-
 export const defaultExtensions = [
   TiptapStarterKit,
   ...configureLink(),
@@ -342,7 +222,6 @@ export const defaultExtensions = [
   MyTextStyle,
   PasteStyleHandler,
   PasteCodeBlockHandler,
-  InsecureImagePasteHandler,
   configureMathFormula({
     enableClickEdit: true,
   }),
@@ -351,6 +230,5 @@ export const defaultExtensions = [
   mermaid,
   NestedReactContentNode,
   selection,
-  fileHandlerExtension,
   SearchHighlight,
 ];

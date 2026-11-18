@@ -697,8 +697,9 @@ class ArticleAiContextIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CONTINUE,false", "CONTINUE,true", "TITLE,false", "POLISH,false", "OUTLINE,false", "SUMMARIZE,false", "WRITE_AT_CURSOR,false", "INLINE_COMPLETE,false"})
-    void preparedArticleTaskBindsExactRequestAndAppliesTheConfirmedResult(ArticleAi.Task task, boolean manual) {
+    @CsvSource({"CONTINUE,false,", "CONTINUE,true,", "TITLE,false,", "POLISH,false,", "OUTLINE,false,", "SUMMARIZE,false,", "WRITE_AT_CURSOR,false,", "INLINE_COMPLETE,false,",
+            "TRANSLATE,false,REPLACE", "TRANSLATE,false,APPEND_INLINE", "TRANSLATE,false,INSERT_QUOTE"})
+    void preparedArticleTaskBindsExactRequestAndAppliesTheConfirmedResult(ArticleAi.Task task, boolean manual, ArticleAi.TranslationPlacement placement) {
         boolean title = task == ArticleAi.Task.TITLE;
         boolean insertion = task.insertsAtCursor();
         boolean inline = task == ArticleAi.Task.INLINE_COMPLETE;
@@ -744,7 +745,8 @@ class ArticleAiContextIntegrationTest {
         var action = new DefinitionRef("action", task.action().id(), "2");
         var active = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
         var options = new GenerationOptions(128, null, null, List.of());
-        var request = new ArticleAi.Submit(ARTICLE, null, null, task, task == ArticleAi.Task.WRITE_AT_CURSOR ? "写一段说明" : "", selection, List.of(),
+        var request = new ArticleAi.Submit(ARTICLE, null, null, task, task == ArticleAi.Task.WRITE_AT_CURSOR ? "写一段说明"
+                : task == ArticleAi.Task.TRANSLATE ? "目标语言：英语" : "", selection, List.of(),
                 cap, binding, "budget", 2048, options, 30);
         if (task == ArticleAi.Task.CONTINUE && !manual) {
             var pinned = ai.templateTrialSource(actor, auth, new ArticleAiService.TemplateSourceRequest(
@@ -880,8 +882,19 @@ class ArticleAiContextIntegrationTest {
             var proposal = ai.proposal(actor, auth, ARTICLE, "invocation-a").block(WAIT);
             assertEquals(outline ? "## 提纲标题\n- 要点" : "正式结果", proposal.text());
             var apply = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
-                    null, null, "editor-a", null, null);
-            adoption.adopt(actor, auth, apply, new CommandMeta("adopt-writing-v2", "trace-writing")).block(WAIT);
+                    null, null, "editor-a", null, null, null, placement);
+            var adoptionMeta = new CommandMeta("adopt-writing-v2", "trace-writing");
+            var acceptedWriting = adoption.adopt(actor, auth, apply, adoptionMeta).block(WAIT);
+            assertEquals(acceptedWriting.operationId(), adoption.adopt(actor, auth, apply, adoptionMeta).block(WAIT).operationId());
+            if (task == ArticleAi.Task.TRANSLATE) {
+                var changedPlacement = new ArticleAi.Apply(ARTICLE, "invocation-a", resultDigest, ArticleAi.Destination.EDITOR,
+                        null, null, "editor-a", null, null, null,
+                        placement == ArticleAi.TranslationPlacement.REPLACE ? ArticleAi.TranslationPlacement.APPEND_INLINE : ArticleAi.TranslationPlacement.REPLACE);
+                assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT, assertThrows(ArticleFailure.class,
+                        () -> adoption.adopt(actor, auth, changedPlacement, adoptionMeta).block(WAIT)).code());
+                assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
+                        () -> adoption.adopt(actor, auth, apply, new CommandMeta("stale-translation", "trace")).block(WAIT)).code());
+            }
             var savedWriting = articles.revision(ARTICLE, 2).orElseThrow();
             switch (task) {
                 case OUTLINE -> assertTrue(savedWriting.view().document().canonicalJson().contains("\"type\":\"bulletList\""));
@@ -890,6 +903,17 @@ class ArticleAiContextIntegrationTest {
                     assertEquals(document.digest(), savedWriting.digest());
                 }
                 case POLISH -> assertEquals("开始正式结果结束", savedWriting.plainText());
+                case TRANSLATE -> {
+                    switch (placement) {
+                        case REPLACE -> assertEquals("开始正式结果结束", savedWriting.plainText());
+                        case APPEND_INLINE -> assertEquals("开始🙂（正式结果）结束", savedWriting.plainText());
+                        case INSERT_QUOTE -> {
+                            assertTrue(savedWriting.plainText().startsWith("开始🙂结束"));
+                            assertTrue(savedWriting.plainText().endsWith("正式结果"));
+                            assertTrue(savedWriting.view().document().canonicalJson().contains("\"type\":\"blockquote\""));
+                        }
+                    }
+                }
                 case INLINE_COMPLETE -> assertEquals("开始🙂结束正式结果", savedWriting.plainText());
                 case WRITE_AT_CURSOR -> {
                     assertTrue(savedWriting.plainText().startsWith("正式结果"));

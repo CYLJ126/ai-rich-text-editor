@@ -1,5 +1,11 @@
 # Docker 部署
 
+全新数据库先执行基础和 RBAC 初始化，再由 `mysql/sql/arte-current-schema.sql` 按依赖顺序加载平台、ainew 和 article
+Schema。发布包同时包含该清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。SQL 出错会停止初始化。
+
+本地嵌入默认关闭，启用 `ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED` 后通过 ainew 使用打包的 BGE
+Small。聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。后续清理与验收结果统一记录在仓库根目录《旧AI功能清理记录.md》。
+
 这套部署采用成熟开源项目常见的“CI 构建镜像，Compose 只负责运行”模式：
 
 - GitHub Release 发布时，GitHub Actions 构建 linux/amd64、linux/arm64 镜像并推送到 GHCR。
@@ -27,9 +33,8 @@
 
 全新数据库会导入管理员 `admin`，初始密码为 `Aa111111`，以及启用状态的角色和菜单。首次登录后请立即修改密码。`JWT_DEFAULT_PASSWORD` 是应用重置密码/创建用户时使用的默认值，不会改写 DML 中管理员的密码哈希。
 
-首次初始化还会创建公共目录“ARTE 使用指南”，将 `118-ARTE简介.md` 和 `119-ARTE全部特性.md` 写入其中，并通过一次性 Compose 服务把两篇文章的检索元数据写入 Elasticsearch。Release 部署包已经包含这两个源文件；直接复制 `deploy` 目录时，也必须保留仓库中的 `docs/public` 相对目录结构。
-
-初始化 DDL、DML 只在 MySQL 数据卷为空时执行；更新 SQL 文件不会更新已有数据库，也不要为应用这次修改而删除真实数据。MySQL 首次初始化会留下一次性标记，Elasticsearch 服务只在该标记存在时写入两篇文章，成功后不会在每次启动重复执行。它不会替已有 MySQL 数据补跑文章初始化。本次修正了初始角色禁用状态、文章字段名称（`character_count`）以及 MySQL 初始化客户端字符集（避免中文乱码）。已有安装如有旧字段、旧角色数据或已导入的乱码，需要先备份再按实际情况迁移，新配置不会修复已存储的乱码。
+全新初始化按当前平台、ainew 与 article Schema 建表，模型和文章内容通过现行应用入口创建。初始化仅在空 MySQL
+数据卷执行，脚本出错立即停止。已有数据库由使用者按自己的数据处置方案准备，应用启动不会删除数据或自动导入历史内容。
 
 ## SM2 / JWT 密钥自动生成
 
@@ -117,7 +122,7 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 
     docker compose down -v
 
-MySQL 初始化 SQL 只会在全新 mysql-data volume 上运行。旧版 nip 数据升级请先备份，再按需使用 mysql/migrate-nip-to-arte.sql，不要把迁移脚本放进自动初始化目录。
+MySQL 初始化 SQL 只会在全新 mysql-data volume 上运行。部署采用当前模块初始化清单，历史系统的数据处置由使用者独立安排。
 
 ## 镜像发布
 

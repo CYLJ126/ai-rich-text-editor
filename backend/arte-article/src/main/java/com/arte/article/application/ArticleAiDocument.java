@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleAi.Insertion;
 import com.arte.article.contract.ArticleAi.Range;
+import com.arte.article.contract.ArticleAi.TranslationPlacement;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import tools.jackson.core.JacksonException;
@@ -258,13 +259,19 @@ final class ArticleAiDocument {
     }
 
     static DocumentInput replace(String canonical, Range range, boolean insert, String fragment) {
+        return replace(canonical, range, insert, fragment, true);
+    }
+
+    private static DocumentInput replace(String canonical, Range range, boolean insert, String fragment, boolean continuation) {
         ObjectNode document = (ObjectNode) JSON.readTree(canonical);
         ObjectNode node = textBlock(document, range.nodeId());
         String selected = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
         if (node == null || selected == null) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
-        if (insert) fragment = continuationInsertion(selected, fragment);
+        if (insert && continuation) {
+            fragment = continuationInsertion(selected, fragment);
+        }
         int from = insert ? range.to() : range.from();
         int to = range.to();
         ArrayNode output = JSON.createArrayNode();
@@ -307,6 +314,48 @@ final class ArticleAiDocument {
     static String continuationInsertion(String selected, String fragment) {
         String text = normalize(fragment);
         return selected.endsWith("\n") || text.startsWith("\n") ? text : "\n" + text;
+    }
+
+    /**
+     * 保留原文结构，将翻译替换、追加到选区末尾或插入为相邻引用。
+     */
+    static DocumentInput translate(String canonical, Range range, TranslationPlacement placement, String fragment) {
+        if (placement == TranslationPlacement.REPLACE) {
+            return replace(canonical, range, false, fragment);
+        }
+        if (placement == TranslationPlacement.APPEND_INLINE) {
+            return replace(canonical, range, true, "（" + fragment + "）", false);
+        }
+        ObjectNode document = (ObjectNode) JSON.readTree(canonical);
+        if (ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to()) == null
+                || !supportsRange(canonical, range.nodeId())) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        ObjectNode quote = JSON.createObjectNode();
+        quote.put("type", "blockquote");
+        quote.putObject("attrs").put("nodeId", nodeId());
+        appendInline(block(quote.putArray("content"), "paragraph", ArticleAiDocument::nodeId).putArray("content"), fragment);
+        if (!insertQuote(document, range.nodeId(), quote)) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        return input(document);
+    }
+
+    private static boolean insertQuote(JsonNode parent, String nodeId, ObjectNode quote) {
+        if (!(parent.path("content") instanceof ArrayNode children)) {
+            return false;
+        }
+        for (int index = 0; index < children.size(); index++) {
+            JsonNode child = children.get(index);
+            if (nodeId.equals(child.path("attrs").path("nodeId").asString(null))) {
+                children.insert(index + 1, quote);
+                return true;
+            }
+            if (insertQuote(child, nodeId, quote)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static DocumentInput removeContinuation(String canonical, String nodeId, String inserted, String preceding) {

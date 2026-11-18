@@ -2,13 +2,13 @@ package com.arte.app.platform.persistence;
 
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.arte.app.config.WebConfig;
-import com.arte.app.platform.article.ArticleSearchIndexConfiguration;
 import com.arte.app.platform.identity.*;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.configuration.ArticleSearchIndexConfiguration;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;

@@ -18,6 +18,13 @@ public interface ArticleActorResolver {
     TrustedActor currentActor();
 
     /**
+     * Resolve only server-authenticated transport identities.
+     */
+    default TrustedActor authenticatedActor(org.springframework.security.core.Authentication authentication) {
+        throw new org.springframework.security.access.AccessDeniedException("Authenticated transport identity is unavailable");
+    }
+
+    /**
      * 必须在调用方原写事务中复核当前账户、会话及稳定主体。
      */
     TrustedActor currentActorInTransaction();

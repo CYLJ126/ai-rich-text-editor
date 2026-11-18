@@ -120,335 +120,6 @@ export default {
   // app.tsx
   'app.common.app.223c3ddf': 'OpenAPI Documentation',
 
-  // components/AI/AssistantSider/AssistantEditForm.tsx
-  'app.ai.assistantsider.assistanteditform.11eda565':
-    'Select a related knowledge base',
-  'app.ai.assistantsider.assistanteditform.11f99d0c':
-    'Order must be a non-negative integer',
-  'app.ai.assistantsider.assistanteditform.184f3007': 'Select a model',
-  'app.ai.assistantsider.assistanteditform.1bb46147': 'Frequency Penalty',
-  'app.ai.assistantsider.assistanteditform.29139660': 'Name',
-  'app.ai.assistantsider.assistanteditform.2e9efc22': 'Context Window Count',
-  'app.ai.assistantsider.assistanteditform.31f9d90f': 'Loading...',
-  'app.ai.assistantsider.assistanteditform.32b24e67': 'Order',
-  'app.ai.assistantsider.assistanteditform.45964902': 'Model Provider',
-  'app.ai.assistantsider.assistanteditform.48848d89': 'Enable Query Rewriting',
-  'app.ai.assistantsider.assistanteditform.507fe7c4': 'Text Type',
-  'app.ai.assistantsider.assistanteditform.523a0aed': 'Create',
-  'app.ai.assistantsider.assistanteditform.5f90c572': 'Avatar',
-  'app.ai.assistantsider.assistanteditform.64612d40': 'Select text type',
-  'app.ai.assistantsider.assistanteditform.69412fd9': 'Enter system prompt',
-  'app.ai.assistantsider.assistanteditform.6a06c9d2': 'Update',
-  'app.ai.assistantsider.assistanteditform.6bc38fd6': 'Context Strategy',
-  'app.ai.assistantsider.assistanteditform.74cb1c86': 'Select a model provider',
-  'app.ai.assistantsider.assistanteditform.850250a0': 'Temperature',
-  'app.ai.assistantsider.assistanteditform.90ac8f4c': 'Cancel',
-  'app.ai.assistantsider.assistanteditform.9138e5ac': 'Maximum Tokens',
-  'app.ai.assistantsider.assistanteditform.9dab7d2e': 'Enter order value',
-  'app.ai.assistantsider.assistanteditform.a65186f6': 'System Prompt',
-  'app.ai.assistantsider.assistanteditform.aadb1845': 'Enabled',
-  'app.ai.assistantsider.assistanteditform.b8f87b98': 'Description',
-  'app.ai.assistantsider.assistanteditform.bdd27c6f': 'Reasoning Effort',
-  'app.ai.assistantsider.assistanteditform.be19244b': 'Select reasoning effort',
-  'app.ai.assistantsider.assistanteditform.ce644caf': 'Presence Penalty',
-  'app.ai.assistantsider.assistanteditform.d10cecd7': 'Enter description',
-  'app.ai.assistantsider.assistanteditform.de86d311': 'Model',
-  'app.ai.assistantsider.assistanteditform.e2f16e48': 'Select context strategy',
-  'app.ai.assistantsider.assistanteditform.e99cb099': 'Enter assistant name',
-  'app.ai.assistantsider.assistanteditform.f18ca8e1': 'Additional Parameters',
-  'app.ai.assistantsider.assistanteditform.f2f9da7e': 'Status',
-  'app.ai.assistantsider.assistanteditform.f33aab5b': 'Related Knowledge Base',
-  'app.ai.assistantsider.assistanteditform.f78d585f': 'Select avatar',
-  'app.ai.assistantsider.assistanteditform.fdc4f734': 'Enable Global Memory',
-  'app.ai.assistantsider.assistanteditform.ff41fea7': 'Disabled',
-
-  // components/AI/AssistantSider/index.tsx
-  'app.ai.assistantsider.194f73c6': 'Untitled Assistant',
-  'app.ai.assistantsider.1e93d851': 'Pin',
-  'app.ai.assistantsider.2cbcebe1': 'Add Assistant',
-  'app.ai.assistantsider.3ea5581a': 'Set as Default',
-  'app.ai.assistantsider.4d7df07f': 'Enabled',
-  'app.ai.assistantsider.77356810': 'Edit',
-  'app.ai.assistantsider.78e32761': 'Edit Assistant',
-  'app.ai.assistantsider.a7802f68': 'Disabled',
-  'app.ai.assistantsider.b9d095bb': 'Default Assistant',
-  'app.ai.assistantsider.da9a1203': 'Delete',
-  'app.ai.assistantsider.ed37ce7f': 'Unpin',
-  'app.ai.assistantsider.fdac443f': 'No Assistants',
-
-  // components/AI/ChatContext.tsx
-  'app.ai.ai.chatcontext.4de0880b': 'Generation Failed',
-  'app.ai.ai.chatcontext.59457b9c': 'No retryable user message was found',
-  'app.ai.ai.chatcontext.8bf7b2ac': 'Generation Failed: {value0}',
-  'app.ai.ai.chatcontext.906732b5': 'Unknown Error',
-
-  // components/AI/ChatInput/index.tsx
-  'app.ai.chatinput.024309b7': 'Quote',
-  'app.ai.chatinput.36b0293e': 'Upload File',
-  'app.ai.chatinput.36f4a4dc': 'Send',
-  'app.ai.chatinput.377a72a8': 'Vision',
-  'app.ai.chatinput.3b36c153': 'Think',
-  'app.ai.chatinput.3d1e59a1': 'Generate Image',
-  'app.ai.chatinput.5d73cd74': 'Web Search',
-  'app.ai.chatinput.6056ef00': 'Deep Thinking (uses thinking model)',
-  'app.ai.chatinput.84a6ca33': 'Stop',
-  'app.ai.chatinput.b4975a10':
-    'Enter a message... (Enter to send, Shift+Enter for a new line)',
-  'app.ai.chatinput.b81bd99e': 'Image Generation',
-  'app.ai.chatinput.c5b56cce': 'Enable Vision (Upload Image)',
-  'app.ai.chatinput.cc513812': 'Online',
-  'app.ai.chatinput.f9af39e3': 'Upload Image',
-
-  // components/AI/ChattingSider/AIMessagesAndSend.tsx
-  'app.ai.chattingsider.aimessagesandsend.0b329198':
-    'Configure a model for the conversation or assistant first',
-  'app.ai.chattingsider.aimessagesandsend.3c8eef1a': "Let's chat about history",
-  'app.ai.chattingsider.aimessagesandsend.4b73734d':
-    'Share some programming insights',
-  'app.ai.chattingsider.aimessagesandsend.58cb572f':
-    'Show me some AI-related content',
-  'app.ai.chattingsider.aimessagesandsend.5f052c3e':
-    'I want to watch a movie this weekend. Any reviews?',
-  'app.ai.chattingsider.aimessagesandsend.87cf7332':
-    'Discipline brings freedom. Can you make me a fitness plan?',
-  'app.ai.chattingsider.aimessagesandsend.ad681f39':
-    'What workplace topics are available in the library?',
-  'app.ai.chattingsider.aimessagesandsend.b3d53dd3':
-    "I'm planning a trip. Any guide recommendations?",
-  'app.ai.chattingsider.aimessagesandsend.ba144aa6':
-    'Enter a message... (Enter to send, Shift+Enter for a new line)',
-  'app.ai.chattingsider.aimessagesandsend.d302e450':
-    'Select a conversation first',
-  'app.ai.chattingsider.aimessagesandsend.d915adaf':
-    'What articles about calligraphy are available?',
-  'app.ai.chattingsider.aimessagesandsend.ffc90320':
-    'Show me food recommendations from the library',
-
-  // components/AI/ChattingSider/ChattingSider.tsx
-  'app.ai.chattingsider.chattingsider.12a37b37': 'Assistant Settings',
-  'app.ai.chattingsider.chattingsider.52b5a4b2': 'New Chat',
-  'app.ai.chattingsider.chattingsider.6928e7b6': 'Conversation List',
-  'app.ai.chattingsider.chattingsider.c473f194': 'Conversation Settings',
-  'app.ai.chattingsider.chattingsider.edc1c0f9': 'Message List',
-
-  // components/AI/ConversationEditSider/index.tsx
-  'app.ai.conversationeditsider.0687c731': 'Select a conversation assistant',
-  'app.ai.conversationeditsider.07ec8e9f': 'Select knowledge base',
-  'app.ai.conversationeditsider.0ab0f18f': 'Default',
-  'app.ai.conversationeditsider.12a65d45': 'Frequency Penalty',
-  'app.ai.conversationeditsider.231cea64': 'Select context strategy',
-  'app.ai.conversationeditsider.334a9280': 'Collapse',
-  'app.ai.conversationeditsider.41891402': 'Reasoning Effort',
-  'app.ai.conversationeditsider.41e6fd93':
-    'Select text type (inherits assistant settings by default)',
-  'app.ai.conversationeditsider.42d80d37':
-    'When enabled, user memory preferences are retained across conversations',
-  'app.ai.conversationeditsider.4d85a313': 'Text Type',
-  'app.ai.conversationeditsider.58427c4b': 'Conversation Model',
-  'app.ai.conversationeditsider.58867126': 'Knowledge Base',
-  'app.ai.conversationeditsider.5fdc5eae': 'Statistics',
-  'app.ai.conversationeditsider.62ff5ba2':
-    'Select reasoning effort (inherits assistant settings by default)',
-  'app.ai.conversationeditsider.6662039e': 'Expand',
-  'app.ai.conversationeditsider.6c6afe30': 'Maximum Generated Tokens',
-  'app.ai.conversationeditsider.6f24e3da':
-    'Controls output randomness: higher values are more creative, lower values more deterministic',
-  'app.ai.conversationeditsider.6f5745a2': 'Temperature',
-  'app.ai.conversationeditsider.813d269c': 'Conversation Assistant',
-  'app.ai.conversationeditsider.825004cb': 'Enter maximum token count',
-  'app.ai.conversationeditsider.882e3e5c':
-    'Positive values encourage the model to discuss new topics and reduce repeated content. Range: -2 to 2',
-  'app.ai.conversationeditsider.88ce2098': 'Latest Message Time',
-  'app.ai.conversationeditsider.8b16a937':
-    'Positive values reduce word-for-word repetition. Range: -2 to 2',
-  'app.ai.conversationeditsider.9510816f': 'Conversation Name',
-  'app.ai.conversationeditsider.9711270d':
-    'When enabled, queries will be rewritten',
-  'app.ai.conversationeditsider.97c91e97': 'System Prompt',
-  'app.ai.conversationeditsider.99776c3b': 'Top K decoding sampling parameter',
-  'app.ai.conversationeditsider.9f4ed39f': 'Enter conversation name',
-  'app.ai.conversationeditsider.a0ecc096': 'Additional Model Parameters',
-  'app.ai.conversationeditsider.a195d9c8':
-    'Top P nucleus sampling threshold; adjust either this or Temperature, not both',
-  'app.ai.conversationeditsider.b487910f': 'Context Window Size',
-  'app.ai.conversationeditsider.bfe6a5c4': 'Context Strategy',
-  'app.ai.conversationeditsider.c1e2ab7f': 'Presence Penalty',
-  'app.ai.conversationeditsider.cd1cfaa9': 'Enter system prompt',
-  'app.ai.conversationeditsider.da22cddd': 'Select a conversation model',
-  'app.ai.conversationeditsider.e71aa4e5': 'Query Rewriting',
-  'app.ai.conversationeditsider.f8e418d5': 'Global Memory',
-  'app.ai.conversationeditsider.fbd7966f': 'Total Messages',
-  'app.ai.conversationeditsider.ff28b9a5': 'Total Messages:',
-
-  // components/AI/ConversationSider/ConversationItem.tsx
-  'app.ai.conversationsider.conversationitem.0d5aead2': 'Archive',
-  'app.ai.conversationsider.conversationitem.0f5b6c47': 'No Messages',
-  'app.ai.conversationsider.conversationitem.18dc6285': 'Delete',
-  'app.ai.conversationsider.conversationitem.2784005e': 'More Actions',
-  'app.ai.conversationsider.conversationitem.4ba1bf3f': 'Rename',
-  'app.ai.conversationsider.conversationitem.7fc567bc': 'New Conversation',
-  'app.ai.conversationsider.conversationitem.c287471d': 'Edit',
-  'app.ai.conversationsider.conversationitem.c48f7be6': 'Unpin',
-  'app.ai.conversationsider.conversationitem.de1f7f60': 'Pin Conversation',
-
-  // components/AI/ConversationSider/index.tsx
-  'app.ai.conversationsider.15836fee': 'Delete',
-  'app.ai.conversationsider.1f94196e': 'Untitled Conversation',
-  'app.ai.conversationsider.3ebb1bab': 'No Conversations',
-  'app.ai.conversationsider.457448ca': 'Archive',
-  'app.ai.conversationsider.4b00b34b': 'Unpin',
-  'app.ai.conversationsider.5e946133': 'Edit',
-  'app.ai.conversationsider.ae76d902': 'New Conversation',
-  'app.ai.conversationsider.e6531ed9': 'Pin',
-
-  // components/AI/MessageList/index.tsx
-  'app.ai.messagelist.02de627d': 'Edit (Not Supported Yet)',
-  'app.ai.messagelist.05108a38': 'Delete',
-  'app.ai.messagelist.0713d7de': 'Regenerate',
-  'app.ai.messagelist.0d82f2b9': 'Select or create a conversation',
-  'app.ai.messagelist.0f53d91f': 'Copied to Clipboard',
-  'app.ai.messagelist.13230391': 'Write a Python snippet for me',
-  'app.ai.messagelist.16275bbd': 'Help me optimize this SQL query',
-  'app.ai.messagelist.17a4f1a6': 'Back to Bottom',
-  'app.ai.messagelist.1eec5711': 'Copy',
-  'app.ai.messagelist.20b10ebc': 'Dislike',
-  'app.ai.messagelist.25ac4727': 'View Optimized Content',
-  'app.ai.messagelist.38e21bae':
-    'Select an existing conversation on the left, or click “New” to start',
-  'app.ai.messagelist.483d3123': 'Write a formal business email',
-  'app.ai.messagelist.860b4fea': 'New Chat',
-  'app.ai.messagelist.936ef569': 'Like',
-  'app.ai.messagelist.a2fddccc': 'Analyze current AI trends',
-  'app.ai.messagelist.a3385fd8': 'Quote (Not Supported Yet)',
-  'app.ai.messagelist.aed36983': 'Recommend a healthy breakfast recipe',
-  'app.ai.messagelist.b91ea936': 'Copied',
-  'app.ai.messagelist.c7cb946f': 'View Original Content',
-  'app.ai.messagelist.d18769a8': 'All Messages Loaded',
-  'app.ai.messagelist.d714de45': 'Copy Failed',
-  'app.ai.messagelist.d8e49c27': 'Start with your first message',
-  'app.ai.messagelist.fad04a49': 'Explain quantum computing concisely',
-
-  // components/AI/MessageList/MessageBubble.tsx
-  'app.ai.messagelist.messagebubble.25583446': 'Retry',
-  'app.ai.messagelist.messagebubble.75e8d98a':
-    'Failed to send message. Try again.',
-
-  // components/AI/ModelSelector/index.tsx
-  'app.ai.modelselector.2152358c': 'Select Model',
-
-  // components/AI/ModelSider/index.tsx
-  'app.ai.modelsider.0a9ab3f2': 'No Models',
-  'app.ai.modelsider.0d4f4305': 'Edit Model',
-  'app.ai.modelsider.2bfc5643': 'Unpin',
-  'app.ai.modelsider.3e8d9edb': 'Set as Default',
-  'app.ai.modelsider.3f982cb6': 'Delete',
-  'app.ai.modelsider.6e61d44b': 'Enabled',
-  'app.ai.modelsider.71c9c6d0': 'Pin',
-  'app.ai.modelsider.764a9874': 'Add Model',
-  'app.ai.modelsider.896ba845': 'Model',
-  'app.ai.modelsider.baefd5e8': 'Disabled',
-  'app.ai.modelsider.cc8fb513': 'Edit',
-  'app.ai.modelsider.ce802c5c': 'Untitled Model',
-  'app.ai.modelsider.d91788c0': 'Set a default model!',
-  'app.ai.modelsider.ed41fa9b': 'Default Model',
-
-  // components/AI/ModelSider/ModelEditForm.tsx
-  'app.ai.modelsider.modeleditform.0795c3e4': 'Select a model provider',
-  'app.ai.modelsider.modeleditform.0aed44a0': 'Currency',
-  'app.ai.modelsider.modeleditform.0dcb5e49': 'Context Window Size',
-  'app.ai.modelsider.modeleditform.110bd4b4': 'Select currency',
-  'app.ai.modelsider.modeleditform.13459154':
-    'Select whether reasoning is supported',
-  'app.ai.modelsider.modeleditform.15696882': 'Enter model ID',
-  'app.ai.modelsider.modeleditform.1a077c0b': 'Maximum Output Tokens',
-  'app.ai.modelsider.modeleditform.28d1eb62': 'Maximum Retries',
-  'app.ai.modelsider.modeleditform.2a8c9b2a': 'Enter input unit price',
-  'app.ai.modelsider.modeleditform.2af436d1': 'Disabled',
-  'app.ai.modelsider.modeleditform.301d9e41': 'Organization ID 1',
-  'app.ai.modelsider.modeleditform.345c1867': 'Enter model name',
-  'app.ai.modelsider.modeleditform.39c90149': 'Enter proxy',
-  'app.ai.modelsider.modeleditform.3ea69b66': 'Cancel',
-  'app.ai.modelsider.modeleditform.3f2b7a7d': 'API Key',
-  'app.ai.modelsider.modeleditform.420de5ba': 'Supports Search',
-  'app.ai.modelsider.modeleditform.44a1b9eb':
-    'Enter the concurrent request limit',
-  'app.ai.modelsider.modeleditform.4af5509c': 'Supports Vision',
-  'app.ai.modelsider.modeleditform.4f11f17f': 'Maximum Daily Requests',
-  'app.ai.modelsider.modeleditform.535e21e7': 'Enabled',
-  'app.ai.modelsider.modeleditform.6892fb9f': 'Enter order value',
-  'app.ai.modelsider.modeleditform.6a0f084a': 'Supports Reasoning',
-  'app.ai.modelsider.modeleditform.6bfbd6d0':
-    'Select whether search is supported',
-  'app.ai.modelsider.modeleditform.6dadd797': 'Organization ID 2',
-  'app.ai.modelsider.modeleditform.6fcc72fc': 'Enter request timeout (seconds)',
-  'app.ai.modelsider.modeleditform.72aa0f0c':
-    'Select whether functions are supported',
-  'app.ai.modelsider.modeleditform.743ba271': 'Name',
-  'app.ai.modelsider.modeleditform.7a726839': 'Default Parameters',
-  'app.ai.modelsider.modeleditform.7e8f8c2f': 'Supports Prompt Caching',
-  'app.ai.modelsider.modeleditform.818065d1':
-    'Enter maximum tokens per minute (TPM)',
-  'app.ai.modelsider.modeleditform.82e55cff': 'Request Timeout (seconds)',
-  'app.ai.modelsider.modeleditform.8363b67c': 'Status',
-  'app.ai.modelsider.modeleditform.8716d64a': 'Maximum Tokens per Minute (TPM)',
-  'app.ai.modelsider.modeleditform.8c89526c': 'Enter output unit price',
-  'app.ai.modelsider.modeleditform.8f23ef75': 'Proxy',
-  'app.ai.modelsider.modeleditform.948c1217': 'Output Unit Price',
-  'app.ai.modelsider.modeleditform.9f5b8505': 'Enter maximum retries',
-  'app.ai.modelsider.modeleditform.a16a06e4': 'Enter organization ID',
-  'app.ai.modelsider.modeleditform.a223d373': 'Description',
-  'app.ai.modelsider.modeleditform.a46c7b8a': 'Loading...',
-  'app.ai.modelsider.modeleditform.b1e6a82c':
-    'Select whether vision is supported',
-  'app.ai.modelsider.modeleditform.b2b54bc3': 'No',
-  'app.ai.modelsider.modeleditform.b32031aa': 'Model ID',
-  'app.ai.modelsider.modeleditform.b41d4008': 'Enter API key',
-  'app.ai.modelsider.modeleditform.b598ad3b': 'Enter API version',
-  'app.ai.modelsider.modeleditform.b9ed74af': 'Enter API base URL',
-  'app.ai.modelsider.modeleditform.bae60abc': 'Organization ID',
-  'app.ai.modelsider.modeleditform.bb3d9ba5': 'Model Provider',
-  'app.ai.modelsider.modeleditform.be1c57f4': 'Update',
-  'app.ai.modelsider.modeleditform.c0c098dc': 'Create',
-  'app.ai.modelsider.modeleditform.d94dc205': 'Order',
-  'app.ai.modelsider.modeleditform.de3083d4': 'Input Unit Price',
-  'app.ai.modelsider.modeleditform.de79ea68':
-    'Enter maximum requests per minute (RPM)',
-  'app.ai.modelsider.modeleditform.e0874fdf': 'Concurrent Request Limit',
-  'app.ai.modelsider.modeleditform.e53e93df':
-    'Select whether prompt caching is supported',
-  'app.ai.modelsider.modeleditform.e8843de3': 'Supports Functions',
-  'app.ai.modelsider.modeleditform.e95e2bdd': 'API Version',
-  'app.ai.modelsider.modeleditform.eebd8105': 'Enter maximum daily requests',
-  'app.ai.modelsider.modeleditform.f013f731':
-    'Order must be a non-negative integer',
-  'app.ai.modelsider.modeleditform.f4aea1c2': 'Enter description',
-  'app.ai.modelsider.modeleditform.f8d44568': 'Yes',
-  'app.ai.modelsider.modeleditform.fb4b43e1': 'API Base URL',
-  'app.ai.modelsider.modeleditform.fb74f081':
-    'Maximum Requests per Minute (RPM)',
-
-  // components/AI/PromptSider/index.tsx
-  'app.ai.promptsider.d9ac182e': 'Prompt Sidebar',
-
-  // components/AI/RagSider/ArticleRagSider.tsx
-  'app.ai.ragsider.articleragsider.44bf3769': 'Searching...',
-  'app.ai.ragsider.articleragsider.5f6fc64e': 'All Results Loaded',
-  'app.ai.ragsider.articleragsider.84187a13': 'No Related Articles',
-  'app.ai.ragsider.articleragsider.9b6eab23': 'Load More...',
-
-  // components/AI/RagSider/index.tsx
-  'app.ai.ragsider.8c8e1f9b': 'Not Supported Yet',
-
-  // components/AI/ThinkingBlock/index.tsx
-  'app.ai.thinkingblock.88d59063': 'Thinking...',
-  'app.ai.thinkingblock.beb4c75f': 'Reasoning Process',
-
-  // components/AI/TokenBadge/index.tsx
-  'app.ai.tokenbadge.129dce39': 'Output:',
-  'app.ai.tokenbadge.9adaac0b': 'Prompt:',
-  'app.ai.tokenbadge.bbaec5f9': 'Reasoning:',
-  'app.ai.tokenbadge.c668c14a': 'Total:',
-
   // components/Article/ArticleHome.tsx
   'app.article.article.articlehome.importChooseFile': 'Choose file',
   'app.article.article.articlehome.importNoFile': 'No file selected',
@@ -534,23 +205,6 @@ export default {
   'app.article.article.articlecard.a934b067': 'No Summary',
   'app.article.article.articlecard.cf59b962': 'Open in New Tab',
 
-  // components/Article/components/article/ArticleCoverModal.tsx
-  'app.article.article.articlecovermodal.15c989b4': 'Failed to Save Cover',
-  'app.article.article.articlecovermodal.20028740': 'Cover Saved',
-  'app.article.article.articlecovermodal.2eb6f68a': 'Cover Cleared',
-  'app.article.article.articlecovermodal.3480ee81': 'Set Article Cover',
-  'app.article.article.articlecovermodal.37b367c7':
-    'Cover Uploaded Successfully',
-  'app.article.article.articlecovermodal.404e21e3': 'Clear Cover',
-  'app.article.article.articlecovermodal.5ef295fa': 'No Cover',
-  'app.article.article.articlecovermodal.6907f718': 'Cancel',
-  'app.article.article.articlecovermodal.707ea8b9': 'Upload Cover',
-  'app.article.article.articlecovermodal.73a463b2': 'Select an image file',
-  'app.article.article.articlecovermodal.799b2c41': 'Article Cover',
-  'app.article.article.articlecovermodal.84318691': 'Open an article first',
-  'app.article.article.articlecovermodal.d18c4b48': 'Cover Upload Failed',
-  'app.article.article.articlecovermodal.f29e631f': 'Save Cover',
-
   // components/Article/components/article/ArticleMetaInfo.tsx
   'app.article.article.articlemetainfo.24e1530f': 'Editable',
   'app.article.article.articlemetainfo.3add4155': 'Last Modified At:',
@@ -619,10 +273,6 @@ export default {
   'app.article.editor.floatingquickactions.c2376a49': 'Go to Bottom',
   'app.article.editor.floatingquickactions.d0d913a9': 'Article Quick Actions',
 
-  // components/Article/components/editor/RawTextArea.tsx
-  'app.article.editor.rawtextarea.5b329fd3': 'Image Upload Failed',
-  'app.article.editor.rawtextarea.c123c525': 'Failed to Upload File',
-
   // components/Article/components/editor/RichTextArea.tsx
   'app.article.editor.richtextarea.772414d7': 'Add Comment',
   'app.article.editor.richtextarea.ab02172a': 'Loading Editor...',
@@ -684,207 +334,8 @@ export default {
   'app.article.editor.searchreplacebar.cda6279d': 'Collapse Replace',
   'app.article.editor.searchreplacebar.f9152b29': 'Match Case',
 
-  // components/Article/components/sidebar/CatalogTreeSidebar.tsx
-  'app.article.sidebar.catalogtreesidebar.01fb9674':
-    'Only administrators can create root folders in public space',
-  'app.article.sidebar.catalogtreesidebar.0211f860': 'Folder name is required',
-  'app.article.sidebar.catalogtreesidebar.06b6ac39': 'Folder Deleted',
-  'app.article.sidebar.catalogtreesidebar.0827a64a': 'Change Article Title',
-  'app.article.sidebar.catalogtreesidebar.11b4a1d0': 'Failed to Move Folder',
-  'app.article.sidebar.catalogtreesidebar.1250a36b': 'Shared with Me',
-  'app.article.sidebar.catalogtreesidebar.17318c0b': 'Public Space',
-  'app.article.sidebar.catalogtreesidebar.180cab67':
-    'Select the destination folder for these articles.',
-  'app.article.sidebar.catalogtreesidebar.183b962e': 'Matched Locally',
-  'app.article.sidebar.catalogtreesidebar.18c9d0ce':
-    'Successfully imported {value0} Markdown articles',
-  'app.article.sidebar.catalogtreesidebar.1b387b9e': 'Batch Delete Articles',
-  'app.article.sidebar.catalogtreesidebar.1ee37afb': 'Delete Article',
-  'app.article.sidebar.catalogtreesidebar.23142b3c': 'Article #{value0}',
-  'app.article.sidebar.catalogtreesidebar.240fb806': 'Select target folder',
-  'app.article.sidebar.catalogtreesidebar.27ff4125': 'Article {value0}',
-  'app.article.sidebar.catalogtreesidebar.29f43e74': 'Folder Order Updated',
-  'app.article.sidebar.catalogtreesidebar.2b756ee2': 'Move Article to Folder',
-  'app.article.sidebar.catalogtreesidebar.2c103490': 'Operation Failed',
-  'app.article.sidebar.catalogtreesidebar.2f5c8c67': 'Article Title',
-  'app.article.sidebar.catalogtreesidebar.325c7985': 'Rename Folder',
-  'app.article.sidebar.catalogtreesidebar.33a7e8cc': '{value0} articles',
-  'app.article.sidebar.catalogtreesidebar.347cd9d3': 'Exit Batch Mode',
-  'app.article.sidebar.catalogtreesidebar.3828305e': 'Batch Move Failed',
-  'app.article.sidebar.catalogtreesidebar.3a8a9393':
-    'Importing Markdown Archive...',
-  'app.article.sidebar.catalogtreesidebar.3ad589f1':
-    'The archive contains no Markdown files',
-  'app.article.sidebar.catalogtreesidebar.419b3908': 'Article Moved',
-  'app.article.sidebar.catalogtreesidebar.4b407ec6':
-    'Failed to Import Markdown Archive',
-  'app.article.sidebar.catalogtreesidebar.4da89de3': 'New Subfolder',
-  'app.article.sidebar.catalogtreesidebar.4e2e8c7a':
-    'Failed to Get Folder Tree',
-  'app.article.sidebar.catalogtreesidebar.544545a8':
-    'Delete folder “{value0}” and all its subfolders and articles? This action cannot be undone.',
-  'app.article.sidebar.catalogtreesidebar.55e850ef':
-    'folders/articles matched locally. Click “Search Content” for a deeper search on the home page',
-  'app.article.sidebar.catalogtreesidebar.5ae3afc5':
-    'Subfolder Created Successfully',
-  'app.article.sidebar.catalogtreesidebar.5ca16f2e':
-    'Title Updated Successfully',
-  'app.article.sidebar.catalogtreesidebar.5febc6e1': 'Copied to My Space',
-  'app.article.sidebar.catalogtreesidebar.645da5fa': 'Delete Folder',
-  'app.article.sidebar.catalogtreesidebar.65fe10a7': 'Search Folders',
-  'app.article.sidebar.catalogtreesidebar.6b1d69c4':
-    'Article “{value0}” created successfully',
-  'app.article.sidebar.catalogtreesidebar.6d740c66':
-    'Delete article “{value0}”? This action cannot be undone.',
-  'app.article.sidebar.catalogtreesidebar.7021bd0c': 'Subfolder Name',
-  'app.article.sidebar.catalogtreesidebar.70367c34': 'Cancel',
-  'app.article.sidebar.catalogtreesidebar.792ec85d':
-    'Article “{value0}” imported successfully',
-  'app.article.sidebar.catalogtreesidebar.7ab460dd': 'Batch Delete Failed',
-  'app.article.sidebar.catalogtreesidebar.7c224c9b': 'Copy Failed',
-  'app.article.sidebar.catalogtreesidebar.7f6d4b42':
-    'Deleted {value0} articles',
-  'app.article.sidebar.catalogtreesidebar.80381937': 'Public Status Withdrawn',
-  'app.article.sidebar.catalogtreesidebar.820a16e1': 'New Root Folder',
-  'app.article.sidebar.catalogtreesidebar.85eef335':
-    'Failed to Create Subfolder',
-  'app.article.sidebar.catalogtreesidebar.89801373': 'Folder Name',
-  'app.article.sidebar.catalogtreesidebar.98a6be5b': 'Rename Failed',
-  'app.article.sidebar.catalogtreesidebar.98bcffda':
-    'Items can only be moved to a public folder you created',
-  'app.article.sidebar.catalogtreesidebar.9a21ac76': 'Article Deleted',
-  'app.article.sidebar.catalogtreesidebar.9c31861b':
-    'Select a destination in your private space:',
-  'app.article.sidebar.catalogtreesidebar.a03ad4ba': 'Failed to Create Folder',
-  'app.article.sidebar.catalogtreesidebar.a424aa2f': 'Confirm Delete',
-  'app.article.sidebar.catalogtreesidebar.a57d8df5':
-    'Delete the selected {value0} articles? This action cannot be undone.',
-  'app.article.sidebar.catalogtreesidebar.a8739d38': 'Withdrawal Failed',
-  'app.article.sidebar.catalogtreesidebar.ab9f1b64':
-    'Select a target folder before copying',
-  'app.article.sidebar.catalogtreesidebar.ac8cee4e': 'Failed to Delete Folder',
-  'app.article.sidebar.catalogtreesidebar.afb24336': 'Moved {value0} articles',
-  'app.article.sidebar.catalogtreesidebar.b08df0b3':
-    'Failed to Import Markdown Article',
-  'app.article.sidebar.catalogtreesidebar.b93805da': 'Withdraw Public Status',
-  'app.article.sidebar.catalogtreesidebar.bb1317b8': 'Failed to Change Title',
-  'app.article.sidebar.catalogtreesidebar.be63f4fa':
-    'Exported {value0} articles',
-  'app.article.sidebar.catalogtreesidebar.c0034784':
-    'Folder Created Successfully',
-  'app.article.sidebar.catalogtreesidebar.c7b1216b': 'Article Order Updated',
-  'app.article.sidebar.catalogtreesidebar.c896d7d9': 'Batch Move Articles',
-  'app.article.sidebar.catalogtreesidebar.c9315cff':
-    'Imported {value0} articles; subsequent imports failed',
-  'app.article.sidebar.catalogtreesidebar.d3e3a6f3': 'Folder Renamed',
-  'app.article.sidebar.catalogtreesidebar.d413cdcc':
-    'Failed to Reorder Articles',
-  'app.article.sidebar.catalogtreesidebar.d4fac406': 'Failed to Create Article',
-  'app.article.sidebar.catalogtreesidebar.dac7b73b':
-    'A folder cannot be moved into its own subfolder',
-  'app.article.sidebar.catalogtreesidebar.db2ac64b':
-    'Article title is required',
-  'app.article.sidebar.catalogtreesidebar.e288954c':
-    'Published to Public Space',
-  'app.article.sidebar.catalogtreesidebar.eb13ae75': 'New Article',
-  'app.article.sidebar.catalogtreesidebar.ebc0b300': 'Failed to Delete Article',
-  'app.article.sidebar.catalogtreesidebar.eccd2f1e': 'My Space (Private)',
-  'app.article.sidebar.catalogtreesidebar.ed355c6e': 'Copy to My Space',
-  'app.article.sidebar.catalogtreesidebar.edc62e31': 'Folder #{value0}',
-  'app.article.sidebar.catalogtreesidebar.f2eb2c96':
-    'Select a private folder after withdrawal',
-  'app.article.sidebar.catalogtreesidebar.f424c6c4':
-    'Select the target folder after withdrawal (leave empty for the root folder):',
-  'app.article.sidebar.catalogtreesidebar.f731ddbc': 'Failed to Move Article',
-  'app.article.sidebar.catalogtreesidebar.f8e63045': 'Untitled Article',
-  'app.article.sidebar.catalogtreesidebar.f978a3e4': 'Select Target Folder',
-  'app.article.sidebar.catalogtreesidebar.fb9c9ede':
-    'Failed to Export Articles',
-  'app.article.sidebar.catalogtreesidebar.fbb37314': 'Batch Operations',
-
-  // components/Article/components/sidebar/CommentsPanel/CommentCard.tsx
-  'app.article.commentspanel.commentcard.021cb45d': 'Cancel',
-  'app.article.commentspanel.commentcard.1e23fd30': 'Edit',
-  'app.article.commentspanel.commentcard.2baaa25a': 'Anonymous User',
-  'app.article.commentspanel.commentcard.40327ef8': 'Save',
-  'app.article.commentspanel.commentcard.68b5a5b1': 'Comment Deleted',
-  'app.article.commentspanel.commentcard.fbf3488d': 'Delete',
-
-  // components/Article/components/sidebar/CommentsPanel/index.tsx
-  'app.article.commentspanel.090fdf48': 'items',
-  'app.article.commentspanel.099efd24':
-    'The article is being saved. Add the comment later.',
-  'app.article.commentspanel.1dfa2171':
-    'The current user does not have comment permission',
-  'app.article.commentspanel.29e3dc27': 'Select an article first',
-  'app.article.commentspanel.2c8a502f':
-    'Select the content to comment on again',
-  'app.article.commentspanel.36857387': 'Selected Text',
-  'app.article.commentspanel.3abafc40':
-    'Switch to edit or revision mode to add comments',
-  'app.article.commentspanel.4c3e55da': 'No Active Comments',
-  'app.article.commentspanel.550110b0': 'No Resolved Comments',
-  'app.article.commentspanel.5de5651e': 'Enter comment content first',
-  'app.article.commentspanel.605e86df':
-    'Failed to sync article highlights. Try again later.',
-  'app.article.commentspanel.6fa3af44': 'Comment',
-  'app.article.commentspanel.76614cbe':
-    'Enter comment content and select a passage in the article',
-  'app.article.commentspanel.7c1a276a': 'In Progress',
-  'app.article.commentspanel.802c3792':
-    'Failed to create comment. Try again later.',
-  'app.article.commentspanel.854c2fd4': 'Resolved',
-  'app.article.commentspanel.945ef85b': 'No text is currently selected',
-  'app.article.commentspanel.a9a21514':
-    'Save the current article before adding a comment',
-  'app.article.commentspanel.bd406a8b': 'Add Comment',
-  'app.article.commentspanel.e4bf81a9':
-    'The comment extension is not loaded. Refresh and try again.',
-  'app.article.commentspanel.e6ffee38':
-    'Select the content to comment on in the article first',
-  'app.article.commentspanel.e721f0a4': 'Select text first',
-
-  // components/Article/components/sidebar/CommentsPanel/ReplyComposer.tsx
-  'app.article.commentspanel.replycomposer.663d32ba': 'Reply',
-  'app.article.commentspanel.replycomposer.dcf0fecd':
-    'Reply to this comment thread...',
-
-  // components/Article/components/sidebar/CommentsPanel/ThreadItem.tsx
-  'app.article.commentspanel.threaditem.0c7ad594': 'Resolve',
-  'app.article.commentspanel.threaditem.1650959b': 'Resolved',
-  'app.article.commentspanel.threaditem.16f6df6c': 'Delete',
-  'app.article.commentspanel.threaditem.28165fbc':
-    'The current user does not have comment permission',
-  'app.article.commentspanel.threaditem.5e0613b9': 'Anonymous User',
-  'app.article.commentspanel.threaditem.6538a581': 'replies',
-  'app.article.commentspanel.threaditem.8779bb88': 'In Progress',
-  'app.article.commentspanel.threaditem.97b77a92': 'Resolved At',
-  'app.article.commentspanel.threaditem.c7e5e32e': 'Select an article first',
-  'app.article.commentspanel.threaditem.f72272d7': 'Reopen',
-
-  // components/Article/components/sidebar/CommentsPanel/utils.ts
-  'app.article.commentspanel.utils.37494f5e': 'Anonymous User',
-
   // components/Article/components/sidebar/EmptySidebar.tsx
   'app.article.sidebar.emptysidebar.bb2aac16': 'Select an article first',
-
-  // components/Article/components/sidebar/HistorySidebar/ArticleHistoryCompare.tsx
-  'app.article.historysidebar.articlehistorycompare.1146d73c':
-    'Previous Difference',
-  'app.article.historysidebar.articlehistorycompare.1df0ad4d':
-    'This article has no historical version to compare',
-  'app.article.historysidebar.articlehistorycompare.5a096142': 'Compare',
-  'app.article.historysidebar.articlehistorycompare.84f7e479':
-    'Current Version',
-  'app.article.historysidebar.articlehistorycompare.9fa8804d': 'No Differences',
-  'app.article.historysidebar.articlehistorycompare.b24c8a0a':
-    'Right Article Version',
-  'app.article.historysidebar.articlehistorycompare.f6f6809a':
-    'Next Difference',
-  'app.article.historysidebar.articlehistorycompare.fd9a5c58':
-    'Left Article Version',
-  'app.article.historysidebar.articlehistorycompare.ffa54d79':
-    'Back to Article',
 
   // components/Article/components/sidebar/HistorySidebar/ArticleHistoryPanel.tsx
   'app.article.historysidebar.articlehistorypanel.3cc868ab': 'Unknown User',
@@ -1045,73 +496,6 @@ export default {
   'app.article.drafts.publicationCopied': 'Article published and its link copied to the clipboard',
   'app.article.drafts.publicationCopyFailed': 'Article published. Copy its link from the public link card.',
 
-  // components/Article/components/sidebar/PublishToPublicModal.tsx
-  'app.article.sidebar.publishtopublicmodal.1457d415':
-    'Publish to Public Space — “{value0}”',
-  'app.article.sidebar.publishtopublicmodal.2e50661f':
-    'Select a target folder in public space',
-  'app.article.sidebar.publishtopublicmodal.369c1b48': 'Publish',
-  'app.article.sidebar.publishtopublicmodal.4473dfbc': 'Select',
-  'app.article.sidebar.publishtopublicmodal.55aadc8d': 'Loading...',
-  'app.article.sidebar.publishtopublicmodal.5a696bdf': 'Folder',
-  'app.article.sidebar.publishtopublicmodal.6400bd3c':
-    'Target location in public space:',
-  'app.article.sidebar.publishtopublicmodal.688555dc': 'Article',
-  'app.article.sidebar.publishtopublicmodal.a870e400': 'Publish Failed',
-  'app.article.sidebar.publishtopublicmodal.b6d39045': 'Cancel',
-  'app.article.sidebar.publishtopublicmodal.caac65d1':
-    'Published to Public Space',
-  'app.article.sidebar.publishtopublicmodal.fce6d565':
-    'Failed to Get Public Space Folders',
-
-  // components/Article/components/sidebar/SelectTargetCatalogModal.tsx
-  'app.article.sidebar.selecttargetcatalogmodal.264963dc': 'OK',
-  'app.article.sidebar.selecttargetcatalogmodal.30ec6af4': 'Loading...',
-  'app.article.sidebar.selecttargetcatalogmodal.4bdf2d62': 'Cancel',
-  'app.article.sidebar.selecttargetcatalogmodal.9256b9f4': 'Operation Failed',
-  'app.article.sidebar.selecttargetcatalogmodal.b18e9e7f':
-    'Failed to Get Target Folder',
-
-  // components/Article/components/sidebar/ShareSettingModal.tsx
-  'app.article.sidebar.sharesettingmodal.056e97c7': 'Can Comment',
-  'app.article.sidebar.sharesettingmodal.07b876ab':
-    'Share Settings - “{value0}”',
-  'app.article.sidebar.sharesettingmodal.0e062413': 'Article Permissions',
-  'app.article.sidebar.sharesettingmodal.0f9528ad': 'Copy Article Link',
-  'app.article.sidebar.sharesettingmodal.110bda0f': 'Add Permission',
-  'app.article.sidebar.sharesettingmodal.13aed24a':
-    'Search by role code or name',
-  'app.article.sidebar.sharesettingmodal.1cc01d34': 'Save',
-  'app.article.sidebar.sharesettingmodal.1ee7ac1c': 'Can Create Child Content',
-  'app.article.sidebar.sharesettingmodal.2f7bb1b0': 'Full Control',
-  'app.article.sidebar.sharesettingmodal.3b96ca3d': 'Removal Failed',
-  'app.article.sidebar.sharesettingmodal.4993527a': 'Readable',
-  'app.article.sidebar.sharesettingmodal.51571f1f': 'Failed to Load Share List',
-  'app.article.sidebar.sharesettingmodal.53a2285b': 'Select roles',
-  'app.article.sidebar.sharesettingmodal.5d90aa2f':
-    'Existing Article Permissions',
-  'app.article.sidebar.sharesettingmodal.61929b75': 'Close',
-  'app.article.sidebar.sharesettingmodal.652f9ab6': 'Folder Permissions',
-  'app.article.sidebar.sharesettingmodal.92329e10':
-    'Article link copied to clipboard',
-  'app.article.sidebar.sharesettingmodal.925ad117': 'Remove',
-  'app.article.sidebar.sharesettingmodal.93f4c10e': 'Added Permissions',
-  'app.article.sidebar.sharesettingmodal.946c2d4a':
-    'Search by username or email',
-  'app.article.sidebar.sharesettingmodal.a1891177': 'Editable',
-  'app.article.sidebar.sharesettingmodal.a9234faf': 'Permissions Updated',
-  'app.article.sidebar.sharesettingmodal.a95fadad': 'Role',
-  'app.article.sidebar.sharesettingmodal.ae4048a6':
-    'Failed to Update Permissions',
-  'app.article.sidebar.sharesettingmodal.bc122df2': 'User',
-  'app.article.sidebar.sharesettingmodal.cfb12895': 'Accessible',
-  'app.article.sidebar.sharesettingmodal.df36575a': 'Select users',
-  'app.article.sidebar.sharesettingmodal.e0f5b9c3':
-    "Removed {value0}'s permission",
-  'app.article.sidebar.sharesettingmodal.edeabb46': 'Shared Successfully',
-  'app.article.sidebar.sharesettingmodal.f2eca02d': 'Copy Failed',
-  'app.article.sidebar.sharesettingmodal.fdb1c8a3': 'Share Failed',
-
   // components/Article/components/sidebar/SpaceTree.tsx
   'app.article.sidebar.spacetree.1166af46': 'Accessible',
   'app.article.sidebar.spacetree.171ba34e': 'Delete Folder',
@@ -1157,29 +541,6 @@ export default {
   'app.article.sidebar.tableofcontents.5738d1de': 'Chapter List',
   'app.article.sidebar.tableofcontents.66440a48': 'Collapse',
   'app.article.sidebar.tableofcontents.b037db96': 'Expand',
-
-  // components/Article/components/sidebar/WritingManager.tsx
-  'app.article.sidebar.writingmanager.10ca2c0a': 'Continuation Character Limit',
-  'app.article.sidebar.articlesummary.9e7f2eed': 'Summary Limit',
-  'app.article.sidebar.writingmanager.5e5f07aa': 'Previous Context Ratio',
-  'app.article.sidebar.writingmanager.72fe37cb': 'Saved Successfully',
-  'app.article.sidebar.writingmanager.91c75304':
-    'Amount of context included when continuing or translating',
-  'app.article.sidebar.writingmanager.cb6fbd7f': 'Following Context Ratio',
-  'app.article.sidebar.writingmanager.dd1ba7a2': 'Context Characters',
-
-  // components/Article/extension/ai-completion/AiCompletionPlugin.ts
-  'app.article.aicompletion.aicompletionplugin.6d39fe2a':
-    'AI Completion Failed',
-
-  // components/Article/extension/ai-completion/context-builder.ts
-  'app.article.aicompletion.contextbuilder.99a16105': '[Image: {value0}]',
-
-  // components/Article/extension/ai-writer/AiWriterView.tsx
-  'app.article.aiwriter.aiwriterview.1ecb6975': 'Enter your prompt',
-  'app.article.aiwriter.aiwriterview.48938e9c': 'Generate',
-  'app.article.aiwriter.aiwriterview.5c597642': 'Insert',
-  'app.article.aiwriter.aiwriterview.d5ec04e7': 'Cancel',
 
   // components/Article/extension/audio/audio-input-dialog.tsx
   'app.article.audio.audioinputdialog.0cd920cf': 'none - Do not preload',
@@ -1389,12 +750,6 @@ export default {
   'app.article.image.imageview.fe15423f':
     'Drag the top-left corner to resize the image',
 
-  // components/Article/extension/InsecureImagePasteHandler.ts
-  'app.article.extension.insecureimagepastehandler.a81cc2f4':
-    'Failed to transfer {value0} HTTP images; the original URLs were retained.',
-  'app.article.extension.insecureimagepastehandler.cbf7c27c':
-    'Failed to Transfer HTTP Image',
-
   // components/Article/extension/MathFormula/MathFormulaModal.tsx
   'app.article.mathformula.mathformulamodal.00f836fe': 'Block Formula',
   'app.article.mathformula.mathformulamodal.1c3452c2': 'Preview:',
@@ -1462,11 +817,6 @@ export default {
   'app.article.mymention.suggestion.7acd9bb8': 'Zhou Ba',
   'app.article.mymention.suggestion.92a0dd0f': 'Li Si',
   'app.article.mymention.suggestion.f359f44e': 'Zhang Laosan',
-
-  // components/Article/extension/MyTranslatorExtension.ts
-  'app.article.extension.mytranslatorextension.743079c2': 'Translation Result',
-  'app.article.extension.mytranslatorextension.fb70510c':
-    'AI Translation Failed',
 
   // components/Article/extension/table/InsertTableModal.tsx
   'app.article.table.inserttablemodal.2aeb002e': 'Columns',
@@ -1583,27 +933,6 @@ export default {
   'app.article.article.richtexteditor.f6ca8ac8':
     'Save failed. Resolve the issue before switching articles.',
   'app.article.article.richtexteditor.ff88c1b3': 'Include Font',
-
-  // components/Article/stores/articleInfoStore.ts
-  'app.article.stores.articleinfostore.02987a0c':
-    'The editor instance does not exist; the article cannot be saved',
-  'app.article.stores.articleinfostore.1e7b0d05':
-    'The article ID does not exist; it cannot be saved to the server',
-  'app.article.stores.articleinfostore.384a3815':
-    'The article is being saved. Do not save repeatedly.',
-  'app.article.stores.articleinfostore.526657be':
-    'Failed to save article. Contact an administrator.',
-  'app.article.stores.articleinfostore.58fae5ff':
-    'This article is read-only and cannot be saved',
-  'app.article.stores.articleinfostore.778a7882':
-    'Article content has not changed; no save is needed',
-  'app.article.stores.articleinfostore.a0aae622':
-    'Content is unchanged or shorter than 10 characters and will not be saved',
-  'app.article.stores.articleinfostore.ac77322b':
-    'Failed to create article [{value0}]',
-  'app.article.stores.articleinfostore.b33c4f48': 'Article Saved Successfully',
-  'app.article.stores.articleinfostore.cd6ea56b':
-    'The original text is empty and cannot be saved',
 
   // components/ArticleListContent/index.tsx
   'app.common.articlelistcontent.fea05c1d': 'Publish In',
@@ -2273,7 +1602,6 @@ export default {
   'app.administration.usermanagement.userform.fcd81126':
     'Only image files can be uploaded!',
 
-  // pages/AI/ChatManagement/index.tsx
   'app.ai.chatmanagement.01a924f4': 'Expand Settings Panel',
   'app.ai.chatmanagement.0f538c46': 'Assistant',
   'app.ai.chatmanagement.a0b69878': 'Expand Conversation List',
@@ -2815,4 +2143,36 @@ export default {
   'app.article.canvas.ai.failed': 'Generation failed. Edit your request and try again.',
   'app.article.canvas.ai.historyError': 'Could not load or create the conversation. Please try again.',
   'app.article.canvas.ai.articleSaveFailed': 'The article could not be saved. Retry or save manually before continuing.',
+  // 当前文章组件继续复用的翻译条目。
+  'app.article.article.articlecovermodal.15c989b4': 'Failed to Save Cover',
+  'app.article.article.articlecovermodal.20028740': 'Cover Saved',
+  'app.article.article.articlecovermodal.2eb6f68a': 'Cover Cleared',
+  'app.article.article.articlecovermodal.3480ee81': 'Set Article Cover',
+  'app.article.article.articlecovermodal.37b367c7':
+    'Cover Uploaded Successfully',
+  'app.article.article.articlecovermodal.404e21e3': 'Clear Cover',
+  'app.article.article.articlecovermodal.5ef295fa': 'No Cover',
+  'app.article.article.articlecovermodal.6907f718': 'Cancel',
+  'app.article.article.articlecovermodal.707ea8b9': 'Upload Cover',
+  'app.article.article.articlecovermodal.73a463b2': 'Select an image file',
+  'app.article.article.articlecovermodal.799b2c41': 'Article Cover',
+  'app.article.article.articlecovermodal.84318691': 'Open an article first',
+  'app.article.article.articlecovermodal.d18c4b48': 'Cover Upload Failed',
+  'app.article.article.articlecovermodal.f29e631f': 'Save Cover',
+  'app.article.historysidebar.articlehistorycompare.1146d73c':
+    'Previous Difference',
+  'app.article.historysidebar.articlehistorycompare.1df0ad4d':
+    'This article has no historical version to compare',
+  'app.article.historysidebar.articlehistorycompare.5a096142': 'Compare',
+  'app.article.historysidebar.articlehistorycompare.84f7e479':
+    'Current Version',
+  'app.article.historysidebar.articlehistorycompare.9fa8804d': 'No Differences',
+  'app.article.historysidebar.articlehistorycompare.b24c8a0a':
+    'Right Article Version',
+  'app.article.historysidebar.articlehistorycompare.f6f6809a':
+    'Next Difference',
+  'app.article.historysidebar.articlehistorycompare.fd9a5c58':
+    'Left Article Version',
+  'app.article.historysidebar.articlehistorycompare.ffa54d79':
+    'Back to Article',
 };

@@ -22,7 +22,8 @@
 | `HttpConnectionRuntime` | 独立有界连接池、当前连接授权、出口与 DNS 校验、发送时解析凭据、释放及失效 |
 | `EnvironmentCredentialResolver` | 已登记 SecretRef 到环境变量名称的映射；可替换为 Vault／KMS 等实现 |
 
-通用 Gateway 和协议端口保留泛型。供应商 DTO 位于 `infrastructure.provider.deepseek`，连接句柄和凭据不进入持久化快照或结果接口。旧 `com.arte.ai` 的配置、客户端及 MyBatis 拦截器没有改动。
+通用 Gateway 和协议端口保留泛型。供应商 DTO 位于 `infrastructure.provider.deepseek`，连接句柄和凭据不进入持久化快照或结果接口。模型连接与执行统一使用
+`ainew` 的配置和 Gateway 契约。
 
 ## 启用
 

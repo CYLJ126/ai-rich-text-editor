@@ -16,19 +16,16 @@ services:
       - --default-time-zone=+08:00
     volumes:
       - mysql-data:/var/lib/mysql
-      - content-init-state:/var/lib/mysql-files/content-init-state
       - ./mysql/init/00-create-databases.sql:/docker-entrypoint-initdb.d/00-create-databases.sql:ro
       - ./mysql/sql/arte-base-ddl-mysql.sql:/docker-entrypoint-initdb.d/10-arte-base-ddl-mysql.sql:ro
       - ./mysql/sql/arte-home-ddl-mysql.sql:/docker-entrypoint-initdb.d/20-arte-home-ddl-mysql.sql:ro
       - ./mysql/sql/arte-home-dml-mysql.sql:/docker-entrypoint-initdb.d/30-arte-home-dml-mysql.sql:ro
       - ./mysql/sql/arte-rbac-ddl-mysql.sql:/docker-entrypoint-initdb.d/40-arte-rbac-ddl-mysql.sql:ro
       - ./mysql/sql/arte-rbac-dml-mysql.sql:/docker-entrypoint-initdb.d/50-arte-rbac-dml-mysql.sql:ro
-      - ./mysql/sql/arte-ai-ddl-mysql.sql:/docker-entrypoint-initdb.d/60-arte-ai-ddl-mysql.sql:ro
-      - ./mysql/sql/arte-rt-ddl-mysql.sql:/docker-entrypoint-initdb.d/70-arte-rt-ddl-mysql.sql:ro
-      - ./mysql/init/75-stage-public-docs.sh:/docker-entrypoint-initdb.d/75-stage-public-docs.sh:ro
-      - ./mysql/sql/arte-public-docs-dml-mysql.sql:/docker-entrypoint-initdb.d/80-arte-public-docs-dml-mysql.sql:ro
-      - ../docs/public/118-ARTE简介.md:/arte-docs/arte-intro.md:ro
-      - ../docs/public/119-ARTE全部特性.md:/arte-docs/arte-features.md:ro
+      - ./mysql/sql/arte-current-schema.sql:/docker-entrypoint-initdb.d/60-current-schema.sql:ro
+      - ../backend/arte-app/scripts:/arte-schema/app:ro
+      - ../backend/arte-ai/scripts:/arte-schema/ai:ro
+      - ../backend/arte-article/scripts:/arte-schema/article:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
       interval: 10s
@@ -110,16 +107,12 @@ services:
       ELASTICSEARCH_INDEX_CHUNK_REPLICAS: 0
       REDIS_ADDRESS: redis://redis:6379
       REDIS_PASSWORD: ""
-      SPRING_AI_EMBEDDING_PROVIDER: bge-small
-      SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.ai.model.transformers.autoconfigure.TransformersEmbeddingModelAutoConfiguration
-      SPRING_AI_DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-not-configured}
+      ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED: ${ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED:-false}
+      ARTE_AI_NEW_LOCAL_EMBEDDING_PROVIDER: bge-small
       JWT_BASE64_SECRET_KEY: ${JWT_BASE64_SECRET_KEY:-}
       JWT_DEFAULT_PASSWORD: ${JWT_DEFAULT_PASSWORD:-arte@2026}
       SECURITY_SM2_PRIVATEKEY: ${SECURITY_SM2_PRIVATE_KEY:-}
       SECURITY_SM2_PUBLICKEY: ${SECURITY_SM2_PUBLIC_KEY:-}
-      RICH_TEXT_STORAGE_TYPE: LOCAL
-      RICH_TEXT_STORAGE_LOCAL_IMAGE_PATH: /app/data/uploads/richtext/images
-      RICH_TEXT_STORAGE_LOCAL_FILE_PATH: /app/data/uploads/richtext/files
       HTTP_PROXY_HOST: ${HTTP_PROXY_HOST:-}
       HTTP_PROXY_PORT: ${HTTP_PROXY_PORT:-0}
     volumes:
@@ -137,8 +130,6 @@ services:
     image: ${ARTE_REGISTRY:-ghcr.io/cylj126}/${ARTE_IMAGE_NAME:-ai-rich-text-editor}-frontend:${ARTE_VERSION:-latest}
     restart: unless-stopped
     depends_on:
-      content-index-init:
-        condition: service_completed_successfully
       drawio:
         condition: service_started
     environment:
@@ -156,20 +147,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
-
-  content-index-init:
-    image: ${ARTE_REGISTRY:-ghcr.io/cylj126}/${ARTE_IMAGE_NAME:-ai-rich-text-editor}-elasticsearch:${ARTE_VERSION:-latest}
-    restart: "no"
-    depends_on:
-      backend:
-        condition: service_healthy
-    environment:
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-arte_elastic_2026}
-    entrypoint: ["sh", "/init/init-public-docs.sh"]
-    volumes:
-      - ./elasticsearch/init-public-docs.sh:/init/init-public-docs.sh:ro
-      - ./elasticsearch/public-docs.ndjson:/init/public-docs.ndjson:ro
-      - content-init-state:/init-state
 
   elasticsearch-setup:
     image: ${ARTE_REGISTRY:-ghcr.io/cylj126}/${ARTE_IMAGE_NAME:-ai-rich-text-editor}-elasticsearch:${ARTE_VERSION:-latest}
@@ -220,4 +197,3 @@ volumes:
   backend-logs:
   backend-uploads:
   backend-secrets:
-  content-init-state:

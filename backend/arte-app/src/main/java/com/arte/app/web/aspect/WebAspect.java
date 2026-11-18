@@ -3,8 +3,6 @@ package com.arte.app.web.aspect;
 import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.core.util.ClassUtil;
 import cn.hutool.json.JSONUtil;
-import com.arte.app.pojo.richtext.ArticleDto;
-import com.arte.app.pojo.richtext.ArticleHistoryPo;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.CommonException;
 import com.arte.core.pojo.IResult;
@@ -172,18 +170,6 @@ public class WebAspect {
             if (shouldIgnore(value)) {
                 return CharSequenceUtil.EMPTY;
             }
-            if (value instanceof ArticleDto article) {
-                return "ArticleDto{id=" + article.getId()
-                        + ", contentJsonLength=" + length(article.getContentJson())
-                        + ", contentMdLength=" + length(article.getContentMd())
-                        + ", contentTextLength=" + length(article.getContentText()) + "}";
-            }
-            if (value instanceof ArticleHistoryPo history) {
-                return "ArticleHistoryPo{id=" + history.getId()
-                        + ", articleId=" + history.getArticleId()
-                        + ", versionNo=" + history.getVersionNo()
-                        + ", contentLength=" + length(history.getContent()) + "}";
-            }
             if (value instanceof Collection<?> collection) {
                 return value.getClass().getSimpleName() + "{size=" + collection.size() + "}";
             }
@@ -221,7 +207,4 @@ public class WebAspect {
         return value == null ? "null" : value.getClass().getName();
     }
 
-    private int length(String value) {
-        return value == null ? 0 : value.length();
-    }
 }

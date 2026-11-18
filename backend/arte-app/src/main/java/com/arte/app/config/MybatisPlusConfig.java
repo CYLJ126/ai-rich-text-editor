@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
  */
 @Configuration
 @EnableTransactionManagement
-@MapperScan({"com.arte.app.mapper", "com.arte.ai.mapper"})
+@MapperScan("com.arte.app.mapper")
 public class MybatisPlusConfig {
 
     @Bean

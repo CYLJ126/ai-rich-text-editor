@@ -73,11 +73,7 @@
             <artifactId>commons-text</artifactId>
         </dependency>
         <!-- 七牛云对象存储 SDK -->
-        <dependency>
-            <groupId>com.qiniu</groupId>
-            <artifactId>qiniu-java-sdk</artifactId>
-            <version>7.18.0</version>
-        </dependency>
+
         <dependency>
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>

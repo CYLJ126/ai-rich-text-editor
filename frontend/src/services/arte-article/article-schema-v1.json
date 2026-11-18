@@ -550,24 +550,6 @@
           "default": 4,
           "valueType": "integer",
           "nullable": false
-        },
-        "aiConversationId": {
-          "default": "",
-          "valueType": "string",
-          "nullable": false,
-          "defaultOnly": true
-        },
-        "aiModelId": {
-          "default": 0,
-          "valueType": "integer",
-          "nullable": false,
-          "defaultOnly": true
-        },
-        "aiModelName": {
-          "default": "",
-          "valueType": "string",
-          "nullable": false,
-          "defaultOnly": true
         }
       }
     },

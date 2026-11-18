@@ -136,7 +136,7 @@ export default function ArticleQuickAiCard({
   const overlayWidth = usePageMargins ? `${visibleWidth * 0.7}px` : `min(26rem, ${Math.max(0, visibleWidth - 16)}px)`;
   const overlayLeft = usePageMargins ? bounds.left + visibleWidth * 0.2
     : `clamp(${bounds.left + 8}px, ${entry.rect.left}px, calc(${bounds.right - 8}px - ${overlayWidth}))`;
-  const canAdopt = !!result?.proposal && result.proposal.task !== 'EXPLAIN' && !inline;
+  const canAdopt = !!result?.proposal && result.proposal.task !== 'EXPLAIN' && !inline && !entry.translationMode;
   const rangeTask = slash && task !== 'WRITE_AT_CURSOR' && !!entry.questionRange;
   const afterParagraph = slash && !!entry.questionRange;
   const translating = !question && rangeTask && task === 'TRANSLATE';

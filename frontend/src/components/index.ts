@@ -41,17 +41,6 @@ export {
   type VideoPlayerRef,
   type VideoProvider,
 } from './Video';
-export {
-  AssistantSider,
-  ModelSider,
-  PromptSider,
-  RagSider,
-  ConversationEditSider,
-  ConversationSider,
-  MessageList,
-  ModelSelector,
-  ChatInput,
-} from './AI';
 export * from './Article';
 
 export {

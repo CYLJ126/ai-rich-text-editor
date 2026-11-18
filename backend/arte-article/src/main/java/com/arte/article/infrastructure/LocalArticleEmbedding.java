@@ -1,9 +1,7 @@
 package com.arte.article.infrastructure;
 
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
-import com.arte.ai.api.EmbeddingService;
-import com.arte.ai.service.embedding.BgeLargeZhEmbeddingServiceImpl;
-import com.arte.ai.service.embedding.BgeSmallZhEmbeddingServiceImpl;
+import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.core.io.ClassPathResource;
@@ -26,18 +24,18 @@ import java.util.Map;
  */
 public final class LocalArticleEmbedding implements ArticleEmbeddingPort, AutoCloseable {
 
-    private final EmbeddingService model;
+    private final LocalEmbeddingModel model;
     private final HuggingFaceTokenizer tokenizer;
     private final String version;
 
-    public LocalArticleEmbedding(EmbeddingService model, Resource weights, Resource tokenizerResource) throws IOException {
+    public LocalArticleEmbedding(LocalEmbeddingModel model, Resource weights, Resource tokenizerResource) throws IOException {
         this.model = model;
         String name;
-        if (model instanceof BgeSmallZhEmbeddingServiceImpl) {
+        if ("BAAI/bge-small-zh-v1.5".equals(model.modelId())) {
             name = "BAAI/bge-small-zh-v1.5";
             weights = new ClassPathResource("bge-small-zh-v1.5.onnx");
             tokenizerResource = new ClassPathResource("bge-small-zh-v1.5-tokenizer.json");
-        } else if (model instanceof BgeLargeZhEmbeddingServiceImpl) {
+        } else if ("BAAI/bge-large-zh-v1.5".equals(model.modelId())) {
             name = "BAAI/bge-large-zh-v1.5";
             requireLocal(weights);
             requireLocal(tokenizerResource);

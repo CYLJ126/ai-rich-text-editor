@@ -44,6 +44,9 @@ const RichTextContext = createContext<RichTextContextType | undefined>(
   undefined,
 );
 
+export type QuickTranslationOperation = 'selection' | 'replaceSelection' | 'appendSelection'
+  | 'paragraph' | 'replaceParagraph' | 'quoteParagraph';
+
 export function RichTextProvider({ children }: { children: ReactNode }) {
   const editorRef = useRef<Editor>(null as unknown as Editor);
   const setActivePanel = useEditorStore((state) => state.setActivePanel);
@@ -58,7 +61,11 @@ export function RichTextProvider({ children }: { children: ReactNode }) {
 }
 
 export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, openComment?: () => void,
-                                   textTools?: ToolbarButtonItem) {
+                                   textTools?: ToolbarButtonItem,
+                                   translate?: {
+                                     run: (operation: QuickTranslationOperation) => void;
+                                     disabled: boolean
+                                   }) {
   const [fontColor, setFontColor] = useState<string | undefined>(
     localStorage.getItem('editor-font-color') || '#ce2416',
   );
@@ -253,77 +260,20 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
           />
         ),
       },
-      {
+      ...(translate ? [{
         key: 'text-translate',
-        label: i18nText("app.article.editor.richtextcontext.b66ccf99"),
-        renderCustom: () => (
-          <DropdownToolbarButton
-            icon={<TranslationOutlined />}
-            options={[
-              { label: i18nText("app.article.editor.richtextcontext.e63a45fc"), value: 'translateSelection' },
-              {
-                label: i18nText("app.article.editor.richtextcontext.8d0fb29e"),
-                value: 'translateAndReplaceSelection',
-              },
-              {
-                label: i18nText("app.article.editor.richtextcontext.eb30ca2a"),
-                value: 'translateSelectionAndInsertAfter',
-              },
-              { label: i18nText("app.article.editor.richtextcontext.6ee668d6"), value: 'translateParagraphs' },
-              {
-                label: i18nText("app.article.editor.richtextcontext.b9bfc9bc"),
-                value: 'translateAndReplaceParagraphs',
-              },
-              { label: i18nText("app.article.editor.richtextcontext.386caa53"), value: 'translateAndInsertAsQuote' },
-            ]}
-            onSelect={(val) => {
-              switch (val) {
-                case 'translateSelection':
-                  editorRef.current?.chain().focus().translateSelection().run();
-                  return;
-                case 'translateAndReplaceSelection':
-                  editorRef.current
-                    ?.chain()
-                    .focus()
-                    .translateAndReplaceSelection()
-                    .run();
-                  return;
-                case 'translateSelectionAndInsertAfter':
-                  editorRef.current
-                    ?.chain()
-                    .focus()
-                    .translateSelectionAndInsertAfter()
-                    .run();
-                  return;
-                case 'translateParagraphs':
-                  editorRef.current
-                    ?.chain()
-                    .focus()
-                    .translateCurrentBlock()
-                    .run();
-                  return;
-                case 'translateAndReplaceParagraphs':
-                  editorRef.current
-                    ?.chain()
-                    .focus()
-                    .translateAndReplaceBlock()
-                    .run();
-                  return;
-                case 'translateAndInsertAsQuote':
-                  editorRef.current
-                    ?.chain()
-                    .focus()
-                    .translateAndInsertAsQuote()
-                    .run();
-                  return;
-              }
-              (editorRef.current?.chain().focus() as any)
-                ?.translateSelectionAndInsertAfter()
-                .run();
-            }}
-          />
-        ),
-      },
+        label: i18nText('app.article.editor.richtextcontext.b66ccf99'),
+        renderCustom: () => <DropdownToolbarButton icon={<TranslationOutlined/>} ariaLabel="快捷翻译"
+                                                   options={([
+                                                     ['selection', 'e63a45fc'], ['replaceSelection', '8d0fb29e'], ['appendSelection', 'eb30ca2a'],
+                                                     ['paragraph', '6ee668d6'], ['replaceParagraph', 'b9bfc9bc'], ['quoteParagraph', '386caa53'],
+                                                   ] as const).map(([value, key]) => ({
+                                                     value,
+                                                     label: i18nText(`app.article.editor.richtextcontext.${key}`),
+                                                     disabled: translate.disabled,
+                                                   }))}
+                                                   onSelect={value => translate.run(value as QuickTranslationOperation)}/>,
+      }] : []),
       ...(textTools ? [textTools] : []),
       {
         key: 'text-font-size',
@@ -391,6 +341,7 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
       currentLineHeight,
       openComment,
       textTools,
+      translate,
       editorRef,
     ],
   );

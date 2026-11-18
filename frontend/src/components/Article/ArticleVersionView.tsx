@@ -9,7 +9,7 @@ import {FixedCanvasCard} from './extension/canvas/ArticleFixedCanvasView';
 import {i18nText} from '@/utils/i18n';
 import {ArticleSnapshot} from './ArticleSnapshot';
 import type {useArticleVersionHistory} from './ArticleVersionsPanel';
-import {ArticleHistoryDiff} from './components/sidebar/HistorySidebar/ArticleHistoryDiff';
+import {ArticleHistoryDiff} from './ArticleHistoryDiff';
 import {draftMessage} from './ArticleDraftsPanel';
 import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
 

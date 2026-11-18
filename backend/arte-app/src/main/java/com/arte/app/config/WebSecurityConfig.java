@@ -122,11 +122,8 @@ public class WebSecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         //允许对于网站静态资源的无授权访问
                         .requestMatchers(HttpMethod.GET, "/", "/*.html").permitAll()
-                        // 本地开放的文件访问接口
-                        .requestMatchers(HttpMethod.GET,
-                                "/article-covers/**",
-                                "/richText/file/local/image/**",
-                                "/richText/file/local/file/**").permitAll()
+                        // 公开封面静态资源
+                        .requestMatchers(HttpMethod.GET, "/article-covers/**").permitAll()
                         //对登录注册、MCP 调用，允许匿名访问
                         .requestMatchers("/auth/login", "/webSocket/**", "/mcp", "/mcp/**", "/user/register", "/test/**").permitAll()
                         // 放行OPTIONS请求，跨域请求会先进行一次options请求
@@ -143,8 +140,6 @@ public class WebSecurityConfig {
                         // 允许同源页面通过 object/iframe 展示 LOCAL 模式下的 SVG 等资源
                         .frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin)
                 )
-                //使用自定义provider
-//                .authenticationProvider(authenticationProvider)
                 //添加JWT filter
                 .addFilterBefore(authenticationTokenFilter, UsernamePasswordAuthenticationFilter.class)
                 //添加自定义未授权和未登录结果返回

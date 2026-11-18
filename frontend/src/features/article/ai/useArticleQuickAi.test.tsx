@@ -2,14 +2,14 @@ import {act, renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ChatTestConfig} from '@/features/ainew/config';
 import {removeValue, storageKey, writeValue} from '@/features/ainew/storage';
-import type {ArticleAiProposal, ArticleAiSelection} from '@/services/arte-article/ai';
+import type {ArticleAiBase, ArticleAiProposal, ArticleAiSelection} from '@/services/arte-article/ai';
 import {type QuickAiEntry, useArticleQuickAi} from './useArticleQuickAi';
 import {quickResultText} from './articleQuickAi';
 
 const mocks = vi.hoisted(() => ({
   discover: vi.fn(), tasks: vi.fn(), prepare: vi.fn(), submit: vi.fn(), proposal: vi.fn(), adopt: vi.fn(),
   snapshot: vi.fn(), watch: vi.fn(), cancel: vi.fn(), createChat: vi.fn(), conversation: vi.fn(), defaults: vi.fn(),
-  preflight: vi.fn(), sendChat: vi.fn(),
+  preflight: vi.fn(), sendChat: vi.fn(), adoptionReceipt: vi.fn(),
 }));
 vi.mock('@/services/arte-ai', async original => ({
   ...await original<typeof import('@/services/arte-ai')>(), discoverChatOptions: mocks.discover,
@@ -23,7 +23,7 @@ vi.mock('@/services/arte-ai/chatCommands', async original => ({
 vi.mock('@/services/arte-article/ai', async original => ({
   ...await original<typeof import('@/services/arte-article/ai')>(), listArticleAiTasks: mocks.tasks,
   prepareArticleAi: mocks.prepare, submitArticleAi: mocks.submit, articleAiProposal: mocks.proposal,
-  adoptArticleAi: mocks.adopt, createArticleChat: mocks.createChat,
+  adoptArticleAi: mocks.adopt, createArticleChat: mocks.createChat, articleAdoptionReceipt: mocks.adoptionReceipt,
 }));
 
 const scope = {tenantId: 'test', workspaceId: 'writing'};
@@ -42,7 +42,7 @@ const value = (data: unknown) => ({body: {data}});
 
 function mount(modelConfigured = true) {
   const synchronize = vi.fn(async (next: QuickAiEntry): Promise<ArticleAiSelection> => ({...next.selection, base}));
-  const savedBase = vi.fn(() => base);
+  const savedBase = vi.fn<() => ArticleAiBase | undefined>(() => base);
   const onAdopt = vi.fn(async () => {
   });
   const hook = renderHook(() => useArticleQuickAi({
@@ -115,6 +115,62 @@ describe('文章正文 AI 快捷执行', () => {
     await act(async () => result.current.apply());
     expect(mocks.adopt).toHaveBeenCalledOnce();
     expect(onAdopt).toHaveBeenCalledWith(expect.any(Object), base);
+  });
+
+  it.each(['REPLACE', 'APPEND_INLINE', 'INSERT_QUOTE'] as const)('快捷翻译 %s 收到结果后直接应用，不等待确认', async translationMode => {
+    const {result, onAdopt} = mount();
+    await act(async () => result.current.execute({...entry, translationMode}, '目标语言：日语'));
+    expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      task: 'TRANSLATE', text: '目标语言：日语', binding: {type: 'binding', id: 'flash', version: '2'},
+    }), expect.any(Object));
+    expect(mocks.adopt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      invocationId: 'invocation',
+      destination: 'EDITOR',
+      editorInstance: 'instance',
+      translationPlacement: translationMode,
+    }), expect.any(String), expect.any(Object));
+    expect(onAdopt).toHaveBeenCalledWith(expect.any(Object), base);
+    expect(result.current.entry).toBeUndefined();
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('快捷查看翻译只展示结果，不修改正文', async () => {
+    const {result, onAdopt} = mount();
+    await act(async () => result.current.execute({...entry, translationMode: 'PREVIEW'}, '目标语言：法语'));
+    expect(result.current.result?.text).toBe('结果');
+    expect(mocks.adopt).not.toHaveBeenCalled();
+    expect(onAdopt).not.toHaveBeenCalled();
+  });
+
+  it('快捷翻译生成期间正文有编辑时保留译文，不自动覆盖', async () => {
+    const {result, savedBase} = mount();
+    mocks.proposal.mockImplementation(async () => {
+      savedBase.mockReturnValue(undefined);
+      return value({
+        invocationId: 'invocation', resultDigest: 'result', text: '结果',
+        selection: {...entry.selection, base}
+      });
+    });
+    await act(async () => result.current.execute({...entry, translationMode: 'REPLACE'}, '目标语言：英语'));
+    expect(mocks.adopt).not.toHaveBeenCalled();
+    expect(result.current.error).toContain('正文基准已变化');
+    expect(result.current.result?.text).toBe('结果');
+  });
+
+  it('快捷翻译应用响应丢失后核对原回执，不重复生成或写入', async () => {
+    const {result, onAdopt} = mount();
+    mocks.adopt.mockRejectedValueOnce(new Error('应用响应丢失'));
+    mocks.adoptionReceipt.mockResolvedValue(value({value: {invocationId: 'invocation'}}));
+    await act(async () => result.current.execute({...entry, translationMode: 'APPEND_INLINE'}, '目标语言：英语'));
+    expect(result.current.recovery).toBe(true);
+    expect(onAdopt).not.toHaveBeenCalled();
+    const key = mocks.adopt.mock.calls[0][1];
+    await act(async () => result.current.recover());
+    expect(mocks.adoptionReceipt).toHaveBeenCalledExactlyOnceWith(target, key, expect.any(Object));
+    expect(mocks.submit).toHaveBeenCalledOnce();
+    expect(mocks.adopt).toHaveBeenCalledOnce();
+    expect(onAdopt).toHaveBeenCalledOnce();
+    expect(result.current.entry).toBeUndefined();
   });
 
   it('把空段写作和行内补全提交为插入点，正文变化后不会采纳旧结果', async () => {

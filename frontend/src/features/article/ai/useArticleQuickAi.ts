@@ -37,6 +37,7 @@ export interface QuickAiEntry {
   excerpt?: string;
   nodeText?: string;
   questionRange?: ArticleAiRange;
+  translationMode?: 'PREVIEW' | NonNullable<ArticleAiApply['translationPlacement']>;
 }
 
 type Result = { text: string; proposal?: ArticleAiProposal };
@@ -183,12 +184,18 @@ export function useArticleQuickAi(options: Options) {
       setResult({text});
     } else {
       const proposal = await quickTaskProposal(options.target, invocationId, controller.signal);
-      if (active(controller, value)) setResult({text: proposal.text!, proposal});
+      if (active(controller, value)) {
+        setResult({text: proposal.text!, proposal});
+        if (value.entry.translationMode && value.entry.translationMode !== 'PREVIEW') {
+          return apply(undefined, {proposal, value, controller});
+        }
+      }
     }
+    return true;
   }
 
   async function execute(next: QuickAiEntry, instruction: string, keepEntry = false) {
-    if (!options.enabled || applying.current || keepEntry && request.current) return;
+    if (!options.enabled || applying.current || (keepEntry || next.translationMode) && request.current) return;
     if (!keepEntry) open(next);
     const value: Run = {key: crypto.randomUUID(), entry: next, structured: false, credential: currentAiCredential()};
     run.current = value;
@@ -274,8 +281,8 @@ export function useArticleQuickAi(options: Options) {
         value.invocationId = operation.invocationId ?? undefined;
         if (active(controller, value)) setHandoff({operation});
       }
-      await waitForResult(controller, value);
-      if (active(controller, value)) setRecovery(false);
+      const completed = await waitForResult(controller, value);
+      if (active(controller, value) && completed) setRecovery(false);
     } catch (failure) {
       if (active(controller, value)) setError(message(failure));
     } finally {
@@ -286,27 +293,34 @@ export function useArticleQuickAi(options: Options) {
     }
   }
 
-  async function apply(edited?: string) {
-    const proposal = result?.proposal;
+  async function apply(edited?: string, automatic?: {
+    proposal: ArticleAiProposal;
+    value: Run;
+    controller: AbortController
+  }) {
+    const proposal = automatic?.proposal ?? result?.proposal;
     const base = proposal?.selection.base;
-    const value = run.current;
+    const value = automatic?.value ?? run.current;
     if (!proposal?.resultDigest || !base || !value || currentAiCredential() !== value.credential
-      || request.current || applying.current || value.entry.task === 'EXPLAIN') return;
+      || request.current && !automatic || applying.current || value.entry.task === 'EXPLAIN'
+      || automatic && !active(automatic.controller, value)) return false;
     const saved = options.savedBase();
     if (!adoption.current && (!saved || saved.articleVersion !== base.articleVersion || saved.revisionNo !== base.revisionNo
       || saved.draftId !== (base.draftId ?? undefined) || saved.draftRevision !== (base.draftRevision ?? undefined))) {
       setError('正文基准已变化，建议已保留，请核对原位置。');
-      return;
+      return false;
     }
     applying.current = true;
     options.onAdopting(true);
-    const controller = new AbortController();
+    const controller = automatic?.controller ?? new AbortController();
     request.current = controller;
     const recovering = !!adoption.current;
     const operation = adoption.current ?? {
       key: crypto.randomUUID(), base, input: {
         target: options.target, invocationId: proposal.invocationId, resultDigest: proposal.resultDigest,
         destination: 'EDITOR' as const, editorInstance: options.instance, edited,
+        ...(value.entry.translationMode && value.entry.translationMode !== 'PREVIEW'
+          ? {translationPlacement: value.entry.translationMode} : {}),
       },
     };
     adoption.current = operation;
@@ -323,11 +337,14 @@ export function useArticleQuickAi(options: Options) {
       await options.onAdopt(receipt.body.data.value, base);
       applying.current = false;
       close();
+      return true;
     } catch (failure) {
       if (active(controller, value)) {
         if (failure instanceof AiApiError && failure.httpStatus < 500) adoption.current = undefined;
         setError(message(failure));
+        if (automatic) setRecovery(!(failure instanceof AiApiError) || failure.httpStatus >= 500);
       }
+      return false;
     } finally {
       applying.current = false;
       options.onAdopting(false);

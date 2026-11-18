@@ -156,6 +156,7 @@ export interface ArticleAiApply {
   editorInstance?: string;
   existing?: ArticleTarget;
   existingBase?: ArticleAiBase;
+  translationPlacement?: 'REPLACE' | 'APPEND_INLINE' | 'INSERT_QUOTE';
 }
 
 export interface ArticleAiAdopted {

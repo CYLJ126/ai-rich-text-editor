@@ -15,7 +15,6 @@ import {
   Redo2Icon,
   RotateCcwIcon,
   SaveIcon,
-  SparklesIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -24,17 +23,13 @@ import {
 } from 'lucide-react';
 import MindElixir, {type MindElixirData, type MindElixirInstance, SIDE, THEME} from 'mind-elixir';
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent, DialogHeader, DialogTitle,} from '@/components/ui/dialog';
 import {useThemeContext} from '@/contexts/ThemeContext';
 import {cn} from '@/lib/utils';
-import {deleteUploadedFile, readUploadedText, uploadFile, uploadImage,} from '@/services/upload';
 import type {CanvasBlockAttrs, CanvasType} from './canvas';
 import {MindMapEditor, type MindMapEditorHandle} from './mindmap-editor';
-import {CanvasAiDialog} from './canvas-ai-dialog';
-import type {ModelConfig} from '@/types/ai.type';
 import {ArticleCanvasContext} from './LazyCanvasBlockView';
 
 const DRAWIO_BASE_URL =
@@ -86,14 +81,6 @@ function encodeCanvasData(value: string) {
   return window.btoa(binary);
 }
 
-async function svgToFile(svg: string) {
-  const blob = svg.startsWith('data:')
-    ? await fetch(svg).then((response) => response.blob())
-    : new Blob([svg], { type: 'image/svg+xml' });
-
-  return normalizeSvgFile(blob, `drawio-${articleRandomId()}.svg`);
-}
-
 async function normalizeSvgFile(blob: Blob, filename: string) {
   const document = new DOMParser().parseFromString(
     await blob.text(),
@@ -128,22 +115,6 @@ async function normalizeSvgFile(blob: Blob, filename: string) {
   root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   const normalizedSvg = new XMLSerializer().serializeToString(root);
   return new File([normalizedSvg], filename, { type: 'image/svg+xml' });
-}
-
-function xmlToFile(xml: string) {
-  return new File([xml], `drawio-${articleRandomId()}.drawio`, {
-    type: 'application/xml',
-  });
-}
-
-function mindMapToFile(data: MindElixirData) {
-  return new File(
-    [JSON.stringify(data)],
-    `mindmap-${articleRandomId()}.json`,
-    {
-      type: 'application/json',
-    },
-  );
 }
 
 function mindMapSvgToFile(blob: Blob) {
@@ -191,12 +162,8 @@ function MindMapShortcutGroup({
 export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const articleCanvas = useContext(ArticleCanvasContext);
   const operationMode = useEditorStore((state) => state.operationMode);
-  const saveArticle = useArticleInfoStore((state) => state.saveArticle);
   const { isDark } = useThemeContext();
   const [open, setOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [uploadingPreview, setUploadingPreview] = useState(false);
-  const [uploadingSource, setUploadingSource] = useState(false);
   const [loadingSource, setLoadingSource] = useState(false);
   const [mindMapData, setMindMapData] = useState<MindElixirData>();
   const [showMindMapHelp, setShowMindMapHelp] = useState(false);
@@ -217,10 +184,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   const pendingXmlRef = useRef('');
   const pendingMindMapRef = useRef<MindElixirData | undefined>(undefined);
   const loadedXmlRef = useRef('');
-  const newSourceUrlRef = useRef('');
-  const previousSourceUrlRef = useRef('');
-  const previousPreviewUrlRef = useRef('');
-  const savingSourceRef = useRef(false);
   const awaitingPreviewRef = useRef(false);
   const closeAfterPreviewRef = useRef(false);
   const attrs = node.attrs;
@@ -450,7 +413,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       awaitingPreviewRef.current = false;
       closeAfterPreviewRef.current = false;
       loadedXmlRef.current = '';
-      newSourceUrlRef.current = '';
     } else {
       pendingXmlRef.current = '';
       pendingMindMapRef.current = undefined;
@@ -497,8 +459,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
         setLoadingSource(true);
         try {
           let xml = pendingXmlRef.current;
-          if (!articleCanvas && !xml && attrs.sourceUrl)
-            xml = await readUploadedText(attrs.sourceUrl as string);
           if (!xml && attrs.data) xml = decodeCanvasData(attrs.data as string);
           loadedXmlRef.current = xml;
           iframeRef.current?.contentWindow?.postMessage(
@@ -525,110 +485,20 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       }
 
       if (message.event === 'save' && typeof message.xml === 'string') {
-        if (articleCanvas) {
-          if (!articleCanvas.editable || !editor.isEditable) return;
-          pendingXmlRef.current = message.xml;
-          closeAfterPreviewRef.current = Boolean(message.exit);
-          updateAttrs({data: encodeCanvasData(message.xml), sourceUrl: '', preview: '', schemaVersion: 4});
-          requestPreview(message.xml);
-          return;
-        }
-        if (savingSourceRef.current) return;
-        savingSourceRef.current = true;
+        if (!editor.isEditable || (articleCanvas && !articleCanvas.editable)) return;
         pendingXmlRef.current = message.xml;
         closeAfterPreviewRef.current = Boolean(message.exit);
-        previousSourceUrlRef.current = attrs.sourceUrl as string;
-        previousPreviewUrlRef.current = preview;
-        setUploadingSource(true);
-        try {
-          const sourceUrl = await uploadFile(
-            xmlToFile(message.xml),
-            'files/article/drawio',
-          );
-          newSourceUrlRef.current = sourceUrl;
-          updateAttrs({ sourceUrl, data: '', schemaVersion: 4 });
-          awaitingPreviewRef.current = true;
-          requestPreview(message.xml);
-        } catch (error: any) {
-          console.error('Draw.io source upload failed:', error);
-          window.alert(
-            error?.message ?? i18nText("app.article.canvas.canvasblockview.d9c0be0d"),
-          );
-        } finally {
-          savingSourceRef.current = false;
-          setUploadingSource(false);
-        }
+        updateAttrs({data: encodeCanvasData(message.xml), sourceUrl: '', preview: '', schemaVersion: 4});
+        requestPreview(message.xml);
         return;
       }
 
       if (message.event === 'export' && typeof message.data === 'string') {
-        if (articleCanvas) {
-          const svg = message.data;
-          const image = svg.startsWith('data:image/svg+xml') ? svg : `data:image/svg+xml,${encodeURIComponent(svg)}`;
-          const source = pendingXmlRef.current ? encodeCanvasData(pendingXmlRef.current) : attrs.data as string;
-          setInlinePreview({source, image});
-          if (closeAfterPreviewRef.current) setOpen(false);
-          return;
-        }
-        const shouldSaveArticle = awaitingPreviewRef.current;
-        setUploadingPreview(true);
-        try {
-          const previewFile = await svgToFile(message.data);
-          const previewUrl = await uploadImage(
-            previewFile,
-            'images/article/drawio',
-          );
-          const sourceUrl =
-            newSourceUrlRef.current || (attrs.sourceUrl as string);
-          awaitingPreviewRef.current = false;
-          updateAttrs(
-            sourceUrl
-              ? { sourceUrl, data: '', preview: previewUrl, schemaVersion: 4 }
-              : { preview: previewUrl, schemaVersion: 3 },
-          );
-          if (shouldSaveArticle) {
-            const articleSaved = await saveArticle(editor, 'manual');
-            if (!articleSaved) {
-              window.alert(
-                i18nText("app.article.canvas.canvasblockview.5f84bc55"),
-              );
-              return;
-            }
-            if (
-              previousSourceUrlRef.current &&
-              previousSourceUrlRef.current !== sourceUrl
-            ) {
-              deleteUploadedFile(previousSourceUrlRef.current).catch(
-                (error) => {
-                  console.warn('Draw.io old source deletion failed:', error);
-                },
-              );
-            }
-            if (
-              previousPreviewUrlRef.current &&
-              previousPreviewUrlRef.current !== previewUrl
-            ) {
-              deleteUploadedFile(previousPreviewUrlRef.current).catch(
-                (error) => {
-                  console.warn('Draw.io old preview deletion failed:', error);
-                },
-              );
-            }
-          }
-          if (closeAfterPreviewRef.current) {
-            pendingXmlRef.current = '';
-            setOpen(false);
-          }
-        } catch (error: any) {
-          awaitingPreviewRef.current = false;
-          console.error('Draw.io preview upload failed:', error);
-          window.alert(
-            error?.message ??
-              i18nText("app.article.canvas.canvasblockview.3b4b04ec"),
-          );
-        } finally {
-          setUploadingPreview(false);
-        }
+        const svg = message.data;
+        const image = svg.startsWith('data:image/svg+xml') ? svg : `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        const source = pendingXmlRef.current ? encodeCanvasData(pendingXmlRef.current) : attrs.data as string;
+        setInlinePreview({source, image});
+        if (closeAfterPreviewRef.current) setOpen(false);
         return;
       }
 
@@ -653,7 +523,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     editor,
     open,
     preview,
-    saveArticle,
     updateAttrs,
   ]);
 
@@ -665,11 +534,8 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
       setLoadingSource(true);
       try {
         let data = pendingMindMapRef.current;
-        if (!data && articleCanvas && attrs.data) {
+        if (!data && attrs.data) {
           data = JSON.parse(decodeCanvasData(attrs.data as string)) as MindElixirData;
-        } else if (!data && !articleCanvas && attrs.sourceUrl) {
-          const source = await readUploadedText(attrs.sourceUrl as string);
-          data = JSON.parse(source) as MindElixirData;
         }
         if (!data) data = MindElixir.new(i18nText("app.article.canvas.canvasblockview.b709a807"));
         if (!cancelled) setMindMapData(data);
@@ -711,81 +577,17 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
   }, [canvasType, open]);
 
   const saveMindMap = async () => {
-    if (!mindMapEditorRef.current || savingSourceRef.current) return;
-    if (articleCanvas) {
-      if (!articleCanvas.editable || !editor.isEditable) return;
-      try {
-        const source = encodeCanvasData(JSON.stringify(mindMapEditorRef.current.exportData()));
-        updateAttrs({data: source, sourceUrl: '', preview: '', schemaVersion: 4});
-        const svg = mindMapEditorRef.current.exportSvg();
-        if (svg) void mindMapSvgToFile(svg).then(blob => blob.text()).then(text => {
-          if (!editor.isDestroyed) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
-        }).catch(() => undefined);
-        setOpen(false);
-      } catch (failure) {
-        window.alert(failure instanceof Error ? failure.message : i18nText('app.article.canvas.canvasblockview.ef3cb9ca'));
-      }
-      return;
-    }
-    savingSourceRef.current = true;
-    setUploadingSource(true);
-    let uploadedSourceUrl = '';
+    if (!mindMapEditorRef.current || !editor.isEditable || (articleCanvas && !articleCanvas.editable)) return;
     try {
-      const data = mindMapEditorRef.current.exportData();
+      const source = encodeCanvasData(JSON.stringify(mindMapEditorRef.current.exportData()));
+      updateAttrs({data: source, sourceUrl: '', preview: '', schemaVersion: 4});
       const svg = mindMapEditorRef.current.exportSvg();
-      const previousSourceUrl = attrs.sourceUrl as string;
-      const previousPreviewUrl = preview;
-      const sourceUrl = await uploadFile(
-        mindMapToFile(data),
-        'files/article/mindmap',
-      );
-      uploadedSourceUrl = sourceUrl;
-      setUploadingPreview(true);
-      const previewFile = await mindMapSvgToFile(svg);
-      const previewUrl = await uploadImage(
-        previewFile,
-        'images/article/mindmap',
-      );
-
-      updateAttrs({
-        sourceUrl,
-        data: '',
-        preview: previewUrl,
-        schemaVersion: 4,
-      });
-      const articleSaved = await saveArticle(editor, 'manual');
-      if (!articleSaved) {
-        window.alert(
-          i18nText("app.article.canvas.canvasblockview.10062817"),
-        );
-        return;
-      }
-      if (previousSourceUrl && previousSourceUrl !== sourceUrl) {
-        deleteUploadedFile(previousSourceUrl).catch((error) =>
-          console.warn('Old mind map source deletion failed:', error),
-        );
-      }
-      if (previousPreviewUrl && previousPreviewUrl !== previewUrl) {
-        deleteUploadedFile(previousPreviewUrl).catch((error) =>
-          console.warn('Old mind map preview deletion failed:', error),
-        );
-      }
-      pendingMindMapRef.current = undefined;
+      if (svg) void mindMapSvgToFile(svg).then(blob => blob.text()).then(text => {
+        if (!editor.isDestroyed) setInlinePreview({source, image: `data:image/svg+xml,${encodeURIComponent(text)}`});
+      }).catch(() => undefined);
       setOpen(false);
-    } catch (error: any) {
-      if (uploadedSourceUrl) {
-        deleteUploadedFile(uploadedSourceUrl).catch((cleanupError) =>
-          console.warn('Failed to clean up new mind map source:', cleanupError),
-        );
-      }
-      console.error('Mind map save failed:', error);
-      window.alert(
-        error?.message ?? i18nText("app.article.canvas.canvasblockview.ef3cb9ca"),
-      );
-    } finally {
-      savingSourceRef.current = false;
-      setUploadingSource(false);
-      setUploadingPreview(false);
+    } catch (failure) {
+      window.alert(failure instanceof Error ? failure.message : i18nText('app.article.canvas.canvasblockview.ef3cb9ca'));
     }
   };
 
@@ -837,50 +639,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
     } catch (error: any) {
       if (document.fullscreenElement !== previewContainerRef.current) fullscreenScrollRef.current = undefined;
       window.alert(error?.message ?? i18nText("app.article.canvas.canvasblockview.50ecb4c9"));
-    }
-  };
-
-  const getAiSource = async () => {
-    if (attrs.sourceUrl) return readUploadedText(attrs.sourceUrl as string);
-    return attrs.data ? decodeCanvasData(attrs.data as string) : '';
-  };
-
-  const saveAiConversation = async (aiConversationId: string, model: ModelConfig) => {
-    updateAttrs({aiConversationId, aiModelId: Number(attrs.aiModelId) || model.id,
-      aiModelName: attrs.aiModelName || model.modelName || model.modelId});
-    if (!await saveArticle(editor, 'manual')) {
-      throw new Error(i18nText('app.article.canvas.ai.articleSaveFailed'));
-    }
-  };
-
-  const applyAiCanvas = async (source: string, svg: Blob) => {
-    const sourceFile = canvasType === 'mindmap'
-      ? mindMapToFile(JSON.parse(source) as MindElixirData)
-      : xmlToFile(source);
-    const previewFile = await normalizeSvgFile(svg, `${canvasType}-${articleRandomId()}.svg`);
-    let sourceUrl = '';
-    let previewUrl = '';
-    let updated = false;
-    try {
-      sourceUrl = await uploadFile(sourceFile, `files/article/${canvasType}`);
-      previewUrl = await uploadImage(previewFile, `images/article/${canvasType}`);
-      updateAttrs({sourceUrl, data: '', preview: previewUrl, schemaVersion: 4});
-      updated = true;
-      if (!await saveArticle(editor, 'manual')) {
-        throw new Error(i18nText('app.article.canvas.ai.articleSaveFailed'));
-      }
-    } catch (error) {
-      if (updated) updateAttrs({sourceUrl: attrs.sourceUrl, data: attrs.data, preview: attrs.preview, schemaVersion: attrs.schemaVersion});
-      for (const url of [sourceUrl, previewUrl].filter(Boolean)) {
-        deleteUploadedFile(url).catch(cleanupError => console.warn('New canvas file cleanup failed:', cleanupError));
-      }
-      throw error;
-    }
-    if (attrs.sourceUrl && attrs.sourceUrl !== sourceUrl) {
-      deleteUploadedFile(attrs.sourceUrl as string).catch(error => console.warn('Old canvas source deletion failed:', error));
-    }
-    if (preview && preview !== previewUrl) {
-      deleteUploadedFile(preview).catch(error => console.warn('Old canvas preview deletion failed:', error));
     }
   };
 
@@ -1004,9 +762,9 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 dark:border-slate-800">
-          <ArticleTooltip title={attrs.aiModelName || undefined}>
+          <ArticleTooltip title={meta.label}>
             <span className="min-w-0 truncate text-xs text-slate-500">
-              {meta.label}{attrs.aiModelName && ` · ${attrs.aiModelName}`}
+              {meta.label}
             </span>
           </ArticleTooltip>
           {viewOnly && canvasType === 'mindmap' && attrs.data &&
@@ -1015,16 +773,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
             </Button>}
           {editable && (
             <div className="flex shrink-0 gap-1">
-              {canEdit && !articleCanvas && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setAiOpen(true)}
-                >
-                  <SparklesIcon className="size-4" />
-                  {i18nText("app.article.canvas.canvasblockview.4df4d9e1")}
-                </Button>
-              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -1045,20 +793,6 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
         </div>
       </div>
 
-      {aiOpen && editable && canEdit && !articleCanvas && <CanvasAiDialog
-        type={canvasType}
-        title={attrs.title || meta.label}
-        conversationId={attrs.aiConversationId as string}
-        initialModelId={editor.aiModel?.id}
-        savedModelId={Number(attrs.aiModelId) || undefined}
-        savedModelName={attrs.aiModelName as string}
-        preview={preview}
-        getSource={getAiSource}
-        onConversationCreated={saveAiConversation}
-        onApply={applyAiCanvas}
-        onEdit={() => { setAiOpen(false); editExistingCanvas(); }}
-        onClose={() => setAiOpen(false)}
-      />}
 
       <Dialog
         open={open}
@@ -1077,13 +811,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                   (canvasType === 'mindmap'
                     ? i18nText("app.article.canvas.canvasblockview.cbf06f86")
                     : i18nText("app.article.canvas.canvasblockview.107310c6"))}
-                {loadingSource
-                  ? i18nText("app.article.canvas.canvasblockview.5a10395c")
-                  : uploadingSource
-                    ? i18nText("app.article.canvas.canvasblockview.a7193766")
-                    : uploadingPreview
-                      ? i18nText("app.article.canvas.canvasblockview.1441344d")
-                      : ''}
+                {loadingSource ? i18nText("app.article.canvas.canvasblockview.5a10395c") : ""}
               </DialogTitle>
               {canvasType === 'mindmap' && !viewOnly && (
                 <div className="flex items-center gap-1">
@@ -1161,7 +889,7 @@ export function CanvasBlockView({ editor, getPos, node }: ReactNodeViewProps) {
                   <Button
                     size="sm"
                     disabled={
-                      !mindMapData || uploadingSource || uploadingPreview
+                      !mindMapData
                     }
                     onClick={saveMindMap}
                   >

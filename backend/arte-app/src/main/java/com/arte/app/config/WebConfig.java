@@ -1,8 +1,6 @@
 package com.arte.app.config;
 
 import com.arte.app.config.bean.LoginProperties;
-import com.arte.app.config.bean.QiniuProperties;
-import com.arte.app.config.bean.RichTextStorageProperties;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.web.interceptor.ValidateInterceptor;
 import com.arte.core.serialize.SerializerFactory;
@@ -21,7 +19,6 @@ import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -55,18 +52,6 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     @Bean
-    @ConfigurationProperties(prefix = "rich-text.storage.qiniu")
-    public QiniuProperties qiniuProperties() {
-        return new QiniuProperties();
-    }
-
-    @Bean
-    @ConfigurationProperties(prefix = "rich-text.storage")
-    public RichTextStorageProperties richTextStorageProperties() {
-        return new RichTextStorageProperties();
-    }
-
-    @Bean
     public PasswordEncoder passwordEncoder() {
         // 密码加密方式
         return new BCryptPasswordEncoder();
@@ -92,14 +77,6 @@ public class WebConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**");
     }
 
-    @Override
-    public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        RichTextStorageProperties.Local local = richTextStorageProperties().getLocal();
-        registry.addResourceHandler("/richText/file/local/image/**")
-                .addResourceLocations("file:" + ensureTrailingSlash(local.getImagePath()));
-        registry.addResourceHandler("/richText/file/local/file/**")
-                .addResourceLocations("file:" + ensureTrailingSlash(local.getFilePath()));
-    }
 
     @Override
     public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
@@ -112,14 +89,4 @@ public class WebConfig implements WebMvcConfigurer {
         builder.addCustomConverter(new JacksonJsonHttpMessageConverter(objectMapper()));
     }
 
-    private String ensureTrailingSlash(String path) {
-        String normalized = path == null || path.isBlank()
-                ? "./data/uploads/richtext"
-                : path.trim();
-        normalized = normalized.replace("\\", "/");
-        if (!normalized.endsWith("/")) {
-            normalized = normalized + "/";
-        }
-        return normalized;
-    }
 }

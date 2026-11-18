@@ -4,7 +4,6 @@ import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {createStyles} from 'antd-style';
 import type {Editor, EditorEvents} from '@tiptap/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
-import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import type {ArticleHeading} from '@/types/rt.type';
 import EmptySidebar from './EmptySidebar';
@@ -335,7 +334,6 @@ const TableOfContents: React.FC<TableOfContentsProps> = ({
                                                          }) => {
   const { styles } = useStyles();
   const storedEditor = useEditorStore((state) => providedEditor === undefined ? state.editor : undefined);
-  const articleInfo = useArticleInfoStore((state) => providedEditor === undefined ? state.articleInfo : undefined);
   const editor = providedEditor === undefined ? storedEditor : providedEditor;
 
   // 目录树数据
@@ -415,7 +413,7 @@ const TableOfContents: React.FC<TableOfContentsProps> = ({
       if (timer) clearTimeout(timer);
       editor.off('transaction', scheduleRefresh);
     };
-  }, [refreshToc, editor, articleInfo?.id]);
+  }, [refreshToc, editor]);
 
   // ── 3. 根据编辑器滚动位置更新当前章节 ──
   useEffect(() => {
@@ -589,7 +587,7 @@ const TableOfContents: React.FC<TableOfContentsProps> = ({
     });
   }, [parentIds]);
 
-  if (providedEditor === undefined && !articleInfo) {
+  if (!editor) {
     return <EmptySidebar />;
   }
 

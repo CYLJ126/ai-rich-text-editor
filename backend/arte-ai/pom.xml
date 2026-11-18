@@ -13,9 +13,6 @@
 
     <properties>
         <spring-ai-bom.version>2.0.0</spring-ai-bom.version>
-        <dashscope-sdk-java.version>2.20.3</dashscope-sdk-java.version>
-        <java-sdk.version>4.16.22</java-sdk.version>
-        <spring-ai-alibaba-bom.version>1.1.2.2</spring-ai-alibaba-bom.version>
         <langchain4j-embeddings.version>1.15.0-beta25</langchain4j-embeddings.version>
     </properties>
 
@@ -25,7 +22,7 @@
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-text</artifactId>
         </dependency>
-        <!-- 新模型交互显式依赖响应式 HTTP 客户端，不启用 WebFlux 服务端。 -->
+        <!-- 模型交互使用响应式 HTTP 客户端。 -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-webflux</artifactId>
@@ -64,62 +61,19 @@
                 </exclusion>
             </exclusions>
         </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-rag</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-advisors-vector-store</artifactId>
-            <version>2.0.0-M8</version>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-mcp-client</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
-        </dependency>
 
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-embeddings</artifactId>
-            <version>${langchain4j-embeddings.version}</version>
-        </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-embeddings-bge-small-zh-v15</artifactId>
             <version>${langchain4j-embeddings.version}</version>
             <scope>compile</scope>
         </dependency>
-        <!-- ONNX Transformer Embedding（含 onnxruntime + HF tokenizer） -->
+        <!-- 显式本地推理，包含 ONNX Runtime 和 tokenizer。 -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-transformers</artifactId>
+            <artifactId>spring-ai-transformers</artifactId>
         </dependency>
 
-        <!-- deepSeek -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-deepseek</artifactId>
-            <exclusions>
-                <exclusion>
-                    <artifactId>spring-boot-starter-logging</artifactId>
-                    <groupId>org.springframework.boot</groupId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>com.google.protobuf</groupId>
-            <artifactId>protobuf-java</artifactId>
-        </dependency>
-        <!-- openAI -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-openai</artifactId>
-            <scope>compile</scope>
-        </dependency>
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -155,13 +109,6 @@
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
                 <version>${spring-ai-bom.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>com.alibaba.cloud.ai</groupId>
-                <artifactId>spring-ai-alibaba-bom</artifactId>
-                <version>${spring-ai-alibaba-bom.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

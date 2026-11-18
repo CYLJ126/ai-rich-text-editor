@@ -11,7 +11,6 @@ VALUES (2, 'BasicWriting', 'Basic Writing', 'SmileOutlined', '/Writing/BasicWrit
         'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (3, 'Chatbot', 'Chatbot', 'RobotOutlined', '/AI/ChatManagement', null, 8, 1, 'AI 问答', '1', 1, 'system',
         sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
@@ -193,7 +192,6 @@ VALUES (6, 'admin', 'MenuManagement', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
 VALUES (7, 'admin', 'RoleManagement', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
-VALUES (8, 'admin', 'Chatbot', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
 VALUES (10, 'admin', 'Writing', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)

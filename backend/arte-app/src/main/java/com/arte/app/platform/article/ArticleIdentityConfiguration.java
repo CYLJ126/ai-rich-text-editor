@@ -24,6 +24,11 @@ public class ArticleIdentityConfiguration {
     ArticleActorResolver articleActorResolver(RbacIdentityProvider identities) {
         return new ArticleActorResolver() {
             @Override
+            public TrustedActor authenticatedActor(org.springframework.security.core.Authentication authentication) {
+                return identities.actor(authentication);
+            }
+
+            @Override
             public TrustedActor currentActor() {
                 return identities.actor(SecurityContextHolder.getContext().getAuthentication());
             }

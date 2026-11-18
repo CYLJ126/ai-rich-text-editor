@@ -22,7 +22,7 @@ class PlatformProfileConfigurationTest {
             .withInitializer(new ConfigDataApplicationContextInitializer())
             // Test resources also contain application.yml; select the filtered production file explicitly.
             .withPropertyValues("spring.config.location=" + PlatformWorkspaceConfiguration.class.getProtectionDomain()
-                    .getCodeSource().getLocation().toExternalForm() + "application.yml,classpath:application-ai.yml");
+                    .getCodeSource().getLocation().toExternalForm() + "application.yml");
 
     @Test
     void disabledPlatformImportsConfigurationWithoutRequiringDatabaseOrReviewedIdentity() {
@@ -35,8 +35,7 @@ class PlatformProfileConfigurationTest {
                     assertTrue(context.getEnvironment().getPropertySources().stream()
                             .anyMatch(source -> source.getName().contains("platform/config/application.properties")));
                     assertNotNull(context.getEnvironment().getProperty("arte.platform.persistence.workers", Integer.class));
-                    assertEquals(context.getEnvironment().getProperty("arte.ai-new.grants[0].subject-id"),
-                            context.getEnvironment().getProperty("arte.platform.identity.bindings[0].subject-id"));
+                    assertNotNull(context.getEnvironment().getProperty("arte.platform.identity.bindings[0].subject-id"));
                     assertTrue(context.getBeansOfType(WorkspaceController.class).isEmpty());
                     assertTrue(context.getBeansOfType(PlatformIdentityProperties.class).isEmpty());
                 });
@@ -54,20 +53,19 @@ class PlatformProfileConfigurationTest {
     }
 
     @Test
-    void reviewedTestOverridesBindAllLimitsPoliciesAndTheOriginalFixedSubject() {
+    void reviewedTestOverridesBindAllLimitsPoliciesAndTheReviewedSubject() {
         runner.withUserConfiguration(BindingConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true",
                         "arte.platform.workspace.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=123",
                         "arte.platform.identity.bindings[0].user-id=42",
                         // Spring replaces a list per property source; keep both binding fields in the test override.
-                        "arte.platform.identity.bindings[0].subject-id=${arte.ai-new.grants[0].subject-id}")
+                        "arte.platform.identity.bindings[0].subject-id=reviewed-subject")
                 .run(context -> {
                     assertNull(context.getStartupFailure());
                     var identity = context.getBean(PlatformIdentityProperties.class);
                     assertEquals(123L, identity.legacyUserIdCeiling());
                     assertEquals(42L, identity.bindings().getFirst().userId());
-                    assertEquals(context.getEnvironment().getProperty("arte.ai-new.grants[0].subject-id"),
-                            identity.bindings().getFirst().subjectId());
+                    assertEquals("reviewed-subject", identity.bindings().getFirst().subjectId());
                     var persistence = context.getBean(PlatformPersistenceProperties.class);
                     assertTrue(persistence.workers() > 0);
                     assertTrue(persistence.transactionTimeoutSeconds() >= persistence.queryTimeoutSeconds());

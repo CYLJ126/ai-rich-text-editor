@@ -1,9 +1,9 @@
 package com.arte.app.platform.article;
 
-import com.arte.ai.config.McpConfig;
-import com.arte.app.mcp.ArticleKnowledgeMcpTools;
-import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.article.application.ArticleKnowledgeService;
+import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.transport.ArticleKnowledgeMcpTools;
+import com.arte.core.constant.McpRequestAttributes;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -23,20 +23,20 @@ class ArticleKnowledgeMcpToolsTest {
 
     @Test
     void forwardsOnlyAuthenticationFromTheCurrentTransportRequest() {
-        var identities = mock(RbacIdentityProvider.class);
+        var identities = mock(ArticleActorResolver.class);
         var knowledge = mock(ArticleKnowledgeService.class);
         var context = mock(McpSyncRequestContext.class);
         var auth = mock(Authentication.class);
         var actor = mock(TrustedActor.class);
         var scope = new Scope("tenant", "space");
         var tools = new ArticleKnowledgeMcpTools(identities, knowledge);
-        when(identities.actor(null)).thenThrow(new AccessDeniedException("Missing authentication"));
+        when(identities.authenticatedActor(null)).thenThrow(new AccessDeniedException("Missing authentication"));
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of("authorization", "untrusted")));
         assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null));
         verifyNoInteractions(knowledge);
 
-        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpConfig.AUTHENTICATED_REQUEST, auth)));
-        when(identities.actor(auth)).thenReturn(actor);
+        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
+        when(identities.authenticatedActor(auth)).thenReturn(actor);
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
         when(knowledge.search(actor, scope, "测试", null, 3)).thenReturn(expected);
         assertEquals(expected, tools.search(context, scope, "测试", 3, null));

@@ -27,13 +27,6 @@ vi.mock('@/contexts/ThemeContext', () => ({useThemeContext: () => ({isDark: fals
 vi.mock('@/components/Article/stores/editorStore', () => ({
   useEditorStore: (selector: (state: { operationMode: string }) => unknown) => selector({operationMode: 'edit'}),
 }));
-vi.mock('@/components/Article/stores/articleInfoStore', () => ({
-  useArticleInfoStore: (selector: (state: object) => unknown) => selector({saveArticle: vi.fn()}),
-}));
-vi.mock('@/services/upload', () => ({
-  deleteUploadedFile: vi.fn(), readUploadedText: vi.fn(), uploadFile: vi.fn(), uploadImage: vi.fn(),
-}));
-vi.mock('./canvas-ai-dialog', () => ({CanvasAiDialog: () => null}));
 vi.mock('./mindmap-editor', () => ({MindMapEditor: () => null}));
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('./articleCanvasRecovery', () => ({saveCanvasFile: vi.fn()}));

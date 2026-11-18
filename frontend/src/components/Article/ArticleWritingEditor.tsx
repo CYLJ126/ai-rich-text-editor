@@ -134,6 +134,7 @@ import {i18nText} from '@/utils/i18n';
 import type {ArticleSaveStatus, OperationMode} from '@/types/rt.type';
 import {ArticleAttachmentCoverModal} from './ArticleAttachmentCover';
 import editorStyles from './components/editor/RichTextArea.less';
+import type {QuickTranslationOperation} from './components/editor/RichTextContext';
 
 const ArticleWhiteboardPrototype = lazy(() => import('./extension/canvas/ArticleWhiteboardPrototype')
   .then(module => ({default: module.ArticleWhiteboardPrototype})));
@@ -355,7 +356,7 @@ function EditorSession({
       article: true,
       save: () => void saveRef.current()
     }), SlashCommand.configure({
-      suggestion: getSuggestions(false, range => openImageAt.current(range), {
+      suggestion: getSuggestions(range => openImageAt.current(range), {
         enabled: () => slashAiEnabled.current, open: range => slashAi.current(range),
         }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined,
         range => openWhiteboardAt.current(range), canvasHandwriting ? '手绘白板' : '手绘白板原型',
@@ -943,6 +944,25 @@ function EditorSession({
       if (task === 'QUESTION') quick.open(entry);
       else void quick.execute(entry, task === 'TRANSLATE' ? '目标语言：' + quickTranslationLanguage
         : task === 'REWRITE' ? '保留原意和事实，使文字表达清楚自然。' : '');
+    } catch (failure) {
+      setUiError(errorText(failure));
+    }
+  }
+
+  function quickTranslate(operation: QuickTranslationOperation) {
+    if (!quickAllowed || quick.busy || quick.unavailableTasks.includes('TRANSLATE')) return;
+    try {
+      const wholeBlock = operation === 'paragraph' || operation === 'replaceParagraph' || operation === 'quoteParagraph';
+      const selection = captureAiRange(wholeBlock, false, false);
+      const translationMode = operation === 'selection' || operation === 'paragraph' ? 'PREVIEW'
+        : operation === 'appendSelection' ? 'APPEND_INLINE'
+          : operation === 'quoteParagraph' ? 'INSERT_QUOTE' : 'REPLACE';
+      setUiError('');
+      void quick.execute({
+        task: 'TRANSLATE', translationMode, rect: quickRect(), draftId: model.draft?.draftId,
+        excerpt: selection.text, nodeText: selection.before + selection.text + selection.after,
+        selection: {material: 'RANGE', range: selection.range}, questionRange: selection.range,
+      }, '目标语言：' + quickTranslationLanguage);
     } catch (failure) {
       setUiError(errorText(failure));
     }
@@ -1873,6 +1893,8 @@ function EditorSession({
                                  }>(([key, label]) => ({key, label}))
                                  .concat(canQuickAsk ? [{key: 'QUESTION', label: '提问'}] : []) : undefined}
                                onQuickTask={key => openQuickSelection(key as QuickSelectionTask | 'QUESTION')}
+                               onQuickTranslate={quickAllowed ? quickTranslate : undefined}
+                               translationDisabled={quick.busy || quick.unavailableTasks.includes('TRANSLATE')}
                                onExport={currentDetail.exportable && !model.draft ? value => void exportArticle(value) : undefined}
                              markdownExportable={!!collaboration}
                              editable={editable} canWrite={canWrite} saving={status === 'saving'}

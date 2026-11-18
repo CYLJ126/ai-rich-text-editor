@@ -30,8 +30,10 @@ AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员
 
 1. 在文章数据库执行 `scripts/arte-article-semantic-search-ddl-mysql.sql`。
 2. 在 Elasticsearch 安装与集群版本匹配的 IK 插件。启用 `arte.article.search.enabled` 和
-   `arte.article.search.elasticsearch.enabled`。需要语义检索时再启用 `arte.article.search.semantic.enabled`。 嵌入模型沿用
-   `spring.ai.embedding.provider`，使用本地 BGE。
+   `arte.article.search.elasticsearch.enabled`。需要语义检索时再启用 `arte.article.search.semantic.enabled`。 本地推理启用
+   `arte.ai-new-local-embedding.enabled`，嵌入模型通过
+   `arte.ai-new-local-embedding.provider`，使用本地 BGE。BGE Large 的模型及 tokenizer 分别由
+   `arte.ai-new-local-embedding.model-uri` 和 `arte.ai-new-local-embedding.tokenizer-uri` 指定。
 3. 存量文章通过现有索引重建接口 `POST /article/search/rebuild` 按空间发起回填。重建的私有文章阶段登记向量任务，
    后台逐篇发布。后续正式保存和回收会自动登记任务。
 4. 文章主页普通搜索使用 `INDEXED` 做 IK 全文召回，勾选「相关性搜索」使用 `HYBRID` 合并全文与向量排名。 API 仍可通过

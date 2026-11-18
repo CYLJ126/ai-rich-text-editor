@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Import;
  * @since 2026/11/11 19:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@Import({ArticleCapabilitiesController.class, ArticleWritingConfiguration.class})
+@Import({ArticleCapabilitiesController.class, ArticleWritingConfiguration.class, ArticleQiniuConfiguration.class})
 public class ArticleModuleConfiguration {
 
     @Bean("articleContentLimits")

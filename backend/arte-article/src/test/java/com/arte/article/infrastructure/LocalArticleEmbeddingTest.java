@@ -1,6 +1,6 @@
 package com.arte.article.infrastructure;
 
-import com.arte.ai.service.embedding.BgeSmallZhEmbeddingServiceImpl;
+import com.arte.ainew.infrastructure.provider.embedding.BgeSmallZhEmbeddingServiceImpl;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

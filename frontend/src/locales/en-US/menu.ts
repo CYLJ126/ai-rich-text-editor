@@ -83,6 +83,5 @@ export default {
   'menu.Administration.RoleManagement': 'Role Management',
   'menu.Writing': 'Writing Management',
   'menu.Writing.BasicWriting': 'Basic Writing',
-  'menu.AI.ChatManagement': 'AI Chat',
   'menu.AI.Chat': 'AI Chat Test',
 };

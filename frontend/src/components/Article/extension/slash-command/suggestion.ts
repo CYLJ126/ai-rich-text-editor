@@ -46,16 +46,6 @@ type SuggestionType = Omit<
  */
 const list: CommandSuggestionItem[] = [
   {
-    id: 'aiWriter',
-    title: i18nText('app.article.slash.aiWriter.title'),
-    description: i18nText('app.article.slash.aiWriter.description'),
-    keywords: ['ai'],
-    icon: SparklesIcon,
-    command: ({ editor, range }) => {
-      editor.chain().focus().deleteRange(range).setAiWriter().run();
-    },
-  },
-  {
     id: 'text',
     title: i18nText('app.article.slash.text.title'),
     description: i18nText('app.article.slash.text.description'),
@@ -351,7 +341,7 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
   element.style.width = 'max-content';
 };
 
-const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void,
+const getSuggestions = (onImage?: (range: Range) => void,
                         articleAi?: { enabled: () => boolean; open: (range: Range) => void },
                         articleCanvas?: (type: 'drawio' | 'mindmap', range: Range) => void,
                         articleWhiteboard?: (range: Range) => void,
@@ -361,10 +351,10 @@ const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
       const base = articleAi?.enabled() ? [{
-        ...list[0], title: 'AI 任务', keywords: ['ai', '写作', '提问'],
+        id: 'article-ai-task', title: 'AI 任务', keywords: ['ai', '写作', '提问'], icon: SparklesIcon,
         description: '在正文中提问或生成内容',
         command: ({range}: { range: Range }) => articleAi.open(range),
-      }, ...list.slice(1)] : list;
+      }, ...list] : list;
       const items: CommandSuggestionItem[] = canvasAi ? [...base, ...(['drawio', 'mindmap'] as const).map(type => ({
         id: `${type}-ai`,
         title: type === 'drawio' ? 'Draw.io AI 绘图' : '思维导图 AI 绘图',
@@ -375,7 +365,6 @@ const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void
       }))] : base;
       const filterFun = (item: CommandSuggestionItem) => {
         if (articleCanvas && item.id === 'whiteboard' && !articleWhiteboard) return false;
-        if (!includeAiWriter && item.id === 'aiWriter' && !articleAi?.enabled()) return false;
         return [item.title, ...item.keywords, ...(item.id === 'whiteboard' && articleWhiteboard ? ['手绘', '白板'] : [])].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );

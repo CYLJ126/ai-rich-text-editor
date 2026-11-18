@@ -8,9 +8,6 @@ services:
   elasticsearch-setup:
     image: ai-rich-text-editor-elasticsearch:local
 
-  content-index-init:
-    image: ai-rich-text-editor-elasticsearch:local
-
   backend:
     image: ai-rich-text-editor-backend:local
     build:

@@ -65,14 +65,13 @@ AC0 基线见 [实施记录](backend/arte-article/AC0.md)。V2.12
 
 ### 1.1 本次确定的约束
 
-1. 新建 `backend/arte-article`，Java 根包为 `com.arte.article`，参照旧功能重新设计和编码。旧 `arte-app`
-   文章代码保持原样，不先整理、迁移或包装旧实现作为新业务核心。
+1. 文章业务统一位于 `backend/arte-article`，Java 根包为 `com.arte.article`。正文、分块、检索投影、附件、画布和文章 MCP
+   由文章模块提供，app 负责可信身份、数据源、事务和通用传输装配。
 2. 模块主依赖链为 `arte-app → arte-article → arte-ai → arte-core`。`article` 可以直接使用 `core` 公共契约；`app`
    现有对下层的直接依赖可以保留。任何下层都不能反向依赖上层，不允许 `article → app` 或 `ai → article`。
 3. 不考虑历史数据迁移、旧分享规则转换、旧 ID 保留或旧文章后端 API 兼容。新后端使用独立包、Bean
    名、接口路径、表、索引和任务标识。旧后端入口与旧库表不会被新代码自动修改或删除；前端沿用现有页面，按第 5 节适配新契约。
-4. 文章相关表允许重新设计。本文选择 `arte_article_` 表前缀，避免旧文章代码仍存在时读写同一组 `arte_rt_`
-   表。旧表退役属于之后的显式部署操作，不是启动行为。
+4. 文章表统一使用 `arte_article_` 前缀，全文及语义索引使用文章模块的版本化命名空间。全新部署通过现行模块 Schema 初始化。
 5. 以最新功能质量为目标：空间归属和授权从第一批建立；版本、草稿、检索、附件、引用和 AI 采纳均有明确契约。基础写作不要求配置模型、预算、ES
    或向量服务。
 6. 本文产物为需求与设计，不新增业务代码、不执行 DDL、不变更业务数据库。实施时按本文阶段生成代码、DDL、接口文档与证据。
@@ -86,7 +85,7 @@ AC0 基线见 [实施记录](backend/arte-article/AC0.md)。V2.12
 ### 1.2 产品目标
 
 用户能够在统一文章主页浏览、筛选和检索自己在各空间中有权阅读的文章，以目录和集合组织资料；每篇文章有明确归属，编辑、分享和执行使用其实际空间。用户可选择文章、草稿、选区或集合向
-AI 提问、改写和生成内容，理解实际发送的资料及费用，并在预览和确认后将成果保存为可追溯的文章版本。
+AI 提问、改写和生成内容，理解实际发送的资料及费用，通过预览确认或显式选择快捷翻译写入操作，将成果保存为可追溯的文章版本。
 
 目标体验包括：普通写作随时可用；失败不丢草稿；并发保存不静默覆盖；搜索不暴露失权内容；AI 不越权读取、不默认修改正文；文章保存与索引、模型执行和费用结算分别反馈。
 
@@ -101,20 +100,20 @@ AI 提问、改写和生成内容，理解实际发送的资料及费用，并�
 
 ## 2. 依据与实际实现基线
 
-### 2.1 现有文章能力参考
+### 2.1 当前文章实现基线
 
-| 参考实现                                                                                                                                                                                                                                 | 可参考的功能                                                                           | 新实现的处理原则                                                                    |
-|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
-| [ArticleController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/ArticleController.java)、[ArticleServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleServiceImpl.java)              | 创建、读取、保存、历史、批量删除、排序、移动、复制、发布、摘要、搜索                   | 覆盖用户任务；业务编排、授权和事务进入新应用服务，不复制控制器内的数据库操作        |
-| [CatalogServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/CatalogServiceImpl.java)                                                                                                                               | 目录树、我的／分享／公开视图、递归复制与发布                                           | 三类视图作为内容筛选，不作为新的工作空间；目录与集合分别建模                        |
-| [PermissionValidator](backend/arte-app/src/main/java/com/arte/app/service/richtext/PermissionValidator.java)、[ShareServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ShareServiceImpl.java)                     | 读、批注、编辑、管理及用户／角色分享                                                   | 采用公共稳定主体及资源 ACL；不继承旧用户名 owner 与目录隐式授权算法                 |
-| [ArticleCommentThreadServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleCommentThreadServiceImpl.java)                                                                                                     | 线程、回复、修改、删除、解决与重新打开                                                 | 保留功能；批注独立锚点，不让批注权限修改整篇正文                                    |
-| [TiptapJsonParser](backend/arte-app/src/main/java/com/arte/app/service/richtext/TiptapJsonParser.java)、搜索策略与 Redis 索引任务                                                                                                        | 节点解析、分块、关键词／向量搜索、延迟同步                                             | 保留可用交互；解析与向量分离，数据库事件驱动版本化投影                              |
-| [RichTextFileStorageService](backend/arte-app/src/main/java/com/arte/app/service/richtext/RichTextFileStorageService.java)、[FileController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/FileController.java)    | 本地／七牛上传、图片导入、文件读取与保留                                               | 文件字节经统一受控访问；聊天附件不放入新文章控制器                                  |
-| [ArticleKnowledgeMcpTools](backend/arte-app/src/main/java/com/arte/app/mcp/ArticleKnowledgeMcpTools.java)、[ArticleAiRetrievalProvider](backend/arte-article/src/main/java/com/arte/article/application/ArticleAiRetrievalProvider.java) | 文章 MCP 查询、版本读取及受权资料检索                                                  | 通过文章应用服务与 ainew 公开端口组合，MCP 认证和传输由 app 装配                    |
-| [BasicWriting](frontend/src/pages/Writing/BasicWriting/index.tsx)、[文章主页](frontend/src/components/Article/ArticleHome.tsx)、[编辑器](frontend/src/components/Article/RichTextEditor.tsx)                                             | 主页／内容页切换、阅读／编辑、双格式、自动保存、定位、分享、批注、历史、侧栏及扩展节点 | 普通文章界面沿用；侧栏容器复用，文章 AI 基于 ainew 实现，其余组件按文章数据契约适配 |
+| 实现位置                                                                                                                                                                                                                                                                                     | 职责                           | 集成边界                                                        |
+|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|-----------------------------------------------------------------|
+| [ArticleWritingService](backend/arte-article/src/main/java/com/arte/article/application/ArticleWritingService.java)、[ArticleJdbcStore](backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleJdbcStore.java)                                                            | 创建、正式版本、私有草稿及保存 | 文章应用服务校验授权、CAS、幂等和事务                           |
+| [ArticleOrganizationService](backend/arte-article/src/main/java/com/arte/article/application/ArticleOrganizationService.java)                                                                                                                                                                | 目录、集合、文章组织和分享入口 | 使用 core 的稳定主体、空间及资源授权                            |
+| [ArticleCollaborationService](backend/arte-article/src/main/java/com/arte/article/application/ArticleCollaborationService.java)                                                                                                                                                              | 评论、协作及交付               | 文章独立锚点、附件关系和版本权限                                |
+| [TiptapJsonParser](backend/arte-article/src/main/java/com/arte/article/application/TiptapJsonParser.java)、[ArticleSemanticProjection](backend/arte-article/src/main/java/com/arte/article/application/ArticleSemanticProjection.java)                                                       | 分块、固定版本投影及向量任务   | 文章分块与本地推理解耦，嵌入调用经 ainew 的 LocalEmbeddingModel |
+| [ArticleElasticsearchIndex](backend/arte-article/src/main/java/com/arte/article/infrastructure/search/ArticleElasticsearchIndex.java)、[ArticleElasticsearchSemanticIndex](backend/arte-article/src/main/java/com/arte/article/infrastructure/search/ArticleElasticsearchSemanticIndex.java) | ES 全文、分块与向量读写        | article 维护映射和版本，app 提供通用 ES 客户端                  |
+| [ArticleAttachmentService](backend/arte-article/src/main/java/com/arte/article/application/ArticleAttachmentService.java)                                                                                                                                                                    | 上传、引用、受权读取及清理     | 文章附件关系与私有对象存储通过端口组合                          |
+| [ArticleKnowledgeMcpTools](backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java)、[ArticleAiRetrievalProvider](backend/arte-article/src/main/java/com/arte/article/application/ArticleAiRetrievalProvider.java)                                       | 文章 MCP 和受权资料供给        | app 提供认证桥接与传输，AI 执行使用 ainew                       |
+| [ArticleHome](frontend/src/components/Article/ArticleHome.tsx)、[ArticleWritingEditor](frontend/src/components/Article/ArticleWritingEditor.tsx)                                                                                                                                             | 主页、正文、侧栏、任务与采纳   | 前端使用 services/arte-article 和 services/arte-ai 的当前契约   |
 
-当前旧实现的版本锁不等同于客户端基准版本 CAS；搜索实现仍有权限 TODO，历史主要是标题／文本快照。它们是新设计要解决的问题，不作为需要保留的行为。
+具体编码和验收状态按各批记录核对；本次清理实施及验证集中记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
 
 ### 2.2 core／AI 复用矩阵
 
@@ -533,8 +532,8 @@ BasicWriting 所用扩展为基线，逐项确认，不因 Java 能反序列化�
 
 #### 6.2.2 新解析器与树编辑能力分工
 
-现有 `arte-app` 的 `TiptapJsonParser.parse` 读取 Tiptap 树、生成检索分块，并在当前实现中调用旧
-EmbeddingService。它是可参考的读取／投影代码，尚不具备安全的文章树修改契约，也不能作为新模块依赖。旧类保持原样，新模块建设以下独立能力：
+文章模块的 `TiptapJsonParser` 从正式修订生成检索分块，`ArticleSemanticProjection` 经 `ArticleEmbeddingPort` 与 `ainew`
+本地推理端口生成向量，再由文章 ES 适配器写入版本化分块索引。正文结构编辑由独立的树修改契约提供。各能力分工如下。
 
 | 新能力（设计名称）                     | 输入／输出与职责                                                                                                       |
 |----------------------------------------|------------------------------------------------------------------------------------------------------------------------|
@@ -1399,13 +1398,14 @@ user: |
 #### 10.10.10 正文 AI 快捷入口
 
 文章 AI 有两种使用模式。 **交互版**在侧栏选择任务、资料和参数，显式预览或生成，也可管理会话和调用记录。 **快捷版**
-默认开启，按本人及工作空间保存在浏览器。可在侧栏关闭或开启正文入口。两种模式使用文章实际归属空间中侧栏选定的模型及其兼容预算。
+在可编辑富文本正文中可用，无需单独开启。两种模式使用文章实际归属空间中侧栏选定的模型及其兼容预算。
 
-| 入口                | 触发与资料                                                                                                                                       | 预览和写入                                                                                                                                          |
-|---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| 选区工具菜单        | 在同一个段落或标题内选中文字，点击解读、翻译、续写、改写等可用任务即生成。快捷翻译缺少目标语言时，只要求输入该项。选区也可以作为快捷提问的资料。 | 解读和提问显示答案。翻译和改写可先修改建议再替换原选区。续写插在原选区末尾。                                                                        |
-| 斜杠菜单「AI 任务」 | 菜单首项。在普通正文段落开头、末尾或空段落唤出。输入要求后选择生成正文或提问。可展开资料设置。生成正文可选前后文，提问可附当前段落。             | 生成的正文经一次确认，作为受支持的正文块插到固定位置。提问在窗口展示回答，可继续提问或转侧栏打开同一会话。                                          |
-| `//`                | 在普通段落末尾手动键入。只取光标前的有限文本，按短文本任务执行。链接、代码、粘贴和输入法组字按编辑器的普通输入处理。                             | 增量用编辑器装饰预览。完整候选校验成功后按 `Tab` 或 `Enter` 原位采纳。须为单行，最多 160 个 Unicode 码点。按 `Esc` 收起并对尚在运行的调用发起停止。 |
+| 入口                | 触发与资料                                                                                                                                                                                                                       | 预览和写入                                                                                                                                          |
+|---------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| 选区工具菜单        | 在同一个段落或标题内选中文字，点击解读、翻译、续写、改写等可用任务即生成。目标语言沿用右侧 AI 任务「翻译」的设置，未调整时使用默认英文。选区也可以作为快捷提问的资料。                                                           | 解读和提问显示答案。翻译和改写可先修改建议再替换原选区。续写插在原选区末尾。                                                                        |
+| 翻译图标下拉        | 恢复 `text-translate` 图标，悬浮或点击展开六项操作：翻译选中内容、翻译并替换选中内容、翻译并插入选中内容、翻译本段、翻译并替换本段、翻译并插入引用。仅点击操作才执行，沿用右侧翻译目标语言、所选模型和兼容预算，不弹出中间确认。 | 查看类直接展示译文；替换类生成成功后自动替换固定选区或本段；追加类保留原文，在选区末尾追加 `（译文）`；引用类保留本段，在其后插入包含译文的引用块。 |
+| 斜杠菜单「AI 任务」 | 菜单首项。在普通正文段落开头、末尾或空段落唤出。输入要求后选择生成正文或提问。可展开资料设置。生成正文可选前后文，提问可附当前段落。                                                                                             | 生成的正文经一次确认，作为受支持的正文块插到固定位置。提问在窗口展示回答，可继续提问或转侧栏打开同一会话。                                          |
+| `//`                | 在普通段落末尾手动键入。只取光标前的有限文本，按短文本任务执行。链接、代码、粘贴和输入法组字按编辑器的普通输入处理。                                                                                                             | 增量用编辑器装饰预览。完整候选校验成功后按 `Tab` 或 `Enter` 原位采纳。须为单行，最多 160 个 Unicode 码点。按 `Esc` 收起并对尚在运行的调用发起停止。 |
 
 快捷入口执行现有模型发现、文章读取／外发、预算、任务准备和受理检查。已有可用配置时，由用户的点击、提交或显式输入 `//`
 表达执行意图。正文有未同步修改时，等待当前写入或同步当前分支后复核所选位置。资料、预算或版本校验失败时保留正文并就地报告原因。
@@ -1414,8 +1414,14 @@ user: |
 `Selection.material=INSERTION` 携带正文块标识和 UTF-16
 偏移，固定在正式修订或本人已同步的草稿上。旧选区仍为非空范围。正文写作的目标资料默认是固定位置说明，前后文按显式选择解析。行内补全的资料只包括该位置之前的有界文本。采纳时复核完整正文摘要、锚点、版本及当前权限。
 
-正文提问通过文章关联的公共会话和公共聊天预检提交。打开窗口、移动光标或查看候选只改变当前显示；正式采纳必须由插入、替换或补全接受键触发。流式预览使用
+正文提问通过文章关联的公共会话和公共聊天预检提交。打开窗口、移动光标或查看候选只改变当前显示；正式采纳由插入、替换、快捷翻译写入菜单或补全接受键触发。流式预览使用
 AI 公共事件，断流回到原调用的快照或提案读取。原键核对沿用提交与采纳的各自回执。模型超时、结果未知或提交待确认时在原记录中核对。切换文章或主动编辑影响行内建议位置时，隐藏旧预览。
+
+快捷翻译的写入菜单点击同时表达本次生成与应用意图。内部仍自动完成准备凭证、结果校验和受权采纳，不要求再次点击确认。普通扳手菜单及侧栏任务继续采用各自的提案采纳交互。后端
+`ai/adopt` 可选字段 `translationPlacement` 仅用于带固定选区的 `TRANSLATE` 任务和 `EDITOR` 保存位置，支持 `REPLACE`、
+`APPEND_INLINE`、`INSERT_QUOTE`，纳入命令摘要，无需新增表。未指定时维持当前任务行为。
+
+生成期间正文或分支有变化时保留译文并停止自动写入；失败、取消或无效结果不修改正文。应用响应不确定时核对原采纳键，不以新键重复写入。
 
 验收依次覆盖侧栏模型变更和选区即时执行、空段落插入及问答转侧栏、行内流式显示和键盘采纳。记录首个可见增量与完整候选可采纳两段耗时。权限撤回、预算不可用、写作分支冲突、重复提交、旧流增量迟到和中文输入法须分别复核。
 
@@ -1795,7 +1801,7 @@ WT01～WT08 和本文 AV76～AV82。
 | AV20  | AI UNKNOWN、停止请求、断线／重启                                                                                                           | 沿用原执行与事件恢复；不重发未知调用、不填零释放预算                                                                                                                                                                                                         | AT33                                   |
 | AV21  | 导出中失权、附件多版本引用、清理任务竞争                                                                                                   | 停止新交付；仍被历史引用的字节保留；不级联删除                                                                                                                                                                                                               | AT08、18～20                           |
 | AV22  | 人员／账号／空间切换与多节点通知                                                                                                           | 草稿、缓存、游标、调用隔离；私有正文与提示不串账号                                                                                                                                                                                                           | AT01、06、21、33                       |
-| AV23  | 依赖与旧实现隔离                                                                                                                           | article 无 app 导入；AI／core 无 article 反向导入；AI 集成采用 ainew 公开端口；文章语义索引和 MCP 环境装配独立可用；旧文章代码及表未被改写                                                                                                                   | 模块约束                               |
+| AV23  | 依赖与旧实现隔离                                                                                                                           | article 无 app 导入；AI／core 无 article 反向导入；AI 集成采用 ainew 公开端口；文章语义索引和 MCP 环境装配独立可用；文章业务、检索映射和附件实现归 article 模块                                                                                              | 模块约束                               |
 | AV24  | 空间关闭缺失 article Inspector 或任务状态未知                                                                                              | 保留阻塞和最小原因，不因空实现、超时或查询异常进入删除完成                                                                                                                                                                                                   | AT24                                   |
 | AV25  | 受限来源答案另存后扩大共享／公开                                                                                                           | 对来源传播与目标政策复核，不能删除引用标签后绕过限制                                                                                                                                                                                                         | AT12、14、31、32                       |
 | AV26  | 富文本／Markdown／媒体节点往返与导出                                                                                                       | 合法结构可恢复，损失明确预览，安全清洗不悄悄改变正文                                                                                                                                                                                                         | AT04、05、19、35                       |
