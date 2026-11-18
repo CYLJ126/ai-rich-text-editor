@@ -1,5 +1,8 @@
 # ARTE ARTICLE 需求及设计
 
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+
 版本 V2.25 · 2026-11-18 · 第二批步骤 3～6 已接入代码，步骤 7 记录本地自动化及浏览器证据，真实模型、目标
 MySQL、平板和性能验收分别保留待验项。第 28.6～28.7 节的详细契约见
 [AC11 第 9 节](backend/arte-article/AC11.md#9-第二批编码契约)。V2.23 的第 28 节定义文章画布分批范围、断网恢复和阅读体验。V2.21
@@ -100,16 +103,16 @@ AI 提问、改写和生成内容，理解实际发送的资料及费用，并�
 
 ### 2.1 现有文章能力参考
 
-| 参考实现                                                                                                                                                                                                                              | 可参考的功能                                                                           | 新实现的处理原则                                                                                 |
-|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
-| [ArticleController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/ArticleController.java)、[ArticleServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleServiceImpl.java)           | 创建、读取、保存、历史、批量删除、排序、移动、复制、发布、摘要、搜索                   | 覆盖用户任务；业务编排、授权和事务进入新应用服务，不复制控制器内的数据库操作                     |
-| [CatalogServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/CatalogServiceImpl.java)                                                                                                                            | 目录树、我的／分享／公开视图、递归复制与发布                                           | 三类视图作为内容筛选，不作为新的工作空间；目录与集合分别建模                                     |
-| [PermissionValidator](backend/arte-app/src/main/java/com/arte/app/service/richtext/PermissionValidator.java)、[ShareServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ShareServiceImpl.java)                  | 读、批注、编辑、管理及用户／角色分享                                                   | 采用公共稳定主体及资源 ACL；不继承旧用户名 owner 与目录隐式授权算法                              |
-| [ArticleCommentThreadServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleCommentThreadServiceImpl.java)                                                                                                  | 线程、回复、修改、删除、解决与重新打开                                                 | 保留功能；批注独立锚点，不让批注权限修改整篇正文                                                 |
-| [TiptapJsonParser](backend/arte-app/src/main/java/com/arte/app/service/richtext/TiptapJsonParser.java)、搜索策略与 Redis 索引任务                                                                                                     | 节点解析、分块、关键词／向量搜索、延迟同步                                             | 保留可用交互；解析与向量分离，数据库事件驱动版本化投影                                           |
-| [RichTextFileStorageService](backend/arte-app/src/main/java/com/arte/app/service/richtext/RichTextFileStorageService.java)、[FileController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/FileController.java) | 本地／七牛上传、图片导入、文件读取与保留                                               | 文件字节经统一受控访问；聊天附件不放入新文章控制器                                               |
-| [ArticleMcpTools](backend/arte-app/src/main/java/com/arte/app/mcp/ArticleMcpTools.java)、[ArticleRetrievalAugmentationAdvisor](backend/arte-app/src/main/java/com/arte/app/advisor/ArticleRetrievalAugmentationAdvisor.java)          | MCP 读取、文章资料检索、单篇全文问答                                                   | 使用新 AI 执行链与文章公开端口，所有入口共享资源授权                                             |
-| [BasicWriting](frontend/src/pages/Writing/BasicWriting/index.tsx)、[文章主页](frontend/src/components/Article/ArticleHome.tsx)、[编辑器](frontend/src/components/Article/RichTextEditor.tsx)                                          | 主页／内容页切换、阅读／编辑、双格式、自动保存、定位、分享、批注、历史、侧栏及扩展节点 | 普通文章界面沿用；侧栏容器复用，原 AI Chat Tab 内容基于 ainew 全新实现，其余组件按新数据契约适配 |
+| 参考实现                                                                                                                                                                                                                                 | 可参考的功能                                                                           | 新实现的处理原则                                                                    |
+|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| [ArticleController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/ArticleController.java)、[ArticleServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleServiceImpl.java)              | 创建、读取、保存、历史、批量删除、排序、移动、复制、发布、摘要、搜索                   | 覆盖用户任务；业务编排、授权和事务进入新应用服务，不复制控制器内的数据库操作        |
+| [CatalogServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/CatalogServiceImpl.java)                                                                                                                               | 目录树、我的／分享／公开视图、递归复制与发布                                           | 三类视图作为内容筛选，不作为新的工作空间；目录与集合分别建模                        |
+| [PermissionValidator](backend/arte-app/src/main/java/com/arte/app/service/richtext/PermissionValidator.java)、[ShareServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ShareServiceImpl.java)                     | 读、批注、编辑、管理及用户／角色分享                                                   | 采用公共稳定主体及资源 ACL；不继承旧用户名 owner 与目录隐式授权算法                 |
+| [ArticleCommentThreadServiceImpl](backend/arte-app/src/main/java/com/arte/app/service/richtext/ArticleCommentThreadServiceImpl.java)                                                                                                     | 线程、回复、修改、删除、解决与重新打开                                                 | 保留功能；批注独立锚点，不让批注权限修改整篇正文                                    |
+| [TiptapJsonParser](backend/arte-app/src/main/java/com/arte/app/service/richtext/TiptapJsonParser.java)、搜索策略与 Redis 索引任务                                                                                                        | 节点解析、分块、关键词／向量搜索、延迟同步                                             | 保留可用交互；解析与向量分离，数据库事件驱动版本化投影                              |
+| [RichTextFileStorageService](backend/arte-app/src/main/java/com/arte/app/service/richtext/RichTextFileStorageService.java)、[FileController](backend/arte-app/src/main/java/com/arte/app/web/controller/richtext/FileController.java)    | 本地／七牛上传、图片导入、文件读取与保留                                               | 文件字节经统一受控访问；聊天附件不放入新文章控制器                                  |
+| [ArticleKnowledgeMcpTools](backend/arte-app/src/main/java/com/arte/app/mcp/ArticleKnowledgeMcpTools.java)、[ArticleAiRetrievalProvider](backend/arte-article/src/main/java/com/arte/article/application/ArticleAiRetrievalProvider.java) | 文章 MCP 查询、版本读取及受权资料检索                                                  | 通过文章应用服务与 ainew 公开端口组合，MCP 认证和传输由 app 装配                    |
+| [BasicWriting](frontend/src/pages/Writing/BasicWriting/index.tsx)、[文章主页](frontend/src/components/Article/ArticleHome.tsx)、[编辑器](frontend/src/components/Article/RichTextEditor.tsx)                                             | 主页／内容页切换、阅读／编辑、双格式、自动保存、定位、分享、批注、历史、侧栏及扩展节点 | 普通文章界面沿用；侧栏容器复用，文章 AI 基于 ainew 实现，其余组件按文章数据契约适配 |
 
 当前旧实现的版本锁不等同于客户端基准版本 CAS；搜索实现仍有权限 TODO，历史主要是标题／文本快照。它们是新设计要解决的问题，不作为需要保留的行为。
 
@@ -265,20 +268,20 @@ core 公共授权；
 
 `frontend/src/pages/Writing/BasicWriting/index.tsx` 是正式的文章功能承载页，继续使用其 `ArticleHome`／`RichTextEditor`
 视图切换、Splitter 主从布局、RightSidebar 侧栏及已有弹窗交互。现有 `index.less`、编辑器节点渲染、工具栏、快捷键、阅读／编辑模式、分屏和响应式样式优先复用。
-**原 AI Chat Tab 为明确例外：保留承载位置，内容、状态和交互基于 ainew 重新实现，不要求兼容旧聊天界面。**
+**文章 AI 位于现有侧栏容器，内容、状态和交互基于 `ainew` 的公开契约与共享组件实现。**
 
-| 现有页面／组件                              | 保留内容                                                             | 接入新模块时的必要调整                                                                                           |
-|---------------------------------------------|----------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| BasicWriting 页面容器                       | 菜单入口、主页／内容页切换、返回主页、分栏与侧栏、选中文章和定位联动 | 区分主页查询范围与所选文章实际 scope，接入稳定主体、统一草稿保护和数据边界；清理旧 AI 运行上下文耦合             |
-| ArticleHome                                 | 成熟主页展示、卡片／列表、最近内容及打开文章的操作                   | 默认汇总所有授权空间的可读文章，空间仅为可选筛选；接入服务端全局分页、真实阅读记录和资源权限，不重新设计主页布局 |
-| RichTextEditor／RichTextArea／RawTextArea   | 阅读／编辑、富文本／Markdown、工具栏、扩展节点、搜索替换、滚动定位   | 通过内容适配器接规范 Schema；接入私有草稿、正式保存 CAS 与明确冲突；保留成熟编辑行为                             |
-| CatalogTreeSidebar／SpaceTree               | 树形导航、展开／选择、拖动与上下文操作的交互形态                     | 将旧“我的／共享／公共”分类与真实 workspace 分开，目录／集合分别取数；新共享不采用旧隐式继承                      |
-| TableOfContents／ArticleTags 等             | 大纲、标签和属性展示                                                 | 接入稳定节点 ID、受权元信息与新更新命令；标签树、选择与保存见第 7.7 节                                           |
-| ArticleHistoryPanel／ArticleHistoryCompare  | 历史列表、版本选择与比较的交互                                       | 使用完整 revision，区分正文版本与资源 CAS 版本，补历史恢复与冲突提示                                             |
-| CommentsPanel／批注扩展                     | 线程、回复、解决、点击定位及侧栏联动                                 | 将整篇 JSON 批注标记更新替换为独立锚点命令，不要求重做评论面板                                                   |
-| ShareSettingModal／发布和目录选择弹窗       | 弹窗布局、目标选择及显式确认的操作习惯                               | 接入 core ACL、稳定主体、逐项回执及公开版本设置，修正旧目录继承语义                                              |
-| 原 AI Chat Tab／ChattingSider／ChatProvider | 仅保留现有侧栏容器与进入文章 AI 的位置                               | 新建 ainew 文章面板，重新设计内容与状态，移除该页面对旧聊天 Provider／实例的运行依赖，不做旧界面换接口式适配     |
-| WritingManager／FloatingQuickActions        | 可继续复用写作动作入口、选区浮动操作等成熟交互                       | 将动作投递到新文章 AI 面板及新提案／结构化编辑流程；不继续调用旧模型服务，不要求保留旧 AI 结果展示               |
+| 现有页面／组件                             | 保留内容                                                             | 接入新模块时的必要调整                                                                                           |
+|--------------------------------------------|----------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| BasicWriting 页面容器                      | 菜单入口、主页／内容页切换、返回主页、分栏与侧栏、选中文章和定位联动 | 区分主页查询范围与所选文章实际 scope，接入稳定主体、统一草稿保护和数据边界；文章和 AI 运行上下文按各自契约管理   |
+| ArticleHome                                | 成熟主页展示、卡片／列表、最近内容及打开文章的操作                   | 默认汇总所有授权空间的可读文章，空间仅为可选筛选；接入服务端全局分页、真实阅读记录和资源权限，不重新设计主页布局 |
+| RichTextEditor／RichTextArea／RawTextArea  | 阅读／编辑、富文本／Markdown、工具栏、扩展节点、搜索替换、滚动定位   | 通过内容适配器接规范 Schema；接入私有草稿、正式保存 CAS 与明确冲突；保留成熟编辑行为                             |
+| CatalogTreeSidebar／SpaceTree              | 树形导航、展开／选择、拖动与上下文操作的交互形态                     | 将旧“我的／共享／公共”分类与真实 workspace 分开，目录／集合分别取数；新共享不采用旧隐式继承                      |
+| TableOfContents／ArticleTags 等            | 大纲、标签和属性展示                                                 | 接入稳定节点 ID、受权元信息与新更新命令；标签树、选择与保存见第 7.7 节                                           |
+| ArticleHistoryPanel／ArticleHistoryCompare | 历史列表、版本选择与比较的交互                                       | 使用完整 revision，区分正文版本与资源 CAS 版本，补历史恢复与冲突提示                                             |
+| CommentsPanel／批注扩展                    | 线程、回复、解决、点击定位及侧栏联动                                 | 将整篇 JSON 批注标记更新替换为独立锚点命令，不要求重做评论面板                                                   |
+| ShareSettingModal／发布和目录选择弹窗      | 弹窗布局、目标选择及显式确认的操作习惯                               | 接入 core ACL、稳定主体、逐项回执及公开版本设置，修正旧目录继承语义                                              |
+| 文章 AI 侧栏                               | 侧栏容器与进入文章 AI 的位置                                         | 基于 ainew 公开契约、共享会话视图和发送控制实现文章面板                                                          |
+| WritingManager／FloatingQuickActions       | 可继续复用写作动作入口、选区浮动操作等成熟交互                       | 将动作投递到文章 AI 面板及提案／结构化编辑流程，结果通过任务、预览与采纳契约处理                                 |
 
 本表的“保留”是页面、组件与交互资产复用，不要求旧请求字段、全局状态实现或 AI Provider
 原样不动。新数据契约改变处应集中适配，避免为复用组件在后端重新暴露旧的不安全更新接口。
@@ -297,8 +300,8 @@ core 公共授权；
 - 区分 `articleVersion`、`revisionNo`、`draftRevision`、ACL／线程版本；不将所有新版本映射成一个含义不明的旧 `rowVersion`
   。保留保存指示器样式，扩展其状态语义，不能以 WebSocket 通知替代正式保存回执。
 - 替换现有 `/arte/webSocket/article-version` 连接适配，保留“远端有更新，用户选择重读”的提示交互；不得仅因修改人用户名与本人相同便认定本标签已保存最新内容。
-- 当前页面对旧 ChatProvider／ChattingSider 的运行依赖由全新文章 AI 容器替代；身份读取从可信登录／稳定主体桥接取得，不为了获取
-  currentUser 而继续包裹旧 ChatProvider。旧聊天模型配置、会话状态、消息对象和缓存不转换后灌入 ainew；新面板使用新的明确契约。
+- 文章 AI 容器通过可信登录／稳定主体桥接读取身份，通过 `ainew` 公开契约加载模型配置、会话、消息和执行状态；缓存按主体、文章实际
+  scope 和会话隔离。
 
 #### 5.0.2 前端实施边界
 
@@ -375,8 +378,7 @@ articleVersion 做 CAS。确认前继续编辑的内容采用确认时的当前�
 
 ### 5.3 基于 ainew 全新实现文章 AI 侧栏
 
-旧 AI Chat Tab 不作为保留资产。新面板暂称“文章 AI”，作为 BasicWriting 现有 RightSidebar 中的全新内容组件实现；不直接嵌入整个
-ChatNew 页面，不保留旧 ChattingSider 的 Provider、消息格式、模型配置、调用入口或旧聊天历史恢复逻辑。
+面板名称为“文章 AI”，作为 BasicWriting 的 RightSidebar 内容组件实现，复用 `ainew` 会话视图、消息展示、发送控制及恢复契约，通过文章适配层提供资料与任务上下文。
 
 会话列表、消息列表和输入区使用与 ChatNew
 相同的组件。文章侧在声明组件时提供文章范围的受权目录、导航回调、已应用的顶部模型、隐藏输入区模型下拉的选项、本轮资料选择及提案操作。助手、工具、消息历史、发送和恢复使用共享组件的相同行为。组件配置和公共契约以 [聊天界面 §5.8.1～§5.8.4](ARTE%20AI%20聊天界面需求及设计.md#581-共享会话目录消息和输入区)
@@ -446,8 +448,7 @@ Tool Chat 的首发边界见 §10.4。
   ainew
   处理，不隐式停止、改目标或把旧回答插入新文章。返回后可读取原任务。
 - 收起 Tab、切换侧栏或改变屏幕宽度不取消已受理调用、不清除待确认命令、不重建重复发送。桌面侧栏与手机抽屉只挂载一个执行容器；多个浏览器标签仍由后端会话版本和幂等保障竞争安全。
-- 旧消息／旧模型配置不作迁移或运行兼容。缺少模型、预算或文章资源上下文扩展时显示具体准备／不可用状态；普通文章写作仍可用，不能回退调用旧
-  AI 链路。
+- 模型、预算或文章资源上下文扩展缺失时显示具体准备／不可用状态，保留用户输入；AI 入口通过 `ainew` 公开契约执行，普通文章写作独立提供。
 
 新版侧栏须通过 §10.4 的资源上下文、结果及单轮配置契约，并按 §16、§17 联合验收后开放。
 
@@ -763,7 +764,7 @@ comment。本人可编辑自己的有效评论；管理删除、解决／重开�
    URL 直接转发。
 6. 版本、草稿、提案、公开快照和仍有效的免登录链接引用均参与保留判断。删除当前正文中的图片不立即删字节；无引用临时上传按明确宽限期清理，物理清理须有可审计任务。
 
-文件字节可复用统一基础设施，但文章附件关系属于文章模块；新文章代码不接管旧聊天附件表。重复字节去重限定租户且不向客户端暴露其他用户是否上传过相同文件。
+文件字节复用统一基础设施，文章附件关系由文章模块独立维护，并通过受权资源引用参与 AI 任务。重复字节去重限定租户且不向客户端暴露其他用户是否上传过相同文件。
 
 关联附件下载以“当前可读的文章版本／本人草稿 + 真实 attachment_link + 同 scope 的 READY 字节”为完整授权路径，不能要求所有文章读者再获取上传者私有附件的独立
 read grant，也不能允许一个独立附件 grant 绕过文章失权。独立上传管理与经文章引用读取是两个显式入口，客户端伪造
@@ -901,7 +902,7 @@ total。公开搜索投影按发布代次更新，结果交付前核对当前有
 |--------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | 文章、草稿、选区、集合、原文权限、实际资料解析、修改提案、正文版本及采纳 | 模型／助手／动作固定定义、上下文快照、执行准入、Invocation／Attempt、Tool Run、预算、派发、停止、结果及事件恢复 | 稳定身份、空间／成员／政策、通用 ACL、门控与事务、环境装配 |
 
-新代码只使用 `com.arte.ainew` 链路，不调用旧 `BackEndChatService`、旧 EmbeddingService 或旧 RAG Advisor。文章业务不直接访问
+AI 执行统一使用 `com.arte.ainew` 公开契约；文章资料检索、向量生成与 MCP 通过职责明确的端口及环境适配装配。文章业务不直接访问
 AI 内部 Mapper、运行时数据库表、供应商 SDK 或 Gateway；AI 不直接查询文章表。
 
 模型须已发布、在执行空间启用且当前用户有使用资格，预算须由用户按现有流程准备并与任务费率兼容。查看模型目录、打开文章、选择助手或执行预检均不自动创建账户、扩大额度或修改空间配置；模型准备、账户准备、工具审批、外发确认与实际执行分别反馈。
@@ -1277,7 +1278,8 @@ JSON 转义。结果样本覆盖坏 JSON、分析混入 `text`
 ID 隔离。模型在后台执行期间，前端按回执和结果状态控制按钮，用户可以离开并恢复。服务端将文章选区固定、授权快照、操作登记和采纳的
 JDBC 工作放在有界调度及各自短事务中，通过 `Mono` 串接 `ainew` 服务。文章事务结束后才跨服务调用模型受理，异步期间凭可信执行上下文传递身份，采纳在新事务中复核当前权限和基准。
 
-文章需验证新版与旧任务并行、已切换预设时恢复旧调用、不同浏览器标签的迟到结果隔离、采纳冲突与撤销、旧聊天和普通正文保存回归。数据变更以
+文章需验证不同任务并行、切换预设后按原快照恢复已受理调用、不同浏览器标签的迟到结果隔离、采纳冲突与撤销，以及 ainew
+聊天和普通正文保存回归。数据变更以
 `plan_json`
 的兼容追加字段为优先，执行计划快照、配置作用域、错误事实与回执遵循 [AI TOOL 的契约与异步边界](ARTE%20AI%20TOOL%20需求及设计.md#176-对外契约异步边界与兼容)。
 
@@ -1754,8 +1756,8 @@ WT01～WT08 和本文 AV76～AV82。
 - **arte-article**：文章业务、专用存储与适配、HTTP、领域检查器、AI 组合和测试。接入公共标签资源适配，负责文章授权、文章版本和搜索投影。
 - **arte-app**：只新增或调整 Maven／启动装配、可信身份／环境桥接、必要公共 Schema 与资源提供者注册、模块就绪及新路由安全配置。不得修改旧文章
   Controller／Service／Mapper 使其成为新实现依赖。
-- **frontend**：沿用 BasicWriting、ArticleHome、RichTextEditor、侧栏容器和其他成熟弹窗／扩展；原 AI Chat Tab 内容基于 ainew
-  全新实现，移除本页面旧 ChattingSider／ChatProvider 运行依赖。新增文章服务与组合层，重构必要的
+- **frontend**：沿用 BasicWriting、ArticleHome、RichTextEditor、侧栏容器和其他成熟弹窗／扩展；文章 AI 基于 ainew
+  公开契约和共享组件实现。维护文章服务与组合层，适配必要的
   Store、ID／版本类型和权限；新旧内容／草稿不可混存。
 
 ### 16.2 安装与数据策略
@@ -1793,12 +1795,12 @@ WT01～WT08 和本文 AV76～AV82。
 | AV20  | AI UNKNOWN、停止请求、断线／重启                                                                                                           | 沿用原执行与事件恢复；不重发未知调用、不填零释放预算                                                                                                                                                                                                         | AT33                                   |
 | AV21  | 导出中失权、附件多版本引用、清理任务竞争                                                                                                   | 停止新交付；仍被历史引用的字节保留；不级联删除                                                                                                                                                                                                               | AT08、18～20                           |
 | AV22  | 人员／账号／空间切换与多节点通知                                                                                                           | 草稿、缓存、游标、调用隔离；私有正文与提示不串账号                                                                                                                                                                                                           | AT01、06、21、33                       |
-| AV23  | 依赖与旧实现隔离                                                                                                                           | article 无 app／旧 AI 导入；AI／core 无 article 反向导入；旧文章代码及表未被改写                                                                                                                                                                             | 模块约束                               |
+| AV23  | 依赖与旧实现隔离                                                                                                                           | article 无 app 导入；AI／core 无 article 反向导入；AI 集成采用 ainew 公开端口；文章语义索引和 MCP 环境装配独立可用；旧文章代码及表未被改写                                                                                                                   | 模块约束                               |
 | AV24  | 空间关闭缺失 article Inspector 或任务状态未知                                                                                              | 保留阻塞和最小原因，不因空实现、超时或查询异常进入删除完成                                                                                                                                                                                                   | AT24                                   |
 | AV25  | 受限来源答案另存后扩大共享／公开                                                                                                           | 对来源传播与目标政策复核，不能删除引用标签后绕过限制                                                                                                                                                                                                         | AT12、14、31、32                       |
 | AV26  | 富文本／Markdown／媒体节点往返与导出                                                                                                       | 合法结构可恢复，损失明确预览，安全清洗不悄悄改变正文                                                                                                                                                                                                         | AT04、05、19、35                       |
 | AV27  | 现有 BasicWriting 主页／内容页接入新模块                                                                                                   | 原菜单入口、主页展示、打开／返回、分栏、侧栏容器、工具栏、快捷键、阅读／编辑、章节定位、历史比较、评论、分享及窄屏交互可用；普通文章页面沿用，AI Chat Tab 按新设计重建                                                                                       | 前端复用约束、AT03～05、10～15、21、38 |
-| AV28  | 字符串 ID、scope、版本与新 AI 状态适配                                                                                                     | UUID 不被 Number 转换；不同账号／空间／标签不串内容；新保存与原键恢复正确；新接口失败不回退旧后端；旧 AI 配置不进入新执行                                                                                                                                    | 前端适配约束、AT01、06～08、27～34     |
+| AV28  | 字符串 ID、scope、版本与新 AI 状态适配                                                                                                     | UUID 不被 Number 转换；不同账号／空间／标签不串内容；新保存与原键恢复正确；接口失败保留输入并反馈原因；AI 执行只使用当前已验证的模型、助手、工具及预算配置                                                                                                   | 前端适配约束、AT01、06～08、27～34     |
 | AV29  | AI 文本／Markdown／节点片段转换为文章结构                                                                                                  | 转换结果可由现有 Tiptap 实际 Schema 解析、渲染、编辑和再序列化；格式选择明确；未知节点／非法嵌套拒绝                                                                                                                                                         | AT04、05、31、37                       |
 | AV30  | 本地工具在章节／选区插入、替换或删除                                                                                                       | 未选节点、marks、attrs 及稳定 ID 保留；目标摘要不符拒绝；一份计划的操作不部分提交                                                                                                                                                                            | AT31、34、37                           |
 | AV31  | 工具应用时出现本地编辑、并发保存或响应丢失                                                                                                 | 不用 setContent 覆盖新编辑；旧基准 CAS 失败；原键恢复不重复插入；保存与索引状态分别反馈                                                                                                                                                                      | AT07、21、33、37                       |
@@ -1806,7 +1808,7 @@ WT01～WT08 和本文 AV76～AV82。
 | AV33  | 首页不选空间、切换全局空间或添加空间过滤                                                                                                   | 默认统一显示所有有权空间中的可读文章；全局空间切换不隐式限制列表；选定过滤后只返回匹配项；空间成员身份不暴露他人私有文章                                                                                                                                     | AT01、11、16                           |
 | AV34  | 多空间全局分页，范围超过 100 个或多数候选无权                                                                                              | 按统一排序连续返回可见项，不拼接逐空间首屏、不截断前 100 空间、不因预取跳过可见记录、不暴露未授权 total；扫描预算耗尽可继续                                                                                                                                  | AT01、11、16                           |
 | AV35  | 从聚合主页打开非当前空间文章并编辑／执行 AI                                                                                                | 不要求切换全局空间；详情、草稿、保存、附件和 AI 使用文章实际 scope；返回首页保留筛选；新建明确选择目标                                                                                                                                                       | AT01、06、07、27、33                   |
-| AV36  | 验证新版 AI 侧栏的布局、导航及组件复用                                                                                                     | 模型在首行，第二行依次为写作任务、会话列表、会话配置、消息列表。复用 ChatNew 会话行与消息历史，通过受权文章会话数据源调用 ainew。覆盖单击、双击、键盘、触屏和创建后跳转。旧聊天 Provider 及旧 API 无调用。                                                   | AT38                                   |
+| AV36  | 验证新版 AI 侧栏的布局、导航及组件复用                                                                                                     | 模型在首行，第二行依次为写作任务、会话列表、会话配置、消息列表。复用 ChatNew 会话行与消息历史，通过受权文章会话数据源调用 ainew。覆盖单击、双击、键盘、触屏和创建后跳转。会话与发送均通过 ainew 公开契约完成。                                               | AT38                                   |
 | AV37  | 切换文章、页签、会话，多浏览器标签及响应式切换                                                                                             | 原调用继续且可恢复，输入、资料、单轮选择和提案按作用域隔离。桌面与窄屏共用一个执行容器。迟到结果不应用到其他会话或文章。                                                                                                                                     | AT27、31、33、38                       |
 | AV38  | 单轮助手和工具的继承、停用、替换与同轮使用                                                                                                 | 默认助手 A 和工具 X；分别覆盖仅换助手、仅换工具、显式空值、默认项为空，以及助手与工具实际同轮完成。核对真实报文、精确版本、工具步骤、审批、费用、原键恢复和撤权。配置改变后，原调用仍按原有效配置查询；普通文本重新生成保留原有效配置。                      | AT27～29、33、38                       |
 | AV39  | 默认自动保存、显式私有分支、命名版本与公开发布                                                                                             | 授权读者看到已保存正文。私有分支仅本人可见。固定发布与审阅各自绑定已确认 revision。历史折叠保留被引用版本。                                                                                                                                                  | AT06～08、14、39                       |
@@ -2505,30 +2507,30 @@ AC3、AC11 基础表及 AC11 B2 增量脚本；AI 还依赖既有执行、模型
 
 此表用于功能验收，旧方法名只是参考，不要求新代码兼容旧接口。
 
-| 旧功能／入口                                               | 新方案对应                                                 | 明确调整                                                                                              |
-|------------------------------------------------------------|------------------------------------------------------------|-------------------------------------------------------------------------------------------------------|
-| getArticleById／getEditorArticleById／getArticle           | ArticleQueryService 的受权详情与固定版本                   | 不再存在“绕过拦截器后由调用者自行记得补鉴权”的公开服务                                                |
-| addArticle／updateArticle                                  | 创建与正式保存命令、私有草稿                               | 统一规范正文、版本 CAS、幂等及原子初始 ACL；短文可保存                                                |
-| listHistory／getHistoryById                                | 完整 revision 查询、比较与恢复                             | 具备结构／附件引用的快照，不只保存标题和纯文本                                                        |
-| deleteArticle／batchDeleteArticles                         | 回收站命令与逐项任务                                       | 不立即删除历史、来源或字节；不由控制器分步清理分享                                                    |
-| listArticles／listRecentAccessibleArticles                 | 跨全部授权空间的主页列表与真实本人阅读记录，可选空间过滤   | 不受全局当前空间限制；“最近阅读”不再仅按最近更新时间推算；逐篇元信息同样受权                          |
-| listByCatalog／moveToCatalog／batchMove／reorderArticles   | 目录位置及显式排序命令                                     | 移动不改变 owner／公开状态，不隐式合并目录授权                                                        |
-| listCatalogs／add／update／delete／reorder                 | 新 Folder 模型及服务                                       | 目录与集合、工作空间分离；空目录删除与非空影响预览明确                                                |
-| listSpaceCatalogs                                          | 统一主页的我的／共享／公开视图及受权目录导航，空间可选过滤 | 三类分类不是三个工作空间；主页跨空间浏览，具体资源仍有真实 scope 与独立权限                           |
-| share／unshare／listShares／leave                          | core ACL + 来源化批量任务                                  | 用户名／全局 RBAC 角色改为稳定主体／明确空间角色；退出只作用于具体来源                                |
-| copyToMySpace／目录深复制                                  | 同空间新私有副本、公开快照另存到明确目标空间               | 不复制原权限和执行 owner；私有通用跨空间复制属于后续范围                                              |
-| togglePublic／publishToPublic                              | Publication 固定发布、一键更新、单篇跟随与撤回             | 不把原文移动到公共目录或用单一布尔值直接公开附件                                                      |
-| 评论线程、回复、修改、删除、解决与重开                     | ArticleCommentService                                      | 独立锚点和版本；普通读者可读受权评论，批注者不能改正文                                                |
-| updateArticleCommentMarks                                  | 前端渲染评论锚点与受限重定位                               | 不再提交整篇正文 JSON 来改批注标记                                                                    |
-| generateArticleSummary／saveArticleSummary／SectionSummary | 固定 AI 摘要提案、普通元信息保存与版本化章节摘要           | AI 生成不直写；保存复用文章权限、版本和采纳事务，不只校验菜单权限                                     |
-| searchArticlesChunks／混合搜索                             | ArticleSearchService + 语义供给适配                        | 当前授权后返回，分块、向量与正式版本关联，不将 ES 当权限权威                                          |
-| rebuildEsIndex                                             | 分范围、有进度、可恢复的管理任务                           | 独立管理授权，禁止匿名重建全库                                                                        |
-| uploadImage／uploadFile／importImage／readText／deleteFile | 票据、校验、引用、受权下载和对象生命周期                   | 对象身份替代任意 URL；私有字节不映射公开静态路径                                                      |
-| uploadChatImage                                            | 由 AI／聊天附件原有边界负责                                | 新文章模块不承担聊天会话附件管理；文章附图使用文章附件关系                                            |
-| 版本 WebSocket                                             | 新命名空间的受权变更通知                                   | 跨实例唤醒回读、长连接撤权、游标恢复；不替代保存回执或实时协作协议                                    |
-| 旧 RAG Advisor／ArticleMcpTools                            | 新资源上下文适配、动作／聊天组合、受控 Tool／MCP           | 不复用旧 AI SDK 调用，不绕过新 AI 预算／恢复，也不绕过文章 Query／Command                             |
-| 文章侧栏旧 AI Chat Tab／ChattingSider                      | 基于 ainew 全新实现的文章 AI 面板                          | 仅保留侧栏承载位置，不保留旧聊天 UI／Provider／消息与模型状态；对话、工具、恢复及提案采纳按新设计实现 |
-| 富文本扩展与画布 AI                                        | 新格式 Schema、兼容渲染器、受支持节点提案                  | 保留编辑任务；AI 输出先验证、预览，未知媒体能力不伪装成功                                             |
+| 旧功能／入口                                               | 新方案对应                                                 | 明确调整                                                                     |
+|------------------------------------------------------------|------------------------------------------------------------|------------------------------------------------------------------------------|
+| getArticleById／getEditorArticleById／getArticle           | ArticleQueryService 的受权详情与固定版本                   | 不再存在“绕过拦截器后由调用者自行记得补鉴权”的公开服务                       |
+| addArticle／updateArticle                                  | 创建与正式保存命令、私有草稿                               | 统一规范正文、版本 CAS、幂等及原子初始 ACL；短文可保存                       |
+| listHistory／getHistoryById                                | 完整 revision 查询、比较与恢复                             | 具备结构／附件引用的快照，不只保存标题和纯文本                               |
+| deleteArticle／batchDeleteArticles                         | 回收站命令与逐项任务                                       | 不立即删除历史、来源或字节；不由控制器分步清理分享                           |
+| listArticles／listRecentAccessibleArticles                 | 跨全部授权空间的主页列表与真实本人阅读记录，可选空间过滤   | 不受全局当前空间限制；“最近阅读”不再仅按最近更新时间推算；逐篇元信息同样受权 |
+| listByCatalog／moveToCatalog／batchMove／reorderArticles   | 目录位置及显式排序命令                                     | 移动不改变 owner／公开状态，不隐式合并目录授权                               |
+| listCatalogs／add／update／delete／reorder                 | 新 Folder 模型及服务                                       | 目录与集合、工作空间分离；空目录删除与非空影响预览明确                       |
+| listSpaceCatalogs                                          | 统一主页的我的／共享／公开视图及受权目录导航，空间可选过滤 | 三类分类不是三个工作空间；主页跨空间浏览，具体资源仍有真实 scope 与独立权限  |
+| share／unshare／listShares／leave                          | core ACL + 来源化批量任务                                  | 用户名／全局 RBAC 角色改为稳定主体／明确空间角色；退出只作用于具体来源       |
+| copyToMySpace／目录深复制                                  | 同空间新私有副本、公开快照另存到明确目标空间               | 不复制原权限和执行 owner；私有通用跨空间复制属于后续范围                     |
+| togglePublic／publishToPublic                              | Publication 固定发布、一键更新、单篇跟随与撤回             | 不把原文移动到公共目录或用单一布尔值直接公开附件                             |
+| 评论线程、回复、修改、删除、解决与重开                     | ArticleCommentService                                      | 独立锚点和版本；普通读者可读受权评论，批注者不能改正文                       |
+| updateArticleCommentMarks                                  | 前端渲染评论锚点与受限重定位                               | 不再提交整篇正文 JSON 来改批注标记                                           |
+| generateArticleSummary／saveArticleSummary／SectionSummary | 固定 AI 摘要提案、普通元信息保存与版本化章节摘要           | AI 生成不直写；保存复用文章权限、版本和采纳事务，不只校验菜单权限            |
+| searchArticlesChunks／混合搜索                             | ArticleSearchService + 语义供给适配                        | 当前授权后返回，分块、向量与正式版本关联，不将 ES 当权限权威                 |
+| rebuildEsIndex                                             | 分范围、有进度、可恢复的管理任务                           | 独立管理授权，禁止匿名重建全库                                               |
+| uploadImage／uploadFile／importImage／readText／deleteFile | 票据、校验、引用、受权下载和对象生命周期                   | 对象身份替代任意 URL；私有字节不映射公开静态路径                             |
+| AI 任务中的图片资料                                        | 当前任务声明支持的附件及资料引用契约                       | 文章附图使用文章附件关系，图片能否参与 AI 执行由 ainew 能力与任务契约决定    |
+| 版本 WebSocket                                             | 新命名空间的受权变更通知                                   | 跨实例唤醒回读、长连接撤权、游标恢复；不替代保存回执或实时协作协议           |
+| 文章资料检索与 MCP                                         | 资源上下文适配、动作／聊天组合、受控 Tool／MCP             | 资料读取经文章 Query／Command 与授权，AI 执行采用 ainew 预算及恢复契约       |
+| 文章 AI 侧栏                                               | 基于 ainew 的文章 AI 面板                                  | 复用侧栏容器与共享组件，对话、工具、恢复及提案采纳按本文契约实现             |
+| 富文本扩展与画布 AI                                        | 新格式 Schema、兼容渲染器、受支持节点提案                  | 保留编辑任务；AI 输出先验证、预览，未知媒体能力不伪装成功                    |
 
 本文初始版本将全部 AC 批次登记为待实施，后续状态按各批交付记录、实际测试和用户确认更新。V2.25 中 AC11 第一批已有用户功能完成确认，第二批步骤
 3～6 已编码；自动化与真实环境验收范围见 AC11 第 9.14 节。其他批次按各自记录核对。

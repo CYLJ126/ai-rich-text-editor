@@ -1,12 +1,15 @@
 # ARTE AI 会话列表需求及设计
 
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+
 > 版本：V1.22；更新日期：2026-11-06。
 > 状态：三阶段编码及布局／真实目录操作验证已完成；真实HTTP和MySQL分层基线已记录。供应商回复超时，完整模型链路及生产容量验收仍未通过／未完成；置顶橙色／普通绿色
 > Avatar 与标题、摘要独立展示已确认为当前规则。
 > 搜索增量：需求已启动，详细方案为[会话搜索设计](ARTE%20AI%20会话搜索需求及设计.md) V0.11，双入口、按消息展示、IK、groupIds
 > 空值及归档排除规则已确认；新增归档可取消及内部接口／默认空查询实现约定；S1～S5
 > 已编码并完成阶段验证；页面已接入双入口，后端查询仍默认关闭，未部署；其余数值以专项标注为准。
-> 对象：新版 `/AI/ChatNew` 会话栏及关联的三栏布局、右栏工作空间／会话设置；旧 `/AI/ChatManagement` 仅作布局参考。
+> 对象：`/AI/ChatNew` 会话栏及关联的三栏布局、右栏工作空间／会话设置，以及文章入口复用的会话视图。
 
 ## 1. 文档职责与依据
 
@@ -61,20 +64,20 @@ ES 主存储。
 
 ### 2.2 开发前基线（2026-10-14 定向核对）
 
-| 当前能力         | 证据与限制                                                                                                  | 本批影响                                                                                           |
-|------------------|-------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
-| 新页布局         | ChatNew 已有 Splitter，左约 260px、右约 320px，读取浏览器布局偏好，窄屏用 Drawer                            | 改为默认展开的三栏，宽度与收起状态不再由旧偏好覆盖初始要求；去除本批侧栏抽屉；窄屏自动收起右侧边栏 |
-| 参考旧页         | ChatManagement 左右默认均 300px、受控水平 Splitter、onResize／onCollapse、折叠前宽度引用、右侧 RightSidebar | 参考布局和收起机制，不使用旧服务、Context、模型或实体                                              |
-| DynamicIcon      | 项目实际组件为 `MyDynamicIcon`，由 `components/DynamicIcon` 导出；支持 iconName、size、color、withBg        | 可别名为 DynamicIcon 使用，不新造一套图标组件                                                      |
-| 公共工作空间     | WorkspacePicker 目前把目录／设置包在 Drawer；底层共享 hook、scope 与切换保护已有                            | 复用底层逻辑，拆分紧凑选择入口与右侧 Tab 内容，不能把 Drawer 原样嵌入 Tab                          |
-| 创建／详情／历史 | 新 HTTP 已交付，创建有幂等与恢复机制                                                                        | 复用，创建标题固定为本次日期名                                                                     |
-| 普通列表         | useConversations.loadPage 当前替换记录，每页 20 条                                                          | 增加追加模式，兼容联调页原分页                                                                     |
-| 搜索             | 只有当前页标题 includes 筛选，无全量查询                                                                    | 新搜索框只样式，不复用本页筛选冒充正文搜索                                                         |
-| 会话信息         | ConversationResponse 有 ID、标题、版本、状态和时间                                                          | 无摘要、轮数、置顶、人工命名标志及自动命名状态字段                                                 |
-| 名称写入         | 无对应新重命名 HTTP 或首轮自动命名能力                                                                      | 补人工及自动命名闭环与竞争保护                                                                     |
-| 置顶             | 现为浏览器本地 ID 偏好，上限 100，后端无置顶命令                                                            | 新增会话属性、数据库持久化、服务端最多 7 个校验及真实读取                                          |
-| 后端排序         | owner 范围、COUNT + LIMIT/OFFSET，数据库会话键升序                                                          | 置顶与普通列表分开查询／计数，两区统一最近消息／创建时间倒序并使用游标续页；新协议与旧分页调用隔离 |
-| 临时及其他菜单   | 无相关新管理 HTTP；状态只有 ACTIVE／DELETED                                                                 | 不引入虚构 ARCHIVED／TEMPORARY 状态                                                                |
+| 当前能力         | 证据与限制                                                                                           | 本批影响                                                                                           |
+|------------------|------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| 新页布局         | ChatNew 已有 Splitter，左约 260px、右约 320px，读取浏览器布局偏好，窄屏用 Drawer                     | 改为默认展开的三栏，宽度与收起状态不再由旧偏好覆盖初始要求；去除本批侧栏抽屉；窄屏自动收起右侧边栏 |
+| 共享布局         | ChatNew 的受控水平 Splitter、onResize／onCollapse、折叠前宽度引用及右侧辅助栏                        | 复用 ainew 组件、状态及公开服务                                                                    |
+| DynamicIcon      | 项目实际组件为 `MyDynamicIcon`，由 `components/DynamicIcon` 导出；支持 iconName、size、color、withBg | 可别名为 DynamicIcon 使用，不新造一套图标组件                                                      |
+| 公共工作空间     | WorkspacePicker 目前把目录／设置包在 Drawer；底层共享 hook、scope 与切换保护已有                     | 复用底层逻辑，拆分紧凑选择入口与右侧 Tab 内容，不能把 Drawer 原样嵌入 Tab                          |
+| 创建／详情／历史 | 新 HTTP 已交付，创建有幂等与恢复机制                                                                 | 复用，创建标题固定为本次日期名                                                                     |
+| 普通列表         | useConversations.loadPage 当前替换记录，每页 20 条                                                   | 增加追加模式，兼容联调页原分页                                                                     |
+| 搜索             | 只有当前页标题 includes 筛选，无全量查询                                                             | 新搜索框只样式，不复用本页筛选冒充正文搜索                                                         |
+| 会话信息         | ConversationResponse 有 ID、标题、版本、状态和时间                                                   | 无摘要、轮数、置顶、人工命名标志及自动命名状态字段                                                 |
+| 名称写入         | 无对应新重命名 HTTP 或首轮自动命名能力                                                               | 补人工及自动命名闭环与竞争保护                                                                     |
+| 置顶             | 现为浏览器本地 ID 偏好，上限 100，后端无置顶命令                                                     | 新增会话属性、数据库持久化、服务端最多 7 个校验及真实读取                                          |
+| 后端排序         | owner 范围、COUNT + LIMIT/OFFSET，数据库会话键升序                                                   | 置顶与普通列表分开查询／计数，两区统一最近消息／创建时间倒序并使用游标续页；新协议与旧分页调用隔离 |
+| 临时及其他菜单   | 无相关新管理 HTTP；状态只有 ACTIVE／DELETED                                                          | 不引入虚构 ARCHIVED／TEMPORARY 状态                                                                |
 
 2026-10-15 第一阶段后端增量已实现：数据库置顶及 7 个上限、独立元数据版本和命令回执、默认日期名／首问自动命名／人工保护、消息列表投影，以及最近活动游标和锚点窗口接口。
 旧页码协议保留。2026-10-15 第二阶段已接入新列表投影、真实置顶／改名、100 条窗口及限定刷新，上表只保留为开发前基线。Splitter／Tabs
@@ -97,8 +100,9 @@ ES 主存储。
 页面移除三栏外层边框和圆角，使用 `useComponentHeight`，以页面实际顶部位置作为扣减高度，填满至视口底部；窗口尺寸或上方布局变化时重新测量。不再固定扣减
 100／80px，也不使用 540／460px 最小高度撑出整页滚动；各栏内容在自身区域内滚动。
 
-使用水平 Splitter 及三个 Panel，参考[旧页](frontend/src/pages/AI/ChatManagement/index.tsx)的受控尺寸、onResize／onCollapse
-与展开机制；不迁入旧 ChatProvider 或服务。宽度基准 W 为 Splitter 实际可用容器宽度，而非物理屏幕或含全局导航栏的浏览器总宽度；计算时扣除分割条等占用。下表优先决定初次可见区域，第
+使用水平 Splitter 及三个 Panel，沿用[聊天页](frontend/src/pages/AI/ChatNew/index.tsx)的受控尺寸、onResize／onCollapse
+与展开机制，状态和数据由 ainew 组件及公开服务提供。宽度基准 W 为 Splitter
+实际可用容器宽度，而非物理屏幕或含全局导航栏的浏览器总宽度；计算时扣除分割条等占用。下表优先决定初次可见区域，第
 3.5 节“右栏默认展开”仅适用于空间足够的并排模式。
 
 并排模式默认左右各 350px、聊天弹性，聊天最低可用宽度取 480px；展开侧栏至少 350px，单侧最多 W 的
@@ -115,7 +119,7 @@ ES 主存储。
 例如容器宽 375px 时，列表视图占满 375px。中间聊天暂时隐藏，执行观察及草稿保留；桌面并排模式不单独折叠聊天。收起 Panel 宽度为
 0。
 
-左／右栏收起时，在布局对应侧边缘垂直居中显示半圆悬浮展开按钮，参考 ChatManagement；使用 DynamicIcon
+左／右栏收起时，在布局对应侧边缘垂直居中显示半圆悬浮展开按钮，采用共享聊天布局；使用 DynamicIcon
 的会话／设置图标，并提供悬浮提示和键盘焦点。对应栏展开后按钮隐藏，展开沿用上述宽度恢复及窄屏切换规则，不触发列表刷新或丢失草稿。
 
 不再显示独立的“会话列表／设置”顶部导航行。单区域模式下，在列表或设置侧栏内部顶部提供“返回聊天”；展开后焦点进入对应区域，收起时焦点移至可见区域或相应悬浮展开按钮，不停留在隐藏内容中。
@@ -435,7 +439,7 @@ overflow 裁切，滚动跟随锚点或关闭。临时示例不调用真实置�
 
 已有 `/arte/ai-new/conversation/createConversation`、`listConversations`、`getConversation`、`queryTurnsOfConversation`
 ；公共空间 `/arte/workspace/*`。当前 DTO 与调用结构见[会话接口](backend/arte-ai/CONVERSATION_HTTP_API.md)
-及[前端类型](frontend/src/services/arte-ai/types.ts)。旧页仅参考 Splitter／右栏组织，不能用旧 AI 接口补新功能。
+及[前端类型](frontend/src/services/arte-ai/types.ts)。会话视图和 Splitter／右栏组织复用 `ainew` 前端组件及公开服务。
 
 ### 6.2 会话、轻量列表字段与服务端维护（前后端已编码，待实际部署／联调）
 
@@ -605,7 +609,8 @@ HTTP／浏览器证据见[第五阶段记录](backend/arte-ai/CONVERSATION_SEARC
 - 总体及平台设计：[聊天界面总文档](ARTE%20AI%20聊天界面需求及设计.md)、[顶层设计](ARTE%20顶层需求及设计.md)。
 - 现有新页：[index.tsx](frontend/src/pages/AI/ChatNew/index.tsx)、[style.css](frontend/src/pages/AI/ChatNew/style.css)。
 -
-布局参考：[ChatManagement/index.tsx](frontend/src/pages/AI/ChatManagement/index.tsx)、[RightSidebar](frontend/src/components/RightSidebar/index.tsx)
+
+布局实现：[ChatNew/index.tsx](frontend/src/pages/AI/ChatNew/index.tsx)、[RightSidebar](frontend/src/components/RightSidebar/index.tsx)
 ，只复用布局／通用组件，不能复用旧接口。
 -
 图标组件：[MyDynamicIcon.tsx](frontend/src/components/DynamicIcon/MyDynamicIcon.tsx)、[iconMap.ts](frontend/src/components/DynamicIcon/iconMap.ts)。
