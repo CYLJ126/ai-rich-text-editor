@@ -4,7 +4,7 @@ CREATE TABLE arte_ai_control_revision
     version      bigint       NOT NULL COMMENT '已发布控制面修订版本，正整数；历史不可覆盖',
     payload longtext NOT NULL COMMENT '审核连接、独立 reviewedPlans、精确费率、默认开关与费率上限及工具定义的固定结构 JSON；审核方案不生成执行绑定或用户账户',
     published_by varchar(256) NOT NULL COMMENT '发布者稳定主体 ID，供审计关联',
-    published_at timestamp(6) NOT NULL COMMENT '修订发布时间，微秒精度',
+    published_at timestamp(6) NOT NULL COMMENT '修订发布时显式写入的时间，微秒精度',
     PRIMARY KEY (version),
     CHECK (version >= 1)
 ) ENGINE=InnoDB COMMENT='AI 数据库控制面的不可变发布历史';

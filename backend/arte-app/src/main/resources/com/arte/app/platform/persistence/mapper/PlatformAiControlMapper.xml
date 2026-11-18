@@ -3,7 +3,7 @@
 <mapper namespace="com.arte.app.platform.persistence.mapper.PlatformAiControlMapper">
 
     <insert id="insertRevision">INSERT INTO arte_ai_control_revision(version,payload,published_by,published_at)
-        VALUES(#{version},#{payload},#{actor},CURRENT_TIMESTAMP)
+        VALUES(#{version},#{payload},#{actor},CURRENT_TIMESTAMP(6))
     </insert>
 
     <insert id="insertRules">INSERT INTO arte_ai_workspace_budget_rule(tenant_id,workspace_id,payload,version)

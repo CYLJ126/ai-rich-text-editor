@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS arte_ai_control_revision
     published_at timestamp
 (
     6
-) NOT NULL COMMENT '修订发布时间，微秒精度',
+) NOT NULL COMMENT '修订发布时显式写入的时间，微秒精度',
     PRIMARY KEY
 (
     version
