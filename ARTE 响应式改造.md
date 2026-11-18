@@ -1,0 +1,1477 @@
+# ARTE 响应式改造
+
+> 编制日期：2026-11-18  
+> 缓存契约复核日期：2026-11-19  
+> 全文评审修订日期：2026-11-19；契约、阶段衔接、测量与冻结条件已补充，性能结果仍待实测。
+> 状态：实施设计，尚未执行依赖升级或业务代码迁移。  
+> 适用范围：backend 的 arte-core、arte-ai、arte-article、arte-app，以及关联部署、代理和测试配置。  
+> 当前版本依据：项目 POM、实际 Maven dependency:tree、源码与部署文件；目标版本依据本文末尾的官方资料。
+> 部署基线：完全按全新环境初始化、部署和验收，不承担旧环境升级、历史数据导入、新旧混部、旧部署备份/留档或回退到旧环境的工作。事务回滚和新环境运行故障恢复仍按业务契约验收。
+
+## 1. 目标与确定的技术决策
+
+将 Arte 后端收敛为基于 Spring 的响应式应用，业务请求从 HTTP/MCP 入口、身份与授权、应用服务到数据库、Redis、Elasticsearch 和外部
+HTTP 调用，采用可组合、可取消、受控并发的非阻塞访问。
+
+确定采用以下方案：
+
+1. 服务端仅保留 Spring WebFlux，使用 Reactor Netty；最终运行时移除 Spring MVC、Servlet Web 容器和 Servlet 入口实现。
+2. 继续使用 Reactor Mono/Flux；以 Spring Boot BOM 管理 Spring、Reactor、Netty、Spring Data 及相关客户端的配套版本。
+3. Redis 明确使用 **Redisson 4.8.0**。业务主要注入 RedissonReactiveClient；必要的底层异步 API 可以适配为
+   Publisher，但不得阻塞等待。无额外引入 Lettuce 或第二套 Redis 客户端的计划。
+4. 数据库保留 MySQL， **仅保留 app 单数据源**，移除 chlorophyll 连接与双数据源实现。使用 Spring R2DBC、Spring Data
+   R2DBC、R2DBC MySQL 驱动和连接池；不实现动态数据源、读写路由或跨库事务。
+5. Elasticsearch 明确基于 **9.x**，采用 Spring Data Elasticsearch 的响应式客户端。本文不承担 ES 8/9
+   双版本适配，不保留伪装请求头实现跨主版本兼容的方案。
+6. MCP 使用 Spring AI 官方 WebFlux Starter、Streamable HTTP 和 McpAsyncServer。ASYNC 是 Arte 内置运行默认，不增加产品级同步/异步选择开关。
+7. Spring Security 采用响应式安全链；可信身份显式传递，执行上下文使用 Reactor Context，不再依赖工作线程上的 ThreadLocal。
+8. 本地推理、PDF、图片处理、密码哈希、文件系统及无法替换的 SDK 操作使用独立、有界的执行资源。响应式应用允许这些边界存在，但它们不得阻塞事件循环。
+9. 保持业务协议、授权语义、事务原子性、幂等回执、预算账本、Outbox、恢复与取消语义；不以“返回类型改为 Mono”代替完整迁移。
+10. 上下文遵循“框架原生优先、业务必要才保留”的原则：弃用并最终删除旧 ThreadLocal 工具及其调用链，不机械新增同名响应式工具。认证、事务、请求和可观测上下文直接使用
+    Spring/Reactor 原生能力，只有框架未覆盖的业务执行语义才保留最小响应式适配。
+
+本文代码片段用于明确实现方向。新类型、配置前缀和 Bean 名称标为“拟新增”的内容需要随对应阶段实施，不能只粘贴配置后宣称已生效。
+
+## 2. 当前代码与主要差距
+
+### 2.1 当前依赖基线
+
+| 组件                             | 当前实际版本/状态                  | 主要差距                                                |
+|----------------------------------|------------------------------------|---------------------------------------------------------|
+| Java                             | 21                                 | 可以保留                                                |
+| Spring Boot                      | 4.1.1                              | 升级配套补丁版本                                        |
+| Spring Framework                 | 7.0.9，MVC 与 WebFlux 模块同时存在 | HTTP 入口、过滤器和异步写出配置以 Servlet/MVC 为主      |
+| Spring Security                  | 7.1.1                              | HttpSecurity、SecurityFilterChain、OncePerRequestFilter |
+| Reactor Core                     | 3.8.7                              | 已用于 AI 业务，但部分下游仍为阻塞访问                  |
+| Reactor Netty HTTP / Netty       | 1.3.7 / 4.2.17.Final               | 已用于模型 HTTP 客户端                                  |
+| MyBatis-Plus / JDBC 驱动 / Druid | 3.5.16 / 8.0.33 / 1.2.28           | 持久层和事务需迁移；旧双数据源配置及动态路由直接移除    |
+| Redisson                         | 4.3.0                              | 同步、异步适配和响应式接口需要统一梳理                  |
+| Spring Data Elasticsearch        | 6.1.1                              | 当前业务注入同步客户端或直接同步调用 Rest5Client        |
+| ES Java Client / Rest5Client     | 9.4.5                              | 与部署的 ES 8.13.4 不在目标同主版本基线上               |
+| 旧 ES RestClient                 | 9.3.2                              | 与 Rest5Client 并存，应核查并移除                       |
+| Spring AI / MCP WebMVC           | 2.0.0                              | MCP 工具同步，传输层绑定 MVC                            |
+| Jackson                          | core 3.1.0、databind 3.1.5         | 已存在版本混用，先消除手工覆盖                          |
+| OkHttp / 七牛 SDK                | 4.12.0 / 7.18.0                    | 远程图片、对象下载等业务封装存在同步 execute            |
+
+### 2.2 关键文件与处理方向
+
+以下路径均相对仓库根目录：
+
+| 文件/目录                                                                                               | 当前职责                                | 改造方向                                                                                |
+|---------------------------------------------------------------------------------------------------------|-----------------------------------------|-----------------------------------------------------------------------------------------|
+| backend/pom.xml                                                                                         | BOM、版本和插件管理                     | 统一 Boot、Spring AI、Redisson；删除冲突覆盖                                            |
+| backend/arte-core/pom.xml                                                                               | 传递引入 Web MVC、MyBatis、Druid 等     | 去除基础模块对服务端启动栈的绑定                                                        |
+| backend/arte-app/src/main/java/com/arte/app/config/WebConfig.java                                       | MVC、序列化、Redisson 混合配置          | 拆分 WebFlux codecs、Redis 和基础 Bean 配置                                             |
+| backend/arte-app/src/main/java/com/arte/app/config/WebSecurityConfig.java                               | Servlet 安全链                          | 替换为响应式安全配置                                                                    |
+| backend/arte-app/src/main/java/com/arte/app/web/filter/AuthenticationTokenFilter.java                   | Token 与账号校验                        | WebFilter/响应式认证管理器，保留失效与依赖故障语义                                      |
+| backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java                          | 自建 MVC MCP Transport、提取身份        | WebFlux Transport 与异步上下文，优先官方扩展点                                          |
+| backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java             | 同步文章 MCP 工具                       | Mono 返回值和 McpAsyncRequestContext                                                    |
+| backend/arte-ai/src/main/java/com/arte/ainew/web/NewAiSseWebConfiguration.java                          | MVC SSE 阻塞写线程池                    | 最终移除，迁移为 WebFlux SSE                                                            |
+| backend/arte-core/src/main/java/com/arte/core/datasource/dynamic/                                       | ThreadLocal + AbstractRoutingDataSource | 删除 DbContextHolder、DynamicDataSource、MultipleDataSourceHelper，直接使用框架单数据源 |
+| backend/arte-app/src/main/java/com/arte/app/config/DataSourceConfig.java                                | app/chlorophyll 双库与动态数据源 Bean   | 删除旧配置；R2DBC 单数据源由 Boot 原生配置装配                                          |
+| backend/arte-app/src/main/java/com/arte/app/web/aspect/DataSourceSwitchAspect.java                      | AOP 切换数据源                          | 删除切面及关联调用，不新增响应式路由替代物                                              |
+| backend/arte-core/src/main/java/com/arte/core/spi/platform/PublicTransactionRunner.java                 | 同线程事务协作接口                      | 迁移为基于响应式事务状态的协作契约                                                      |
+| backend/arte-app/src/main/java/com/arte/app/platform/persistence/                                       | JDBC 平台存储、Redis 游标及 Outbox      | R2DBC 存储、响应式 Redis、短事务领取与确认                                              |
+| backend/arte-ai/src/main/java/com/arte/ainew/persistence/                                               | AI 执行、预算、工具等持久化             | 保留 SPI 和业务语义，替换底层 Mapper/JDBC                                               |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/*Store.java                          | 文章 JDBC 存储                          | DatabaseClient/R2dbcEntityTemplate 或定制响应式 SQL                                     |
+| backend/arte-core/src/main/java/com/arte/core/cache/                                                    | 同步 Cache/CacheManager                 | 调整为响应式缓存契约并迁移调用方                                                        |
+| backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/RedisConversationSearchSessions.java | Lua 后 Future.get 阻塞等待              | Reactive Lua 或延迟创建 Future 的非阻塞适配                                             |
+| backend/arte-app/src/main/java/com/arte/app/platform/persistence/RedisOutboxPublisher.java              | 已有异步锁、Stream 与 Mono 桥接         | 保留有效逻辑，补齐取消/租约/资源释放测试，不机械重写                                    |
+| backend/arte-ai/src/main/java/com/arte/ainew/application/execution/RedisExecutionEventBroadcast.java    | Pub/Sub 与生命周期                      | 保留耐久重放、监听器清理及代际隔离                                                      |
+| backend/arte-app/src/main/java/com/arte/app/config/ElasticsearchConfig.java                             | 同步 ES Bean、兼容请求头                | Spring Data 响应式配置、9.x 正常协议头                                                  |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/search/                              | Rest5Client.performRequest              | 响应式 ES 操作；必要的低层调用采用异步 transport                                        |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleRemoteImages.java             | 同步下载及地址校验                      | WebClient 流式访问，保留地址固定、出口与大小限制                                        |
+| backend/arte-article/src/main/java/com/arte/article/configuration/ArticleQiniuConfiguration.java        | 对象 SDK 与同步下载                     | 非阻塞传输或有界 SDK 边界，保留上传下载协议                                             |
+| deploy/elasticsearch/Dockerfile                                                                         | ES 8.13.4 与对应 IK                     | 迁移为 ES 9，锁定匹配插件                                                               |
+
+## 3. 目标架构与边界
+
+```mermaid
+flowchart TD
+    HTTP[HTTP / SSE / WebSocket] --> WEB[Spring WebFlux + Reactor Netty]
+    MCP[MCP 客户端] --> WEB
+    WEB --> SEC[Spring Security / 可信身份]
+    SEC --> HA[HTTP 适配层]
+    SEC --> MT[Spring AI WebFlux Streamable Transport]
+    MT --> MS[McpAsyncServer + 工具适配层]
+    HA --> APP[响应式应用服务 Mono / Flux]
+    MS --> APP
+    APP --> DB[Spring R2DBC + MySQL]
+    APP --> REDIS[RedissonReactiveClient 4.8.0]
+    APP --> ES[Spring Data Reactive Elasticsearch + ES 9]
+    APP --> CLIENT[WebClient + 受控 HTTP 连接]
+    APP --> COMPUTE[有界本地推理 / 文件 / SDK 执行资源]
+    DB --> OUTBOX[同库 Outbox]
+    OUTBOX --> REDIS
+    OUTBOX --> ES
+```
+
+职责约束：
+
+- HTTP/MCP 适配层负责协议和可信身份提取；应用服务负责授权与业务流程；存储适配器负责 SQL、连接和具体数据库映射。
+- 应用服务使用 TrustedActor、Scope、ExecutionContext 和业务 DTO。MCP 上下文、ServerWebExchange 等协议类型不向领域和持久层扩散。
+- 数据库为执行、预算、幂等与耐久事件的权威记录；Redis 为缓存、协调和通知；ES 为可重建查询投影。
+- 数据库事务不包含 Redis、ES 或模型 HTTP 请求。跨存储可靠性仍由同库 Outbox、幂等消费和重放保障。
+- 业务方法返回 Publisher，订阅由 WebFlux/Spring AI 等入口统一管理。只有生命周期明确的后台任务可以持有订阅，并负责停止、错误和资源清理。
+- 不引入另一套 Web/ORM/缓存框架替代 Spring；必要的自有 SPI 只表达业务契约，避免重写 Spring 的连接、事务和协议基础设施。
+
+## 4. Maven 依赖方案
+
+### 4.1 统一目标版本
+
+以下是本次改造基线，不表示每个组件必须追逐独立最新版本：
+
+| 组件                                | 目标版本      | 管理位置                                                  |
+|-------------------------------------|---------------|-----------------------------------------------------------|
+| Java                                | 21            | 父 POM                                                    |
+| Spring Boot / Maven Plugin          | 4.1.2         | 父 POM                                                    |
+| Spring Framework                    | 7.0.10        | Boot BOM                                                  |
+| Spring Security                     | 7.1.2         | Boot BOM                                                  |
+| Reactor Core / Test                 | 3.8.8         | Boot BOM                                                  |
+| Reactor Netty HTTP                  | 1.3.8         | Boot BOM                                                  |
+| Netty                               | 4.2.19.Final  | Boot BOM                                                  |
+| Spring Data R2DBC / Redis           | 4.1.2         | Boot BOM；Redis 项目默认不新增此客户端栈                  |
+| Spring Data Elasticsearch           | 6.1.2         | Boot BOM                                                  |
+| ES Java Client / Rest5Client        | 9.4.8         | Boot BOM                                                  |
+| R2DBC MySQL，io.asyncer             | 1.4.3         | Boot BOM                                                  |
+| R2DBC Pool                          | 1.0.2.RELEASE | Boot BOM                                                  |
+| R2DBC SPI                           | 1.0.0.RELEASE | Boot BOM                                                  |
+| Redisson                            | **4.8.0**     | 父 POM 明确管理                                           |
+| Spring AI，包括 MCP 和 Transformers | 2.0.2         | 父 POM 导入 Spring AI BOM                                 |
+| Jackson 3                           | 3.1.7         | Boot BOM                                                  |
+| JUnit Jupiter / Platform            | 6.0.3         | Boot BOM；仅使用 Jupiter 测试模型，不引入 JUnit 4/Vintage |
+| Maven Surefire / Failsafe           | 3.6.1         | 父 POM 的 build/plugins 显式锁定，不由 Boot BOM 管理      |
+
+新环境运行服务基线：MySQL 8.4、Redis 7.4，补丁版本在部署清单中固定；ES 建议锁定 **9.4.9**，Java 客户端使用 Boot 管理的
+9.4.8，Kibana 如启用则同步到服务端版本。ES 补丁版本之间仍需完成本文的真实集成验证。9.4.9 是本次核查已发布的服务端补丁；IK
+对应构件可用性必须在准备阶段验证，不能假设下载地址存在。
+
+### 4.2 父 POM 明确修改
+
+在 backend/pom.xml 中合并以下配置，保留现有模块、仓库和 Log4j2 策略：
+
+```xml
+<properties>
+    <java.version>21</java.version>
+    <spring-boot.version>4.1.2</spring-boot.version>
+    <spring-ai.version>2.0.2</spring-ai.version>
+    <redisson.version>4.8.0</redisson.version>
+</properties>
+
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-dependencies</artifactId>
+            <version>${spring-boot.version}</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-bom</artifactId>
+            <version>${spring-ai.version}</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson</artifactId>
+            <version>${redisson.version}</version>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+```
+
+同时执行：
+
+1. 删除 tools.jackson:jackson-bom:3.1.0 和 jackson-core:3.1.0 的手动管理，交回 Boot。
+2. 删除旧 ES RestClient 9.3.2 的声明与版本管理；不手工覆盖 elasticsearch-java/Rest5Client 版本。
+3. 将 Spring AI BOM 从 arte-ai 移到父 POM，删除子模块重复 BOM 和 MCP 的 2.0.0 硬编码。
+4. Redisson 默认仅引入 org.redisson:redisson；继续使用 Spring @Configuration 装配，不引入额外 Redisson Starter、Lettuce
+   或另一组连接池。清理未使用的 redisson-spring-boot-starter 管理项。
+5. 迁移完成后删除 MyBatis、Druid、JDBC 运行时依赖及相关管理项。确有独立生成工具或迁移脚本需求时，放入独立工具模块/专用
+   profile，不传递到生产运行时。
+6. Spring Boot Maven Plugin 与 BOM 同步为 4.1.2；编译保留 Java 21 和参数名信息。
+7. 保留统一 Log4j2 的 exclusions/管理设置；新增 Starter 后检查无 Logback 或日志桥冲突。
+
+### 4.3 按模块分配依赖
+
+下列版本均省略，由父 POM/BOM 管理。表格表达最终目标，迁移阶段可以保留被标记的临时依赖。
+
+| 模块         | 保留/新增                                                                                                                                     | 删除/迁出                                                                          |
+|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| arte-core    | reactor-core；实际使用的 spring-core、spring-context、spring-tx、spring-security-core、序列化及工具依赖；缓存实现使用 redisson                | 服务端 Web Starter、MyBatis、Druid、javax.servlet-api；模板生成工具迁出运行时      |
+| arte-ai      | spring-webflux、reactor-netty-http、reactor-core、spring-r2dbc、实际使用的 spring-data-elasticsearch、redisson、spring-ai-transformers        | spring-jdbc、MyBatis 运行时实现；将阻塞存储替换后删除相应代码                      |
+| arte-article | spring-r2dbc；按使用情况 spring-data-r2dbc；spring-ai-mcp-annotations；实际使用的 spring-data-elasticsearch、redisson；保留本地处理和必要 SDK | spring-jdbc、MCP WebMVC Starter；应用层不再负责服务端启动                          |
+| arte-app     | WebFlux、R2DBC、Security、Elasticsearch、Actuator Starter；MCP WebFlux Starter；redisson；r2dbc-mysql                                         | Web MVC/Servlet WebSocket Starter、mysql-connector-j 运行时依赖、MVC MCP Transport |
+
+目标 app 的关键声明：
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-webflux</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-r2dbc</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.asyncer</groupId>
+    <artifactId>r2dbc-mysql</artifactId>
+    <scope>runtime</scope>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-security</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-elasticsearch</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.ai</groupId>
+    <artifactId>spring-ai-starter-mcp-server-webflux</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.redisson</groupId>
+    <artifactId>redisson</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+```
+
+说明：
+
+- Spring Data Elasticsearch 无须虚构一个“reactive Elasticsearch starter”；现有 Starter/模块提供响应式能力，业务必须实际注入并调用响应式
+  API。
+- R2DBC Pool 由 Spring Data R2DBC Starter 引入并由 Boot 管理版本；单数据源直接使用自动配置，无须额外手动创建连接池或重复声明
+  r2dbc-pool。
+- 不同模块若源码直接使用某依赖类型，应在该模块明确声明，不依赖偶然的传递依赖。
+- WebFlux WebSocket 使用响应式 WebSocket API，不保留 Servlet WebSocket Starter。若存在 STOMP/SockJS，应单列协议迁移，不能认为两个
+  WebSocket 实现可以直接互换。
+- HTTP 栈切换以消除所有 MVC 引入源为完成条件；显式设置 reactive 不是依赖清理的替代品。
+
+### 4.4 测试依赖
+
+**统一使用 JUnit 6，旧测试直接迁移，不采用 JUnit 4/6 混用或 Vintage 兼容引擎方案。** 当前目标为 Boot 4.1.2 管理的 JUnit
+Jupiter/Platform 6.0.3，子模块不单独覆盖版本。
+
+- 测试代码统一使用 org.junit.jupiter.api、org.junit.jupiter.params 和 Jupiter 扩展模型；JUnit 6 继续沿用 org.junit.jupiter
+  包名，不存在需要替换成 org.junit6 的包。
+- 移除 arte-core、arte-ai、arte-app 中 junit:junit 的显式声明，以及传递引入的 junit-vintage-engine；不引入
+  junit-jupiter-migrationsupport 保留旧 Rule。各子模块按实际需要声明 test scope，不能依赖其他模块 test 依赖传递。
+- 通用测试由 spring-boot-starter-test 提供 Jupiter、断言和 Mock 支持；仅需轻量纯单测的模块可显式声明 org.junit.jupiter:
+  junit-jupiter。按实际需要使用 Boot 管理的 junit-platform-launcher，不引入第二套 JUnit 版本。
+- 保留 reactor-test，使用 StepVerifier 验证完成、错误、取消与虚拟时间。
+- Web 入口使用 spring-boot-starter-webflux-test、spring-security-test 和 WebTestClient，版本随 Boot。
+- 数据库、Redis、ES 关键契约在外部启动的真实服务上执行，镜像版本与部署一致；不为此次修订新增 Testcontainers 依赖。
+- R2DBC H2 只用于适合的快速测试，不能替代 MySQL 的行锁、隔离级别、JSON 和 SQL 方言验证。
+- 合并 arte-ai 中重复的 H2 声明，移除不再需要的 MVC 测试与 JDBC 测试装配。
+
+旧测试具体调整：
+
+| 旧写法                                  | 目标写法/处理                                                                             |
+|-----------------------------------------|-------------------------------------------------------------------------------------------|
+| org.junit.Test                          | org.junit.jupiter.api.Test                                                                |
+| @Before / @After                        | @BeforeEach / @AfterEach                                                                  |
+| @BeforeClass / @AfterClass              | @BeforeAll / @AfterAll，按 Jupiter 生命周期规则处理静态方法                               |
+| org.junit.Assert                        | org.junit.jupiter.api.Assertions 或现有 AssertJ；检查消息参数位置及断言语义               |
+| @Ignore                                 | @Disabled；必须保留原因，不能为通过构建新增无说明跳过                                     |
+| @RunWith(SpringRunner.class)            | Spring Jupiter 测试注解/扩展；Boot 测试注解已提供的扩展不重复装配                         |
+| MockitoJUnitRunner / Mockito Rule       | MockitoExtension                                                                          |
+| @Test(expected=...) / ExpectedException | assertThrows/assertThrowsExactly；响应式错误使用 StepVerifier                             |
+| @Test(timeout=...)                      | Jupiter 超时或 StepVerifier 的验证期限；事务测试不随意改为抢占式超时导致线程/事务语义变化 |
+| @Rule / @ClassRule                      | 使用现有 Jupiter Extension、@TempDir 或测试生命周期逐项迁移，不增加 Rule 兼容层           |
+| JUnit 4 参数化 Runner / Suite           | Jupiter @ParameterizedTest/@MethodSource 或原生 Platform Suite                            |
+
+执行与迁移约束：
+
+1. 为旧用例建立清单，逐项记录保留、响应式改写或因功能移除而退役的依据；不能通过删除失败用例或减少扫描范围完成迁移。
+2. 同步方法测试按需迁移生命周期与断言；响应式方法用 StepVerifier 验证值、完成、错误、取消及副作用，不把 block 作为默认测试方式。
+3. 当前父 POM 导入 Boot BOM，并未继承 Boot Parent；JUnit 依赖版本管理不等于构建插件管理。Surefire/Failsafe 均锁定
+   3.6.1，按下方规则发现测试，并更新 CI/IDE。此版本满足 JUnit 6 要求的插件最低版本 3.0.0；实际项目执行结果须在 R1 验证，不声称已通过。
+4. 对照迁移前的用例清单检查发现数、执行数、跳过数和集成测试 profile；没有测试的公共模块可以显式登记，有测试源码的模块不得出现未说明的零执行。
+5. 测试依赖树中不保留 junit:junit、junit-vintage-engine 或 JUnit 4 Rule/Runner 兼容支持；Jupiter 与 Platform 是同一 JUnit
+   6 体系的不同组件，不属于混用两代框架。
+
+拟合并到父 POM 的执行配置如下；这是原测试执行方案的具体化，不增加运行时依赖：
+
+```xml
+<properties>
+    <maven-test-plugin.version>3.6.1</maven-test-plugin.version>
+    <arte.skipITs>true</arte.skipITs>
+</properties>
+<build>
+    <plugins>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>${maven-test-plugin.version}</version>
+            <configuration>
+                <includes>
+                    <include>**/Test*.java</include>
+                    <include>**/*Test.java</include>
+                    <include>**/*Tests.java</include>
+                    <include>**/*TestCase.java</include>
+                </includes>
+                <excludes>
+                    <exclude>**/*$*</exclude>
+                    <exclude>**/IT*.java</exclude>
+                    <exclude>**/*IT.java</exclude>
+                    <exclude>**/*ITCase.java</exclude>
+                    <exclude>**/*IntegrationTest.java</exclude>
+                </excludes>
+            </configuration>
+        </plugin>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>${maven-test-plugin.version}</version>
+            <configuration>
+                <skipITs>${arte.skipITs}</skipITs>
+                <excludes>
+                    <exclude>**/*$*</exclude>
+                </excludes>
+                <includes>
+                    <include>**/IT*.java</include>
+                    <include>**/*IT.java</include>
+                    <include>**/*ITCase.java</include>
+                    <include>**/*IntegrationTest.java</include>
+                </includes>
+            </configuration>
+            <executions>
+                <execution>
+                    <goals>
+                        <goal>integration-test</goal>
+                        <goal>verify</goal>
+                    </goals>
+                </execution>
+            </executions>
+        </plugin>
+    </plugins>
+</build>
+<profiles>
+    <profile>
+        <id>arte-reactive-it</id>
+        <properties>
+            <arte.skipITs>false</arte.skipITs>
+        </properties>
+    </profile>
+</profiles>
+```
+
+- test 只运行单测；verify -Parte-reactive-it 同时运行单测与集成测试，不在两个插件重复运行同一个类。既有集成测试名称不符合规则时重命名并核对清单，不能直接排除。
+- 本次以外部启动的真实 MySQL/Redis/ES 为验收服务，不为此次修订新增 Testcontainers 或其他测试依赖。服务地址、TLS
+  和凭据从测试环境注入；profile 开启后依赖缺失应失败，不用条件跳过伪装通过。
+- 现有 workspace-baseline profile 的 testIncludes 仅用于局部诊断，不能作为全量验收命令。R1 核查父子 POM
+  的有效配置，清除覆盖上述发现规则的意外限制。
+- 模块没有对应类型测试时可以无报告，但必须在 R0 清单中明确登记；凡清单列出的测试出现未发现、未执行或新增无依据跳过，CI
+  验收均失败。R1 保存 mvn -version、有效 POM、引擎及两类执行报告，禁止靠“构建成功”代替数量核对。
+
+### 4.5 与响应式主线分离的工具库升级
+
+以下不作为完成响应式的前置条件，避免与事务迁移同时引入大量行为变化：
+
+| 依赖                     | 当前            | 已核实的候选/决策                                                        |
+|--------------------------|-----------------|--------------------------------------------------------------------------|
+| 七牛 SDK                 | 7.18.0          | 7.19.0；单独验证分片上传行为变化                                         |
+| OkHttp                   | 4.12.0          | 由 WebClient 完全替代，删除显式声明                                      |
+| LangChain4j 中文嵌入模块 | 1.15.0-beta25   | 首轮保持；可单独验证该模块已发布的 1.19.0-beta29，不套用其他模块的版本号 |
+| jsoup / CommonMark       | 1.15.3 / 0.22.0 | 1.24.1 / 0.32.0，执行 HTML/Markdown 回归                                 |
+| Commons Text / Hutool    | 1.13.1 / 5.8.29 | 1.15.0 / 5.8.48                                                          |
+| Fastjson2                | 2.0.51          | 保留时可升级 2.0.66；逐步减少重复 JSON 实现                              |
+| Bouncy Castle            | 1.77            | 统一评估 1.87，保持 bcprov/bcpkix/bcutil 一致                            |
+| ZXing / PDFBox           | 3.5.3 / 3.0.8   | 3.5.4 / 保持 3.0.8                                                       |
+| Gson / Protobuf          | 2.13.2 / 4.34.1 | 交回 Boot 管理：2.13.2 / 4.36.2                                          |
+
+禁止未经测试强制覆盖七牛、ONNX、tokenizer 或模型包的传递依赖；“主库发布了新版”不等于每个模型模块均已发布相同后缀。
+
+## 5. 各条链路的具体代码改造
+
+### 5.1 HTTP、序列化与 SSE
+
+1. WebConfig 中的 WebMvcConfigurer、拦截器注册、HttpMessageConverter 改为 WebFlux 对应配置和 codecs；业务无特别要求时使用
+   Boot 自动配置，避免无必要地添加 @EnableWebFlux 接管全部配置。
+2. HttpServletRequest/Response、Servlet Filter、HandlerInterceptor 和依赖 Servlet 的异常处理改为
+   ServerWebExchange、WebFilter、响应式安全/异常处理。
+3. 普通单结果接口返回 Mono<ResultContext<T>>；分页仍返回原有分页 DTO，避免将 Flux 在 application/json 下的聚合行为当作流式接口。
+4. SSE 使用 text/event-stream 和 Flux<ServerSentEvent<...>>，保留事件名称、ID/游标、心跳、预览偏移与耐久事件去重。
+5. 建连前完成身份、权限、调用归属和游标检查；建连后按既有协议发错误帧。不能在已提交响应后再尝试修改 HTTP 状态。
+6. 删除 MVC SSE 写线程池和 configureAsyncSupport；为慢消费者设有界策略。可丢失的预览提示与不可静默丢失的耐久事件分别处理，耐久事件可从数据库重放。
+7. SSE 客户端断开只取消观看订阅；执行停止仍经受权的耐久取消命令。保持“停止观看”和“停止模型执行”的业务区别。
+8. 保留现有首段发送时机、紧凑 JSON、输出顺序及代理禁缓冲配置，不宣称已有性能收益。不得为序列化方便先 collectList 全部模型输出。
+9. WebFlux 编解码器继续使用现有稳定 JSON 契约，不向外部 HTTP 数据开放内部带类型元数据的反序列化能力。
+
+SSE 的有界策略固定如下，不改变已有事件名称和客户端业务协议：
+
+| 对象            | 缓冲与溢出行为                                                                                                                                 | 游标与取消                                                                                   |
+|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+| text-delta 预览 | 每连接同时限制条数和编码字节；拥塞时允许丢弃预览，丢弃后以耐久 OUTPUT 校准，禁止无限补存预览                                                   | 使用现有文本偏移去重，不写耐久事件 ID、不推进 afterSequence；不能缓存另一个身份的预览        |
+| 耐久事件        | 从数据库按有界页顺序读取；按客户端需求拉取，不把全部历史 collectList；超出连接缓冲或发送期限时停止本观看并关闭连接，禁止静默丢帧后继续推进游标 | ID 只使用已提交的事件 sequence；断线后客户端携带最后已处理游标重放，允许重复但不漏已提交事件 |
+| 心跳            | 不进入业务耐久流；网络拥塞时不为心跳积压无限队列                                                                                               | 无业务游标，不改变执行或预算状态                                                             |
+
+连接关闭前仅在仍能正常写出且不超过发送期限时复用既有错误帧；否则直接关闭，不承诺拥塞时错误帧必达。游标过期与非法游标沿用当前接口错误契约，R0
+用实际响应样本固定，不新增协议。发送成功不等于客户端已处理；客户端处理位置才是下次续传依据。
+
+心跳沿用当前每 15 秒一次，观看期限沿用 min (60 秒, 当前配置 maximumTimeout)，对应 NewAiInvocationController
+的现有行为，不将这些协议现值冒充容量测量结果。每连接条数/字节、单帧上限、拉取页大小及拥塞发送期限按 8.8 测量和冻结；未冻结前不得用任意
+onBackpressureBuffer 默认值作为实现。暂停客户端读取、只恢复部分连接并断线重连，验证耐久事件不丢、预览偏移正确、缓冲不越界，且模型执行不因观看超时停止。
+
+### 5.2 身份、授权与上下文
+
+迁移 WebSecurityConfig 和 AuthenticationTokenFilter：
+
+- HttpSecurity/SecurityFilterChain 改为 ServerHttpSecurity/SecurityWebFilterChain。
+- Token 验证、在线状态、账号禁用、会话撤销和权限查询返回 Mono，Redis/数据库读取不阻塞。
+- 无认证、无权限、身份依赖故障继续区分；数据库不可用不能被误判为有效身份，也不把服务故障统一变成 401。
+- 保留现有 CORS、CSRF 策略、静态/公开路由、资源访问、响应头及登录协议；根据 Token/Cookie 实际认证方式确定 CSRF，不无条件关闭。
+- 请求身份从 ReactiveSecurityContextHolder/Principal 获取，进入业务前转换为 TrustedActor；租户/工作空间来自经过验证的资源归属和授权结果。
+- UserContext、DbContextHolder、SecurityContextHolder 的线程值不能用于响应式身份判定。诊断 MDC 如需桥接，只传播可观测字段，不能把
+  MDC 当作授权源。
+- 方法级权限迁移至响应式方法安全，检查原有 @PreAuthorize 表达式、同步权限服务和自定义切面，不与 Servlet 方法安全重复装配。
+- HTTP 与 MCP 共享同一业务授权、写门控和幂等规则，不能因工具协议而绕过。
+
+#### 5.2.1 旧上下文工具的处置原则
+
+UserContext 及同类自有工具必须逐项判断：没有独立业务职责则删除；确有框架未覆盖的职责，改成基于 Reactor Context
+的最小响应式适配。DbContextHolder 已因单数据源决策明确不再需要，直接删除，不建立响应式数据源 Context。禁止为保持旧调用习惯而建立新的全局变量、静态
+Map、ThreadLocal 或同步 current ()/get () 门面。
+
+SecurityContextHolder 是 Spring Security 提供的同步上下文类，处理方式是移除项目对它的读取、写入与清理调用，直接使用
+ReactiveSecurityContextHolder/Principal；不修改框架源码，也不自行复制一个 ReactiveSecurityContextHolder。
+
+| 当前工具/用法                                                                        | 最终处理                                                                                    | 优先采用的机制                                                                                                       |
+|--------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
+| UserContext、USER_INFO、setUserOnlineInfo/clear                                      | 迁移全部调用方后删除该工具；不建立平行的 ReactiveUserContext 保存另一份身份                 | HTTP/MCP 边界读取 Principal/ReactiveSecurityContextHolder，转换为 TrustedActor 并显式传入业务                        |
+| UserContext.DEFAULT_USER/setDefaultUser                                              | 删除缺失身份时自动补 system 的路径                                                          | 后台任务通过受信执行记录或明确的系统执行者契约建立身份，不能因上下文为空而提升权限                                   |
+| DbContextHolder、DynamicDataSource、MultipleDataSourceHelper、DataSourceSwitchAspect | 全部删除，清理关联注解、切面、测试与配置；不保留可选动态路由                                | Boot 单 ConnectionFactory/DatabaseClient 和响应式事务管理器，直接注入框架 Bean                                       |
+| SecurityContextHolder.getContext/setContext/clearContext                             | 移除业务和入口中的同步调用，不保留双写身份桥                                                | Spring Security 响应式安全链、ReactiveSecurityContextHolder、Principal 参数                                          |
+| 同步 TransactionSynchronizationManager 与自建事务线程标记                            | 改为响应式事务管理，不另存一份“当前事务”作为权威                                            | org.springframework.transaction.reactive.TransactionSynchronizationManager、TransactionalOperator 和 Spring 连接绑定 |
+| RequestContextHolder 或其他请求线程变量，如存在                                      | 移除对线程请求属性的依赖，不将 ServerWebExchange 全量放入全局/业务上下文                    | 入口参数、ServerWebExchange/Principal，以及按需提取的不可变业务参数                                                  |
+| RequestObservation/OperationObservation 的 ThreadLocal、日志 MDC 桥接                | 优先收敛到 Micrometer Observation/Tracing 与 Reactor 上下文；确有自有阶段统计才保留最小适配 | Spring/Micrometer 原生可观测机制；MDC 仅作日志投影，不承载身份或数据库连接选择                                       |
+| ControlConfigurationReader.CURRENT 与同步事务快照                                    | 移除 ThreadLocal 与同步事务分支，保留操作快照/当前可写事务复核的业务区别                    | Reactor Context 的操作级快照 + Spring 响应式事务资源；不能用展示快照替代写入时的授权复核                             |
+| ReactiveExecutionContext、ExecutionContextFactory                                    | 复用已存在的响应式路径，删除 MVC/同步 Holder 入口；审查并收缩重复能力                       | Reactor Context 承载执行 ID、deadline、取消及配置快照等领域语义，认证仍由 Spring Security 负责                       |
+| ThreadPoolUtil 等手动复制 UserContext 的异步包装                                     | 删除身份复制与恢复逻辑，迁移调用方                                                          | 响应式组合、显式 TrustedActor/ExecutionContext、必要的有界任务调度                                                   |
+
+这里的“保留业务上下文”不意味着再封装一套通用 Context 框架。现有 ReactiveExecutionContext
+具有执行期限、取消和运行时约束，可以保留这些领域职责；若某个新工具只转发框架 getContext/contextWrite，没有附加必要语义，就直接使用框架
+API。
+
+#### 5.2.2 传播、缺失与生命周期约束
+
+1. 上下文按订阅作用域读取，通过 deferContextual/contextWrite 或框架 API 组合；显式传入的 TrustedActor/ExecutionContext
+   不要求再重复存入自定义身份上下文。
+2. subscribeOn/publishOn、并发组合、重试和取消不能改变用户/租户归属。独立
+   subscribe、原生线程池和脱离订阅的异步任务不会自动继承请求上下文，必须改为受控组合或明确传入经过验证的最小参数。
+3. Context 容器不可变不代表其中对象线程安全。优先保存不可变身份/执行事实，取消句柄等可变运行状态有明确并发与生命周期约束，不放入可变
+   UserOnlineInfo 供跨请求复用。
+4. 缺失认证或执行上下文时明确返回相应错误；公开接口按其明确契约处理，不回退到上一请求、默认租户或 system
+   用户。单数据源不需要从上下文读取数据库路由。
+5. 事务与连接的状态由 Spring 管理，不能通过向 Reactor Context 放一个标志就冒充已加入实际事务；所有业务事务使用同一受管理
+   ConnectionFactory。
+6. 不在带身份或租户结果的 Publisher 上跨请求 cache/share。业务允许缓存时使用包含授权范围的缓存键和明确失效规则，不能将认证上下文本身缓存。
+7. 请求结束、取消、错误或重试后，父/兄弟订阅上下文不受修改；原生资源清理由框架及明确生命周期处理，不复制旧式 set/clear 到
+   doFinally 中模拟线程局部上下文。
+8. 如 SDK 或日志组件确需临时 ThreadLocal 桥接，必须是明确登记的最小边界、由框架支持的传播/恢复机制管理；不得用于授权、数据库连接选择或成为业务同步工具的保留理由。
+9. 后台 worker、Outbox、定时任务和恢复任务不依赖已经结束的 HTTP SecurityContext。根据可信任务记录显式恢复执行范围，并按业务要求重新核验当前资格与权限。
+
+### 5.3 MySQL、R2DBC 与单数据源
+
+最终使用：
+
+- 使用 Boot 原生自动配置的单 ConnectionFactory/ConnectionPool 管理连接。app 表示原业务数据源职责，物理库名固定为
+  arte，沿用现有部署命名；最终不保留名为 app/chlorophyll 的路由或第二个库。
+- DatabaseClient 处理现有复杂 SQL；合适的简单对象操作使用 R2dbcEntityTemplate/Repository。
+- 使用唯一的 R2dbcTransactionManager，配合 TransactionalOperator 或响应式 @Transactional 管理事务，不再按数据源名称选择事务管理器。
+
+不要求把所有现有 SQL 改成 Repository 派生方法。MyBatis XML 的 SQL、条件更新和索引设计可以按语义迁移，动态
+SQL、类型处理、审计字段、分页、生成键与 JSON 映射需要重新实现和验证。
+
+目标只保留一个业务数据源，具体要求如下：
+
+| 项目             | 改造要求                                                                                                                                                      |
+|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 连接池           | 只有一个业务 ConnectionFactory/Pool，上限、超时与关闭生命周期由同一配置管理                                                                                   |
+| Bean             | 直接注入 Boot/Spring 提供的 ConnectionFactory、DatabaseClient 和唯一响应式事务管理器；不保留按库名区分的 Bean/Qualifier                                       |
+| 平台/AI/文章事务 | 全部使用同一物理数据源；原本要求一起提交的业务、预算、幂等回执和 Outbox 仍在同一事务连接中完成                                                                |
+| 旧实现           | 删除 DataSourceConfig 的 chlorophyll 与动态数据源装配，以及 DbContextHolder、DynamicDataSource、MultipleDataSourceHelper、DataSourceSwitchAspect 等实现和调用 |
+| 单库业务结构     | 曾绑定 chlorophyll 的保留代码改为 app 单库访问，新环境初始化所需表、索引与种子；退役功能明确登记，不要求导入旧库数据                                          |
+| 租户隔离         | 单数据源不改变逻辑租户、工作空间及资源授权；继续保持所有归属条件、行锁、审计与访问控制                                                                        |
+
+本次按新环境单库结构初始化，不实施旧物理库合并、历史数据导入或旧环境处置；不增加分库分表、读写分离或动态路由。继续保留的业务能力须有完整的单库实现。
+
+迁移顺序先覆盖身份/授权依赖，再覆盖业务读写；登录/权限仍访问 JDBC 时，不得宣称请求已全链路非阻塞。
+
+#### 5.3.1 单库结构与空环境初始化
+
+初始化入口固定沿用 deploy/docker-compose.yml 的 MySQL 初始化顺序及 deploy/mysql/sql/arte-current-schema.sql
+清单，实施时直接修订这些现有文件，不新增迁移框架：
+
+| 顺序/入口                                        | 单库职责与已有结构依据                                                                                                                                    |
+|--------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| deploy/mysql/init/00-create-databases.sql        | 只创建并授权 arte；删除当前额外创建/授权 nip 的部分，应用账户无第二业务库权限                                                                             |
+| arte-base-ddl-mysql.sql                          | arte_base_tag、arte_base_tag_relation、arte_base_summary、arte_dw_sticky                                                                                  |
+| arte-home-ddl-mysql.sql、arte-home-dml-mysql.sql | arte_home_website_info 与其必要种子                                                                                                                       |
+| arte-rbac-ddl-mysql.sql、arte-rbac-dml-mysql.sql | arte_rbac_user、role、menu、menu_operation、relation 表及必要权限种子，实际表名以脚本完整前缀为准                                                         |
+| arte-current-schema.sql                          | 按依赖顺序引用 backend/arte-app/scripts 中的平台结构、backend/arte-ai/scripts 中的执行/预算/工具结构、backend/arte-article/scripts 中的文章结构和必要种子 |
+
+已有清单只是结构依据，不代表它已满足本次空环境验收。将本次保留功能需要的最终表/索引/约束收敛到当前初始化入口；消除依赖历史部署状态的
+ALTER/补丁链，必要变更合入对应模块的当前建表定义。Compose 挂载、SOURCE 路径、USE arte 和运行账户权限一起核对；不执行旧库导入。
+
+R0 必须从上述脚本、实体/Mapper/Store SQL 和实际调用点生成逐表清单，记录“表名、所属保留功能、建表入口、主键/唯一键、外键或应用级归属约束、访问该表的存储与事务调用链、初始化状态”。当前源码中切点
+com.arte.chlorophyll.dao 的声明不证明该业务实现仍存在，须核对实际模块和引用；不存在的目标只删除残留，不凭空补建业务。保留功能未找到对应表或发现同名不同义表时，先解决清单冲突再进入
+R2。
+
+映射冻结规则：
+
+- 主键类型、生成方、幂等唯一键、expectedVersion/fencing 条件、逻辑删除及归属条件保持既有业务语义；不能因为换 R2DBC
+  重新生成已有业务标识或移除索引/约束。
+- 时间列逐项区分 Instant、带时区业务时间和本地日期；数据库/连接会话时区与 Java 映射必须一致并用跨日/往返样本验证，不能把所有列统一改成某种类型。
+- JSON、枚举、金额精度、可空字段、审计字段、分页排序和生成键读取，按实际 DDL 与旧映射逐项固定。读接口未找到为
+  Mono.empty；影响行数必须发出一个数字，零行不是 empty，业务层按原规则处理冲突/不存在。
+- R0 保存逐表清单和样本约定；R2/R4 用 information_schema/SHOW CREATE TABLE 对照实际库，并以真实 MySQL
+  执行读写、约束冲突和事务验证。初始化缺表、种子错误、SOURCE 文件缺失或 SQL 失败都阻止进入对应阶段，不能忽略错误继续启动。
+- 空环境初始化成功后再次运行，须明确检测已初始化并拒绝或按已声明的幂等语义完成；不得自动清空运行数据。初始化可重复验收不等于反复导入历史升级脚本。
+
+### 5.4 响应式事务与现有协作契约
+
+PublicTransactionRunner 当前包含 required、readOnly、resource、markRollbackOnly 等同线程约束，不能只把返回值机械包成 Mono：
+
+1. 原 PublicTransactionRunner 原位迁移为下方 Mono 契约，底层委托 Spring TransactionalOperator；不再增加另一套平行事务 SPI
+   或事务引擎。
+2. required 仍参与当前实际事务；嵌套服务和实例共享同一事务范围的协作资源，而不是共享某个线程。
+3. readOnly 仅允许在当前没有事务的入口调用，建立独立、readOnly、REPEATABLE_READ 的一致快照；已有任意事务时直接报错，不挂起外层事务再申请连接。此规则来自
+   JdbcPublicTransactionRunner.readOnly 的现有检查，纠正本文此前将它表述为 REQUIRES_NEW 的不准确之处。只读 flag
+   不能单独视为数据库已禁止写入，保留写门控检查。
+4. resource 绑定真实响应式事务生命周期、物理工厂和挂起/恢复状态；事务提交、回滚、取消后清理。
+5. markRollbackOnly 作用于真实事务；业务捕获异常后也不能继续提交已标记回滚的事务。
+6. 同一事务连接上的依赖 SQL 顺序组合，默认使用 flatMap/concatMap；不对同一事务任意并行 Mono.zip/flatMap (concurrency)。
+7. 所有 SQL 通过同一受管理 ConnectionFactory 取得连接；不得在事务回调内部重新创建池或绕开 Spring 连接绑定。
+8. 权限复核、版本比较、业务写入、预算分录、幂等回执和 Outbox 在原本要求的同一事务中完成。
+9. 不把 Redis/ES/模型等待放入数据库事务。领取任务提交后再外呼，外呼完成后用短事务条件确认。
+10. 事务异常或取消触发回滚；成功回执必须在提交已成功后对外可见，验证提交失败不会先向 HTTP/MCP 返回成功。
+11. 事务内不用 subscribe、block、toFuture ().get 或新线程逃逸；异步 after-commit 投递改为同库 Outbox。
+
+示意组合：
+
+```java
+// 原子工作包含业务变更、回执和 Outbox；只由入口订阅。
+Mono<Void> write = updateWithExpectedVersion(command)
+        .switchIfEmpty(Mono.error(new IllegalStateException("Missing affected-row result")))
+        .flatMap(changed -> requireExactlyOne(changed))
+        .then(saveReceipt(command))
+        .then(saveOutbox(command));
+
+// 完成事务后再读取/返回已提交回执，避免提前公布成功。
+return appTransactionalOperator.transactional(write)
+        .then(readCommittedReceipt(command.idempotencyKey()));
+```
+
+上例中的方法均为拟迁移后的响应式方法。重试必须基于幂等键和确定的数据库提交状态，不对整条“数据库 + 模型外呼”链路笼统 retry。
+
+目标接口保留原有职责与名称，所有状态查询均在订阅时读取实际 Spring 事务：
+
+```java
+interface PublicTransactionRunner {
+    <T> Mono<T> required(Supplier<? extends Mono<T>> work);
+    <T> Mono<T> readOnly(Supplier<? extends Mono<T>> work);
+    Mono<Boolean> isTransactionActive();
+    Mono<Boolean> isReadOnly();
+    Mono<Void> requireActive();
+    Mono<Void> requireWritable();
+    <T> Mono<T> resource(Object key, Supplier<T> factory);
+    Mono<Void> markRollbackOnly();
+}
+```
+
+| 契约                                               | 成功、缺失与错误规则                                                                                                                                                                               |
+|----------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| required                                           | 无事务则创建，已有本工厂的可写事务则参与；已有只读事务或不匹配工厂则拒绝。work 只在订阅时调用一次；Mono.empty 是正常无结果，错误传播并标记真实事务回滚；调用方捕获嵌套错误也不能清除 rollback-only |
+| readOnly                                           | 事务外建立独立 RR 快照，已有事务报错；不能取得写门控。按真实 MySQL 验证多次读取的一致性，不引入嵌套 REQUIRES_NEW                                                                                   |
+| isTransactionActive / isReadOnly                   | 发出一个 Boolean；事务外均为 false，不用 empty 表示 false，不读同步 Holder                                                                                                                         |
+| requireActive / requireWritable / markRollbackOnly | 成功为 Mono<Void> 完成；无实际事务报错，只读事务不能 requireWritable；回滚标记落在 Spring 管理的实际事务状态/连接资源上，不另存一个布尔值冒充                                                      |
+| resource                                           | 仅在实际事务中取得同 key 的共享协作对象；factory 只允许非阻塞本地构造且结果非 null。重复/嵌套 required 共享，事务完成清理；事务外、空 key/结果及工厂错误均传播错误                                 |
+
+required 参与外层事务时，方法完成只代表本段完成，最终成功回执仍由最外层提交边界控制。该 SPI
+创建的最外层事务必须在提交成功后才向下游发出业务成功值；最多暂存一个 Mono 结果，不缓存 Flux
+或在事务内流式发布成功。取消触发回滚请求；取消与提交竞态时不能承诺取消已撤销提交，须按幂等键查询最终回执，禁止据取消信号盲重做。
+
+上下游迁移清单按“入口 → 应用服务 → PublicTransactionRunner → 平台/AI/文章存储 → 唯一 ConnectionFactory”登记；原
+resource、requireWritable、markRollbackOnly 和同步配置快照的每个调用点都必须组合到返回链上。R2
+出口要求这些签名及行为的跨模块契约测试通过，不能保留同名同步门面偷偷 block。
+
+连接预算按 8.8 统计完整事务持有时间和后台并发。本次 readOnly 禁止事务内调用，required 复用原连接，因此不会为这两个 SPI
+引入额外嵌套连接；须用小池和并发测试证明只读嵌套在申请第二个连接前失败。逐项审查其他 @Transactional 传播配置；若现有业务确需
+REQUIRES_NEW，则单独登记其连接峰值和并发准入，未完成预算/饥饿测试不能发布，不靠新增池解决。
+
+### 5.5 Redisson 4.8.0：客户端、缓存与非阻塞访问
+
+#### 5.5.1 单实例、双视图、统一生命周期
+
+从 WebConfig 拆出独立 RedisConfiguration，保留当前 JsonJackson3Codec/SerializerFactory 的兼容策略：
+
+```java
+@Configuration(proxyBeanMethods = false)
+class RedisConfiguration {
+    @Bean(destroyMethod = "shutdown")
+    RedissonClient redissonClient() throws IOException {
+        Config config;
+        try (var input = new ClassPathResource("redisson.yml").getInputStream()) {
+            config = Config.fromYAML(input);
+        }
+        config.setCodec(new JsonJackson3Codec(
+                SerializerFactory.buildJsonMapperWithTypeProperty()));
+        return Redisson.create(config);
+    }
+
+    @Bean(destroyMethod = "")
+    RedissonReactiveClient redissonReactiveClient(RedissonClient client) {
+        return client.reactive();
+    }
+}
+```
+
+说明：
+
+- 配置解析与客户端创建属于启动边界；请求链路不做配置文件读取。
+- 两个 Bean 共享同一个客户端；reactive 视图不单独 shutdown，避免重复关闭。
+- 大部分业务只依赖 RedissonReactiveClient。保留 RedissonClient 不代表允许同步网络访问，仅为拥有生命周期或使用个别异步 API。
+- 不同时启用另一个 Starter 的自动客户端，也不为每个缓存/服务调用 Redisson.create。
+- 新环境统一 key、codec、TTL 和 Lua 语义，验证目标版本写入、读取、过期和重启恢复；不要求读取旧部署缓存或新旧节点混部验证。
+
+#### 5.5.2 调用改法
+
+| 当前用法                             | 目标改法                                                  |
+|--------------------------------------|-----------------------------------------------------------|
+| RBucket.get/set、RMap.get 等同步方法 | RBucketReactive/RMapReactive 返回的 Mono                  |
+| evalAsync 后 Future.get              | Reactive Script；或 Mono.defer 内创建 Future 并非阻塞适配 |
+| Future.join/get、同步 await          | 删除等待，使用 flatMap/then/timeout                       |
+| Mono.just(syncCall())                | 替换为真正响应式 API；同步计算按边界延迟执行              |
+| KEYS/全量收集所有 key                | 有界 SCAN、分批删除和明确前缀作用域                       |
+| 每条数据独立往返                     | 适合时使用有界批次、Lua 或原子 Redis 命令                 |
+| get 与 expire 两次独立调用           | 按业务需要使用原子带 TTL 写入/脚本，避免竞态              |
+| Pub/Sub 监听器执行数据库或阻塞操作   | 只投递有界通知；后续响应式读取与耐久重放                  |
+
+已有异步 API 通过 Mono.fromCompletionStage/fromFuture 适配可以构成非阻塞链路；要求调用延迟至订阅、处理取消及完成后状态，不要求为更换接口名称重写正确实现。
+
+#### 5.5.3 缓存契约
+
+本节于 2026-11-19 对照 Cache、CacheableDataSource、CacheManager、RedissonCache 及 RBAC
+调用方复核。原先只有五个方法的示例不能覆盖现有契约；本次保留必要业务能力，修正空值、错误、事务和并发语义，不照搬原实现缺陷。以下是实施要求，尚未修改业务代码或完成真实
+Redis 验收。
+
+**能力覆盖与接口**
+
+| 原有能力                     | 响应式处理                                                                                              |
+|------------------------------|---------------------------------------------------------------------------------------------------------|
+| get、multiGet                | 保留单值/批量读取；便利读取只返回非空命中值，底层 lookup 明确区分命中、负缓存和未命中                   |
+| 默认 TTL 的 put、multiPut    | 保留；每个键的值与 TTL 一起原子写入，批量操作限制条数、字节和在途数量                                   |
+| 显式时间单位的 put           | 改为 Duration；永久保存改为明确的 putPersistent，不以非法或零 TTL 隐式表示                              |
+| evict、multiEvict            | 保留，返回实际删除结果；不存在不是异常，连接失败必须是异常                                              |
+| evictByPattern、clear        | 保留必要的命名空间清理能力；模式删除仅为受控管理操作，clear 只清当前 cacheName，绝不清整个 Redis 数据库 |
+| exists、expire、getExpire    | 保留；存在性不是业务实体存在性，剩余 TTL 仍为毫秒，-1 为永久、-2 为不存在                               |
+| 单值/批量回源                | loader 改为 Mono；仅真正未命中才回源，负缓存不回源，错误不冒充未命中                                    |
+| putAndUpdate、evictAndDelete | 退役通用 Consumer/BiConsumer 写库回调，写库与提交后失效由应用服务和 Spring 响应式事务编排               |
+| 管理器、类型注册、配置和统计 | 保留必要注册与查询能力；本地元数据操作可同步，包含 Redis I/O 的销毁、清理和统计必须响应式               |
+
+拟新增以下最小适配契约，底层直接委托 Redisson 4.8.0，不另建缓存引擎：
+
+```java
+// Hit 的 value 必须非 null；Negative 表示已确认的数据不存在，Miss 表示没有缓存记录。
+sealed interface CacheLookup<V> {
+    record Hit<V>(V value) implements CacheLookup<V> {}
+    record Negative<V>() implements CacheLookup<V> {}
+    record Miss<V>() implements CacheLookup<V> {}
+}
+
+interface ReactiveCache<K, V> {
+    Mono<CacheLookup<V>> lookup(K key); // 总是发出一种状态，故障则 onError
+    Mono<V> get(K key);                 // Negative/Miss 均为 Mono.empty()，只作便利读取
+    Mono<Map<K, CacheLookup<V>>> multiLookup(Collection<K> keys);
+    Mono<Map<K, V>> multiGet(Collection<K> keys); // 只含非空命中值
+    Mono<V> get(K key, Function<K, Mono<V>> loader);
+    Mono<Map<K, V>> multiGet(
+            Collection<K> keys, Function<Collection<K>, Mono<Map<K, V>>> loader);
+    Mono<Void> put(K key, V value);     // 使用该缓存的 defaultTtl
+    Mono<Void> put(K key, V value, Duration ttl);
+    Mono<Void> putPersistent(K key, V value);
+    Mono<Void> putNegative(K key, Duration ttl);
+    Mono<Void> multiPut(Map<K, V> values); // 每键原子，整批不承诺全有或全无
+    Mono<Boolean> evict(K key);
+    Mono<Long> multiEvict(Collection<K> keys);
+    Mono<Long> evictByPattern(String logicalPattern); // 当前命名空间内的管理操作
+    Mono<Long> clear();
+    Mono<Boolean> exists(K key);
+    Mono<Boolean> expire(K key, Duration ttl);
+    Mono<Long> getExpire(K key);        // 毫秒；-1 永久，-2 不存在
+}
+```
+
+方法返回的 Publisher 在订阅时才发起 I/O，不自行 subscribe，不在旧同步接口里 block。multiLookup
+对每个去重后的请求键返回一种状态；批量便利读取忽略未命中和负缓存，无顺序保证。空集合返回空结果/零计数，null 集合、null 键和值、非法
+TTL 明确报错。TTL 至少为 1ms，转换时校验溢出；读取默认不续期。exists 对实际存在的负缓存也返回 true。
+
+单键写入使用带 TTL 的原子命令；批量可用受控并发或异步批处理发送多个带 TTL 写入，不能先 MSET 再逐键
+EXPIRE，也不能把流水线当成整批事务。部分失败必须对调用方可见，幂等重试及补偿按业务决定。删除/超时不代表先前写命令一定未执行，不能据此推断数据库状态。
+
+**空值、回源和错误**
+
+1. Redis 中保存明确的、带格式版本的缓存记录，区分 VALUE 与 NEGATIVE；不使用业务字符串或特殊 ID 作为空值哨兵，不向 RBucket 传
+   null。反序列化校验记录格式、类型和非空值，编码失败/损坏记录作为可观测异常处理。
+2. 原 allowNullValues 改为明确的 cacheMissing 策略。只有权威查询确认“不存在”才允许短 TTL
+   负缓存；超时、异常、权限过滤和未完成分页不能推断实体不存在。负缓存必须包含相同租户/工作空间/查询范围，实体创建成功后也需失效。
+3. 原 CacheableDataSource 的读回源能力合并到 ReactiveCache 的两个 loader 重载，调用方迁移后删除旧接口，不增加平行回源抽象。单值
+   loader 的 empty 表示确认不存在，错误保持错误；批量 loader 仅查询真正 Miss 的键，返回值不得含请求范围外键或
+   null。只有完成的权威批量查询才可将缺项写为负缓存。
+4. 使用 lookup 判定 Miss 后，通过 Mono.defer 调用 loader；不可对便利 get 直接 switchIfEmpty 回源，否则 Negative
+   也会穿透。没有负缓存需求的独立场景才可使用 get + switchIfEmpty。
+5. 每次订阅的单键加载不因捕获 loader 异常、解锁失败或写缓存失败而隐式再次执行
+   loader。仅在缓存读取失败且该业务明确允许时降级回源；错误恢复范围限定为缓存操作，不能包住整条链而重复数据库查询。普通展示缓存写入失败可明确降级并记录指标，不能全局吞异常。
+6. 热点同键合并必须有键数量、等待者数量、总并发、超时和清理上限，不永久缓存 Mono 或错误；锁失效、等待超时或取消后不无条件放开所有请求直查数据库。跨实例锁的
+   owner、租约和迟到释放遵循 5.5.4；锁只减少重复加载，不能独自保证回源结果是最新版本。
+
+**数据库写入与一致性**
+
+数据库仍为权威状态。原 putAndUpdate 的 BiConsumer 无法表达“更新返回 false/影响零行”，也无法感知外层事务是否已提交，因此不保留这种通用双写助手：
+
+- 应用服务检查实际业务成功条件；失败、零行、版本冲突、回滚和取消均不能把输入 DTO 写成已生效缓存。
+- 业务变更和缓存失效 Outbox 写入同一个数据库事务；事务确认提交后执行失效，失败由 Outbox 幂等重试。需要请求内尽快失效时，仍保留耐久重试依据，不用脱离主链的
+  subscribe。
+- 默认失效后回源，不直接缓存可能缺字段的更新参数。清理用户、角色、菜单、操作权限及其派生结果的依赖关系，不能只删除被更新实体自己的一个键。
+- 提交后删除和 Outbox 只能提供可靠的最终失效，仍存在“旧查询在删除后回填旧值”的竞争。本次采用下方“普通展示允许有界陈旧，安全决策直接复核权威数据库”的基线，不新增缓存版本栅栏或条件写接口；不能把延时双删或缩短
+  TTL 当成强一致。
+- 登录撤销、权限及预算门控不得仅信任可能过期的缓存。需要即时生效的决策必须复核数据库当前资格/权限或权威版本；依赖故障返回明确错误并拒绝放行，不能以
+  stale 值、空集合或 exists=false 当作成功依据。这是在维护现有安全语义，不预设后续认证功能的实现。
+
+本次一致性选择直接固定，不再让各调用方自行选择：
+
+| 缓存/键                                     | 数据及失效范围                                                                                                           | 一致性与故障策略                                                               |
+|---------------------------------------------|--------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
+| userCache / 数据库确认的 userName           | 全局账号事实和现有 RBAC 展示投影；用户资料、角色/菜单/操作绑定或账号名称变更使 userCache 失效                            | 展示可回源；鉴权重新查当前账号与权限，缓存中的 id/创建时间不能替代账号资格核验 |
+| roleCache / roleCode                        | 角色及其菜单/操作投影；角色或角色关系变更使 roleCache、userCache 失效                                                    | 仅用于展示/候选读取，当前权限决策不使用其陈旧值放行                            |
+| menuCache / menuCode                        | 菜单；菜单/层级/状态变更使 menuCache、roleCache、userCache 失效；影响关联操作时同时失效 menuOperationCache               | 停用后的授权由数据库当前有效关系决定，不能等缓存 TTL 才生效                    |
+| menuOperationCache / 唯一菜单编码与操作编码 | 读写使用同一个规范键函数，验证现有 authority 与组合键等价；操作/绑定变更使 menuOperationCache、roleCache、userCache 失效 | 空值、重命名与旧键均按同一命名空间处理，不能混用不同查询条件却复用同一键       |
+
+上述缓存只包含现有全局 RBAC 实体/投影；租户或工作空间派生结果不能塞进全局键。默认负缓存关闭，确有不存在查询压力时才按测量开启短
+TTL；即使开启也不参与授权拒绝/放行的权威判断。defaultModelConfigCache 目前只有枚举声明的线索，R0 核对全部引用；无使用则删除残留，不为其新增业务能力。
+
+普通展示写入有限 TTL，禁止 putPersistent；loader 有总期限，超期结果不回填。允许的陈旧上界按“回源总期限 + TTL”保守预算，在 R3
+冻结并用暂停旧查询测试验证；超出既有业务可接受陈旧范围则缩减期限或绕过该缓存，不新增版本框架。账号/权限/预算安全决策调用既有权威服务，R2/R4
+将该服务迁移为 R2DBC；其中资格/关系检查与业务写入原本要求原子时仍在同一事务，不能先用展示缓存得到允许结论。
+
+失效事件复用现有 PublicEvent/PublicOutboxStore 与同库投递机制，PublicOutboxStore.append 原位改为 Mono<Void> 并由应用事务组合，禁止
+fire-and-forget。目标事件固定为 CACHE_INVALIDATE、schemaVersion=1；id、CommandScope、occurredAt 和 version 沿用现有事件契约，version
+不是新建的缓存版本。attributes 仅使用白名单 cacheName、operation=CLEAR、cacheScope=GLOBAL_RBAC，不携带
+DTO、Token、正文或原始缓存值。CommandScope 仍为真实命令范围，不能用空范围伪造权限；消费者只能操作上表固定缓存命名空间，不能根据外部输入清任意
+Redis key。
+
+本次优先采用上表规定命名空间的有界 clear，避免在写事务中全量展开关联用户。一次变更为每个受影响 cacheName 写入一个事件，重复
+id 同内容幂等、不同内容报错；消费者使用同名缓存句柄分批 SCAN/删除，整轮成功才确认该事件，失败/取消保持可重试。重复或迟到失效最多造成额外
+miss，不能写回旧值；不把 SCAN 清理宣称为原子操作。R3 实测其缓存未命中放大量与追平时间；若不满足已冻结容量，只能在相同
+evict/multiEvict 接口内改为能证明完整覆盖的键级失效并重新验收，不增加第二套消息/缓存体系。
+
+**配置、管理器和 Spring 边界**
+
+- 拟新增由 @ConfigurationProperties 绑定并校验的 Duration 配置，例如
+  cache.default-ttl=60s、cache.negative-ttl=5s、cache.cache-missing=false；这些是新环境起始配置，实际各缓存 TTL 在 R0/R3
+  明确冻结。当前 cache.default.expire=60000 被实现按“秒”读取，实际为 16 小时 40 分钟，不能擅自解释为 60 秒或 60,000 毫秒。
+- 删除未生效的 maxSize、serializerType、enableStats 配置，或为确需保留的选项提供实际实现与验收；不得声称 max-size=65536
+  已限制现有 RBucket 总数。当前统一 JSON codec 的方案不保留无效的多序列化器选择，统计改由明确的 Micrometer 指标和受控管理查询提供。
+- 缓存描述包含不可变的名称、键/值类型、键编码、codec/记录格式版本和 TTL 策略。同名不同类型或配置在启动/注册时拒绝，不能仅按名称
+  unchecked cast，不能 createCache 静默替换已注入 Bean 的实例；已有 userCache、roleCache、menuCache、menuOperationCache
+  等注入点统一迁移。
+- prefix/cacheName 固定或严格校验，业务键采用无歧义、稳定编码并包含必要授权范围。管理模式只能匹配当前命名空间的逻辑键，命名空间不能携带未转义的
+  Redis glob 元字符；不接收业务请求任意指定完整 Redis 模式。
+- clear/模式删除使用游标扫描与有界批次，处理重复扫描、超时、取消和部分失败，不全量
+  collectList。扫描期间并发新增/重建的键不保证被清除；要原子失效整个命名空间时，另设明确的代际协议，不能宣称 SCAN
+  删除已提供该保证。参见 [Redis SCAN 的迭代保证](https://redis.io/docs/latest/commands/scan/)。
+- 缓存注册与本地名称查询无需机械返回 Mono；destroyCache 若保留，必须定义先禁止旧句柄写入再清理、失败重试及 Spring
+  Bean/多实例生命周期，不能仅从本地 Map 删除。应用运行期默认不动态销毁已注入缓存。统计不能把整个 Redis 数据库 key
+  数量冒充本缓存条数，昂贵扫描不进入请求热路径。
+- 原 CacheManager 原位迁移：getCache (name,keyType,valueType) 返回本地 ReactiveCache<K,V> 句柄，getCacheNames 返回本地
+  Set<String>；显式 createCache 必须同时给出键/值类型与 CacheConfig 并校验重名，禁止无类型覆盖。getStats 改为 Mono<Map<
+  String,Object>>；若保留 destroyCache 则为 Mono<Void>，遵守前述生命周期；启动阶段沿用现有 CacheTypeRecord 注册，不新增通用管理器层。
+- Spring Bean、配置校验、响应式事务及可观测能力直接使用框架。Spring @Cacheable 支持响应式返回值适配，但不能据此认定具体缓存提供者非阻塞，也不能代替本节的逐键
+  TTL、批量和事务一致性契约；适用场景可以复用，必须验证底层实际异步读取/写入。参见 [Spring 缓存与响应式返回值](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html)。
+
+**现实现问题与必须修复项**
+
+下列路径相对仓库根目录，行号为本次静态复核位置；“条件风险”不表示已证实存在外部可利用入口。
+
+| 问题                       | 现有依据与影响                                                                                                                                                              | 改造要求                                                                          |
+|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| 负缓存未实现               | RedissonCache.java:277–279、329–334 通过 put(key,null) 试图缓存不存在；当前 Redisson 4.3.0 RBucket 的 set(null) 执行删除，后续读取仍未命中；批量返回还混入 null，结果不一致 | 使用明确 NEGATIVE 记录和短 TTL，读写及批量行为一致                                |
+| 异常触发重复回源           | RedissonCache.java:275、297–299，loader 抛异常后 catch 再执行一次；解锁异常也可能导致再次加载；等待锁中断后仍加载                                                           | 缩小恢复范围，loader 异常直接传播，取消不再启动加载                               |
+| 数据库更新失败仍写缓存     | RedissonCache.java:344–349 只看回调是否抛错；MenuServiceImpl.java:88–93、MenuOperationServiceImpl.java:81–86 中 updateById 返回 false 仍把参数 put                          | 检查业务结果与提交状态，退役写库双写助手                                          |
+| 未提交或过期权限可能可见   | UserServiceImpl.java:248–260 在事务提交前更新角色缓存；MenuServiceImpl.java:105–106 的关联权限失效仍有 TODO；OnlineServiceImpl.java:90–102 会消费用户/角色缓存中的权限      | 完善依赖失效、提交与竞争控制；保留当前账号资格校验，并为权限决策复核权威状态/版本 |
+| 批量值与 TTL 不原子        | RedissonCache.java:148–158 先批量写值、再逐键设置 TTL，中途失败可留下永久键，并可能改变并发写入的新值 TTL                                                                   | 每键原子带 TTL 写入，限制批次并暴露部分失败                                       |
+| 故障被伪装为不存在/成功    | get/multiGet/exists/getExpire 捕获异常后分别返回 null/空 Map/false/-2；写入删除也吞异常；multiGet(loader) 隐藏加载失败后返回部分结果                                        | 错误通过 onError 传播，显式按业务选择降级；安全判断不放行                         |
+| 击穿保护不完整             | RedissonCache.java:266 显式 30 秒租约，慢加载超过租约可重叠；抢锁失败直接回源，批量回源无合并或并发上限                                                                     | 有界准入与合并、明确租约与版本条件，按 5.5.4 处理锁生命周期                       |
+| 配置和管理器契约虚化       | maxSize/serializerType/enableStats 未驱动实现；RedissonCacheManager.java:38–60 忽略类型并允许覆盖实例，68–72 先移除再清理，85 统计整个 Redis 数据库                         | 配置与实际能力一致，类型/生命周期校验，明确统计范围                               |
+| 键隔离与删除范围的条件风险 | CacheKeyGenerator.java:25–42 拼接任意 toString，未校验名称和 glob；若命名空间可控或类型混用，存在碰撞/扩大模式删除范围的风险，目前未证实外部可控入口                        | 固定命名空间、类型化编码、模式作用域校验与隔离验收                                |
+
+负缓存判断依据为 [Redisson 4.3.0 的 RedissonBucket 源码](https://github.com/redisson/redisson/blob/redisson-4.3.0/redisson/src/main/java/org/redisson/RedissonBucket.java)
+，不是仅凭注释推断。上述问题需在 R3 修复，并执行 8.4 的真实服务、竞争和故障测试；本次复核不表示漏洞利用已复现或问题已修复。
+
+#### 5.5.4 分布式锁、Lua、Stream、Pub/Sub
+
+- 保留锁跨线程的明确 owner 标识；异步链可能切线程，不能默认使用当前 Java 线程 ID。
+- 获取/使用/释放通过资源生命周期组合，覆盖成功、异常、取消和超时；usingWhen 不能替代“获取超时但 Redis 随后成功授锁”的竞态处理。
+- 租约时长、续租、释放失败有指标；不无条件 forceUnlock，也不把释放失败全部静默吞掉。
+- 数据库版本/租约 token/fencing 是最终写入依据；Redis 锁失效后迟到任务不能继续确认业务结果。
+- 预算、幂等、恢复操作的权威状态仍在数据库，不能迁移为 Redis 分布式事务。
+- Stream 发布维持 eventId 和至少一次投递；发送成功后条件确认数据库 Outbox，失败重试不产生重复业务效果。
+- Pub/Sub 保留断线重订阅、代际检查与监听器 ID 清理；不能把 Pub/Sub 作为耐久事件唯一来源。
+- Redis Cluster Lua 保留同槽 key 设计；原子脚本更换 API 后校验参数编码、返回类型、TTL 和并发竞争行为。
+- 关闭单个广播组件只移除其监听器，不关闭共享客户端。
+
+### 5.6 Elasticsearch 9 响应式链路
+
+#### 5.6.1 依赖与装配
+
+- 使用 Boot 配套的 Spring Data Elasticsearch 6.1.2、Java Client/Rest5Client 9.4.8。
+- 优先通过 Spring Boot 自动配置或 Spring Data ReactiveElasticsearchConfiguration 装配；二选一，不重复创建客户端/连接池。
+- 业务注入 ReactiveElasticsearchOperations 或 ReactiveElasticsearchClient，不再注入同步 ElasticsearchClient。
+- 删除当前把 Accept/Content-Type 强制改为 application/json 的跨主版本拦截器，保留客户端正常的版本协议头。
+- 同步 Rest5Client.performRequest 改为响应式操作；底层没有对应高层 API 时，使用受控异步 transport 并适配
+  Mono，不以线程池包装同步客户端作为最终方案。
+- 响应式 ES 底层可以使用官方 Apache 异步 HTTP transport；全链路非阻塞不要求所有组件都使用 Netty。
+
+#### 5.6.2 搜索和索引逻辑
+
+1. 保留 SQL 权威过滤、公开投影与权限复核；ES 命中不能直接授予资源访问权限。
+2. 查询、PIT 创建/续期/关闭、search_after、bulk、索引检查、别名切换和删除均迁移为异步组合。
+3. bulk 批次同时限制条数、字节和在途请求；逐条处理失败，不把 HTTP 200 等同于全部 item 成功。
+4. 超时/取消关闭 PIT、释放响应体和本地资源；PIT 过期按既有游标契约处理。
+5. 保留 IK、元数据筛选、全文/向量混合、权重、高亮区间、公开文章与对话搜索的语义。
+6. 迁移检查 mapping、dense_vector 维度/相似度、默认向量存储行为、分析器、排序与查询结果；本地嵌入模型升级另立批次，避免同时更改向量空间。
+7. 避免把全部索引文档加载到内存。重建使用数据库游标/有界分页、背压 bulk 与可恢复进度。
+8. 认证、TLS、代理、连接上限、请求超时和响应大小继续受控；不通过关闭证书验证来适配新客户端。
+
+#### 5.6.3 ES 9 新环境初始化
+
+直接部署 ES 9.4.9，安装匹配 IK，创建模板、索引、mapping 和别名，应用直接连接新集群。MySQL、Redis、ES
+使用新环境配置与存储，不以旧环境、旧数据卷或旧索引为初始化来源。
+
+- ES 与 IK 必须版本匹配；构件不可用时重新核定 9.x 基线并验证后发布，不静默更换分析器。
+- Kibana 如启用，直接部署与 ES 服务端匹配的版本。
+- 用新环境测试/种子数据验证数量、摘要、全文、向量、权限、mapping 和索引代际，不只检查连通性。
+- 正常投影构建使用本环境数据库和 Outbox，保留有界批处理、幂等及失败重试；这些是新系统运行能力，不是历史数据迁移。
+- 故障时停止相关流量或任务，修复配置/代码后重新部署并验收；可重建索引从本环境权威数据恢复。
+- 不设计 ES 8→9 原地升级、旧集群同步切流、迁移窗口追平、旧集群保留或跨环境回退。
+
+### 5.7 MCP：项目默认异步，使用官方结构
+
+最终固定：
+
+- spring-ai-starter-mcp-server-webflux，版本 2.0.2，由 Spring AI BOM 管理。
+- spring.ai.mcp.server.type=ASYNC。
+- spring.ai.mcp.server.protocol=STREAMABLE。
+- 服务启用开关、名称和端点可以配置；不新增 SYNC/ASYNC 产品开关。
+
+三者分别决定 HTTP 传输、Java 执行模型和协议，不能仅替换 Starter 后省略 type。Spring AI 默认 SYNC。
+
+具体改造：
+
+1. ArticleKnowledgeMcpTools 的方法改为 Mono<原有业务 DTO>，上下文改为 McpAsyncRequestContext。
+2. 工具适配层只做身份提取、参数转换和应用服务调用；不在工具类重复实现数据库事务、权限或预算逻辑。
+3. Spring AI 的 ASYNC 扫描会过滤非响应式返回方法，因此工具必须整体迁移，并通过 tools/list 验证全部预期工具。
+4. 当前 McpServerConfiguration 的 MVC Transport 替换为官方 WebFlux 对应实现。优先使用目标版本提供的定制扩展点；必须自建
+   Bean 时，完整应用 endpoint、消息限制、会话等属性并验证自动配置退让，避免配置文件与实际路由不一致。
+5. Transport 从经过 Spring Security 认证的响应式 Principal 提取 Authentication/可信 actor，放入 McpTransportContext；不把原始
+   Authorization/Host 字段视为已认证身份。
+6. 应用服务接收 TrustedActor、Scope 和业务参数，不接收 McpAsyncRequestContext，保持 HTTP/MCP 复用。
+7. Streamable HTTP 的 GET/POST/DELETE、会话、协议版本和 Origin 规则按实际启用能力测试；如配置
+   disallow-delete，则验收其明确拒绝而非无条件要求 DELETE 成功。
+8. ASYNC 不改变工具业务含义，不把同步客户端排除在外。客户端与服务端通过 MCP 协议协作，Java 侧同步/异步实现无需一致。
+9. 一个工具通常返回 Mono<DTO/CallToolResult>；不假定 Flux 返回值自动等于 MCP 协议级逐 token 输出。通知、进度和流式结果按官方协议与版本能力单独验证。
+10. 项目主动调用外部 MCP 的 McpStreamableHttpTransport 是客户端方向，不受 server.type 控制。保留连接隔离、Schema
+    验证、协议协商、授权与预算，不盲目合并到服务端自动配置。
+
+临时阻塞服务迁移时可以在受控 Scheduler 上延迟执行，但最终业务数据链路必须迁移到响应式存储，不能永久依赖 Mono.fromCallable
+包住整段 JDBC。
+
+### 5.8 模型 HTTP、文件上传下载与本地计算
+
+- 保留 HttpConnectionRuntime/WebClient 的连接隔离、出口限制、凭据边界、响应大小、租约及取消控制。切换服务端不重建另一套不受控模型客户端。
+- AI HTTP 连接池、ES transport、Redisson 可以各自持有事件循环；分别设定生命周期和资源预算，不为“统一 Netty”强行共享所有池。
+- ArticleRemoteImages 等改用 WebClient 时保留原有 SSRF、DNS/目标地址固定、重定向和协议校验，不能为了复用客户端删除这些约束。
+- 上传使用 FilePart/PartEvent、下载使用 Flux<DataBuffer>/DataBufferUtils；按现有业务上限流式处理，保留分块、校验、授权、范围请求与中断清理。
+- 全部响应体都须消费或释放，取消后释放 DataBuffer、临时文件和远端连接；禁止以提高全局 codec 上限承接大文件。
+- 七牛 SDK 若能用真正异步 API，适配并测试取消、回调与响应体；否则保留最小有界隔离或按官方协议实现受控 HTTP。升级 SDK
+  不能直接算作非阻塞完成。
+- 本地 embedding/ONNX、PDFBox、验证码、图片和 BCrypt 使用独立有界执行资源，按任务类型分别限制线程、队列、并发、超时及拒绝策略。
+- 事件循环中不执行文件 I/O、压缩/PDF 转换、长时间 CPU 计算或同步 SDK 调用。小型普通 DTO 映射无需全部切线程。
+
+#### 5.8.1 AI 执行、取消和预算的迁移判定
+
+本次不重设计状态机。权威依据为现有
+Invocation.State/canTransitionTo、Attempt.State/Dispatch、BudgetReservation.State、InvocationBudgetState，以及执行存储的
+expectedVersion、fencingToken、结果/回执和预算分录约束；相关源码位于
+backend/arte-ai/src/main/java/com/arte/ainew/pojo/execution/ 与 pojo/budget/。现有测试作为迁移清单输入，不能因更换存储而删去
+UNKNOWN、审批或恢复分支。
+
+| 场景与注入位置                                          | 必须保持的状态/回执                                                                                                                                               | 预算与重试判定                                                                                     |
+|---------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| 观看断开、慢消费者关闭或观看期限到达                    | 仅结束本次观看，不写执行取消、不改变 Attempt 领取归属；重连按游标读取                                                                                             | 不据此释放预留、结算或重新调用模型                                                                 |
+| 在 Dispatch.NOT_STARTED 前停止                          | 按现有取消门控条件提交 CANCELLED，终态回执最多一个；证明未发送外呼                                                                                                | 对已持有预留按现有规则幂等释放；无预留保持 NOT_RESERVED；不得再次派发                              |
+| 已标记 MAY_HAVE_EXECUTED 后停止/断网/超时，远端结果不明 | 记录实际取消/超时事实；确定性未知使用 UNKNOWN，禁止用本地连接关闭证明远端未执行                                                                                   | 保持预算待核对，按已有账本进入/保持 PENDING_RECONCILIATION；不自动释放，不自动重发该未知调用       |
+| 停止与完成交错                                          | 用现有 Reactor Sinks/测试门控控制两个提交顺序，不阻塞事件循环；以实际先成功的版本/租约条件提交为准，另一方读取最终回执，不覆盖既有终态；原有 UNKNOWN 核对路径除外 | 相同结算/释放依据最多入账一次；费用不明继续待核对，不以取消抢占“零费用”                            |
+| 模型已返回，结果/账本/终态提交失败                      | 不把模型流完成或内存结果当成 SUCCEEDED；事务确认失败则无部分业务提交，提交结果未知先查耐久回执                                                                    | 可重试幂等保存/确认；不得因保存失败重做模型外呼。未具备持久化结果证据时按既有恢复/UNKNOWN 契约处理 |
+| Worker 重启、租约过期、重复消息或迟到回调               | 旧 fencing/version 不能确认结果；只有有效领取者按既有恢复规则推进                                                                                                 | 不重复预留/结算；UNKNOWN 仅按现有远端证据核对收敛，禁止重开执行                                    |
+| 工具等待审批与审批后派发                                | 未满足当前审批/授权条件不创建有效派发；HTTP/MCP 入口得到同一业务判定                                                                                              | 审批、预算、派发幂等规则保持，工具副作用未知不能因 Publisher 重订阅重放                            |
+
+使用现有 JUnit/Reactor 测试设施和可控 HTTP 测试端点，在“发送前、标记可能发送后、收到结果后、数据库提交前/确认后”分别注入异常、取消和重启；同一场景同时检查
+Invocation、Attempt、回执、结果、账本、Outbox 和外呼计数。真实 MySQL 的提交与竞争测试不可由 Mock 代替；可控模型端点只验证协议/竞态，真实供应商取消与
+usage 返回能力需单独记录，未实测不得宣称供应商已停止执行或已确认最终费用。
+
+#### 5.8.2 允许的同步边界与验收口径
+
+仅本地 embedding/ONNX、PDF/图片/密码计算、文件操作和目标 SDK 缺少可用非阻塞 API 的最小调用可登记例外；数据库、Redis、ES 和已有
+WebClient HTTP 不允许借此保留同步数据访问。每项登记调用点、所属既有 Scheduler/执行资源、并发/队列/字节上限、任务期限、拒绝及关闭行为，R6
+前实测冻结；不为每个方法新增线程池。
+
+未开始任务取消后移出等待队列；运行中的不可中断 SDK/本地任务在实际结束前仍占用容量，不能因 Mono.timeout 就计为已释放。仅在
+SDK 确认支持时传播中断/取消，结果未知按原业务契约处理。验证资源饱和时及时拒绝、事件循环仍能服务其他请求、后台真实任务数不随超时持续增长；不承诺所有同步工作都可强制终止。
+
+## 6. 配置调整
+
+### 6.1 HTTP 与上传下载
+
+现有 application.yml 使用 Maven @...@ 过滤和分文件 spring.config.import。迁移保持这一组织方式，部署配置与资源模板同时更新，废弃键不保留为“看起来还有效”的配置。
+
+目标示例：
+
+```yaml
+spring:
+  main:
+    web-application-type: reactive
+  webflux:
+    base-path: ${ARTE_API_BASE_PATH:}
+    multipart:
+      max-in-memory-size: 256KB
+      max-disk-usage-per-part: 512MB
+      max-parts: 32
+  http:
+    codecs:
+      max-in-memory-size: 1MB
+```
+
+说明：
+
+- 将 server.servlet.context-path 的有效路径迁移到 spring.webflux.base-path，或由统一网关承担，二选一并保持旧外部 URL。
+- 删除 spring.servlet.multipart.* 和 Druid Servlet 监控配置。
+- 上述大小为示例初值；multipart.max-disk-usage-per-part 不等于业务总请求上限，PartEvent 流式处理也不能依赖此落盘限制。
+- 业务层、反向代理、请求累计字节、分块协议、临时磁盘配额和并发上传数共同约束实际上传。每个客户端专用 codec 上限仍在对应连接配置生效。
+- Netty 连接数、空闲超时、请求取消与优雅停机使用 Boot 原生属性及 Reactor Netty 扩展；线程数依部署 CPU/压测确定，不复制
+  Tomcat 线程参数。
+
+### 6.2 MySQL 单数据源
+
+唯一业务数据源使用以下 Boot 原生属性，连接新环境 arte 物理库：
+
+```yaml
+spring:
+  r2dbc:
+    url: ${ARTE_DB_R2DBC_URL}
+    username: ${ARTE_DB_USERNAME}
+    password: ${ARTE_DB_PASSWORD}
+    pool:
+      enabled: true
+      initial-size: 2
+      min-idle: 2
+      max-size: 20
+      max-acquire-time: 3s
+      max-create-connection-time: 5s
+      max-idle-time: 10m
+      validation-depth: local
+```
+
+ARTE_DB_R2DBC_URL 形式为 r2dbc:mysql://host:3306/arte，凭据不得拼入可输出日志的 URL。上述池大小和超时是待测初值，不是已验证容量；按
+8.8 冻结后才能用于发布。TLS、时区、字符集、连接和查询超时根据 MySQL 驱动实际选项显式设置并验证。
+
+单数据源配置清理：
+
+- 仅保留 spring.r2dbc. *；不新增 arte.r2dbc.chlorophyll.*、数据源名称列表或路由键配置。
+- 从 application.yml、profile/common.properties、profile/app.properties、测试配置、部署环境与文档中移除
+  spring.datasource.druid.chlorophyll.* 及其他第二数据源配置；不要求启动环境继续提供旧库连接和凭据。
+- 将原 spring.datasource.druid.app.* 的有效连接参数映射到唯一 spring.r2dbc.*；R2DBC 全面接入后删除 Druid/JDBC 残留配置。
+- 由 Boot 自动装配一个池、DatabaseClient 和响应式事务管理器；需要定制时优先原生扩展点，不能额外创建另一个同目标连接池。
+- 清除按 app/chlorophyll Bean 名区分的注入和事务管理器选择、切换数据源的 AOP/注解及 ThreadLocal。测试夹具、CI 和部署脚本同步修改。
+- 应用运行账户仅配置单库所需权限，启动时无旧库网络探测；事务、健康检查、迁移与连接池指标指向同一业务数据库。
+- 数据库结构/迁移工具可在独立启动前步骤使用 JDBC；不把它们重新带入生产业务请求链。
+
+### 6.3 Redisson 配置
+
+继续使用 backend/arte-app/src/main/resources/redisson.yml，配置由独立 RedisConfiguration 装配；新增参数初值示意：
+
+```yaml
+threads: 4
+nettyThreads: 8
+singleServerConfig:
+  address: "@redis.singleServerConfig.address@"
+  password: "@redis.singleServerConfig.password@"
+  connectionMinimumIdleSize: 4
+  connectionPoolSize: 32
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 16
+  connectTimeout: 3000
+  timeout: 3000
+```
+
+- 示例保留项目 Maven 过滤形式；也可以由运行环境安全绑定配置，但不能假定 Redisson 原生 YAML 自动解析 Spring 的所有占位符。
+- 不在文档、日志或提交中写入真实密码；TLS、ACL、集群/哨兵等按实际部署配置。
+- 业务 Mono.timeout 的预算与连接/命令超时协调，避免外围先放弃后后台命令无限运行。
+- Redis 写入超时可能结果不确定，按幂等/原子操作语义处理，不能对任意 Lua/写入无条件重试。
+- 模式扫描、批次、Pub/Sub 缓冲和锁参数均有边界与指标。客户端线程和连接池压测后定值。
+
+### 6.4 Elasticsearch 配置
+
+优先使用 Boot 标准连接属性：
+
+```yaml
+spring:
+  elasticsearch:
+    uris: ${ARTE_ES_URIS}
+    username: ${ARTE_ES_USERNAME}
+    password: ${ARTE_ES_PASSWORD}
+    connection-timeout: 3s
+    socket-timeout: 10s
+```
+
+对当前自定义 elasticsearch.* 中的 connection-request-timeout、pool、代理、TLS、映射与索引参数逐项处理：
+
+1. 标准连接参数迁入 Boot 属性，删除重复来源。
+2. Boot 未直接覆盖的 transport 能力使用 Spring Data/客户端官方定制扩展，不误写成不存在的标准属性。
+3. 保留业务查询超时、bulk 限流、索引代际、mapping、IK 词典与搜索策略配置。
+4. 如现有定制决定使用 ReactiveElasticsearchConfiguration，则明确使用同一配置对象，不同时启用第二套自动装配。
+5. ES 连接与数据库/Redis 连接健康分别记录；不记录凭据或完整敏感查询正文。
+
+部署同步修改 Elasticsearch Dockerfile、compose、Kibana 和镜像构建；镜像使用固定版本和可追溯摘要，不使用 latest 作为验收依据。
+
+### 6.5 MCP 配置
+
+backend/arte-app/src/main/resources/mcp/config/application.properties 的目标形态：
+
+```properties
+spring.ai.mcp.server.enabled=${arte.article.mcp.enabled:false}
+spring.ai.mcp.server.name=@spring.ai.mcp.server.name@
+spring.ai.mcp.server.type=ASYNC
+spring.ai.mcp.server.protocol=STREAMABLE
+spring.ai.mcp.server.streamable-http.mcp-endpoint=@spring.ai.mcp.server.endpoint@
+spring.ai.mcp.server.streamable-http.disallow-delete=@spring.ai.mcp.server.disallow-delete@
+```
+
+配置要求：
+
+- type/protocol 由项目确定，不需要每个环境重新选择；名称、启用与端点继续配置。
+- 不修改 Spring AI 源码、不自定义同名枚举、不另造 Arte 同步/异步配置。
+- 部署者若覆盖为 SYNC，应在启动核查/集成测试中明确失败或阻止发布，不能只看服务启动成功。
+- 保留 base-path 与 MCP endpoint 的组合测试，避免重复加前缀或遗漏前缀。
+- 自建 Transport 如有必要，必须接收同一属性对象，测试修改端点/DELETE 策略确实影响实际 Bean。
+
+### 6.6 指标、后台任务和清理
+
+- 通过 Spring Boot Actuator、Micrometer 与已有诊断体系记录 HTTP/MCP 时延、首段、池等待、SQL、Redis、ES、Outbox、拒绝和重试。
+- 新增资源名和有界调度器名称清晰可辨；不对每次请求创建线程池。
+- 记录数据库池使用/等待、Redis 连接/超时/锁释放、ES 在途 bulk/PIT、SSE 活跃/缓冲、临时文件、SDK/推理队列。
+- 生命周期停止时先停止领取新任务，处理在途订阅，释放监听器与资源，再关闭共享客户端；有关闭期限与未完成任务恢复策略。
+- 不开放未授权的 Actuator 管理端点，也不把高基数字段、Token、正文和凭据加入指标标签。
+
+预算与测量统一使用 8.8 的记录，不另造配置中心或调度框架。现有 Actuator/Micrometer、JFR、JDK 线程/堆诊断、数据库/Redis/ES
+原生命令以及测试端点足够完成本次测量，不新增监控或阻塞检测依赖。调度、Outbox、恢复任务逐个登记现有订阅所有者、每次触发是否延迟创建工作、重入限制和停机动作；不强制把所有
+worker 改成 @Scheduled 或 @Async。
+
+## 7. 分阶段实施步骤
+
+每阶段完成独立提交和阶段验收；不以一次性替换 POM 作为交付。
+
+### R0：冻结契约和建立基线
+
+交付：
+
+1. 保存实际依赖树、关键 API/MCP Schema、配置键和数据源归属；接口清单逐项记录方法/路径、入参、出参、empty/零行/错误、授权范围、幂等及取消行为，原协议用真实样本或已存在契约测试固定，不重复发明字段。
+2. 列出所有同步存储/缓存/过滤器/外呼/文件边界，区分请求链路、后台任务、启动期和测试工具。
+3. 建立可重复的真实 MySQL 8.4、Redis 7.4、ES 9.4.9+匹配 IK 测试环境；记录硬件、数据集和版本摘要。
+4. 按 5.3.1 冻结初始化入口、逐表/映射清单和必要种子，验证 ES/IK 构件及空环境建库/索引；建立故障修复后的重复验收步骤。
+5. 按 8.8 固定硬件限制、数据规模、请求构成、现有业务期限和测量方法；未实测的参数标“待测/未冻结”，不能写通过。先给标明假设的资源估算，R2—R6
+   实测校准，R7 正式验收前冻结完整容量阈值。
+6. 建立“原调用方 → 目标签名/存储 → 所属完整事务链 → 迁移阶段 → 验收用例/命令”的清单；冻结旧测试归类、两类测试预期执行数和可说明的退役项。
+
+出口：静态契约、初始化和阶段清单明确，版本/环境/测量可复现；有依赖的契约或表尚未明确则不得进入对应迁移阶段。容量结果可以保持待测，不阻止不依赖该结果的实现；不得把
+R0 出口当成容量已验收。
+
+### R1：统一版本和 Spring 基础装配
+
+- Boot 升至 4.1.2，Spring AI 至 2.0.2，Redisson 至 4.8.0。
+- 清除 Jackson 覆盖、旧 ES RestClient、重复 H2 和无用管理项。
+- 将旧测试迁移为 JUnit 6 Jupiter，移除 JUnit 4/Vintage 依赖；用例发现数、执行数和跳过数与迁移清单逐项核对。
+- 将 Redis、序列化、Web 和数据连接配置拆分，避免后续删除 WebConfig 时丢失其他 Bean。
+- 核查并迁移原 chlorophyll 业务依赖，移除第二数据源配置、动态数据源与切换切面。R1 如仍需 JDBC，也只保留新环境 arte 库的单
+  JDBC 数据源；R2—R4 的开发阶段切换遵循下方完整事务链规则，不同时上线两套权威业务写路径。
+- 暂保留必要 MVC/JDBC 实现，保持原有接口可运行；不提前把 MCP 改为 ASYNC 导致工具丢失。
+
+出口：依赖收敛，旧行为回归通过；明确没有把版本升级认作响应式完成。
+
+### R2：响应式基础 SPI、单数据源与事务
+
+- 通过 Boot 原生配置接入唯一 ConnectionFactory/DatabaseClient/响应式事务管理器，迁移到单 R2DBC 数据源。
+- 迁移身份/授权依赖、事务协作接口及关键基础存储。
+- 按第 5.2 节建立上下文工具处置清单：能直接使用 Spring/Reactor
+  原生机制的删除封装，必要业务上下文才做最小响应式改造；迁移审计、权限和线程池复制身份的调用点，确认数据库路由上下文已删除。
+- 完成回滚、只读快照、嵌套资源、取消、行锁与提交失败验证，确认所有业务使用同一数据源。
+- 迁移过程中只允许一种权威写路径；不对预算/幂等账本增加无协调双写。
+
+迁移单位是完整数据库事务调用链，而不是单个 Mapper。一条链只允许 JDBC 或 R2DBC 其中一种事务访问方式，不能让响应式事务内的下游回调继续调用
+JDBC，也不能通过线程池桥接声称加入同一事务。R2—R4 尚未迁移的独立流程可暂留同一 arte 库的单 JDBC
+路径；这只限开发阶段，不是最终双客户端/双事务管理器标准，更不能对同一业务命令双写。
+
+R2 接入 R2DBC 后，过渡期若还存在 JDBC 池，两者合计连接和入口并发纳入同一数据库预算，并在阶段清单明确各自唯一的业务归属。相关
+JDBC 事务链整体切换后才删除旧存储；跨模块调用涉及同一原子操作时整条一起迁移。R4 结束删除全部业务 JDBC 池/事务管理器，最终
+D5/D6 不允许例外。
+
+出口：5.4 的 SPI 行为与至少一条完整受权事务调用链通过真实 MySQL 的原子性、并发和提交验证；readOnly
+嵌套在申请第二连接前拒绝。其他链不能因局部通过被标记为全响应式。
+
+### R3：Redisson 链路改造与问题修复
+
+- 迁移缓存契约及调用方，删除 Future.get/join 和同步命令。
+- 按 5.5.3 先冻结类型、键范围、默认/负缓存 TTL 和故障策略，再实现读写/批量/管理器、回源及应用服务提交后失效；同步修复列出的现实现问题。
+- 迁移 Lua、批处理、游标、登录在线状态、锁、Stream、Pub/Sub 与 Outbox，修复已确认的语义和资源问题；不存在实测瓶颈时不额外重构正确逻辑。
+- 验证新环境目标 codec 读写、TTL、抢锁、迟到释放、断线恢复、重复消息和资源关闭。
+
+出口：请求链 Redis 非阻塞；5.5.3 的类型、失效与回源契约通过，TTL/陈旧上界和失效放大量已测量；已正确适配的异步逻辑保留，未新增第二套客户端。完整混合容量仍在
+R7 判定。
+
+### R4：业务存储与 AI 执行迁移
+
+- 迁移平台、文章、AI 执行/预算/工具/恢复/自动化持久层。
+- 保留同库事务、版本 CAS、审计、幂等回执、Outbox、耐久事件。
+- 迁移 SQL 投影、读写门控和配置快照，不破坏此前资源授权与预算治理。
+- 逐步移除各模块 JDBC/MyBatis 适配器及对应调度桥。
+- 按 5.8.1 矩阵验证现有 AI 终态、取消、UNKNOWN、账本与恢复，保存外呼计数和真实数据库状态。
+
+出口：所有业务 SQL 存储均为 R2DBC，业务 JDBC 池/事务管理器及跨方式事务桥已清除，AI 矩阵通过真实数据库验收；ES、HTTP/MCP
+的最终出口分别在 R5/R6，不提前宣称端到端完成。
+
+### R5：ES 9 响应式检索和投影
+
+- 迁移响应式 ES 客户端、PIT、查询、bulk、索引与重建。
+- 在新环境初始化 ES 9 索引和样例数据，验证全文、IK、向量、权限以及本环境数据库驱动的投影构建与增量处理。
+- 验证启动失败、索引故障修复、可重建投影恢复及重部署后的健康检查。
+
+出口：真实 ES 9 集成通过，客户端/服务端/IK 版本记录完整，不保留 ES 8 请求头兼容代码。
+
+### R6：WebFlux 与 MCP 同步切换
+
+- HTTP Filter、方法安全、异常、codec、base-path、上传下载、SSE/WebSocket 迁移。
+- MCP 切换 WebFlux Starter、ASYNC、异步工具与响应式身份提取。
+- 清理所有 MVC 引入源，启动 Reactor Netty，验证无 Servlet 安全链残留。
+- 回归外部 MCP 客户端、模型 HTTP、取消/重试和预算行为。
+- 核查所有 HTTP/MCP、worker、Outbox、定时任务和 SDK 边界清单，按 5.1/5.8.2 完成慢消费者、队列饱和、不可中断任务和关闭验证；校准并冻结
+  8.8 的待测阈值。
+
+出口：HTTP/MCP 端到端响应式；预期 MCP 工具全部注册，原外部 API 契约保持。
+
+### R7：容量、故障、清理与发布验收
+
+- 完成第 8 节验收，记录失败和修复。
+- 正式容量验收开始前，8.8 的每个适用阈值均须有值、测量依据和配置提交；若仍未冻结则不启动最终通过判定。
+- 移除过渡代码、旧配置、未使用依赖和无必要线程池；核查异常隔离清单。
+- 删除迁移完成的 UserContext、DbContextHolder 等旧工具及同步 SecurityContextHolder 调用，清理不再使用的切面、注解、测试夹具和兼容桥。
+- 完成新环境部署、初始化、配置和监控说明，验证空环境部署、健康检查、故障修复及重新部署。
+
+出口：全部强制验收通过后才标记完成；真实服务或试运行未做的项目明确保持待验收。
+
+## 8. 验收点与证据
+
+以下均为待执行的标准，不是已通过记录。每项保存环境版本、命令/请求、结果、指标及必要日志；不得包含真实凭据。
+
+### 8.1 依赖与启动
+
+| 编号 | 必须达到的结果                                                                                                                                             |
+|------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| D1   | Maven 编译、必要单测与集成测试通过；仅使用 JUnit 6 Jupiter/Platform，无 JUnit 4/Vintage 依赖；旧用例迁移清单与发现/执行/跳过数一致，没有因换引擎而静默漏跑 |
+| D2   | 生产运行时无 spring-webmvc、Tomcat/Servlet WebSocket Starter、旧 ES RestClient；无通过隐藏 Bean 冲突勉强启动                                               |
+| D3   | Reactor Netty 为唯一 HTTP 服务端，响应式 Security 链和 MCP WebFlux 路由实际生效                                                                            |
+| D4   | Redisson 为 4.8.0；Spring/Reactor/Netty/Jackson 按目标 BOM 收敛，无重复日志实现                                                                            |
+| D5   | 最终业务运行时无 MyBatis、Druid、JDBC 驱动和 JDBC 事务管理器；独立迁移工具不计入此运行时                                                                   |
+| D6   | 客户端/池各有单一所有者和关闭路径；业务数据库只有一个 ConnectionFactory/Pool 和一个响应式事务管理器，无 chlorophyll、动态数据源或第二套手动池              |
+| D7   | 旧 UserContext/DbContextHolder 及无必要自定义 Context 工具已删除；认证和事务使用框架响应式机制，无同步 SecurityContextHolder 业务调用或全局身份镜像        |
+
+### 8.2 非阻塞链路
+
+- HTTP/MCP、业务存储和后台组合链中无 block/blockFirst/blockLast、Future.get/join、Thread.sleep、同步 JDBC/Redis/ES 网络访问；非阻塞
+  HTTP 统一按现有 WebClient/异步 transport 执行。
+- 5.8.2 已登记的最小同步 SDK、文件和计算边界可在指定有界资源中运行；这类调用不要求从源码消失，但不得占用事件循环或借机保留整段同步业务。未登记的同步
+  HTTP/SDK 调用不通过。
+- 扫描只作为线索，逐条判断启动期、测试和桥接边界，不能简单要求所有 synchronized 或所有 fromCallable 消失。
+- 用覆盖实际接口、回调及后台路径的负载配合
+  JFR/线程采样定位事件循环上的网络/文件阻塞和长时间计算；在测试中覆盖每个已登记边界的正常、异常、取消和饱和分支。采样没有发现阻塞本身不等于所有路径已覆盖，不新增检测依赖。
+- 所有 fromCallable、boundedElastic/自建 Scheduler 有明确用途；未用“把整个请求扔线程池”冒充迁移完成。
+- 取消、异常、超时后池连接、DataBuffer、锁、PIT、监听器和临时文件回落，无持续增长。
+
+上下文专项验收：
+
+- 在 publishOn/subscribeOn、并发请求、重试、超时和取消下，用户、租户、工作空间、执行 ID、配置快照和事务归属保持正确；至少覆盖两个不同身份的交错请求。
+- 身份缺失明确拒绝；不存在默认 system、上一请求身份或默认数据源掩盖错误。公开接口按白名单契约测试。
+- 同一个 Publisher 多次订阅时各订阅上下文独立，嵌套 contextWrite 不污染父/兄弟订阅，身份结果不通过 cache/share 跨用户复用。
+- 所有业务使用唯一 ConnectionFactory，事务标记与实际连接一致，不存在 Context 中“有事务”而数据库操作在事务外的情况；没有借助
+  Context 选择其他物理数据库的代码。
+- MCP 认证、HTTP 认证和后台任务恢复各有明确入口，异步线程不重新读取已结束请求的同步上下文。
+- 逐项检查 UserContext、DbContextHolder、SecurityContextHolder、RequestContextHolder、ThreadLocal/InheritableThreadLocal
+  及手动复制身份的引用；区分框架内部实现、测试夹具和业务实际调用，不能仅凭搜索无命中宣称通过。
+- 日志 trace/MDC 桥接错误不会改变授权、预算、事务或连接选择；必要自有上下文均有保留职责与生命周期说明，没有重复封装框架能力。
+
+### 8.3 数据库与事务
+
+| 场景                   | 验收要求                                                                                                                      |
+|------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| 同幂等键并发写入       | 返回一致回执，不重复扣减、不重复创建业务事件                                                                                  |
+| SQL 中途异常/超时/取消 | 业务变更、预算、回执、Outbox 一起回滚，不留半提交                                                                             |
+| 提交阶段失败           | HTTP/MCP 不提前返回成功；恢复读取能判断最终状态                                                                               |
+| 行锁/版本竞争          | 预期仅一个成功，迟到任务无法跨越租约/fencing 条件                                                                             |
+| 嵌套事务协作           | 同一实际事务共享资源；挂起/恢复正确；捕获错误后 rollback-only 仍有效                                                          |
+| 只读快照               | 事务外独立可重复读、禁止写门控；已有任意事务调用立即报错，未另取连接，未意外加入外层写事务                                    |
+| 单数据源               | 平台/AI/文章与后台任务均使用新环境 arte 唯一数据库；不提供旧库配置仍能启动与执行业务；最终没有动态切换/路由及第二套业务连接池 |
+| 单库初始化             | 曾绑定 chlorophyll 的保留业务已改为 app 单库访问，新环境表、索引、种子和权限完整；不依赖旧库连接或历史数据导入                |
+| MyBatis 附加行为       | 审计字段、分页、逻辑删除、租户/资源过滤、生成键、JSON/时间/空值映射逐项等价                                                   |
+
+### 8.4 Redisson
+
+- 在 Redis 7.4 真实服务上通过单值、批量、TTL、Lua、锁、Stream 与 Pub/Sub 验证。
+- 新环境验证目标版本 key/codec/TTL 的读写、原子操作与重启恢复，无需验证旧部署缓存兼容。
+- 锁在成功、异常、取消、租约过期与迟到获取场景正确释放/失效；没有跨线程 owner 不匹配和误解锁其他任务。
+- Redis 断开恢复后监听器不重复注册；耐久事件可补读；缓存回源受并发限制。
+- Stream 重复投递不产生重复业务副作用，数据库 Outbox 不因发送超时被错误确认。
+- 慢 Redis、超时和池满有可观测拒绝/降级，安全相关判断不错误放行。
+
+缓存专项验收：
+
+| 场景                | 必须达到的结果                                                                                                                                                          |
+|---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 命中/未命中/负缓存  | lookup 区分三态；负缓存不重复回源，过期后才重新查询；便利 get 不返回 null；新增实体后负缓存失效                                                                         |
+| 默认/显式/永久 TTL  | Duration 配置单位明确，读不自动续期；毫秒 TTL、-1/-2 语义正确；非法值拒绝；值与 TTL 每键原子生效                                                                        |
+| 批量读写            | 混合命中/负缓存/未命中正确；结果不越过请求键范围；输入、字节和并发有上限；部分写入失败可见，不留下“已写值但尚未设 TTL”的中间状态                                        |
+| 回源错误与取消      | loader 抛错不触发隐式二次调用，批量错误不静默返回部分成功；取消/锁超时不无界直查数据库；缓存写失败不重复业务查询                                                        |
+| 更新未生效/事务回滚 | 数据库 false、零行、版本冲突、提交失败和回滚不把参数发布成已生效缓存；事务内其他请求看不到未提交的权限变更                                                              |
+| 提交与失效失败      | 业务变更和失效 Outbox 同事务；提交后 Redis 失败可幂等重试；覆盖用户、角色、菜单、操作权限的关联失效                                                                     |
+| 并发旧值回填        | 人为暂停旧查询，完成变更提交和失效后再释放旧查询；展示陈旧不超过已冻结的加载期限与 TTL 上界，过期加载不得回填；权限通过权威数据库复核，不因旧值放行；不要求新增版本栅栏 |
+| 故障分级            | 断网、超时、编码失败保持错误而非普通 miss；展示缓存按明确策略降级；权限撤销、资格及预算门控不因故障或旧值放行                                                           |
+| 类型/命名空间/清理  | 同名类型冲突、键编码碰撞和非法名称被拒绝；模式/clear 不触及其他缓存、锁、会话或预算键；扫描重复、并发写入、取消和失败符合声明                                           |
+| 配置/管理器/容量    | 无无效 maxSize/serializerType/enableStats 开关；Bean 不因重复注册变成不同实例；销毁生命周期明确；统计作用域和高基数回源的资源上限有实际证据                             |
+
+### 8.5 ES 9
+
+- 记录 ES 9.4.9、对应 IK、客户端 9.4.8、Spring Data 6.1.2 的真实版本和构件来源。
+- 从空索引初始化及从本环境数据库重建均可重复、可恢复；正常业务增量在本环境正确处理。
+- 全文、IK 词典、metadata filter、高亮、向量维度/排序、混合检索和公开投影通过固定样本比较。
+- 私有/撤权/删除/归档数据不可因 ES 延迟获得越权访问。
+- PIT 生命周期、游标过期、bulk 部分失败、429/超时/断线恢复符合契约。
+- 重建/导出内存有界，bulk 在途和连接数受限；无同步 performRequest。
+- 已移除兼容 ES 8 的请求头改写，Kibana 与服务端版本匹配；新环境初始化、故障修复与重部署验收通过。
+
+### 8.6 MCP
+
+| 场景                    | 验收要求                                                                    |
+|-------------------------|-----------------------------------------------------------------------------|
+| 无额外环境配置启动      | 内置 ASYNC + STREAMABLE，实际 Bean 为异步服务器                             |
+| initialize / tools/list | 协议协商正确，四个现有 article.v1 工具均存在、Schema 保持                   |
+| tools/call              | search、read_version、list_collections、prepare_edit 正常，结果与原语义一致 |
+| 工具扫描                | 无同步返回方法被过滤而未发现的情况                                          |
+| 身份与范围              | 无认证、失效身份、跨租户、越权与依赖故障分别验证                            |
+| 自定义端点/前缀         | 改 endpoint/base-path 后真实路由一致，未遗留固定 /mcp                       |
+| 会话与方法策略          | GET/POST/DELETE 按启用能力及 disallow-delete 配置生效                       |
+| 同步和异步客户端        | 都能通过协议调用异步服务端，不要求客户端实现相同执行模型                    |
+| 外部 MCP 调用           | 现有出口、Schema、工具授权、预算、取消和结果不确定性处理保持                |
+
+### 8.7 HTTP、AI 与文件
+
+- 登录、Token 续期/撤销、RBAC、工作空间授权、文章读写、附件、导入导出及静态资源路由回归。
+- HTTP 状态、ResultContext、校验错误、分页、日期/JSON 格式及 CORS 保持。
+- SSE 首段、心跳、顺序、慢消费者、断线补读、重复事件、取消观看和耐久停止命令分别验证。
+- AI 工具审批、预算预占/结算/UNKNOWN、幂等恢复、worker 重启与多实例竞争无回归。
+- 文件测试覆盖空文件、业务上限、超限、并发、中断、临时磁盘不足和客户端取消；内存不随文件大小线性无界增长。
+- 本地推理/文件/SDK 饱和时有界拒绝或排队，不拖死 HTTP、Redis、ES 事件循环。
+- 5.8.1 的每个 AI 场景逐项保存持久化状态、账本/回执与外呼计数；5.1 的慢消费者、预览偏移和断线游标规则逐项通过，不以“无回归”一句替代测试结果。
+
+### 8.8 容量与故障验收
+
+本节给出测量方法与冻结条件，不给没有依据的容量或性能结果。当前 HTTP 100 并发、SSE 1,000 连接及持续 30 分钟是验收负载要求；数据库池
+20、Redis 池 32、线程数、codec/multipart 大小以及 TTL 示例均不是已测容量。所有下表中的时延、QPS、内存、队列与恢复阈值目前均为“待测/未冻结”，不得据本文填写已通过。
+
+#### 8.8.1 工作负载与估算口径
+
+R0 为每类负载固定实际接口/后台任务、身份与数据集、读写比例、请求/响应大小分布、到达速率、并发上限、持续时间及模型调用方式。至少包括登录/权限、文章普通读写、搜索、AI
+受理/状态、SSE 观看与实际生成、附件上传下载、Outbox/恢复/索引任务；只覆盖已启用功能，不新建业务。
+
+SSE 分别登记活跃生成、只补读历史、空闲及慢消费者的连接数和帧速率，不能用 1,000 条空闲连接代替 1,000
+条活跃流量。混合比例由目标使用构成确定并在预检前固定；无使用数据时标注假设，分别执行对应的最坏资源场景，不把假设写成真实用户分布。
+
+普通接口同时记录设定的到达 QPS、实际完成/拒绝 QPS、在途请求和排队；100 并发不等于固定
+QPS，不能因响应变慢而降低实际发压后仍称容量达标。使用已有压测/请求脚本及真实服务，记录脚本和配置；本次不引入新的压测依赖。模型可控端点用于可重复负载，真实供应商结果另列，不能互相替代。
+
+以下只用于检查数量级和确定待测参数，不代表实测值：
+
+| 资源               | 估算式与输入                                                                                                                                           | 冻结时必须验证                                                                                                                           |
+|--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
+| 数据库连接         | 平均占用约为 Σ(每类 QPS × 每请求累计占连接秒数) + 后台占用；使用持有连接的时间，不把模型等待计入事务。另计峰值、长事务、过渡 JDBC 与其他传播方式的连接 | 目标混合负载下获取等待/持有时长分布，后台预留与入口并发，连接总量不超过 MySQL 配置及唯一目标池预算；禁止只用平均值定上限                 |
+| Redis 在途与回源   | 命令在途约为命令速率 × 响应时间；允许降级的展示查询正常回源约为 λ(1-h)，全 miss 时约为 λ，放大比为 1/(1-h)，h 来自实测命中率                           | 连接池大小不是命令并发上限；分别冻结命令在途、缓存失效扫描、回源并发/等待及拒绝，所有使用者共享数据库预算                                |
+| SSE 内存与网络     | 缓冲载荷上界按连接数 × 每连接字节上限估算，另计单帧、Netty/codec 缓冲、对象与连接开销；出口按活跃流帧数/秒 × 编码帧字节计算                            | 同时限制条数和字节，测量堆/直接内存及出口；编码前后大小不得混用，预览和耐久事件分开计量                                                  |
+| 上传/下载与临时盘  | 临时空间至少覆盖并发上传数 × 每请求累计落盘上限及清理中的在途文件；流式分块还要计入内存块和远端在途                                                    | 示例每 part 512MB、32 parts 相乘可达 16GB 量级，并非业务总请求许可。必须按原业务大小和总字节门控重新计算，PartEvent 不依赖该落盘配置兜底 |
+| 本地计算与同步 SDK | 常驻模型/原生内存 + 运行并发 × 工作内存 + 等待任务输入；CPU/吞吐按实测任务时长和并发计算                                                               | 各现有执行资源的线程、队列条数/字节、运行并发、最大等待期限；不可中断任务超时后仍按真实占用计入                                          |
+| ES bulk 与投影恢复 | 在途请求 × 批次编码字节，加读取页与响应缓冲；积压 B、产生速率 λ、恢复消费速率 μ 同单位时，追平时间至少约 B/(μ-λ)，且须 μ>λ                             | bulk 条数/字节/在途、PIT 数/存活期限；恢复与前台共同运行的实际 μ、错误率与追平期限。μ≤λ 时不能宣称能追平                                 |
+
+端到端预算逐路径分配给排队、池获取、实际 SQL/Redis/ES/HTTP、编码和必要重试/退避；串行段按实际关键路径累计，平行段不能简单求和，p95/p99
+也不能相加冒充端到端分位数。子操作预算不能超过剩余 deadline，连接建立与池获取存在包含关系时不重复计数。观看期限与模型执行期限独立，断开观看不借机延长或缩短执行。
+
+#### 8.8.2 测量记录与冻结条件
+
+每条记录写明：指标/单位、适用负载、硬件与数据规模、初始估算及假设、测量命令/脚本、预热/采样窗口与重复次数、观测结果、选择的阈值与理由、配置/提交、冻结阶段和状态。记录附在阶段验收材料中即可，不新增运行时配置系统。采样与重复方案在预检前登记，不能失败后选择性保留一次结果。
+
+| 待冻结项                                 | 测量方法                                                                                                              | 冻结条件与失败判定                                                                                                                |
+|------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| HTTP p50/p95/p99、完成 QPS、错误/拒绝率  | 逐路由及混合负载记录客户端时间，关联服务端、池等待与业务错误；正常失败、容量拒绝、故障注入分开统计                    | 对应现有业务期限和目标负载，明确各类允许错误/拒绝率与绝对时延目标；不能只看均值或聚合掩盖某类接口失败                             |
+| SSE 建连、首预览、首耐久文本、心跳与重放 | 客户端记录请求起点、connected、首 text-delta、首带文本 invocation、事件 ID 和断线重连；区分服务端入队与客户端收到     | 分项冻结期限、帧/页/缓冲上限和慢消费者关闭期限；空闲流不要求产生文本，不能以 connected 冒充首文本                                 |
+| DB/Redis/ES 上限与降级                   | 分级加压，在真实服务上记录池等待/在途/超时/拒绝和前台延迟；缓存分别测热、冷、全 miss 与失效 clear                     | 选择满足既有业务期限、内存/连接硬限制的工作点，明确后台预留和超限拒绝；尚未测出的上限不得标“有界已验收”                           |
+| SDK/计算及上传容量                       | 混合原业务大小与并发，填满队列、暂停远端、取消等待及运行任务，观察真实运行数、输入字节与临时文件                      | 队列和实际运行数不越界；等待超期后不继续启动工作，运行中的不可中断任务不虚报释放；临时盘预算内且能按期清理                        |
+| 事件循环延迟/阻塞                        | JFR/线程栈关联到负载路径；测试期间在实际事件循环提交轻量时间探针，测排队延迟，不用管理线程响应代替                    | 根据既有心跳/请求期限与目标负载冻结延迟阈值；任何未登记网络/文件/长计算阻塞定位到调用点即失败；采样无命中不能替代路径清单         |
+| 资源回落与增长                           | 登记预热后空闲基线和其自然波动；重复执行负载→取消/排空→观察，关联存活对象、直接内存、连接、监听器、锁、PIT 和临时文件 | 冻结排空/回收观察窗口及允许波动，不要求池连接归零；请求级缓冲/句柄/临时文件应释放，存活占用跨轮单调增长且超出已冻结波动范围即失败 |
+| 断线/重启恢复与积压追平                  | 在已登记负载下固定注入时点、故障时长和积压量；恢复后记录监听器、投递、回源、bulk 与前台曲线                           | 冻结停止/拒绝/降级行为、恢复窗口、追平期限和允许前台延迟；恢复任务受限速/在途约束，不得拖垮实时请求或扩大业务副作用               |
+
+冻结分三步：
+
+1. R0 固定已有业务硬约束、负载假设、机器资源限制、方法和记录格式。缺少业务时延目标时明确登记“待确定”，不得从一次慢测量倒推出宽松目标；独立的实现工作可以继续。
+2. R2—R6 在目标环境做分链测量及混合预检，填写观测值；根据业务期限、资源限制和测得的可持续工作点确定阈值、准入及恢复预算。任何目标与实测能力不相容时记录失败并调整实现/容量，不把失败样本删掉。
+3. R7 正式容量验收前，全部适用项必须已冻结且无空值；记录与目标提交/配置一致。改动阈值、硬件、负载比例、模型、关键实现或数据规模后，重做受影响预检并重新冻结，不能在最终测试中临时放宽口径。未冻结或未执行的项目只能是待验收。
+
+#### 8.8.3 正式容量与故障场景
+
+1. 普通读写接口按冻结构成执行至少 100 并发混合负载，持续 30 分钟，报告实际到达与完成 QPS。
+2. 1,000 条 SSE 按已冻结活跃/补读/空闲/慢消费者构成持续 30 分钟，叠加既有 AI
+   受理、状态读取与后台任务，并执行取消观看和重连；模型调用并发受其独立预算限制，不把观看连接数当作模型并发数。
+3. 在同一套资源预算内分别注入多实例竞争、Redis 断线/全 miss/批量失效、ES 限流、数据库池耗尽、模型慢响应、worker
+   重启和同步边界饱和。故障期间允许明确拒绝，不允许越权、重复副作用或无界积压；恢复后在已冻结窗口满足前台与追平目标。
+4. 每项都核对正常/拒绝/故障响应和权威业务状态，并保存 CPU、堆/直接内存、线程、池等待、连接、队列、SSE 缓冲、Outbox、PIT
+   与临时文件曲线。任何适用阈值或业务不变量失败，该项不通过，不能用其他平均指标抵消。
+5. 本次不预设响应式更快，也不把额外性能重构列为完成条件。仅当实测定位到瓶颈时，在相同新环境、数据、负载与测量方法下比较调整前后，并验证无功能/资源回归；无测量依据不写“已优化”。
+
+### 8.9 执行与验收结果
+
+基础命令在迁移分支执行：
+
+```shell
+mvn -f backend/pom.xml clean verify
+mvn -f backend/pom.xml clean verify -Parte-reactive-it
+mvn -f backend/pom.xml dependency:tree -Dscope=runtime
+mvn -f backend/pom.xml dependency:tree -Dscope=test
+```
+
+- 第一条命令只覆盖默认单测与构建；正式全量验收必须执行第二条拟新增的 arte-reactive-it profile，由 Failsafe
+  执行已归类的集成测试。profile 未实现、服务缺失、未发现清单中的测试或仅单测成功，都不能声明全量通过；不允许叠加
+  workspace-baseline 限制编译测试源码。
+- 保存各模块 Surefire/Failsafe 报告、运行时依赖树、启动 Bean/路由检查、MCP tools/list 与调用结果、压测脚本及指标。
+- 测试服务地址与凭据从环境注入；验收结果清理 Token、密码、正文和用户身份信息。
+- 每阶段列出通过、失败、待执行三种状态及原因。只有静态扫描、Mock 或 H2 通过时，不能替代真实 MySQL、Redis、ES 和 MCP 协议验收。
+- 新环境验收结果包含目标提交、JDK、应用/依赖/镜像版本、测试数据集、目标配置、执行时间和结果，不要求保存旧部署制品、配置或备份。
+
+每个适用验收点必须映射到以下记录，空白记录不能计为通过：
+
+| 字段                     | 填写与判定规则                                                                                                         |
+|--------------------------|------------------------------------------------------------------------------------------------------------------------|
+| 验收点/阶段/调用链       | 对应 8.1—8.8 的具体场景，列 HTTP/MCP 路径或后台任务及相关存储；无该功能时给出不适用依据，不默默删项                    |
+| 测试类/方法/脚本/profile | 必须能复跑，记录实际 Surefire/Failsafe 执行数；纯 Mock、真实数据库、可控外部端点、真实供应商分别标明                   |
+| 前置数据与注入           | 列身份/范围、业务规模、并发/到达速率、触发顺序及故障位置；敏感值用测试标识，不保存真实凭据/正文                        |
+| 预期信号与状态           | 明确值/empty/error/cancel、现有 HTTP/MCP 错误映射、最终 SQL/账本/Outbox 状态以及外呼次数；必须同时检查响应与业务副作用 |
+| 阈值与证据               | 引用 8.8 的已冻结阈值、配置/提交、命令输出及指标窗口；没有阈值的容量项保持待验收                                       |
+| 结果                     | 通过/失败/待执行及原因；无依据跳过、漏发现、仅静态扫描或只有构建成功不得计为通过                                       |
+
+本次文档修订未执行依赖升级、真实服务集成测试、模型供应商验证或容量测试，所有运行结果仍待执行。修订中的规则/公式不属于测量结果。
+
+## 9. 全新环境部署与发布
+
+### 9.1 部署范围
+
+完全按目标架构部署新环境，不做旧环境升级、历史数据导入、新旧混部、旧部署备份/留档或回退到旧环境。源码改造、既有业务规则和测试迁移仍按本文完成，它们不要求存在旧运行环境。
+
+### 9.2 初始化与部署顺序
+
+1. 按冻结版本创建 MySQL、Redis、ES 9/IK 和对象存储等依赖，配置网络、TLS、权限、持久化目录和资源上限。
+2. 按 5.3.1 的现有入口与清单只初始化 arte 库，完成表、索引、约束和必要平台/RBAC/控制配置。脚本可重复执行或明确检测初始化状态，不依赖历史升级脚本链或旧库数据。
+3. 初始化 ES 模板、mapping、索引与别名；Redis 使用目标 key/codec/TTL，不导入旧缓存。
+4. 构建目标制品和镜像，注入本环境配置与凭据，启动唯一 WebFlux 服务端，验证单数据库连接、共享客户端生命周期和健康状态。
+5. 执行第 8 节功能、事务、权限、MCP、容量和故障验收，全部满足后开放正式访问。
+6. 更新新环境部署、配置、初始化和运维说明；版本与配置围绕本次目标制品管理，无旧部署留存要求。
+
+### 9.3 新环境故障处置
+
+- 初始化、启动或验收失败时不开放正式访问，修复配置/代码后重新构建、部署和验收。
+- 运行故障按影响范围停止入口或任务，保留事务回滚、幂等、Outbox、租约与恢复语义；修复后在本环境恢复运行。
+- 缓存和 ES 投影按本环境权威数据恢复，不以恢复旧部署、旧数据库或旧集群作为处置路线。
+- 修复重部署不自动清空已产生的业务数据，数据变更仍遵守授权与事务约束。
+- 未完成真实服务验收时保持“待验收”，不增加旧版本回退演练、备份或旧环境留档条件。
+
+## 10. 完成定义
+
+只有同时满足以下条件，才能将本次改造标记完成：
+
+1. 生产请求服务端仅为 WebFlux/Reactor Netty，所有强制数据依赖使用非阻塞访问。
+2. Redisson 4.8.0 的缓存、协调、通知与 Outbox 链路已迁移，已确认问题完成修复，异常/取消/竞争与容量语义有证据；额外性能调整必须有实测依据，不以“已优化”作为不可判定的交付项。
+3. ES 已运行在本文核定的 9.x 基线，索引与 IK、客户端、权限和恢复完成真实验收。
+4. MCP 内置默认异步，使用 Spring AI 官方实现，工具完整注册、身份与业务边界正确。
+5. 数据库事务、授权、预算、幂等、恢复、文件与外部 API 行为无未解决回归。
+6. 阻塞例外仅限已登记的计算/文件/外部 SDK 边界，受独立有界资源控制。
+7. 依赖、配置、运维和测试已清理，全新环境初始化、部署、容量/故障测试和修复重部署验收通过。
+8. 旧线程局部上下文工具已完成删除或必要的响应式改造；框架已有的认证、事务、请求和可观测能力直接复用，无重复身份来源或不必要的自建
+   Context 框架。
+9. 仅保留 app 单业务数据源；chlorophyll、双数据源及配置/注入/测试依赖全部清理，新环境单库结构与保留业务验收通过。
+10. 关键 SPI/逐表/事务调用链清单已落实；8.8 的全部适用预算在正式验收前冻结，且正常、降级、恢复及资源回落均有对应执行证据，无“未冻结但判通过”的项目。
+
+## 11. 后续身份能力的通用扩展边界
+
+本次仅改造现有站点、MCP 与后台执行链路，已知后续会增加认证授权能力，但不预设其协议、端点、权限范围、部署拓扑或交付阶段。响应式改造独立实施和验收，不以后续功能的设计或上线为前提。
+
+本次保留以下通用边界：
+
+1. 入口通过 Spring Security 原生响应式机制取得已认证身份，进入应用服务前解析为平台稳定主体/TrustedActor；业务不依赖具体登录
+   DTO、原始 Token 或同步 Holder。
+2. 认证适配与业务授权分开，现有账号资格、成员关系、资源 ACL、外发政策、预算和幂等语义保持。未来身份接入可以增加入口适配，不要求重写领域授权。
+3. HTTP/MCP 适配层与应用服务职责分离，当前接口和工具保持既有契约；后续新增入口或能力另行设计，本次不提前增加未定义路径、凭据类型或工具目录。
+4. 使用框架上下文和必要业务参数传递可信事实，不跨请求缓存认证上下文，不把敏感凭据写入日志或任务队列；后台任务依赖可信执行记录。
+5. 对外路径、错误语义、稳定主体映射和授权服务调用边界有可回归契约；不为未知功能预建空字段、通用 Context 框架或第二套身份存储。
+
+本次交付依赖版本、配置、身份解析边界、现有接口/工具契约和验收证据，供后续能力在其设计与实现阶段使用。后续功能的独立验收不能反过来成为本次完成条件。
+
+## 12. 官方依据
+
+以下链接用于核对实现与配套版本；具体版本以本次冻结表为准，后续官方文档可能切换默认版本。
+
+1. [Spring Boot 4.1.2 发布](https://github.com/spring-projects/spring-boot/releases/tag/v4.1.2)
+   与 [依赖版本表](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)。
+2. [Spring Boot 配置属性](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)
+   ：WebFlux、R2DBC、codec、multipart 与连接属性。
+3. [Spring WebFlux 选型与并发模型](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)。
+4. [Spring R2DBC](https://docs.spring.io/spring-framework/reference/data-access/r2dbc.html)
+   与 [响应式事务](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)。
+5. [R2DBC MySQL 驱动](https://github.com/asyncer-io/r2dbc-mysql/releases)。
+6. [Spring Security WebFlux](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html)。
+7. [Redisson 4.8.0](https://github.com/redisson/redisson/releases/tag/redisson-4.8.0)、[响应式 API](https://redisson.pro/docs/api-models/#reactive-api)
+   与 [锁与同步器](https://redisson.pro/docs/data-and-services/locks-and-synchronizers/)。
+8. [Spring Data Elasticsearch 版本矩阵](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html)、[客户端配置](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/clients.html)
+   与 [响应式操作](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/reactive-template.html)。
+9. [Elastic Java Client 兼容策略](https://www.elastic.co/docs/reference/elasticsearch/clients/java)
+   与 [9.4.9 发布](https://www.elastic.co/blog/elastic-stack-9-4-9-released)。
+10. [Spring AI 2.0.2](https://github.com/spring-projects/spring-ai/releases/tag/v2.0.2)、[MCP Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html)
+    与 [注解/异步方法过滤](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html)。
+11.
+工具库核查来源：[七牛 SDK](https://github.com/qiniu/java-sdk/releases)、[OkHttp](https://github.com/lysine-dev/okhttp/blob/main/CHANGELOG.md)、[嵌入模型模块](https://central.sonatype.com/artifact/dev.langchain4j/langchain4j-embeddings-bge-small-zh-v15)、[jsoup](https://jsoup.org/news/)、[CommonMark](https://github.com/commonmark/commonmark-java/releases)、[Commons Text](https://commons.apache.org/proper/commons-text/download_text.cgi)、[Hutool](https://github.com/chinabugotech/hutool/releases)、[Fastjson2](https://github.com/alibaba/fastjson2/releases)、[Bouncy Castle](https://www.bouncycastle.org/download/bouncy-castle-java/)、[ZXing](https://github.com/zxing/zxing/releases)、[PDFBox](https://pdfbox.apache.org/download.html)。
+12. [JUnit 官方指南](https://docs.junit.org/current/user-guide/)：Jupiter/Platform、JUnit 4 迁移及 Vintage 临时兼容定位；具体
+    JUnit 版本仍由本次 Boot BOM 冻结，不跟随指南默认版本浮动。
+13. [ReactiveSecurityContextHolder](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/core/context/ReactiveSecurityContextHolder.html)
+    ：直接在 Reactor Context 中管理 Spring Security 上下文；响应式事务仍参照第 4 项 Spring 官方事务资料。
+14. [JUnit 6.0.3 Maven 支持](https://docs.junit.org/6.0.3/running-tests/build-support.html)、[Surefire 3.6.1](https://maven.apache.org/surefire/download.cgi)
+    与 [Failsafe 执行方式](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html)：插件版本与执行阶段依据，不代表本项目用例已经通过。
