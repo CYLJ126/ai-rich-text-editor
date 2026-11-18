@@ -241,3 +241,11 @@ AI 集成共 46 项通过。真实文章的数据库检查仅查询了字段类�
 
 未升级现有服务或调用真实模型。本轮证据为 `/private/tmp/arte-unused-clean-package.log`、`arte-unused-regression.log`、
 `arte-unused-es-regression.log`、`arte-unused-runtime-smoke.log`、`arte-unused-compose-mysql.log`。
+
+### 2026-11-18 · 删除手工 Bing 客户端和旧上下文桥接
+
+删除仅供各自测试使用的 `ModelScopeBingManualClient`、`BlockingExecutionBridge`、`LegacyUserContextScope`
+及两个专用测试类，同步移除执行上下文文档中的桥接示例和测试选择器。正式 `ModelScopeBingToolAdapter` 继续由现行 MCP 装配提供。
+
+干净 Maven 打包和 42 项定向回归通过，覆盖执行上下文、模拟 MCP 服务、宿主装配和正式工具清单。启动 JAR 中已无三个退役类，正式
+Bing 适配器仍包含在产物中。本轮未请求真实 Bing 服务。测试日志见 `/private/tmp/arte-removed-manual-bridge-tests.log`。

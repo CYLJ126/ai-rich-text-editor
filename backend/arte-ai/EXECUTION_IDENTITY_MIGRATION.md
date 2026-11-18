@@ -20,7 +20,7 @@
   ACTIVE 主体构造新快照；不从用户名生成主体 ID，也不在快照中持久化当前状态。
 - `sameIdentityAs(Principal current)` 只比较稳定 ID 与主体类型。名称和当前状态独立核验；返回 true 不能证明当前允许执行。
   不提供从历史快照反向制造 ACTIVE `Principal` 的接口。
-- `subjectName` 是执行当时的认证／展示名称，仍参与原固定配置解析与旧用户上下文桥接，不能仅视为展示标签。 RBAC
+- `subjectName` 是执行当时的认证／展示名称，参与固定配置解析，不能仅视为展示标签。 RBAC
   适配继续核验当前账号名、映射、账户创建时间与状态，用户改名后须重新授权；同名新账号不能继承旧主体或历史执行归属。
 - `ExecutionPrincipal.Kind` 保留为旧快照编码适配，通过 `platformKind()`／`Kind.from(PrincipalKindEnum)` 显式映射 core 类型。
   公共枚举已有数字 JSON 编码 0／1，AI 已有 USER／SERVICE 字符串编码，不能直接替换枚举而改变快照、配置或摘要。 本批没有给原本只支持用户的
@@ -66,7 +66,7 @@
 ```sh
 JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-app -am \
-  -Dtest=ExecutionOwnerTest,PlatformPackageBoundaryTest,PlatformEnumSerializationTest,PublicContractBoundaryTest,PublicContractsTest,ExecutionIdentityMigrationTest,PublicContractMigrationTest,DataContractsTest,ExecutionContextTest,ExecutionContextFactoryTest,ReactiveExecutionContextTest,LegacyUserContextScopeTest,RbacIdentityProviderTest \
+  -Dtest=ExecutionOwnerTest,PlatformPackageBoundaryTest,PlatformEnumSerializationTest,PublicContractBoundaryTest,PublicContractsTest,ExecutionIdentityMigrationTest,PublicContractMigrationTest,DataContractsTest,ExecutionContextTest,ExecutionContextFactoryTest,ReactiveExecutionContextTest,RbacIdentityProviderTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

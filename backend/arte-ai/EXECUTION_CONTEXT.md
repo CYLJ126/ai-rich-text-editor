@@ -66,23 +66,6 @@ return Mono.deferContextual(view -> {
 });
 ```
 
-## 旧阻塞服务适配
-
-```java
-// 由组合配置创建并关闭；线程数、队列上限应按连接池容量与负载确定。
-Scheduler legacyIo = Schedulers.newBoundedElastic(8, 64, "ainew-legacy-io");
-BlockingExecutionBridge bridge = new BlockingExecutionBridge(legacyIo, clock);
-
-Mono<Article> read = bridge.call(ctx -> legacyArticleService.read(articleId));
-return ReactiveExecutionContext.withContext(read, runtime);
-```
-
-桥接器延迟调用，在专用执行资源上检查期限／取消，临时映射 `UserContext` 和 MDC traceId；正常返回、异常和响应式取消后，只要同步操作退出，作用域就会恢复原值。嵌套作用域必须按相反顺序关闭且不能跨线程关闭。
-
-整个同步服务及事务都必须在 callback 内执行；不能在其中返回 Publisher、启动未来工作或切换事务线程。旧 ID 当前是正整数；SERVICE 和无法映射的主体明确拒绝。桥接器只填 ID／名称，不复制菜单、角色、Token 或密码，因此仅适用于按身份重新校验资源权限的旧服务；依赖菜单权限的旧服务需要独立的当前授权适配。
-
-取消订阅或中断线程不保证旧数据库／远端操作已经停止或回滚，不能据此认定副作用未发生。任务占用的资源在真实操作退出前仍需纳入执行配额。
-
 ## 取消、期限与 Worker 重建
 
 ```java
@@ -113,4 +96,5 @@ mvn -o -pl arte-ai -am \
 
 本机 JDK 24 默认不自动发现 Lombok 注解处理器，命令显式开启处理。现有测试 classpath 同时有 Logback、Log4j2 SLF4J provider 及 Log4j→SLF4J 桥，默认选择会导致 MDC 递归；命令仅为这次测试选择 Logback，未改变生产日志依赖或配置。该环境问题仍需单独统一日志依赖。
 
-测试覆盖跨调度器与并发身份隔离、其他 Context 键保留、嵌套作用域、空身份拒绝、空间和权限一致性、子执行约束、可持久化数据往返、Worker 重新授权、期限／取消，以及旧阻塞线程复用与异常／取消后的清理。
+测试覆盖跨调度器与并发身份隔离、其他 Context 键保留、嵌套作用域、空身份拒绝、空间和权限一致性、子执行约束、可持久化数据往返、Worker
+重新授权、以及期限与取消。
