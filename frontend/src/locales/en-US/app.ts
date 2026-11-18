@@ -1602,14 +1602,6 @@ export default {
   'app.administration.usermanagement.userform.fcd81126':
     'Only image files can be uploaded!',
 
-  'app.ai.chatmanagement.01a924f4': 'Expand Settings Panel',
-  'app.ai.chatmanagement.0f538c46': 'Assistant',
-  'app.ai.chatmanagement.a0b69878': 'Expand Conversation List',
-  'app.ai.chatmanagement.a3b58fb8': 'Model',
-  'app.ai.chatmanagement.c9bd6fae': 'Knowledge Base',
-  'app.ai.chatmanagement.e7f7c4e7': 'Conversation',
-  'app.ai.chatmanagement.fbe4bdea': 'New Chat',
-
   // pages/dashboard/analysis/components/IntroduceRow.tsx
   'app.dashboard.components.introducerow.0e40f2d1': 'Conversion Rate',
   'app.dashboard.components.introducerow.110eb060': 'Payments',
@@ -2040,12 +2032,6 @@ export default {
   // requestErrorConfig.ts
   'app.common.requesterrorconfig.52de81bc':
     'Request failed! Error code [{value0}], message [{value1}]',
-
-  // services/ant-design-pro/ai.chat.ts
-  'app.common.antdesignpro.ai.chat.33352e37':
-    'Unable to Access Response Stream',
-  'app.common.antdesignpro.ai.chat.b6424a33': 'Failed to Read Stream',
-  'app.common.antdesignpro.ai.chat.e21b95dd': 'Network Request Failed',
 
   // services/ant-design-pro/api.ts
   'app.common.antdesignpro.api.49247735': 'Blob Request Error',

@@ -6,7 +6,6 @@ export * from './comments';
 export { defaultExtensions } from './defaultExtensions';
 export * from './FloatingResult';
 export * from './MathFormula';
-export { MyArticleInfoRef } from './MyArticleInfoRef';
 export {
   type KeyboardShortcutsOptions,
   MyKeyboardShortcuts,

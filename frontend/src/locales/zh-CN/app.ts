@@ -1536,14 +1536,6 @@ export default {
   'app.administration.usermanagement.userform.f98b0a91': '请输入正确的邮箱格式',
   'app.administration.usermanagement.userform.fcd81126': '只能上传图片文件！',
 
-  'app.ai.chatmanagement.01a924f4': '展开设置面板',
-  'app.ai.chatmanagement.0f538c46': '助手',
-  'app.ai.chatmanagement.a0b69878': '展开会话列表',
-  'app.ai.chatmanagement.a3b58fb8': '模型',
-  'app.ai.chatmanagement.c9bd6fae': '知识库',
-  'app.ai.chatmanagement.e7f7c4e7': '会话',
-  'app.ai.chatmanagement.fbe4bdea': '新对话',
-
   // pages/dashboard/analysis/components/IntroduceRow.tsx
   'app.dashboard.components.introducerow.0e40f2d1': '转化率',
   'app.dashboard.components.introducerow.110eb060': '支付笔数',
@@ -1954,11 +1946,6 @@ export default {
   // requestErrorConfig.ts
   'app.common.requesterrorconfig.52de81bc':
     '请求失败！错误码【{value0}】错误信息【{value1}】',
-
-  // services/ant-design-pro/ai.chat.ts
-  'app.common.antdesignpro.ai.chat.33352e37': '无法获取响应流',
-  'app.common.antdesignpro.ai.chat.b6424a33': '读取流失败',
-  'app.common.antdesignpro.ai.chat.e21b95dd': '网络请求失败',
 
   // services/ant-design-pro/api.ts
   'app.common.antdesignpro.api.49247735': 'Blob 请求出错',

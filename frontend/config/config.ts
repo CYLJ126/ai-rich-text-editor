@@ -298,12 +298,6 @@ export default defineConfig({
   define: {
     'process.env.CI': process.env.CI,
     'process.env.COMMIT_HASH': commitHash,
-    'process.env.REACT_APP_GOOGLE_GENERATIVE_AI_API_KEY':
-      process.env.REACT_APP_GOOGLE_GENERATIVE_AI_API_KEY,
-    'process.env.REACT_APP_DEEPSEEK_API_KEY':
-      process.env.REACT_APP_DEEPSEEK_API_KEY,
-    'process.env.REACT_APP_OPEN_ROUTER_API_KEY':
-      process.env.REACT_APP_OPEN_ROUTER_API_KEY,
     // 读取项目自身版本
     __APP_VERSION__: require('./../package.json').version,
     // 读取 @umijs/max 版本

@@ -1536,14 +1536,6 @@ export default {
   'app.administration.usermanagement.userform.f98b0a91': '請輸入正確的郵箱格式',
   'app.administration.usermanagement.userform.fcd81126': '只能上傳圖片文件！',
 
-  'app.ai.chatmanagement.01a924f4': '展開設置面板',
-  'app.ai.chatmanagement.0f538c46': '助手',
-  'app.ai.chatmanagement.a0b69878': '展開會話列表',
-  'app.ai.chatmanagement.a3b58fb8': '模型',
-  'app.ai.chatmanagement.c9bd6fae': '知識庫',
-  'app.ai.chatmanagement.e7f7c4e7': '會話',
-  'app.ai.chatmanagement.fbe4bdea': '新對話',
-
   // pages/dashboard/analysis/components/IntroduceRow.tsx
   'app.dashboard.components.introducerow.0e40f2d1': '轉化率',
   'app.dashboard.components.introducerow.110eb060': '支付筆數',
@@ -1954,11 +1946,6 @@ export default {
   // requestErrorConfig.ts
   'app.common.requesterrorconfig.52de81bc':
     '請求失敗！錯誤碼【{value0}】錯誤信息【{value1}】',
-
-  // services/ant-design-pro/ai.chat.ts
-  'app.common.antdesignpro.ai.chat.33352e37': '無法獲取響應流',
-  'app.common.antdesignpro.ai.chat.b6424a33': '讀取流失敗',
-  'app.common.antdesignpro.ai.chat.e21b95dd': '網絡請求失敗',
 
   // services/ant-design-pro/api.ts
   'app.common.antdesignpro.api.49247735': 'Blob 請求出錯',
