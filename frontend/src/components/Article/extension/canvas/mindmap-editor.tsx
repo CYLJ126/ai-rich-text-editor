@@ -1,14 +1,8 @@
 import {i18nText} from '@/utils/i18n';
-import MindElixir, {
-  DARK_THEME,
-  type MindElixirData,
-  type MindElixirInstance,
-  SIDE,
-  THEME,
-} from 'mind-elixir';
-import { en, zh_CN } from 'mind-elixir/i18n';
+import MindElixir, {DARK_THEME, type MindElixirData, type MindElixirInstance, SIDE, THEME,} from 'mind-elixir';
+import {en, zh_CN} from 'mind-elixir/i18n';
 import 'mind-elixir/style.css';
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import {forwardRef, useEffect, useImperativeHandle, useRef} from 'react';
 
 export interface MindMapEditorHandle {
   addChild: () => Promise<void>;
@@ -25,6 +19,7 @@ interface MindMapEditorProps {
   data: MindElixirData;
   isDark: boolean;
   editable?: boolean;
+  onChange?: (data: MindElixirData) => void;
 }
 
 function getLocale() {
@@ -35,9 +30,11 @@ function getLocale() {
 export const MindMapEditor = forwardRef<
   MindMapEditorHandle,
   MindMapEditorProps
->(({ data, isDark, editable = true }, ref) => {
+>(({data, isDark, editable = true, onChange}, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<MindElixirInstance | undefined>(undefined);
+  const change = useRef(onChange);
+  change.current = onChange;
 
   useImperativeHandle(
     ref,
@@ -106,6 +103,7 @@ export const MindMapEditor = forwardRef<
       theme: isDark ? DARK_THEME : THEME,
     });
     const error = mind.init({ ...data, theme: isDark ? DARK_THEME : THEME });
+    mind.bus.addListener('operation', () => change.current?.(mind.getData()));
     if (error) throw error;
     instanceRef.current = mind;
     const frame = window.requestAnimationFrame(() => mind.scaleFit());

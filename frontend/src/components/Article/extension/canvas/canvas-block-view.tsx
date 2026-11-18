@@ -22,7 +22,7 @@ import {
   ZoomOutIcon,
 } from 'lucide-react';
 import MindElixir, {type MindElixirData} from 'mind-elixir';
-import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {useArticleInfoStore} from '@/components/Article/stores/articleInfoStore';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {Button} from '@/components/ui/button';
@@ -34,6 +34,7 @@ import type {CanvasBlockAttrs, CanvasType} from './canvas';
 import {MindMapEditor, type MindMapEditorHandle} from './mindmap-editor';
 import {CanvasAiDialog} from './canvas-ai-dialog';
 import type {ModelConfig} from '@/types/ai.type';
+import {ArticleCanvasContext} from './LazyCanvasBlockView';
 
 const DRAWIO_BASE_URL =
   '/drawio/?embed=1&ui=atlas&spin=1&proto=json&saveAndExit=1&noExitBtn=1';
@@ -76,8 +77,6 @@ const decodeCanvasData = (value: string) => {
     return '';
   }
 };
-
-export const ArticleCanvasContext = createContext<{ editable: boolean } | null>(null);
 
 function encodeCanvasData(value: string) {
   const bytes = new TextEncoder().encode(value);

@@ -1,10 +1,6 @@
-import {
-  createAtomBlockMarkdownSpec,
-  mergeAttributes,
-  Node,
-} from '@tiptap/core';
-import { ReactNodeViewRenderer } from '@tiptap/react';
-import { CanvasBlockView } from './canvas-block-view';
+import {createAtomBlockMarkdownSpec, mergeAttributes, Node,} from '@tiptap/core';
+import {ReactNodeViewRenderer} from '@tiptap/react';
+import {LazyCanvasBlockView} from './LazyCanvasBlockView';
 
 export const CANVAS_TYPES = ['drawio', 'mindmap', 'whiteboard'] as const;
 
@@ -82,7 +78,7 @@ export const CanvasBlock = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(CanvasBlockView, {
+    return ReactNodeViewRenderer(LazyCanvasBlockView, {
       className: 'not-prose',
       attrs: () => ({ contentEditable: 'false' }),
     });

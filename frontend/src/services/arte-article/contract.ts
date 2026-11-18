@@ -6,6 +6,7 @@ export const ARTICLE_API = '/arte/article';
 export const ARTICLE_PUBLIC_API = '/arte/article-public';
 export const ARTICLE_EVENTS = `${ARTICLE_API}/events`;
 export const ARTICLE_SCHEMA = schema;
+export const ARTICLE_CANVAS_SCHEMA_VERSION = 'article-tiptap-v2';
 
 export interface ArticleScope {
   tenantId: string;
@@ -19,7 +20,13 @@ export interface ArticleDocumentEnvelope {
 
 /** 未知版本保留原信封，调用方必须只读或提示升级，不能交给旧编辑器后再保存。 */
 export function supportsArticleSchema(schemaVersion: string): boolean {
-  return schemaVersion === ARTICLE_SCHEMA.schemaVersion;
+  return schemaVersion === ARTICLE_SCHEMA.schemaVersion || schemaVersion === ARTICLE_CANVAS_SCHEMA_VERSION;
+}
+
+export function documentSchema(json: JSONContent): string {
+  const hasCanvas = (node: JSONContent): boolean => node.type === 'canvasBlock' && !!node.attrs?.canvasVersionId
+    || !!node.content?.some(hasCanvas);
+  return hasCanvas(json) ? ARTICLE_CANVAS_SCHEMA_VERSION : ARTICLE_SCHEMA.schemaVersion;
 }
 
 export function sameArticleBase(left: ArticleAiBase | undefined, right: ArticleAiBase): boolean {

@@ -5,6 +5,7 @@ import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import {readAttachment} from '@/services/arte-article/collaboration';
 import {supportsArticleSchema} from '@/services/arte-article/contract';
 import {type ArticleRevision, type ArticleTarget, getWritingRevision} from '@/services/arte-article/writing';
+import {FixedCanvasCard} from './extension/canvas/ArticleFixedCanvasView';
 import {i18nText} from '@/utils/i18n';
 import {ArticleSnapshot} from './ArticleSnapshot';
 import type {useArticleVersionHistory} from './ArticleVersionsPanel';
@@ -90,6 +91,16 @@ function VersionPreview({revision, target, draft}: {
       : `R${number} · ${revision.summary.title || untitled()}`}</h2>
     <ArticleAttachmentContext.Provider value={{load: loadAttachment}}>
       <ArticleSnapshot canonical={(draft?.document ?? revision.document).canonicalJson}
+                       referencedCanvas={node => {
+                         const attrs = node.attrs;
+                         if (!attrs?.canvasId || !attrs.canvasVersionId) return undefined;
+                         return <FixedCanvasCard fixed={{
+                           ...target, nodeId: attrs.nodeId, canvasId: attrs.canvasId,
+                           canvasVersionId: attrs.canvasVersionId,
+                           branch: {kind: draft ? 'DRAFT' : 'FORMAL', revisionNo: number, draftId: draft?.draftId}
+                         }}
+                                                 title={attrs.title} type={attrs.canvasType}/>;
+                       }}
                      referencedImage={(id, alt) => <VersionImage target={target} id={id} alt={alt}
                                                                  revision={number} draftId={draft?.draftId}/>}/>
     </ArticleAttachmentContext.Provider>

@@ -22,7 +22,6 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 
-import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
 
 /**
  * 保存文章正文、修订、草稿及其目录位置。
@@ -448,7 +447,7 @@ public final class ArticleJdbcStore {
                          canonical_json,plain_text,content_digest,metadata_snapshot,origin_kind,origin_ref,created_by,created_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision,
-                SCHEMA_VERSION, ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
+                content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
                 content.json(), content.plainText(), content.digest(), json.writeValueAsString(new MetadataSnapshot(title, metadata)),
                 origin, source, actor, Timestamp.from(now));
         if (search != null) {
@@ -600,7 +599,7 @@ public final class ArticleJdbcStore {
                          draft_revision,document_schema,digest_version,canonical_json,digest,state,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,'EDITING',?,?)
                         """, draftId, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), actor,
-                instance, baseRevision, baseVersion, SCHEMA_VERSION, ArticleDocumentCodec.DIGEST_VERSION,
+                instance, baseRevision, baseVersion, content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION,
                 content.json(), content.digest(), Timestamp.from(now), Timestamp.from(now));
     }
 
@@ -630,10 +629,10 @@ public final class ArticleJdbcStore {
     public boolean saveDraft(Target target, String draftId, String actor, String instance, long expected,
                              ArticleDocumentCodec.Document content, Instant now) {
         return jdbc.update("""
-                        UPDATE arte_article_draft SET canonical_json=?,digest=?,draft_revision=draft_revision+1,updated_at=?
+                        UPDATE arte_article_draft SET canonical_json=?,digest=?,document_schema=?,draft_revision=draft_revision+1,updated_at=?
                         WHERE tenant_id=? AND workspace_id=? AND article_id=? AND id=? AND subject_id=? AND editor_instance=?
                           AND draft_revision=? AND state='EDITING'
-                        """, content.json(), content.digest(), Timestamp.from(now), target.scope().tenantId(),
+                        """, content.json(), content.digest(), content.schemaVersion(), Timestamp.from(now), target.scope().tenantId(),
                 target.scope().workspaceId(), target.articleId(), draftId, actor, instance, expected) == 1;
     }
 

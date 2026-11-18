@@ -1,0 +1,387 @@
+package com.arte.article.application;
+
+import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCanvas.*;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleCanvasStore;
+import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.application.platform.DefaultCommandExecutor.Result;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.CommandReceiptStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+
+import static com.arte.article.application.ArticleOrganizationCommands.request;
+import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+
+/**
+ * 画布写入与文章修订、草稿和命令回执同事务。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/18 09:42 ✾
+ */
+public final class ArticleCanvasService {
+
+    public static final String SAVE_DRAFT = "article:canvas:draft:save";
+    public static final String COMMIT = "article:canvas:commit";
+    public static final String COPY = "article:canvas:copy";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private final ArticleCanvasStore store;
+    private final ArticleJdbcStore articles;
+    private final ArticleWritingService writing;
+    private final ArticleDocumentCodec codec;
+    private final ArticleOrganizationCommands commands;
+    private final PublicTransactionRunner tx;
+    private final CommandReceiptStore receipts;
+    private final boolean enabled;
+
+    public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+                                ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
+                                PublicTransactionRunner tx, CommandReceiptStore receipts, boolean enabled) {
+        this.store = store;
+        this.articles = articles;
+        this.writing = writing;
+        this.codec = codec;
+        this.commands = commands;
+        this.tx = tx;
+        this.receipts = receipts;
+        this.enabled = enabled;
+    }
+
+    public boolean enabled() {
+        return enabled;
+    }
+
+    private void requireEnabled() {
+        if (!enabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
+    }
+
+    public Detail get(TrustedActor actor, Location location) {
+        return tx.readOnly(() -> detail(actor, location));
+    }
+
+    private Detail detail(TrustedActor actor, Location location) {
+        Target target = location.target();
+        requireRead(actor, target);
+        String subject = subject(actor);
+        boolean editable = enabled && commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT);
+        if (location.canvasDraftId() != null) {
+            readDocument(actor, target, location.branch());
+            var draft = ownDraft(actor, target, location.branch(), location.canvasDraftId(), false);
+            return new Detail(null, draft.summary().targetNode(), draft.source(), draft.summary(), draft.instance(), List.of(), editable);
+        }
+        if (location.nodeId() == null) {
+            readDocument(actor, target, location.branch());
+            return new Detail(null, null, null, null, null, editable
+                    ? store.drafts(target, location.branch().key(), subject) : List.of(), editable);
+        }
+        var node = ArticleCanvasDocument.find(ArticleCanvasDocument.parse(readDocument(actor, target, location.branch())), location.nodeId());
+        var reference = ArticleCanvasDocument.reference(node.value());
+        VersionView version = reference == null ? null : fixed(actor, location, false).view();
+        List<DraftSummary> drafts = editable ? store.drafts(target, location.branch().key(), subject).stream()
+                .filter(draft -> location.nodeId().equals(draft.targetNode().nodeId())).toList() : List.of();
+        return new Detail(version, node.position(), reference == null ? legacy(node) : null, null, null, drafts, editable);
+    }
+
+    public Source source(TrustedActor actor, Location location, String canvasId, String versionId) {
+        return tx.readOnly(() -> {
+            var version = exact(actor, location, canvasId, versionId, true);
+            VersionView view = version.view();
+            return new Source(view.canvasType(), view.title(), version.source(), view.sourceDigest(), view.coverPage());
+        });
+    }
+
+    public ArticleCanvasStore.Preview preview(TrustedActor actor, Location location, String canvasId, String versionId,
+                                              int page, String size) {
+        return tx.readOnly(() -> {
+            var version = exact(actor, location, canvasId, versionId, false).view();
+            checkPreview(version, page, size);
+            return store.preview(versionId, page, size).orElse(new ArticleCanvasStore.Preview("PENDING", null));
+        });
+    }
+
+    public void putPreview(TrustedActor actor, Location location, String canvasId, String versionId,
+                           int page, String size, byte[] supplied) {
+        requireEnabled();
+        Target target = location.target();
+        requireRead(actor, target);
+        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+        byte[] png = supplied.length == 0 ? null : ArticleCanvasPreview.png(supplied, size);
+        commands.guarded(actor, editGates(target), () -> {
+            var version = exact(actor, location, canvasId, versionId, false).view();
+            checkPreview(version, page, size);
+            store.lockPreviewVersion(versionId);
+            var existing = store.preview(versionId, page, size, true);
+            if (existing.isEmpty() || !"READY".equals(existing.get().state())) {
+                store.savePreview(versionId, page, size, png == null ? "FAILED" : "READY", png, commands.now());
+            }
+            return null;
+        });
+    }
+
+    private static void checkPreview(VersionView version, int page, String size) {
+        if (page < 1 || page > version.pages().size() || !List.of("thumbnail", "large").contains(size)) {
+            throw new IllegalArgumentException("invalid preview request");
+        }
+    }
+
+    public CommandReceipt<DraftReceipt> saveDraft(TrustedActor actor, CommandMeta meta, SaveDraft input) {
+        requireEnabled();
+        var pages = ArticleCanvasSource.validate(input.data());
+        Target target = input.target();
+        return commands.execute(actor, target.scope(), meta, SAVE_DRAFT, ArticleCanvas.DRAFT_RESULT, DraftReceipt.class,
+                Arrays.asList(target.articleId(), JSON.writeValueAsString(input.branch()), JSON.writeValueAsString(input.targetNode()),
+                        input.editorInstance(), input.canvasDraftId(), Long.toString(input.canvasDraftVersion()),
+                        input.data().canvasType(), input.data().title(), input.data().sourceDigest(), Integer.toString(input.data().coverPage())),
+                editGates(target), receipt -> readBranch(actor, target, input.branch()), operation -> {
+                    var branchDraft = readBranch(actor, target, input.branch());
+                    var now = commands.now();
+                    String id = input.canvasDraftId() == null ? operation : input.canvasDraftId();
+                    var existing = store.draft(target, input.branch().key(), subject(actor), id, true);
+                    if (existing.isEmpty()) {
+                        if (input.canvasDraftVersion() != 0 || input.canvasDraftId() != null)
+                            throw new ArticleFailure(DRAFT_CONFLICT);
+                        store.insertDraft(target, input, subject(actor), id,
+                                positionPath(actor, target, input.branch(), input.targetNode()), pages, now);
+                    } else {
+                        var draft = existing.get();
+                        if (!draft.instance().equals(input.editorInstance()) || draft.summary().baseRevision() != input.branch().revisionNo()
+                                || !draft.summary().targetNode().equals(input.targetNode())
+                                || !draft.source().canvasType().equals(input.data().canvasType())
+                                || draft.summary().receipt().canvasDraftVersion() != input.canvasDraftVersion()) {
+                            throw new ArticleFailure(DRAFT_CONFLICT);
+                        }
+                        if (branchDraft != null) {
+                            checkPosition(ArticleCanvasDocument.parse(branchDraft.document()), input.targetNode(), draft.targetPathDigest());
+                        }
+                        if (draft.source().equals(input.data())) {
+                            return new Result<>(draft.summary().receipt(), input.canvasDraftVersion());
+                        }
+                        if (!store.updateDraft(id, input.canvasDraftVersion(), input.data(), pages, now)) {
+                            throw new ArticleFailure(DRAFT_CONFLICT);
+                        }
+                    }
+                    long next = input.canvasDraftVersion() + 1;
+                    return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now), next);
+                });
+    }
+
+    public void validateSource(TrustedActor actor, Target target, Branch branch, Source source) {
+        requireEnabled();
+        requireRead(actor, target);
+        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
+            throw new ArticleFailure(ACCESS_DENIED);
+        }
+        tx.readOnly(() -> readBranch(actor, target, branch));
+        ArticleCanvasSource.validate(source);
+    }
+
+    public CommandReceipt<CommitReceipt> commit(TrustedActor actor, CommandMeta meta, Commit input) {
+        requireEnabled();
+        Target target = input.target();
+        return commands.execute(actor, target.scope(), meta, COMMIT, ArticleCanvas.COMMIT_RESULT, CommitReceipt.class,
+                List.of(JSON.writeValueAsString(input)), editGates(target),
+                receipt -> readBranch(actor, target, input.branch()), operation -> {
+                    readBranch(actor, target, input.branch());
+                    var draft = ownDraft(actor, target, input.branch(), input.canvasDraftId(), true);
+                    if (draft.summary().receipt().canvasDraftVersion() != input.canvasDraftVersion()
+                            || draft.summary().baseRevision() != input.branch().revisionNo()
+                            || !draft.summary().targetNode().equals(input.targetNode()))
+                        throw new ArticleFailure(DRAFT_CONFLICT);
+                    var receipt = apply(actor, target, input.branch(), input.targetNode(), draft.targetPathDigest(), draft.source(), draft.pages(),
+                            input.expectedArticleVersion(), input.expectedDraftRevision(), operation);
+                    store.deleteDraft(input.canvasDraftId());
+                    return new Result<>(receipt, receipt.draftRevision() == null ? receipt.articleVersion() : receipt.draftRevision());
+                });
+    }
+
+    public CommandReceipt<CommitReceipt> copy(TrustedActor actor, CommandMeta meta, Copy input) {
+        requireEnabled();
+        Target target = input.target(), source = input.source().target();
+        if (!target.scope().equals(source.scope())) throw new ArticleFailure(CAPABILITY_NOT_READY);
+        var gates = new ArrayList<>(editGates(target));
+        gates.add(request(source.scope(), ArticleCollaborationService.ref(source), ARTICLE_READ));
+        return commands.execute(actor, target.scope(), meta, COPY, ArticleCanvas.COMMIT_RESULT, CommitReceipt.class,
+                List.of(JSON.writeValueAsString(input)), gates,
+                receipt -> {
+                    readBranch(actor, target, input.branch());
+                    readBranch(actor, source, input.source().branch());
+                }, operation -> {
+                    var from = fixed(actor, input.source(), true);
+                    var view = from.view();
+                    var data = new Source(view.canvasType(), view.title(), from.source(), view.sourceDigest(), view.coverPage());
+                    var result = apply(actor, target, input.branch(), input.targetNode(),
+                            positionPath(actor, target, input.branch(), input.targetNode()), data, view.pages(),
+                            null, null, operation);
+                    return new Result<>(result, result.draftRevision() == null ? result.articleVersion() : result.draftRevision());
+                });
+    }
+
+    private CommitReceipt apply(TrustedActor actor, Target target, Branch branch, Position position, String targetPathDigest, Source source,
+                                List<String> pages, Long expectedVersion, Long expectedDraft, String operation) {
+        var head = articles.head(target.scope().tenantId(), target.articleId(), true)
+                .filter(value -> value.view().scope().equals(target.scope()) && "ACTIVE".equals(value.state()))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
+        ArticleWriting.Draft draft = branch.draftId() == null ? null : readBranch(actor, target, branch);
+        long revision = draft == null ? head.revisionNo() : draft.draft().draftRevision();
+        if (expectedVersion != null && expectedVersion > head.articleVersion()
+                || draft != null && (branch.revisionNo() > revision || expectedDraft != null && expectedDraft > revision)) {
+            throw new ArticleFailure(draft == null ? CANVAS_CONFLICT : DRAFT_CONFLICT);
+        }
+        var current = ArticleCanvasDocument.parse(draft == null ? revision(target, revision) : draft.document());
+        checkPosition(current, position, targetPathDigest);
+        String canvasId = position.canvasId() == null ? commands.id() : position.canvasId();
+        String nodeId = "REPLACE".equals(position.kind()) ? position.nodeId() : commands.id();
+        var previous = position.previousCanvasVersionId() == null ? null
+                : store.version(target, position.previousCanvasVersionId(), false).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        if (previous != null) {
+            var version = previous.view();
+            if (!version.canvasType().equals(source.canvasType())) throw new ArticleFailure(CANVAS_CONFLICT);
+            if (version.sourceDigest().equals(source.sourceDigest()) && version.title().equals(source.title())
+                    && version.coverPage() == source.coverPage()) {
+                return new CommitReceipt(target.articleId(), head.articleVersion(), head.revisionNo(), branch.draftId(),
+                        draft == null ? null : revision, nodeId, version, true);
+            }
+        }
+        var now = commands.now();
+        if (previous == null) store.createCanvas(target, canvasId, source.canvasType(), subject(actor), now);
+        String versionId = commands.id();
+        long number = store.latestNumber(canvasId) + 1;
+        store.createVersion(canvasId, versionId, number, position.previousCanvasVersionId(), source, pages, now);
+        var version = new VersionView(canvasId, versionId, source.canvasType(), source.title(), source.sourceDigest(), pages, source.coverPage());
+        var document = codec.validate(ArticleCanvasDocument.patch(current, position, nodeId, version));
+        store.link(target, branch.key(), revision + 1, nodeId, versionId);
+        commands.changed(actor, target.scope(), "article:canvas:preview:queued", operation, versionId, number);
+        if (draft == null) writing.saveCanvasFormal(actor, target, head, document, operation);
+        else writing.saveCanvasDraft(actor, target, draft, document);
+        return new CommitReceipt(target.articleId(), head.articleVersion() + (draft == null ? 1 : 0),
+                head.revisionNo() + (draft == null ? 1 : 0), branch.draftId(), draft == null ? null : revision + 1,
+                nodeId, version, false);
+    }
+
+    public CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
+        if (!List.of(SAVE_DRAFT, COMMIT, COPY).contains(type))
+            throw new IllegalArgumentException("invalid canvas command");
+        return tx.readOnly(() -> {
+            var identity = new com.arte.core.pojo.platform.CommandIdentity(subject(actor),
+                    ArticleOrganizationCommands.commandScope(scope), type, key);
+            var saved = receipts.find(identity).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            var value = saved.receipt().value();
+            if (value instanceof CommitReceipt commit) {
+                Target target = new Target(scope, commit.articleId());
+                requireRead(actor, target);
+                if (commit.draftId() != null)
+                    readBranch(actor, target, new Branch("DRAFT", commit.draftRevision(), commit.draftId()));
+            } else {
+                // 草稿写入回执通过原键重送查询，重送会复核其文章权限。
+                throw new ArticleFailure(NOT_FOUND);
+            }
+            return saved.receipt();
+        });
+    }
+
+    ArticleCanvasStore.Version exact(TrustedActor actor, Location location, String canvas, String version, boolean bytes) {
+        Target target = location.target();
+        requireRead(actor, target);
+        var branch = location.branch();
+        var draft = readBranch(actor, target, branch);
+        if (draft != null && draft.draft().draftRevision() != branch.revisionNo()
+                || !store.linked(target, branch.key(), branch.revisionNo(), location.nodeId(), version)) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return store.version(target, version, bytes).filter(found -> found.view().canvasId().equals(canvas))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private ArticleCanvasStore.Version fixed(TrustedActor actor, Location location, boolean bytes) {
+        Target target = location.target();
+        requireRead(actor, target);
+        var doc = readDocument(actor, target, location.branch());
+        var node = ArticleCanvasDocument.find(ArticleCanvasDocument.parse(doc), location.nodeId());
+        var ref = ArticleCanvasDocument.reference(node.value());
+        if (ref == null || !store.linked(target, location.branch().key(), location.branch().revisionNo(), ref.nodeId(), ref.version())) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return store.version(target, ref.version(), bytes).filter(v -> v.view().canvasId().equals(ref.canvasId()))
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private String positionPath(TrustedActor actor, Target target, Branch branch, Position position) {
+        var doc = ArticleCanvasDocument.parse(readDocument(actor, target, branch));
+        return ArticleCanvasDocument.positionPathDigest(doc, position);
+    }
+
+    private static void checkPosition(JsonNode current, Position position, String pathDigest) {
+        if (!ArticleCanvasDocument.positionPathDigest(current, position).equals(pathDigest)) {
+            throw new ArticleFailure(CANVAS_CONFLICT);
+        }
+    }
+
+    private Source legacy(ArticleCanvasDocument.Node node) {
+        var attrs = node.value().path("attrs");
+        if (!"canvasBlock".equals(node.value().path("type").asString())) return null;
+        String type = attrs.path("canvasType").asString();
+        String encoded = attrs.path("data").asString("");
+        if (!List.of("drawio", "mindmap").contains(type) || encoded.isBlank()) return null;
+        try {
+            byte[] bytes = Base64.getDecoder().decode(encoded);
+            Source source = new Source(type, attrs.path("title").asString(""), new String(bytes, StandardCharsets.UTF_8),
+                    ArticleAnchors.digest(bytes), 1);
+            ArticleCanvasSource.validate(source);
+            return source;
+        } catch (IllegalArgumentException | ArticleFailure invalid) {
+            return null;
+        }
+    }
+
+    private DocumentInput readDocument(TrustedActor actor, Target target, Branch branch) {
+        var draft = readBranch(actor, target, branch);
+        if (draft == null) return revision(target, branch.revisionNo());
+        if (draft.draft().draftRevision() != branch.revisionNo()) throw new ArticleFailure(DRAFT_CONFLICT);
+        return draft.document();
+    }
+
+    private ArticleWriting.Draft readBranch(TrustedActor actor, Target target, Branch branch) {
+        return branch.draftId() == null ? null : articles.draft(target, branch.draftId(), subject(actor), tx.isTransactionActive() && !tx.isReadOnly())
+                .filter(draft -> "EDITING".equals(draft.draft().state())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private DocumentInput revision(Target target, long revision) {
+        return articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().document();
+    }
+
+    private ArticleCanvasStore.Draft ownDraft(TrustedActor actor, Target target, Branch branch, String id, boolean lock) {
+        return store.draft(target, branch.key(), subject(actor), id, lock).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    void requireRead(TrustedActor actor, Target target) {
+        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_READ))
+            throw new ArticleFailure(NOT_FOUND);
+    }
+
+    private static String subject(TrustedActor actor) {
+        return actor.principal().subjectId();
+    }
+
+    private static List<com.arte.core.pojo.access.AccessRequest> editGates(Target target) {
+        var ref = ArticleCollaborationService.ref(target);
+        return List.of(request(target.scope(), ref, ARTICLE_READ), request(target.scope(), ref, ARTICLE_EDIT));
+    }
+}

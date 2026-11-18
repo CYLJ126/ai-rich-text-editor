@@ -42,6 +42,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
     private final ObjectProvider<ArticleTagAdapter> tags;
+    private final ObjectProvider<ArticleCanvasService> canvases;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
                                          ObjectProvider<ArticleOrganizationService> organization,
@@ -49,7 +50,8 @@ public class ArticleCapabilitiesController {
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceService> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
-                                         ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController) {
+                                         ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController,
+                                         ObjectProvider<ArticleCanvasService> canvases) {
         this.commands = commands;
         this.organization = organization;
         this.collaboration = collaboration;
@@ -60,6 +62,7 @@ public class ArticleCapabilitiesController {
         this.automation = automation;
         this.agents = agents;
         this.tags = tags;
+        this.canvases = canvases;
     }
 
     /**
@@ -75,6 +78,7 @@ public class ArticleCapabilitiesController {
         var aiSurface = aiController.getIfAvailable();
         boolean governed = governance.getIfAvailable() != null;
         boolean automated = automation.getIfAvailable() != null;
+        var canvas = canvases.getIfAvailable();
         return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
@@ -82,6 +86,8 @@ public class ArticleCapabilitiesController {
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", tags.getIfAvailable() != null),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
-                Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null))));
+                Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
+                Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", false),
+                Map.entry("canvasAi", false), Map.entry("canvasCopyAcrossWorkspaces", false), Map.entry("canvasPublicPreview", false))));
     }
 }

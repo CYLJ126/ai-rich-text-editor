@@ -1,10 +1,11 @@
 import type {JSONContent} from '@tiptap/core';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
+import type {CanvasCommit, CanvasPosition} from '@/services/arte-article/canvas';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
-  ARTICLE_SCHEMA,
   articleRecoveryKey,
+  documentSchema,
   sameArticleBase,
   supportsArticleSchema
 } from '@/services/arte-article/contract';
@@ -65,7 +66,43 @@ export interface RecoveryEntry {
   value: Journal;
 }
 
-export const documentEnvelope = (json: JSONContent) => ({schemaVersion: ARTICLE_SCHEMA.schemaVersion, json});
+export const documentEnvelope = (json: JSONContent) => ({schemaVersion: documentSchema(json), json});
+
+export function mergeCanvasCommit(doc: JSONContent, value: CanvasCommit, target: CanvasPosition): JSONContent | undefined {
+  const node: JSONContent = {
+    type: 'canvasBlock', attrs: {
+      nodeId: value.nodeId, canvasType: value.version.canvasType, title: value.version.title,
+      canvasId: value.version.canvasId, canvasVersionId: value.version.canvasVersionId,
+    }
+  };
+  if (target.kind === 'INSERT_EMPTY') {
+    const first = doc.content?.[0];
+    if (!first || (doc.content?.length === 1 && first.type === 'paragraph' && !first.content?.length)) {
+      return {...doc, content: [node]};
+    }
+    return undefined;
+  }
+  const id = target.kind === 'REPLACE' ? target.nodeId : target.anchorNodeId;
+  const visit = (parent: JSONContent): JSONContent | undefined => {
+    const content = parent.content;
+    if (!content) return undefined;
+    const index = content.findIndex(child => child.attrs?.nodeId === id);
+    if (index >= 0) {
+      const prior = content[index];
+      if (target.kind === 'REPLACE' && (prior.type !== 'canvasBlock'
+        || (prior.attrs?.canvasVersionId ?? undefined) !== (target.previousCanvasVersionId ?? undefined))) return undefined;
+      const next = [...content];
+      next.splice(index + (target.kind === 'INSERT_AFTER' ? 1 : 0), target.kind === 'REPLACE' ? 1 : 0, node);
+      return {...parent, content: next};
+    }
+    for (const [childIndex, child] of content.entries()) {
+      const next = visit(child);
+      if (next) return {...parent, content: content.map((value, i) => i === childIndex ? next : value)};
+    }
+    return undefined;
+  };
+  return visit(doc);
+}
 
 export function articleRecoveryEntries(subjectId: string, target: ArticleTarget): RecoveryEntry[] {
   const entries: RecoveryEntry[] = [];
@@ -648,13 +685,49 @@ export function useArticleWritingSession(
     setError('标签已保存。正文版本需核对，请比较远端版本或重新打开文章。');
   };
 
-  function acquireTagWrite() {
-    if (!isCurrent() || inFlight.current || tagWriteInFlight.current || state.pending || state.draft) return;
+  function acquireSideWrite(allowDraft = false) {
+    if (!isCurrent() || inFlight.current || tagWriteInFlight.current || state.pending || state.markdown || (!allowDraft && state.draft)) return;
     tagWriteInFlight.current = true;
     return () => {
       tagWriteInFlight.current = false;
     };
   }
+
+  const acceptCanvasCommit = async (value: CanvasCommit, position: CanvasPosition) => {
+    if (!isCurrent() || state.pending || (state.draft?.draftId ?? null) !== (value.draftId ?? null)) return false;
+    if (value.unchanged) return true;
+    const fresh = await getWritingArticle(target);
+    if (!isCurrent() || !isCurrentArticle(fresh)) return false;
+    const draft = value.draftId ? await getWritingDraft(target, value.draftId) : undefined;
+    if (!isCurrent() || state.pending || (state.draft?.draftId ?? null) !== (value.draftId ?? null)) return false;
+    if ((value.draftId && !draft) || (draft && draft.draft.draftRevision < (value.draftRevision ?? 0))
+      || fresh.article.revisionNo < value.revisionNo) return false;
+    const singleRevision = draft
+      ? draft.draft.draftRevision === state.draft!.draftRevision + 1 && draft.draft.draftRevision === value.draftRevision
+      : fresh.article.revisionNo === state.revisionNo + 1 && fresh.article.revisionNo === value.revisionNo;
+    const next = state.dirty ? singleRevision && mergeCanvasCommit(state.json, value, position)
+      : JSON.parse((draft ?? fresh).document.canonicalJson) as JSONContent;
+    if (!next) {
+      setStatus('conflict');
+      setError('画布已保存。正文还有并发修改，请比较远端版本后处理本地内容。');
+      remoteDetail.current = fresh;
+      publish();
+      return false;
+    }
+    loadDocument(next, true);
+    remoteDetail.current = fresh;
+    Object.assign(state, {
+      json: next, articleVersion: draft?.draft.baseArticleVersion ?? fresh.article.articleVersion,
+      revisionNo: draft?.draft.baseRevision ?? fresh.article.revisionNo, draft: draft?.draft,
+      title: state.dirty ? state.title : fresh.article.title, generation: state.generation + 1,
+    });
+    if (draft) setDraftReceipt({draft: draft.draft, updatedAt: null});
+    setSavedChanges(true);
+    setError('');
+    setStatus(state.dirty ? 'dirty' : 'saved');
+    publish();
+    return true;
+  };
 
   return {
     async syncForAi(signal: AbortSignal) {
@@ -692,7 +765,9 @@ export function useArticleWritingSession(
     endComposition,
     acceptOrganizationVersion,
     acceptTagVersion,
-    acquireTagWrite,
+    acquireTagWrite: () => acquireSideWrite(),
+    acquireCanvasWrite: () => acquireSideWrite(true),
+    acceptCanvasCommit,
     refreshArticle,
     acceptAiAdoption,
   };

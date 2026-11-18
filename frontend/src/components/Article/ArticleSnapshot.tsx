@@ -4,19 +4,21 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {ArticleFileDownload} from './extension/ArticleAttachmentView';
 
-export function ArticleSnapshot({canonical, asset, referencedImage}: {
+export function ArticleSnapshot({canonical, asset, referencedImage, referencedCanvas}: {
   canonical: string;
   asset?: (id: string) => string | undefined;
   referencedImage?: (id: string, alt: string) => ReactNode;
+  referencedCanvas?: (node: JSONContent) => ReactNode;
 }) {
   const node: JSONContent = JSON.parse(canonical);
-  return <div className="prose max-w-none break-words dark:prose-invert">{render(node, asset, referencedImage)}</div>;
+  return <div
+    className="prose max-w-none break-words dark:prose-invert">{render(node, asset, referencedImage, referencedCanvas)}</div>;
 }
 
 function render(node: JSONContent, asset?: (id: string) => string | undefined,
-                referencedImage?: (id: string, alt: string) => ReactNode): ReactNode {
+                referencedImage?: (id: string, alt: string) => ReactNode, referencedCanvas?: (node: JSONContent) => ReactNode): ReactNode {
   const children = node.content?.map((child, index) => <Fragment key={index}>
-    {render(child, asset, referencedImage)}
+    {render(child, asset, referencedImage, referencedCanvas)}
   </Fragment>);
   switch (node.type) {
     case 'text': {
@@ -92,6 +94,8 @@ function render(node: JSONContent, asset?: (id: string) => string | undefined,
     }
     case 'fileAttachment':
       return <p><ArticleFileDownload id={node.attrs?.attachmentId} name={node.attrs?.name || '附件'}/></p>;
+    case 'canvasBlock':
+      return referencedCanvas?.(node) ?? <p>［{node.attrs?.title || '画布'}］</p>;
     case 'inlineMath':
     case 'blockMath': {
       const latex = node.attrs?.latex ?? '';

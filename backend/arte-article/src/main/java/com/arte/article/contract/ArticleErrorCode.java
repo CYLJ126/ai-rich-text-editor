@@ -30,6 +30,13 @@ public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
     VERSION_CONFLICT(409, "文章版本冲突"),
     // 私有草稿版本已变化
     DRAFT_CONFLICT(409, "草稿版本冲突"),
+    CANVAS_CONFLICT(409, "当前画布已修改，请比较或另存为新画布"),
+    CANVAS_TARGET_MISSING(409, "原画布或插入位置已不存在，请选择新位置"),
+    CANVAS_INVALID_SOURCE(422, "画布源文件的格式或内容无效"),
+    CANVAS_ASSET_MISSING(422, "画布引用的素材不可用，请补齐素材后再保存"),
+    CANVAS_PREVIEW_FAILED(409, "画布已保存，预览生成失败"),
+    CANVAS_PUBLIC_UNAVAILABLE(409, "当前版本包含暂不支持公开显示的画布"),
+    CANVAS_PACKAGE_UNAVAILABLE(409, "完整文章包暂不支持画布，请单独下载画布源文件"),
     // 原操作键已绑定其他请求内容
     IDEMPOTENCY_CONFLICT(409, "操作键冲突"),
     // 正文不符合文章结构约束

@@ -17,6 +17,11 @@ public final class ArticleContracts {
 
     public static final long MAX_SAFE_VERSION = 9_007_199_254_740_991L;
     public static final String SCHEMA_VERSION = "article-tiptap-v1";
+    public static final String CANVAS_SCHEMA_VERSION = "article-tiptap-v2";
+
+    public static boolean supportsDocumentSchema(String version) {
+        return SCHEMA_VERSION.equals(version) || CANVAS_SCHEMA_VERSION.equals(version);
+    }
     // MVC 路径相对于 app 的 servlet context-path=/arte。
     public static final String HTTP_PREFIX = "/article";
     public static final String PUBLIC_HTTP_PREFIX = "/article-public";
@@ -50,7 +55,7 @@ public final class ArticleContracts {
      */
     public record DocumentInput(String schemaVersion, String canonicalJson) {
         public DocumentInput {
-            PlatformChecks.require(SCHEMA_VERSION.equals(schemaVersion), "unsupported document schema");
+            PlatformChecks.require(supportsDocumentSchema(schemaVersion), "unsupported document schema");
             Objects.requireNonNull(canonicalJson, "canonicalJson");
         }
     }

@@ -5,6 +5,7 @@ import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleWriting.*;
+import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
@@ -54,6 +55,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final ArticleSharingService sharing;
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryStore deliveries;
+    private final ArticleCanvasStore canvases;
     private final ArticleFeedCursor cursors = new ArticleFeedCursor();
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
@@ -80,8 +82,19 @@ public final class ArticleWritingService implements ArticleCommandService {
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
+        this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
+                audit, ids, clock, sharing, attachments, deliveries, null);
+    }
+
+    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+                                 AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
+                                 ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleCanvasStore canvases) {
         this.attachments = attachments;
         this.deliveries = deliveries;
+        this.canvases = canvases;
         this.store = store;
         this.codec = codec;
         this.resources = resources;
@@ -519,6 +532,18 @@ public final class ArticleWritingService implements ArticleCommandService {
         if (attachments != null) {
             attachments.bind(actor, target, content, draft, version, inheritedRevision, inheritedDraft, inheritedDraftVersion);
         }
+        ArticleCanvasDocument.bind(canvases, target, content, draft, version, inheritedRevision, inheritedDraft, inheritedDraftVersion);
+    }
+
+    void saveCanvasFormal(TrustedActor actor, Target target, Summary head, ArticleDocumentCodec.Document content, String operation) {
+        saveRevision(actor, target, head.articleVersion(), head.title(), null, content, "CANVAS_SAVE", null, false, operation);
+    }
+
+    void saveCanvasDraft(TrustedActor actor, Target target, Draft draft, ArticleDocumentCodec.Document content) {
+        DraftReceipt head = draft.draft();
+        if (!store.saveDraft(target, head.draftId(), subject(actor), draft.editorInstance(), head.draftRevision(),
+                content, PlatformTimes.businessNow(clock))) throw new ArticleFailure(DRAFT_CONFLICT);
+        bind(actor, target, content, head.draftId(), increment(head.draftRevision()), head.baseRevision(), head.draftId(), head.draftRevision());
     }
 
     private void event(TrustedActor actor, Target target, long version, long revision, String operation,
@@ -548,7 +573,8 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     private static ArticleDocumentCodec.Document document(ArticleJdbcStore.RevisionData prior) {
-        return new ArticleDocumentCodec.Document(prior.view().document().canonicalJson(), prior.digest(), prior.plainText());
+        return new ArticleDocumentCodec.Document(prior.view().document().canonicalJson(), prior.digest(), prior.plainText(),
+                prior.view().document().schemaVersion());
     }
 
     private Head current(Target target) {

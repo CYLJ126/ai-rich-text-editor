@@ -5,6 +5,7 @@ import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.transport.ArticleCanvasController;
 import com.arte.article.transport.ArticleWritingController;
 import com.arte.article.transport.ArticleWritingErrors;
 import com.arte.core.api.access.AuthorizationService;
@@ -60,10 +61,35 @@ class ArticleWritingConfiguration {
                                                 CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
                                                 PlatformIdGenerator ids, ObjectProvider<ArticleSharingService> sharing,
                                                 ObjectProvider<ArticleAttachmentService> attachments,
-                                                ObjectProvider<ArticleDeliveryStore> deliveries) {
+                                                ObjectProvider<ArticleDeliveryStore> deliveries, ArticleCanvasStore canvases) {
         return new ArticleWritingService(store, codec, resources, authorization, guard,
                 registration, context.transactions(), identities, receipts, outbox, audit, ids, Clock.systemUTC(),
-                sharing.getIfAvailable(), attachments.getIfAvailable(), deliveries.getIfAvailable());
+                sharing.getIfAvailable(), attachments.getIfAvailable(), deliveries.getIfAvailable(), canvases);
+    }
+
+    @Bean
+    ArticleCanvasStore articleCanvasStore(ArticlePersistenceContext context, Environment environment) {
+        var store = new ArticleCanvasStore(context);
+        if (environment.getProperty("arte.article.canvas.enabled", Boolean.class, false)) store.verifySchema();
+        return store;
+    }
+
+    @Bean
+    ArticleCanvasService articleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+                                              ArticleDocumentCodec codec, ObjectProvider<ArticleOrganizationCommands> organization,
+                                              ArticlePersistenceContext context, CommandReceiptStore receipts, Environment environment,
+                                              @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                              WorkspaceWriteGuard guard, IdentityProvider identities,
+                                              PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids) {
+        var commands = organization.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard, context.transactions(),
+                identities, receipts, outbox, audit, ids, Clock.systemUTC()));
+        return new ArticleCanvasService(store, articles, writing, codec, commands, context.transactions(), receipts,
+                environment.getProperty("arte.article.canvas.enabled", Boolean.class, false));
+    }
+
+    @Bean
+    ArticleCanvasController articleCanvasController(ArticleCanvasService service, ArticleActorResolver actors) {
+        return new ArticleCanvasController(service, actors);
     }
 
     @Bean

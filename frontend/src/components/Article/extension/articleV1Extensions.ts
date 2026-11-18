@@ -6,13 +6,14 @@ import {ArticleCommentAnchors} from './articleCommentAnchors';
 import {TiptapImage} from './image';
 import ArticleCanvasNodeView from './ArticleCanvasNodeView';
 import {CanvasBlock} from './canvas/canvas';
+import {ArticleFixedCanvasView} from './canvas/ArticleFixedCanvasView';
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {TiptapAudio} from './audio/audio';
 import {defaultExtensions} from './defaultExtensions';
 import {TiptapVideo} from './video/video';
 import {TiptapYoutube} from './youtube';
 import {attachmentPresentation, isAttachmentId, isAttachmentNode} from './articleAttachmentReference';
-import {ArticleRetainedBlockMarkdown} from './articleEditorMarkdown';
+import {ArticleFixedCanvasMarkdown, ArticleRetainedBlockMarkdown} from './articleEditorMarkdown';
 
 const ArticleAttachmentRef = Extension.create({
   name: 'articleAttachmentRef',
@@ -27,6 +28,25 @@ const ArticleAttachmentRef = Extension.create({
 
 const ArticleCanvasBlock = CanvasBlock.extend({
   addNodeView: () => ReactNodeViewRenderer(ArticleCanvasNodeView),
+});
+
+const legacyCanvasMarkdown = getExtensionField<NonNullable<NodeConfig['renderMarkdown']>>(CanvasBlock, 'renderMarkdown');
+const ArticleVersionedCanvasBlock = CanvasBlock.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      canvasId: {default: null, rendered: false, parseHTML: () => null},
+      canvasVersionId: {default: null, rendered: false, parseHTML: () => null},
+    };
+  },
+  addNodeView: () => ReactNodeViewRenderer(ArticleFixedCanvasView),
+  renderMarkdown(node, helpers, context) {
+    const attrs = node.attrs;
+    if (attrs?.canvasId && attrs?.canvasVersionId && attrs?.nodeId) {
+      return `:::article-canvas {nodeId="${attrs.nodeId}" canvasId="${attrs.canvasId}" versionId="${attrs.canvasVersionId}"} :::`;
+    }
+    return legacyCanvasMarkdown(node, helpers, context);
+  },
 });
 
 const mediaView = () => ReactNodeViewRenderer(ArticleAttachmentView, {attrs: () => ({contentEditable: 'false'})});
@@ -110,11 +130,12 @@ const ArticleAudio = withArticleMedia(TiptapAudio);
 const ArticleVideo = withArticleMedia(TiptapVideo);
 
 /** 新文章编辑器使用的共享节点配置。 */
-export function articleV1Extensions(interactiveCanvas = false) {
+export function articleV1Extensions(interactiveCanvas = false, versionedCanvas = false) {
   return [
     ...defaultExtensions
       .filter(({name}) => name !== 'fileHandler' && name !== 'insecureImagePasteHandler')
       .map(extension => {
+        if (extension.name === 'canvasBlock' && versionedCanvas) return ArticleVersionedCanvasBlock;
         if (extension.name === 'canvasBlock' && !interactiveCanvas) return ArticleCanvasBlock;
         if (extension.name === 'image') return ArticleImage;
         return extension;
@@ -125,6 +146,7 @@ export function articleV1Extensions(interactiveCanvas = false) {
     ArticleFile,
     ArticlePrivateMediaMarkdown,
     ArticleRetainedBlockMarkdown,
+    ...versionedCanvas ? [ArticleFixedCanvasMarkdown] : [],
     ArticleCommentAnchors,
     UniqueID.configure({types: ARTICLE_SCHEMA.nodeIdTypes, attributeName: 'nodeId'}),
     ArticleAttachmentRef,

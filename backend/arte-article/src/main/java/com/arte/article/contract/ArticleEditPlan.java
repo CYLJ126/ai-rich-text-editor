@@ -30,7 +30,7 @@ public record ArticleEditPlan(Target target, Base base, String baseDigest, Strin
     public ArticleEditPlan {
         Objects.requireNonNull(target);
         Objects.requireNonNull(base);
-        if (baseDigest == null || !baseDigest.matches("[a-f0-9]{64}") || !ArticleContracts.SCHEMA_VERSION.equals(schemaVersion)
+        if (baseDigest == null || !baseDigest.matches("[a-f0-9]{64}") || !ArticleContracts.supportsDocumentSchema(schemaVersion)
                 || (base.draftId() != null && (editorInstance == null || editorInstance.isBlank() || editorInstance.length() > 256))) {
             throw new IllegalArgumentException("Invalid edit plan base");
         }

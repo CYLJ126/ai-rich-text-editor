@@ -1,0 +1,129 @@
+package com.arte.article.transport;
+
+import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.contract.ArticleCanvas.*;
+import com.arte.article.contract.ArticleCollaboration.Binary;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.spi.ArticleActorResolver;
+import com.arte.core.pojo.ResultContext;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.Scope;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_PREVIEW_FAILED;
+import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
+
+/**
+ * 文章画布控制器
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/18 09:42 ✾
+ */
+@RestController
+@RequestMapping(HTTP_PREFIX + "/canvases")
+@PreAuthorize("isAuthenticated()")
+public class ArticleCanvasController {
+
+    private static final int MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
+    private final ArticleCanvasService service;
+    private final ArticleActorResolver actors;
+
+    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors) {
+        this.service = service;
+        this.actors = actors;
+    }
+
+    @PostMapping("/get")
+    public ResultContext<Detail> get(@RequestBody Location location) {
+        return ResultContext.success(service.get(actors.currentActor(), location));
+    }
+
+    @PostMapping("/drafts/save")
+    public ResultContext<?> saveDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody SaveDraft input) {
+        return ResultContext.success(service.saveDraft(actors.currentActor(), meta(key), input));
+    }
+
+    public record SourceValidation(Scope scope, String articleId, Branch branch, Source data) {
+    }
+
+    @PostMapping("/source/validate")
+    public ResultContext<?> validateSource(@RequestBody SourceValidation input) {
+        service.validateSource(actors.currentActor(), new Target(input.scope(), input.articleId()), input.branch(), input.data());
+        return ResultContext.success();
+    }
+
+    @PostMapping("/commit")
+    public ResultContext<?> commit(@RequestHeader("Idempotency-Key") String key, @RequestBody Commit input) {
+        return ResultContext.success(service.commit(actors.currentActor(), meta(key), input));
+    }
+
+    @PostMapping("/copy")
+    public ResultContext<?> copy(@RequestHeader("Idempotency-Key") String key, @RequestBody Copy input) {
+        return ResultContext.success(service.copy(actors.currentActor(), meta(key), input));
+    }
+
+    public record ReceiptRequest(Scope scope, String type, String key) {
+    }
+
+    @PostMapping("/receipts/get")
+    public ResultContext<?> receipt(@RequestBody ReceiptRequest input) {
+        return ResultContext.success(service.receipt(actors.currentActor(), input.scope(), input.type(), input.key()));
+    }
+
+    @GetMapping("/source")
+    public ResponseEntity<byte[]> source(@RequestParam String tenantId, @RequestParam String workspaceId,
+                                         @RequestParam String articleId, @RequestParam long revisionNo,
+                                         @RequestParam(required = false) String draftId, @RequestParam String nodeId,
+                                         @RequestParam String canvasId, @RequestParam String canvasVersionId) {
+        var source = service.source(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                canvasId, canvasVersionId);
+        boolean diagram = "drawio".equals(source.canvasType());
+        String name = source.title().replaceAll("[\\p{Cntrl}/\\\\]", "_").strip();
+        return ArticleBinaryResponse.file(new Binary((name.isEmpty() ? "canvas" : name) + (diagram ? ".drawio" : ".json"),
+                "application/octet-stream", source.source().getBytes(StandardCharsets.UTF_8)), null, true);
+    }
+
+    @GetMapping("/preview")
+    public ResponseEntity<byte[]> preview(@RequestParam String tenantId, @RequestParam String workspaceId,
+                                          @RequestParam String articleId, @RequestParam long revisionNo,
+                                          @RequestParam(required = false) String draftId, @RequestParam String nodeId,
+                                          @RequestParam String canvasId, @RequestParam String canvasVersionId,
+                                          @RequestParam int page, @RequestParam String size) {
+        var preview = service.preview(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                canvasId, canvasVersionId, page, size);
+        if ("FAILED".equals(preview.state())) throw new ArticleFailure(CANVAS_PREVIEW_FAILED);
+        if (preview.png() == null)
+            return ResponseEntity.accepted().header("Retry-After", "3").header("Cache-Control", "no-store").build();
+        return ArticleBinaryResponse.file(new Binary("canvas.png", "image/png", preview.png()), null, false);
+    }
+
+    @PostMapping(path = "/previews/retry", consumes = "application/octet-stream")
+    public ResultContext<?> preview(@RequestParam String tenantId, @RequestParam String workspaceId,
+                                    @RequestParam String articleId, @RequestParam long revisionNo,
+                                    @RequestParam(required = false) String draftId, @RequestParam String nodeId,
+                                    @RequestParam String canvasId, @RequestParam String canvasVersionId,
+                                    @RequestParam int page, @RequestParam String size, HttpServletRequest request) throws IOException {
+        byte[] png = request.getInputStream().readNBytes(MAX_PREVIEW_BYTES + 1);
+        if (png.length > MAX_PREVIEW_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        service.putPreview(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                canvasId, canvasVersionId, page, size, png);
+        return ResultContext.success();
+    }
+
+    private static Location location(String tenant, String workspace, String article, long revision, String draft, String node) {
+        return new Location(new Scope(tenant, workspace), article, new Branch(draft == null ? "FORMAL" : "DRAFT", revision, draft), node, null);
+    }
+
+    private static CommandMeta meta(String key) {
+        return new CommandMeta(key, UUID.randomUUID().toString());
+    }
+}

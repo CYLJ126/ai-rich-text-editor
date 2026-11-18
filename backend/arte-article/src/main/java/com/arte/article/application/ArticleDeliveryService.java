@@ -800,7 +800,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     private static void validatePublicContent(JsonNode node) {
         String type = node.path("type").asString("");
-        if (Set.of("youtube", "canvasBlock", "audio", "video", "fileAttachment").contains(type)
+        if ("canvasBlock".equals(type)) throw new ArticleFailure(CANVAS_PUBLIC_UNAVAILABLE);
+        if (Set.of("youtube", "audio", "video", "fileAttachment").contains(type)
                 || type.equals("image") && node.path("attrs").path("attachmentId").asString(null) == null) {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
         }

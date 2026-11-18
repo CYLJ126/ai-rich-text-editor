@@ -55,6 +55,7 @@ function ArticleWritingContent({
     publicTags?: boolean;
     governance?: boolean;
     collaboration?: boolean;
+    canvasWriting?: boolean;
     keywordSearch?: boolean;
     esProjection?: boolean;
     subjectId?: string;
@@ -94,6 +95,7 @@ function ArticleWritingContent({
             publicTags: capabilities.data.capabilities.publicTags,
             governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
+            canvasWriting: capabilities.data.capabilities.canvasWriting,
             keywordSearch: capabilities.data.capabilities.keywordSearch,
             esProjection: capabilities.data.capabilities.esProjection,
             subjectId: session.data.subjectId,
@@ -156,6 +158,7 @@ function ArticleWritingContent({
       publicTags={!!entry.publicTags}
       governance={!!entry.governance}
       collaboration={!!entry.collaboration}
+      canvasWriting={!!entry.canvasWriting}
       keywordSearch={!!entry.keywordSearch}
       esProjection={!!entry.esProjection}
       router={router}

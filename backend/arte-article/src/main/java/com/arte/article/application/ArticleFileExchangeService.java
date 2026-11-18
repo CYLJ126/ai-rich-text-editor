@@ -10,7 +10,6 @@ import com.arte.article.infrastructure.ArticleExportStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.utils.platform.PlatformChecks;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
@@ -21,6 +20,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.core.StreamReadConstraints;
@@ -341,7 +341,11 @@ public final class ArticleFileExchangeService {
         return commands.execute(actor, target.scope(), meta, "article:export", EXPORT_RESULT, Export.class,
                 List.of(target.articleId(), Long.toString(revision), format.name()), exportGates(target),
                 value -> own(actor, target.scope(), value.id(), true), operation -> {
-                    revision(target, revision);
+                    var source = revision(target, revision);
+                    if ((format == ExportFormat.ZIP || format == ExportFormat.JSON)
+                            && ArticleCanvasDocument.hasFixedCanvas(ArticleCanvasDocument.parse(source.view().document()))) {
+                        throw new ArticleFailure(CANVAS_PACKAGE_UNAVAILABLE);
+                    }
                     Export job = new Export(commands.id(), target, revision, format, "PENDING");
                     exports.create(job, subject(actor), commands.now());
                     commands.changed(actor, target.scope(), "article:export:queued", operation, target.articleId(), revision);

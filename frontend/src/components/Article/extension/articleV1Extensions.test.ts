@@ -5,6 +5,7 @@ import {replaceEditingBranch} from '../articleEditingBranch';
 import backendSchema
   from '../../../../../backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json';
 import {articleV1Extensions} from './articleV1Extensions';
+import {articleMarkdownProjection, removedCanvasReferences} from './articleEditorMarkdown';
 
 // 只替换 IO／NodeView，不替换提供 Schema 的真实编辑器扩展。
 vi.mock('@/services/upload', () => ({uploadImage: vi.fn(), uploadFile: vi.fn()}));
@@ -104,6 +105,34 @@ describe('BasicWriting 新文章 Schema', () => {
       .not.toBe(articleRecoveryKey('bob', scope, 'doc-1', 'tab-1'));
     expect(supportsArticleSchema(ARTICLE_SCHEMA.schemaVersion)).toBe(true);
     expect(supportsArticleSchema('article-tiptap-v99')).toBe(false);
+  });
+
+  it('preserves the exact canvas version when applying Markdown beside a canvas', () => {
+    const canvas = {
+      type: 'canvasBlock', attrs: {
+        nodeId: 'canvas-node',
+        canvasId: 'canvas-id',
+        canvasVersionId: 'fixed-version',
+        canvasType: 'drawio',
+        title: '流程图',
+      }
+    };
+    const editor = new Editor({
+      extensions: articleV1Extensions(false, true),
+      content: {type: 'doc', content: [{type: 'paragraph', content: [{type: 'text', text: '原正文'}]}, canvas]},
+    });
+    try {
+      const projection = articleMarkdownProjection(editor);
+      expect(projection.source).toContain('versionId="fixed-version"');
+      const applied = projection.parse(projection.source.replace('原正文', '新正文'));
+      expect(applied.content?.[0].content?.[0].text).toBe('新正文');
+      expect(applied.content?.[1]).toMatchObject(canvas);
+      expect(removedCanvasReferences(editor.getJSON(), applied)).toBe(0);
+      expect(() => projection.parse(projection.source.replace('fixed-version', 'other-version'))).toThrow('画布标记无效');
+      expect(removedCanvasReferences(editor.getJSON(), projection.parse('新正文'))).toBe(1);
+    } finally {
+      editor.destroy();
+    }
   });
 
   it('cannot undo private draft edits into the formal branch after switching back', () => {

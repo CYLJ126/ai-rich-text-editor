@@ -54,7 +54,19 @@ import {
   hasArticleAttachmentClipboard,
   readArticleAttachmentClipboard,
 } from './extension/articleAttachmentClipboard';
-import {articleMarkdownProjection, removedAttachmentReferences} from './extension/articleEditorMarkdown';
+import {
+  articleMarkdownProjection,
+  removedAttachmentReferences,
+  removedCanvasReferences
+} from './extension/articleEditorMarkdown';
+import {
+  ArticleCanvasWorkspaceContext,
+  type CanvasClipboard,
+  readCanvasClipboard,
+  useArticleCanvasWorkspace,
+  writeCanvasClipboard,
+} from './extension/canvas/ArticleCanvasWorkspace';
+import type {CanvasKind} from '@/services/arte-article/canvas';
 import {ArticleEditorMode} from './extension/articleEditorMode';
 import {MyKeyboardShortcuts} from './extension/MyKeyboardShortcuts';
 import {trackArticleUploadPosition} from './extension/articleUploadPosition';
@@ -83,7 +95,7 @@ import {articleV1Extensions} from './extension/articleV1Extensions';
 import {type ImageAttributes, ImageInputDialog, type ImportedImage} from './extension/image/image-input-dialog';
 import {isAbsoluteHttpUrl, isArticleLinkUrl} from './extension/MyLink/linkUrl';
 import {MathFormulaView} from './extension/MathFormula';
-import {ArticleCanvasContext} from './extension/canvas/canvas-block-view';
+import {ArticleCanvasContext} from './extension/canvas/LazyCanvasBlockView';
 import {
   articleRecoveryEntries,
   documentEnvelope,
@@ -130,6 +142,7 @@ export interface ArticleWritingEditorProps {
   organization?: boolean;
   publicTags?: boolean;
   collaboration?: boolean;
+  canvasWriting?: boolean;
   keywordSearch?: boolean;
   aiWriting?: boolean;
   aiSharedChat?: boolean;
@@ -227,6 +240,7 @@ function EditorSession({
                          organization,
                          publicTags,
                          collaboration,
+                         canvasWriting,
                          keywordSearch,
                          aiWriting,
                          aiSharedChat,
@@ -301,8 +315,25 @@ function EditorSession({
   const pasteFiles = useRef<(files: File[], position?: number) => void>(() => undefined);
   const pasteReferences = useRef<(view: EditorView, slice: Slice, selection: Selection) => boolean>(() => false);
   const openImageAt = useRef<(range?: Range) => void>(() => undefined);
+  const guardCanvasClipboard = (view: EditorView, event: Pick<ClipboardEvent, 'preventDefault'>) => {
+    const {from, to} = view.state.selection;
+    let containsCanvas = false;
+    view.state.doc.nodesBetween(from, to, node => {
+      if (node.type.name === 'canvasBlock' && node.attrs.canvasId) containsCanvas = true;
+      return !containsCanvas;
+    });
+    if (!containsCanvas) return false;
+    event.preventDefault();
+    setUiError('含画布的内容请使用画布块的「复制画布」，再编辑正文。');
+    return true;
+  };
+  const openCanvasAt = useRef<(type: CanvasKind, range?: Range) => void>(() => undefined);
+  const canvasClipboard = useRef<{
+    copy: (view: EditorView, data: DataTransfer) => boolean;
+    paste: (clip: CanvasClipboard) => void;
+  }>(null);
   const extensions = useMemo(() => {
-    const base = articleV1Extensions(!!classicLayout);
+    const base = articleV1Extensions(!!classicLayout, true);
     if (collaboration) base.push(ArticleAttachmentClipboard.configure({source: target.scope}));
     return classicLayout ? [...base, ArticleInlineAiPreview, ArticleSlashAiCard, MyKeyboardShortcuts.configure({
       article: true,
@@ -310,9 +341,9 @@ function EditorSession({
     }), SlashCommand.configure({
       suggestion: getSuggestions(false, range => openImageAt.current(range), {
         enabled: () => slashAiEnabled.current, open: range => slashAi.current(range),
-      }),
+      }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined),
     })] : base;
-  }, [classicLayout, !!collaboration, target.scope.tenantId, target.scope.workspaceId]);
+  }, [classicLayout, !!collaboration, !!canvasWriting, target.scope.tenantId, target.scope.workspaceId]);
   const positionKey = `arte-article-position:v1:${JSON.stringify([subjectId, target.scope.tenantId,
     target.scope.workspaceId, target.articleId])}`;
   const scrollKey = `${positionKey}:scroll`;
@@ -335,6 +366,13 @@ function EditorSession({
     },
     editorProps: {
       handlePaste: (view, event, slice) => {
+        if (canvasWriting) {
+          const canvas = readCanvasClipboard(event.clipboardData);
+          if (canvas) {
+            canvasClipboard.current?.paste(canvas);
+            return true;
+          }
+        }
         if (hasArticleAttachmentClipboard(event.clipboardData) && pasteReferences.current(view, slice, view.state.selection)) return true;
         const files = Array.from(event.clipboardData?.files ?? []);
         if (!collaboration || !editable || !editing || markdownDirty || !files.length) return false;
@@ -354,6 +392,14 @@ function EditorSession({
         return true;
       },
       handleDOMEvents: {
+        copy: (view, event) => {
+          if (canvasWriting && event.clipboardData && canvasClipboard.current?.copy(view, event.clipboardData)) {
+            event.preventDefault();
+            return true;
+          }
+          return guardCanvasClipboard(view, event);
+        },
+        cut: guardCanvasClipboard,
         compositionstart: () => {
           writing.startComposition();
           return false;
@@ -455,11 +501,13 @@ function EditorSession({
         : {type: 'doc', content: [{type: 'paragraph'}]}).toJSON());
       const lossy = JSON.stringify(baseline) !== JSON.stringify(roundTrip);
       const removed = removedAttachmentReferences(current, next);
-      if (removed || lossy)
+      const removedCanvases = removedCanvasReferences(current, next);
+      if (removed || removedCanvases || lossy)
         confirm.confirm({
           title: '确认使用 Markdown 修改',
           content: <div className="space-y-2">
             {removed > 0 && <p>应用后将从正文移除 {removed} 个私有附件引用。</p>}
+            {removedCanvases > 0 && <p>应用后将从正文移除 {removedCanvases} 个画布。</p>}
             {lossy && <p>原文含 Markdown 无法完整保留的节点或样式。旧修订仍可在历史中查看。</p>}
             <p>转换后的正文预览：</p>
             <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words">{text(next)}</pre>
@@ -957,6 +1005,30 @@ function EditorSession({
   const articleId = target.articleId;
   const readRevision = model.draft?.draftRevision ?? model.revisionNo;
   const draftId = model.draft?.draftId;
+  const canvasWorkspace = useArticleCanvasWorkspace({
+    editor, enabled: !!canvasWriting, editable: !!canvasWriting && canWrite && format !== 'markdown' && !versionOpen,
+    subjectId, target, articleVersion: model.articleVersion,
+    branch: draftId ? {kind: 'DRAFT', draftId, revisionNo: readRevision} : {kind: 'FORMAL', revisionNo: readRevision},
+    reserve: writing.acquireCanvasWrite, applied: writing.acceptCanvasCommit,
+  });
+  openCanvasAt.current = (type, range) => {
+    if (!canvasWorkspace.context.editable || !editor?.isEditable) return;
+    if (range) editor.chain().focus().deleteRange(range).run();
+    canvasWorkspace.openNew(type);
+  };
+  canvasClipboard.current = {
+    copy(view, data) {
+      const selected = view.state.selection.content().content;
+      const node = selected.childCount === 1 ? selected.firstChild : undefined;
+      if (node?.type.name !== 'canvasBlock' || !node.attrs.canvasId || !node.attrs.nodeId) return false;
+      writeCanvasClipboard(data, {
+        title: node.attrs.title || '画布',
+        location: {...canvasWorkspace.context.location, nodeId: node.attrs.nodeId}
+      });
+      return true;
+    },
+    paste: clip => void canvasWorkspace.paste(clip),
+  };
   const attachmentLoader = useCallback(async (id: string, signal: AbortSignal) => {
     const local = localFiles.current.get(id);
     if (local && local.revision === readRevision && local.draftId === draftId) return local.file;
@@ -1559,11 +1631,17 @@ function EditorSession({
       key: 'mermaid', label: 'Mermaid 图', onClick: () => editor.chain().focus()
         .setMermaid({code: 'flowchart TD\n  A --> B'}).run()
     },
-    {
+    ...(canvasWriting ? [
+      {key: 'drawio', label: 'Draw.io', onClick: () => openCanvasAt.current('drawio')},
+      {key: 'mindmap', label: '思维导图', onClick: () => openCanvasAt.current('mindmap')},
+      {key: 'canvas-recovery', label: '导入画布或恢复副本', onClick: canvasWorkspace.importSource},
+      {key: 'canvas-drafts', label: '画布草稿', onClick: () => void canvasWorkspace.openDrafts()},
+      {key: 'canvas-paste', label: '粘贴画布副本', onClick: () => void canvasWorkspace.paste()},
+    ] : [{
       key: 'canvas',
       label: '画布数据',
       onClick: () => editor.chain().focus().insertCanvasBlock({canvasType: 'drawio'}).run()
-    },
+    }]),
     {key: 'image', label: '插入图片', onClick: () => openImageAt.current()},
     ...(['audio', 'video', 'link'] as const).map((type, index) =>
       ({
@@ -1587,7 +1665,9 @@ function EditorSession({
       <ArticleEditorMode.Provider value={canWrite}>
         <ArticleAttachmentContext.Provider value={mediaAccess}>
           <ArticleCanvasContext.Provider value={canvasAccess}>
+            <ArticleCanvasWorkspaceContext.Provider value={canvasWorkspace.context}>
             <EditorContent editor={editor} className="prose max-w-none px-6 dark:prose-invert"/>
+            </ArticleCanvasWorkspaceContext.Provider>
           </ArticleCanvasContext.Provider>
         </ArticleAttachmentContext.Provider>
         <MathFormulaView editor={editor} editable={canWrite}/>
@@ -1652,6 +1732,7 @@ function EditorSession({
       }
     }}>
     {modalContext}
+    {canvasWorkspace.ui}
     {quickAllowed && quick.entry && (quick.entry.task !== 'WRITE_AT_CURSOR' || slashCardHost) &&
       <ArticleQuickAiCard key={JSON.stringify(quick.entry)} ai={quick}
                           container={slashAnchorId ? slashCardHost : undefined}

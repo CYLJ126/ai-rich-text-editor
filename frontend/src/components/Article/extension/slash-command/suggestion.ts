@@ -352,7 +352,8 @@ const updatePosition = (editor: Editor, element: HTMLElement) => {
 };
 
 const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void,
-                        articleAi?: { enabled: () => boolean; open: (range: Range) => void }): SuggestionType => {
+                        articleAi?: { enabled: () => boolean; open: (range: Range) => void },
+                        articleCanvas?: (type: 'drawio' | 'mindmap', range: Range) => void): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
@@ -362,12 +363,17 @@ const getSuggestions = (includeAiWriter = true, onImage?: (range: Range) => void
         command: ({range}: { range: Range }) => articleAi.open(range),
       }, ...list.slice(1)] : list;
       const filterFun = (item: CommandSuggestionItem) => {
+        if (articleCanvas && item.id === 'whiteboard') return false;
         if (!includeAiWriter && item.id === 'aiWriter' && items === list) return false;
         return [item.title, ...item.keywords].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );
       };
-      return items.filter(filterFun);
+      return items.filter(filterFun).map(item => {
+        const type = item.id;
+        if (!articleCanvas || (type !== 'drawio' && type !== 'mindmap')) return item;
+        return {...item, command: ({range}: { range: Range }) => articleCanvas(type, range)};
+      });
     },
     render: () => {
       let component: ReactRenderer<SuggestionListHandle, SuggestionListProps>;

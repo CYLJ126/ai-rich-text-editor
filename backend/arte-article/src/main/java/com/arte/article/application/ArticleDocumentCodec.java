@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.pojo.ArticleContentLimits;
@@ -41,7 +42,10 @@ public final class ArticleDocumentCodec {
      * @param digest    内容或原操作的校验摘要
      * @param plainText 从正文提取的纯文本
      */
-    public record Document(String json, String digest, String plainText) {
+    public record Document(String json, String digest, String plainText, String schemaVersion) {
+        public Document(String json, String digest, String plainText) {
+            this(json, digest, plainText, ArticleContracts.SCHEMA_VERSION);
+        }
     }
 
     public static final String DIGEST_VERSION = "article-json-sha256-v1";
@@ -92,7 +96,7 @@ public final class ArticleDocumentCodec {
         if (root == null || !"doc".equals(root.path("type").asString())) {
             throw ArticleFailure.invalidDocument(List.of(), "正文缺少有效的文档结构。");
         }
-        Validation validation = new Validation();
+        Validation validation = new Validation(ArticleContracts.CANVAS_SCHEMA_VERSION.equals(input.schemaVersion()));
         validation.node(root, 1, false);
         StringBuilder output = new StringBuilder();
         canonical(root, output);
@@ -103,7 +107,7 @@ public final class ArticleDocumentCodec {
         }
         try {
             return new Document(canonicalJson, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
-                    validation.plain.toString().stripTrailing());
+                    validation.plain.toString().stripTrailing(), input.schemaVersion());
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
@@ -137,10 +141,15 @@ public final class ArticleDocumentCodec {
      * 校验正文时累计节点数量并检查节点标识。
      */
     private final class Validation {
+        private final boolean versionedCanvas;
         final Set<String> ids = new HashSet<>();
         final List<Integer> path = new ArrayList<>();
         final StringBuilder plain = new StringBuilder();
         int count;
+
+        Validation(boolean versionedCanvas) {
+            this.versionedCanvas = versionedCanvas;
+        }
 
         void node(JsonNode input, int depth, boolean allowMarks) {
             if (++count > limits.maxNodes() || depth > limits.maxDepth()) {
@@ -154,7 +163,28 @@ public final class ArticleDocumentCodec {
                 throw issue("此处的内容类型不受支持，请重新插入这一块。");
             }
             String label = nodeLabel(type);
-            attrs(node, spec, label);
+            if ("canvasBlock".equals(type) && node.path("attrs") instanceof ObjectNode attrs) {
+                var canvas = attrs.remove("canvasId");
+                var version = attrs.remove("canvasVersionId");
+                boolean fixed = canvas != null && !canvas.isNull() || version != null && !version.isNull();
+                if (fixed) {
+                    if (!versionedCanvas || canvas == null || version == null
+                            || !canvas.isString() || !version.isString()
+                            || !STABLE_ID.matcher(canvas.asString()).matches()
+                            || !STABLE_ID.matcher(version.asString()).matches()
+                            || !Set.of("drawio", "mindmap").contains(attrs.path("canvasType").asString(""))
+                            || !attrs.path("data").asString("").isEmpty() || !attrs.path("sourceUrl").asString("").isEmpty()
+                            || !attrs.path("preview").asString("").isEmpty()) {
+                        throw issue("画布版本引用无效，请重新插入画布。");
+                    }
+                    attrs(node, spec, label);
+                    ((ObjectNode) node.path("attrs")).set("canvasId", canvas).set("canvasVersionId", version);
+                } else {
+                    attrs(node, spec, label);
+                }
+            } else {
+                attrs(node, spec, label);
+            }
             if ("fileAttachment".equals(type)) {
                 JsonNode file = node.path("attrs");
                 String name = string(file.path("name"), () -> issue("附件名称无效，请重新插入附件。"));

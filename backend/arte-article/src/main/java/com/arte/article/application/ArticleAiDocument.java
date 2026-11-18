@@ -420,6 +420,7 @@ final class ArticleAiDocument {
     }
 
     private static DocumentInput input(ObjectNode value) {
-        return new DocumentInput(SCHEMA_VERSION, JSON.writeValueAsString(value));
+        return new DocumentInput(ArticleCanvasDocument.hasFixedCanvas(value)
+                ? com.arte.article.contract.ArticleContracts.CANVAS_SCHEMA_VERSION : SCHEMA_VERSION, JSON.writeValueAsString(value));
     }
 }

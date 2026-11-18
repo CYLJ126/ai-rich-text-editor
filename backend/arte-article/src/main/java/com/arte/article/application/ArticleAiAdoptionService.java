@@ -543,7 +543,7 @@ public final class ArticleAiAdoptionService {
     }
 
     private DocumentInput validated(DocumentInput document) {
-        return new DocumentInput(ArticleContracts.SCHEMA_VERSION, codec.validate(document).json());
+        return new DocumentInput(document.schemaVersion(), codec.validate(document).json());
     }
 
     private static String editorInstance(Apply input) {
