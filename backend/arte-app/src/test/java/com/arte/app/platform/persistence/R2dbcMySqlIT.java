@@ -13,10 +13,13 @@ import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.execution.OutboxMessage;
+import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
@@ -627,6 +630,76 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .block(DEADLINE);
         }
+    }
+
+    @Test
+    void aiEventOutboxSharesClaimFencingWithJdbcAndCommitsOnlyValidAcknowledgments() {
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class),
+                new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
+        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, legacy);
+        var owner = new ExecutionOwner(RUN + "-event-tenant", RUN + "-event-workspace", RUN + "-event-subject");
+        String execution = RUN + "-event-execution";
+        String eventKey = CanonicalJson.key(execution, "EVENT", "1");
+        String runKey = CanonicalJson.key(execution, "RUN_EVENT", "1");
+        Duration lease = Duration.ofSeconds(30);
+        assertEquals(0L, db.sql("""
+                SELECT COUNT(*) FROM arte_ai_outbox WHERE kind IN ('EVENT', 'RUN_EVENT') AND delivered = 0
+                  AND lease_until <= TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000
+                """).mapValue(Long.class).one().block(DEADLINE), "Use an isolated AI Outbox with no unrelated pending messages");
+        try {
+            seedAiOutboxNotification(owner, execution, eventKey, OutboxMessage.Kind.EVENT)
+                    .then(seedAiOutboxNotification(owner, execution, runKey, OutboxMessage.Kind.RUN_EVENT)).block(DEADLINE);
+            var competing = Mono.zip(nativeOutbox.claim(OutboxMessage.Kind.EVENT, "reactive-worker", lease, 1),
+                    legacy.claim(OutboxMessage.Kind.EVENT, "jdbc-worker", lease, 1)).block(DEADLINE);
+            assertNotNull(competing);
+            var claims = java.util.stream.Stream.concat(competing.getT1().stream(), competing.getT2().stream()).toList();
+            assertEquals(1, claims.size());
+            var event = claims.getFirst();
+            assertEquals(eventKey, event.messageId());
+            assertEquals(1L, event.fencingToken());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.validateClaim(event).block(DEADLINE).code());
+            var renewed = nativeOutbox.renewClaim(event, lease.plusSeconds(30)).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, renewed.code());
+            assertTrue(renewed.value().leaseExpiresAt().isAfter(event.leaseExpiresAt()));
+            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(event).block(DEADLINE).code());
+
+            var wrongOwner = new OutboxMessage(eventKey, execution, new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-wrong"),
+                    event.kind(), event.eventSequence(), event.workerId(), event.fencingToken(), event.leaseExpiresAt());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, nativeOutbox.acknowledge(wrongOwner).block(DEADLINE).code());
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> nativeOutbox.acknowledge(event)
+                    .then(Mono.error(new IllegalStateException("rollback after ack")))).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(event).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.defer(event, Duration.ZERO).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, legacy.validateClaim(event).block(DEADLINE).code());
+            var reclaimed = nativeOutbox.claim(OutboxMessage.Kind.EVENT, "new-worker", lease, 1).block(DEADLINE).getFirst();
+            assertEquals(event.fencingToken() + 1, reclaimed.fencingToken());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, nativeOutbox.acknowledge(event).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, legacy.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, nativeOutbox.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(List.of(), nativeOutbox.claim(OutboxMessage.Kind.EVENT, "new-worker", lease, 1).block(DEADLINE));
+
+            var runEvent = nativeOutbox.claim(OutboxMessage.Kind.RUN_EVENT, "run-worker", lease, 1).block(DEADLINE).getFirst();
+            assertEquals(runKey, runEvent.messageId());
+            db.sql("UPDATE arte_ai_outbox SET lease_until = 0 WHERE message_key = :key").bind("key", runKey).then().block(DEADLINE);
+            assertEquals(StoreOutcome.Code.LEASE_LOST, nativeOutbox.acknowledge(runEvent).block(DEADLINE).code());
+            var runRetry = nativeOutbox.claim(OutboxMessage.Kind.RUN_EVENT, "run-retry", lease, 1).block(DEADLINE).getFirst();
+            assertEquals(2L, runRetry.fencingToken());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.acknowledge(runRetry).block(DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:event, :run)")
+                    .bind("event", eventKey).bind("run", runKey).then().block(DEADLINE);
+        }
+    }
+
+    private static Mono<Void> seedAiOutboxNotification(ExecutionOwner owner, String execution, String key, OutboxMessage.Kind kind) {
+        return db.sql("""
+                        INSERT INTO arte_ai_outbox (message_key, invocation_key, invocation_id, owner_tenant, owner_workspace,
+                            owner_subject, kind, sequence_no, worker_id, token, lease_until, delivered)
+                        VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, :kind, 1, NULL, 0, 0, 0)
+                        """).bind("key", key).bind("invocation", CanonicalJson.key(execution)).bind("execution", execution)
+                .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId())
+                .bind("kind", kind.name()).then();
     }
 
     @Test

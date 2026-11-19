@@ -1216,6 +1216,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - AI 执行状态批量读取在同一 R2DBC 只读快照内查询 Invocation、Attempt 和 Reservation；状态查询和发布模型凭据解析使用该读取端口。
   `arte_verify` 验证了与现有快照解码一致、最多 20 个 ID、归属隔离、待核对的预算状态，以及预留关联不匹配时拒绝读取。
   定向 verify 通过 135 例，包含执行组装、HTTP/SSE、隔离 Redis 和真实 MySQL。执行与预算的写入仍待迁移。
+- AI 执行与工具聊天的 `EVENT`、`RUN_EVENT` 通知 Outbox 使用 R2DBC 领取、核验、续租、延后和确认。领取沿用数据库时钟、锁键和
+  fencing token，通知在领取事务提交后发送。`arte_verify` 验证了与现有 JDBC 消费者并发只领取一次、续租互认、错误归属和旧 token 拒绝、
+  延后、租约到期重领及确认回滚与重放。定向 verify 通过 80 例，其中真实 MySQL 21 例，包含隔离 Redis 上的 HTTP/SSE 测试。
+  Outbox 消息产生随原业务事务写入，`DISPATCH` 领取和许可随派发事务迁移。
 - 匿名文章阅读会话签发使用一个 R2DBC 事务。事务锁定分享记录，核验密钥、当前策略和内容代次，提交后响应 Cookie。定向 verify
   通过 25 例，`arte_verify` 验证单篇、目录和集合的签发，目录／集合成员失效、限制文章、撤销、到期和任一层策略缺失均拒绝，
   以及只保存令牌摘要并沿用凭据代次。工作区、文章协作和 AI 同时开启的 Spring Boot 装配探针返回 HTTP 2xx。

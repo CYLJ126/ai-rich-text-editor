@@ -14,6 +14,7 @@ import com.arte.ainew.spi.auth.ToolChatAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import org.springframework.beans.factory.ObjectProvider;
@@ -38,10 +39,10 @@ import java.time.Clock;
 public class NewAiToolChatExecutionConfiguration {
 
     @Bean
-    ToolChatEventPublisher toolChatEventPublisher(MybatisExecutionPersistence executions, ToolChatRunStore runs,
+    ToolChatEventPublisher toolChatEventPublisher(ExecutionOutboxStore outbox, ToolChatRunStore runs,
                                                   NewAiToolChatProperties properties, NewAiExecutionProperties execution,
                                                   @Qualifier("newAiWorkerScheduler") Scheduler scheduler) {
-        return new ToolChatEventPublisher(executions, runs, properties, scheduler, execution.workerEnabled());
+        return new ToolChatEventPublisher(outbox, runs, properties, scheduler, execution.workerEnabled());
     }
 
     @Bean

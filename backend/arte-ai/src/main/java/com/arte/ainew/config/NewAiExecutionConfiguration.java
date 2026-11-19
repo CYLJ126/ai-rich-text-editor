@@ -18,6 +18,7 @@ import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -136,9 +137,9 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiExecutionEventPublisher")
-    ExecutionEventPublisher eventPublisher(MybatisExecutionPersistence executions, LocalExecutionEventNotifier notifier,
+    ExecutionEventPublisher eventPublisher(ExecutionOutboxStore outbox, LocalExecutionEventNotifier notifier,
                                            NewAiExecutionProperties properties, @Qualifier("newAiWorkerScheduler") Scheduler scheduler, ExecutionEventBroadcast broadcast) {
-        return new ExecutionEventPublisher(executions, notifier, properties, scheduler, broadcast);
+        return new ExecutionEventPublisher(outbox, notifier, properties, scheduler, broadcast);
     }
 
     @Bean("newAiInvocationDispatchWorker")
