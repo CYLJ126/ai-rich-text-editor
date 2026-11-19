@@ -546,6 +546,28 @@ class R2dbcMySqlIT {
                     .bind("id", delivery).bind("expired", expires.minusSeconds(180)).then().block(DEADLINE);
             assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
             assertEquals(3L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
+
+            var cleanup = sessions.cleanSessions();
+            Instant cutoff = Instant.now();
+            var expiredSessions = db.sql("SELECT COUNT(*) FROM arte_article_link_session WHERE expires_at <= :cutoff")
+                    .bind("cutoff", cutoff).mapValue(Long.class).one();
+            assertEquals(0L, expiredSessions.block(DEADLINE), "Use an isolated database with no unrelated expired sessions");
+            var tokens = IntStream.range(0, 201).mapToObj(index -> ArticleDeliveryService.digest(delivery + "-expired-" + index)).toList();
+            db.sql("""
+                            INSERT INTO arte_article_link_session (token_digest, delivery_id, credential_generation, expires_at)
+                            SELECT tokens.digest, :id, 2, :expires
+                            FROM JSON_TABLE(:tokens, '$[*]' COLUMNS (digest CHAR(64) PATH '$')) tokens
+                            """).bind("tokens", new PlatformJson().write(tokens))
+                    .bind("id", delivery).bind("expires", cutoff.minusSeconds(60)).then().block(DEADLINE);
+            assertEquals(201L, expiredSessions.block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> cleanup
+                    .then(Mono.error(new IllegalStateException("rollback cleanup")))).block(DEADLINE));
+            assertEquals(201L, expiredSessions.block(DEADLINE));
+            cleanup.block(DEADLINE);
+            assertEquals(1L, expiredSessions.block(DEADLINE));
+            cleanup.block(DEADLINE);
+            assertEquals(0L, expiredSessions.block(DEADLINE));
+            assertEquals(3L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
         } finally {
             db.sql("DELETE FROM arte_article_link_session WHERE delivery_id = :id").bind("id", delivery).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_location",

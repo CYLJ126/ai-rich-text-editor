@@ -541,14 +541,6 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         }
     }
 
-    @Scheduled(fixedDelay = 60000)
-    public void cleanSessions() {
-        tx.required(() -> {
-            store.expireSessions(commands.now());
-            return null;
-        });
-    }
-
     private void process(Candidate candidate) {
         Row snapshot = tx.readOnly(() -> store.get(candidate.deliveryId(), false)).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         Delivery view = snapshot.view();

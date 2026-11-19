@@ -290,14 +290,6 @@ public final class ArticleDeliveryStore {
                 (row, index) -> new Session(id, row.getLong(1), time(row, "expires_at")), digest, id).stream().findFirst();
     }
 
-    public void expireSessions(Instant now) {
-        List<String> expired = jdbc.queryForList("SELECT token_digest FROM arte_article_link_session WHERE expires_at<=? LIMIT 200",
-                String.class, timestamp(now));
-        for (String token : expired) {
-            jdbc.update("DELETE FROM arte_article_link_session WHERE token_digest=? AND expires_at<=?", token, timestamp(now));
-        }
-    }
-
     public void enqueue(Target target, long revision, Instant now) {
         Container source = new Container(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()));
         for (DeliveryKind kind : DeliveryKind.values()) {

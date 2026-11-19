@@ -13,6 +13,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,7 +29,7 @@ import java.util.Map;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 
 /**
- * 使用当前交付锁和同库快照签发匿名文章阅读会话。
+ * 使用 R2DBC 签发匿名文章阅读会话并批量清理过期会话。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:27 ✾
@@ -70,6 +71,13 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
                             .then(Mono.defer(() -> requireDeliverableItem(link)))
                             .then(Mono.defer(() -> sign(link))));
         }));
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    public Mono<Void> cleanSessions() {
+        return transactions.required(() -> database.sql("""
+                        DELETE FROM arte_article_link_session WHERE expires_at <= :cutoff LIMIT 200
+                        """).bind("cutoff", PlatformTimes.businessNow(clock)).then());
     }
 
     private Mono<Void> currentScope(Scope scope) {
