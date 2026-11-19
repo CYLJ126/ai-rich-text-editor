@@ -7,6 +7,7 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.spi.persistence.ToolBindingStore;
+import com.arte.ainew.spi.persistence.ToolBindingCurrentReader;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -30,6 +31,7 @@ import java.util.function.Consumer;
 public final class ToolBindingService {
 
     private final ToolBindingStore store;
+    private final ToolBindingCurrentReader current;
     private final StaticToolDiscovery discovery;
     private final StaticToolRegistry registry;
     private final Scheduler metadataScheduler;
@@ -37,7 +39,13 @@ public final class ToolBindingService {
 
     public ToolBindingService(ToolBindingStore store, StaticToolDiscovery discovery, StaticToolRegistry registry,
                               Scheduler metadataScheduler, Duration timeout) {
+        this(store, store, discovery, registry, metadataScheduler, timeout);
+    }
+
+    public ToolBindingService(ToolBindingStore store, ToolBindingCurrentReader current, StaticToolDiscovery discovery,
+                              StaticToolRegistry registry, Scheduler metadataScheduler, Duration timeout) {
         this.store = Objects.requireNonNull(store);
+        this.current = Objects.requireNonNull(current);
         this.discovery = Objects.requireNonNull(discovery);
         this.registry = Objects.requireNonNull(registry);
         this.metadataScheduler = Objects.requireNonNull(metadataScheduler);
@@ -78,7 +86,7 @@ public final class ToolBindingService {
     }
 
     public Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref) {
-        return store.fixed(owner, ref).flatMap(this::check);
+        return current.fixed(owner, ref).flatMap(this::check);
     }
 
     public Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef ref) {

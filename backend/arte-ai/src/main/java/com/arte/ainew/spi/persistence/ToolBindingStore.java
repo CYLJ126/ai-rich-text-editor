@@ -18,7 +18,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 10:41
  */
-public interface ToolBindingStore {
+public interface ToolBindingStore extends ToolBindingCurrentReader {
 
     /**
      * 按真实 owner 读取当前绑定，越界或不存在均返回空。
@@ -73,11 +73,6 @@ public interface ToolBindingStore {
         return inspect(owner, bindingId);
     }
 
-
-    /**
-     * 读取已保存的固定结果并复核当前启用／生命周期／服务器上限，不重新选择版本。
-     */
-    Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref);
 
     /** 返回本空间本人已选的版本。 */
     default Mono<List<ActiveToolBinding>> active(ExecutionOwner owner, List<String> toolIds) {

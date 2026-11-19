@@ -8,6 +8,7 @@ import com.arte.ainew.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ainew.application.tool.release.ToolReleaseService;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.spi.persistence.ToolBindingStore;
+import com.arte.ainew.spi.persistence.ToolBindingCurrentReader;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.ainew.spi.persistence.ToolReleaseStore;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -81,8 +82,8 @@ public class NewAiToolConfiguration {
      * 个人绑定内部管理／解析，不自动建绑、不接入聊天或 Worker。
      */
     @Bean("newAiToolBindingService")
-    ToolBindingService toolBindingService(ToolBindingStore store, StaticToolDiscovery discovery, StaticToolRegistry registry,
+    ToolBindingService toolBindingService(ToolBindingStore store, ToolBindingCurrentReader current, StaticToolDiscovery discovery, StaticToolRegistry registry,
                                           @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, NewAiToolProperties properties) {
-        return new ToolBindingService(store, discovery, registry, scheduler, properties.discovery().sourceTimeout());
+        return new ToolBindingService(store, current, discovery, registry, scheduler, properties.discovery().sourceTimeout());
     }
 }

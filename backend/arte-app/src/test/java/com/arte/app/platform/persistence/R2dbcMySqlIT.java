@@ -79,6 +79,17 @@ import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.pojo.tool.ToolApproval;
+import com.arte.ainew.pojo.tool.ToolBindingCommand;
+import com.arte.ainew.pojo.tool.ToolBindingResult;
+import com.arte.ainew.pojo.tool.ToolBindingSettings;
+import com.arte.ainew.pojo.tool.ToolDefinition;
+import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
+import com.arte.ainew.pojo.tool.ToolProviderDefinition;
+import com.arte.ainew.pojo.tool.ToolRelease;
+import com.arte.ainew.pojo.tool.ToolReleaseCommand;
+import com.arte.ainew.pojo.tool.ToolSchemaDefinition;
+import com.arte.ainew.serialization.ToolReleaseDigests;
+import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
@@ -130,6 +141,7 @@ import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
+import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
 import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
@@ -2044,6 +2056,92 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void fixedToolBindingRechecksCurrentReleaseInCallerTransaction() {
+        var codec = new JacksonExecutionRecordCodec();
+        var scheduler = Schedulers.boundedElastic();
+        var source = context.getBean(DataSource.class);
+        var clock = Clock.systemUTC();
+        var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        var catalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
+        var releases = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
+        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var limits = runtime.limits();
+        var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
+                limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
+        var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
+        var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, aiOutbox(newAiExecutionProperties()), clock, runtime);
+        var local = new LocalTextTools(clock);
+        var base = local.revision();
+        var provider = new ToolProviderDefinition(new DefinitionRef("tool-provider", RUN + "-governance", "1"),
+                ToolProviderDefinition.Kind.LOCAL, local.registry().registrations().getFirst().provider().adapter(), null);
+        var schemas = local.definitions().schemas().stream().map(schema -> new ToolSchemaDefinition(
+                new DefinitionRef("schema", RUN + "-" + schema.definition().id(), "1"), schema.document(), schema.checksum())).toList();
+        var toolRef = new DefinitionRef("tool", "fixture." + RUN + "-governance", "1");
+        var unsigned = new ToolDefinition(toolRef, provider.definition().id(), base.tool().title(), base.tool().description(), base.tool().tags(),
+                base.tool().capability(), schemas.get(0).definition(), schemas.get(1).definition(), schemas.get(2).definition(),
+                base.tool().defaultConfiguration(), base.tool().capabilities(), base.tool().risk(), base.tool().defaultPolicy(), "0".repeat(64));
+        var tool = new ToolDefinition(toolRef, unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(),
+                unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(), unsigned.defaultConfiguration(),
+                unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned));
+        var revision = new ToolDefinitionRevision(tool, provider.definition(), base.target());
+        var owner = new ExecutionOwner(RUN + "-governance-t", RUN + "-governance-w", RUN + "-governance-u");
+        var actor = new TrustedActor(new com.arte.core.pojo.platform.Principal(owner.subjectId(),
+                com.arte.core.enums.platform.PrincipalKindEnum.USER, com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE), now);
+        var review = new ToolReleaseCommand.Review(List.of(new ToolReleaseCommand.Example(tool.defaultConfiguration(), tool.defaultConfiguration())),
+                "Verification fixture", null, ToolExecutionPolicy.ApprovalMode.NONE, null, null);
+        var publication = new ToolRelease.Publication(ToolReleaseDigests.contract(revision, provider, schemas), "1".repeat(64), review, owner.subjectId(), now);
+        var published = new ToolRelease(toolRef, ToolRelease.State.PUBLISHED, 1, publication, null, null, now);
+        String toolKey = CanonicalJson.key(toolRef.type(), toolRef.id(), toolRef.version());
+        String actorKey = CanonicalJson.key("tool-binding-owner", owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        try {
+            assertTrue(catalog.put(new ToolCatalogStore.Batch(List.of(provider), schemas, List.of(revision))).block(DEADLINE).successful());
+            String encoded = CanonicalJson.normalize(codec.encode(published));
+            db.sql("""
+                    INSERT INTO arte_ai_tool_release (tool_key, compatible_from_key, row_version, state, payload_digest, release_snapshot, updated_micros)
+                    VALUES (:id, NULL, 1, 'PUBLISHED', :digest, :snapshot, :at)
+                    """).bind("id", toolKey).bind("snapshot", encoded).bind("digest", CanonicalJson.sha256(encoded))
+                    .bind("at", now.getEpochSecond() * 1_000_000 + now.getNano() / 1000).then().block(DEADLINE);
+            var settings = new ToolBindingSettings(toolRef, ToolBindingSettings.VersionPolicy.PINNED, "Fixture", true,
+                    tool.defaultConfiguration(), Map.of(), null, null);
+            var create = new ToolBindingCommand(ToolBindingCommand.Action.SAVE, null, 0, RUN + "-binding-create", "Fixture", settings, null, null, false);
+            var header = legacy.execute(actor, owner, create).block(DEADLINE).value().result().value();
+            var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
+            var plan = expected.value();
+            assertNotNull(plan);
+            assertEquals(expected, current.fixed(owner, plan.definition()).block(DEADLINE));
+            var wrong = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
+            assertEquals(ToolBindingResult.Rejection.NOT_FOUND, current.fixed(wrong, plan.definition()).block(DEADLINE).rejection());
+            assertThrows(IllegalStateException.class, () -> current.fixedInCurrentTransaction(owner, plan.definition()).block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.readOnly(() ->
+                    current.fixedInCurrentTransaction(owner, plan.definition())).block(DEADLINE));
+
+            var disabled = new ToolRelease(toolRef, ToolRelease.State.DISABLED, 2, publication, ToolRelease.State.PUBLISHED, null, now);
+            String payload = CanonicalJson.normalize(codec.encode(disabled));
+            assertEquals("rollback release change", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("""
+                            UPDATE arte_ai_tool_release SET state = 'DISABLED', row_version = 2, release_snapshot = :snapshot, payload_digest = :digest
+                            WHERE tool_key = :id
+                            """).bind("id", toolKey).bind("snapshot", payload).bind("digest", CanonicalJson.sha256(payload)).then()
+                            .then(current.fixedInCurrentTransaction(owner, plan.definition()))
+                            .doOnNext(value -> assertEquals(ToolBindingResult.Rejection.TOOL_UNAVAILABLE, value.rejection()))
+                            .then(Mono.error(new IllegalStateException("rollback release change")))).block(DEADLINE)).getMessage());
+            assertEquals(expected, current.fixed(owner, plan.definition()).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_tool_binding_resolution WHERE tool_key = :id").bind("id", toolKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding_revision WHERE tool_key = :id").bind("id", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding_command WHERE owner_key = :owner").bind("owner", actorKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding WHERE owner_key = :owner").bind("owner", actorKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_release WHERE tool_key = :id").bind("id", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_definition WHERE id_key = :id").bind("id", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_provider WHERE id_key = :id").bind("id",
+                            CanonicalJson.key(provider.definition().type(), provider.definition().id(), provider.definition().version())).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_schema WHERE id_key IN (:ids)").bind("ids", schemas.stream()
+                            .map(schema -> CanonicalJson.key(schema.definition().type(), schema.definition().id(), schema.definition().version())).toList()).then())
+                    .block(FIXTURE_DEADLINE);
+        }
     }
 
     @Test

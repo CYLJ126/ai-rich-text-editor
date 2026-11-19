@@ -574,7 +574,7 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
             throw reject(CONFIGURATION_INVALID);
         }
         String configDigest = ToolCatalogDigests.configuration(configuration);
-        String digest = resolutionDigest(revision, owner, tool, contract, configDigest, policy, origins, settings.secrets());
+        String digest = ToolBindingDigests.resolution(revision, owner, tool, contract, configDigest, policy, origins, settings.secrets());
         var plan = new ToolBindingResolution(new DefinitionRef("binding", revision.id(), "p1-" + digest), revision, owner, tool,
                 contract, configuration, configDigest, policy, origins, settings.secrets());
         // 默认配置与实际配置都包含在固定材料内；保存前先验收整份材料，避免留下无法解析的绑定。
@@ -689,7 +689,7 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
 
     private ToolBindingResolution decodeResolution(ToolBindingMapper.Artifact row) {
         var value = decode(row.snapshot(), row.payloadDigest(), ToolBindingResolution.class);
-        String digest = resolutionDigest(value.revision(), value.owner(), value.tool(), value.contractDigest(), value.configurationDigest(), value.effectivePolicy(), value.networkOrigins(), value.secrets());
+        String digest = ToolBindingDigests.resolution(value.revision(), value.owner(), value.tool(), value.contractDigest(), value.configurationDigest(), value.effectivePolicy(), value.networkOrigins(), value.secrets());
         if (!row.artifactKey().equals(id(value.definition())) || !row.bindingKey().equals(bindingKey(value.definition().id()))
                 || !row.revisionKey().equals(id(value.revision())) || !row.toolKey().equals(id(value.tool().tool().definition()))
                 || !value.tool().tool().checksum().equals(ToolCatalogDigests.tool(value.tool().tool()))
@@ -724,14 +724,6 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
         if (json.getBytes(StandardCharsets.UTF_8).length > MAX_RECORD_BYTES || !CanonicalJson.sha256(json).equals(digest))
             throw new IllegalStateException("Binding snapshot integrity failure");
         return Objects.requireNonNull(codec.decode(json, type));
-    }
-
-    private static String resolutionDigest(DefinitionRef revision, ExecutionOwner owner, ToolDefinitionRevision tool, String contract,
-                                           String config, ToolExecutionPolicy policy, Set<java.net.URI> origins, Map<String, DefinitionRef> secrets) {
-        return CanonicalJson.digest(CanonicalJson.fields("format", "tool-binding-plan-v1", "revision", revision, "owner", owner,
-                "tool", tool.tool().definition(), "toolChecksum", tool.tool().checksum(), "provider", tool.provider(),
-                "target", tool.target(), "contract", contract, "configurationDigest", config, "policy", policy,
-                "origins", origins.stream().map(Object::toString).sorted().toList(), "secrets", secrets));
     }
 
     private static String requestDigest(String kind, ExecutionOwner owner, ToolBindingCommand command) {
