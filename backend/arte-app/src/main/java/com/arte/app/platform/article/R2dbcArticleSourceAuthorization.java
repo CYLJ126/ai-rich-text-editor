@@ -1,0 +1,157 @@
+package com.arte.app.platform.article;
+
+import com.arte.ainew.application.context.ResourceContexts;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleAiContextAdapter;
+import com.arte.article.infrastructure.ArticleCanvasAiStore;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 使用当前成员、策略和资源授权复核模型派发引用的固定文章资料。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 22:01 ✾
+ */
+@Component
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled"}, havingValue = "true")
+public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAdapter.DispatchSources {
+    private static final String CANVAS_MATERIAL = "canvas-material-";
+    private static final Comparator<ResourceVersionRef> SOURCE_ORDER = Comparator.comparing(ResourceVersionRef::resourceId)
+            .thenComparing(ref -> Objects.toString(ref.draftId(), ""));
+
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcArticleWriteAccess access;
+    private final ObjectProvider<ArticleCanvasAiStore> canvasMaterials;
+
+    public R2dbcArticleSourceAuthorization(DatabaseClient database, PublicTransactionRunner transactions,
+                                          R2dbcRbacIdentityService identities, PlatformJson json,
+                                          @Qualifier("platformWorkspaceClock") Clock clock,
+                                          @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                          ObjectProvider<ArticleCanvasAiStore> canvasMaterials) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
+        this.canvasMaterials = canvasMaterials;
+    }
+
+    @Override
+    public Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        return transactions.required(() -> checkLocked(refs, purpose, context, false));
+    }
+
+    @Override
+    public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        return checkLocked(refs, purpose, context, true);
+    }
+
+    private Mono<Void> checkLocked(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context, boolean finalCheck) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
+            return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
+                    .flatMap(principal -> workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
+                            requireReferences(principal, snapshot, refs, purpose, finalCheck, Set.of())));
+        })).onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
+                .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
+    }
+
+    private Mono<Void> requireReferences(Principal principal, WorkspaceSnapshot snapshot, List<ResourceVersionRef> refs,
+                                         Purpose purpose, boolean finalCheck, Set<ResourceVersionRef> parents) {
+        if (refs.isEmpty()) return Mono.empty();
+        var scope = snapshot.workspace().scope();
+        var requests = ArticleAiContextAdapter.requests(scope, refs, purpose);
+        // 保持现有最终写门控的单批请求容量。
+        if (finalCheck && requests.size() > 100) return Mono.error(unavailable());
+        return Flux.fromIterable(requests).concatMap(request -> access.require(principal, snapshot, request)).then()
+                .thenMany(Flux.fromIterable(refs.stream().distinct().sorted(SOURCE_ORDER).toList())
+                        .concatMap(ref -> requireFixed(principal, snapshot, ref, finalCheck, parents))).then();
+    }
+
+    private Mono<Void> requireFixed(Principal principal, WorkspaceSnapshot snapshot, ResourceVersionRef ref, boolean finalCheck,
+                                    Set<ResourceVersionRef> parents) {
+        if (ref.contentDigest() == null) return Mono.error(unavailable());
+        Scope scope = snapshot.workspace().scope();
+        if (ref.rangeRef() != null && ref.rangeRef().startsWith(CANVAS_MATERIAL)) {
+            if (canvasMaterials.getIfAvailable() == null || parents.contains(ref) || parents.size() >= ResourceContexts.MAX_REFERENCES) {
+                return Mono.error(unavailable());
+            }
+            String subject = principal.subjectId();
+            return article(scope, ref, """
+                    SELECT body_json FROM arte_article_canvas_ai_material
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                      AND subject_id = :subject AND owner_key = :owner AND id = :id FOR UPDATE
+                    """).bind("subject", subject).bind("owner", ContentDigests.sha256(subject))
+                    .bind("id", ref.rangeRef().substring(CANVAS_MATERIAL.length())).mapValue(String.class).one()
+                    .map(ArticleCanvasAiStore::decodeMaterial)
+                    .filter(material -> ref.equals(material.reference())
+                            && material.inputDigest().equals(ContentDigests.sha256(material.inputJson())))
+                    .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
+                    .flatMap(material -> {
+                        Set<ResourceVersionRef> path = new HashSet<>(parents);
+                        path.add(ref);
+                        return requireReferences(principal, snapshot, material.references(),
+                                finalCheck ? Purpose.EXTERNAL_SEND : Purpose.REPLAY, finalCheck, path);
+                    });
+        }
+        if (ref.draftId() == null) {
+            if (ref.version() == null) return Mono.error(unavailable());
+            return article(scope, ref, """
+                    SELECT revision_no FROM arte_article_revision
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                      AND revision_no = :version AND content_digest = :digest FOR UPDATE
+                    """).bind("version", ArticleAiContextAdapter.fixedVersion(ref.version()))
+                    .bind("digest", ref.contentDigest()).mapValue(Long.class).one()
+                    .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable)).then();
+        }
+        String sql = """
+                SELECT draft_revision FROM arte_article_draft
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                  AND id = :id AND subject_id = :subject AND state = 'EDITING' AND digest = :digest
+                """;
+        if (ref.version() != null) sql += " AND base_revision = :base";
+        if (ref.draftRevision() != null) sql += " AND draft_revision = :draftRevision";
+        var query = article(scope, ref, sql + " FOR UPDATE").bind("id", ref.draftId())
+                .bind("subject", principal.subjectId()).bind("digest", ref.contentDigest());
+        if (ref.version() != null) query = query.bind("base", ArticleAiContextAdapter.fixedVersion(ref.version()));
+        if (ref.draftRevision() != null) query = query.bind("draftRevision", ref.draftRevision());
+        return query.mapValue(Long.class).one().switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable)).then();
+    }
+
+    private DatabaseClient.GenericExecuteSpec article(Scope scope, ResourceVersionRef ref, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", ref.resourceId());
+    }
+
+    private static AccessDeniedException unavailable() {
+        return new AccessDeniedException("AI source unavailable");
+    }
+}

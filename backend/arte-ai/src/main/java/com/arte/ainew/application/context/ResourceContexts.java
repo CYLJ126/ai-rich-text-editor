@@ -85,6 +85,11 @@ public final class ResourceContexts {
         groups(refs).forEach((type, selection) -> adapter(type).requireInCurrentTransaction(selection, purpose, context));
     }
 
+    public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        return Mono.defer(() -> Flux.fromIterable(groups(refs).entrySet())
+                .concatMap(entry -> adapter(entry.getKey()).requireInReactiveTransaction(entry.getValue(), purpose, context)).then());
+    }
+
     private Map<String, List<ResourceVersionRef>> groups(List<ResourceVersionRef> refs) {
         if (refs.stream().distinct().limit(MAX_REFERENCES + 1L).count() > MAX_REFERENCES) {
             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);

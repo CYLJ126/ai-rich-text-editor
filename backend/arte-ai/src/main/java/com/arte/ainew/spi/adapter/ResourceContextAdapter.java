@@ -51,4 +51,11 @@ public interface ResourceContextAdapter {
      * 加入调用方实际事务，对当前来源加门控并重查资格。
      */
     void requireInCurrentTransaction(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context);
+
+    /**
+     * 在调用方的响应式写事务内核验当前来源。不支持响应式复核的来源拒绝派发。
+     */
+    default Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> resources, Purpose purpose, ExecutionContext context) {
+        return Mono.error(new org.springframework.security.access.AccessDeniedException("AI source unavailable"));
+    }
 }

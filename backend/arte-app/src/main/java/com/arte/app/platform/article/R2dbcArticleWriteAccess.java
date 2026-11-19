@@ -14,6 +14,7 @@ import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
@@ -102,6 +103,29 @@ final class R2dbcArticleWriteAccess {
         return head(target, resource).flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(resource)
                         .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ))))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {
+        var scope = request.scope().requireWorkspace();
+        var ref = request.resource();
+        var target = new Target(scope, ref.resourceId());
+        if (!scope.equals(snapshot.workspace().scope())) return Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED));
+        Mono<Head> resource;
+        if (ARTICLE.equals(ref.type())) {
+            resource = head(target, ref);
+        } else if (COLLECTION.equals(ref.type()) && organizationEnabled) {
+            var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+            resource = scope(target, """
+                    SELECT state, version, created_by FROM arte_article_collection
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                    """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                    row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
+                    .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+        } else {
+            return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
+        }
+        return resource.flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref)
+                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, request.action()))));
     }
 
     Mono<Void> requireAttachment(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceDescriptor attachment) {

@@ -78,6 +78,11 @@ public final class ActionTemplateSamples implements ResourceContextAdapter {
         refs.forEach(this::resolveExact);
     }
 
+    @Override
+    public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        return authorize(refs, purpose, context);
+    }
+
     private String resolveExact(ResourceVersionRef ref) {
         var sample = samples.get(ref.resourceId());
         if (sample == null || ref.rangeRef() == null || !ref.equals(reference(sample, ref.rangeRef())))

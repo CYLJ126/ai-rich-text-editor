@@ -59,6 +59,7 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
@@ -74,6 +75,7 @@ import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
+import com.arte.app.platform.article.R2dbcArticleSourceAuthorization;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts;
@@ -89,6 +91,7 @@ import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
@@ -785,6 +788,81 @@ class R2dbcMySqlIT {
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void modelDispatchArticleSourceJoinsCallerTransactionAndRejectsRevokedEgress() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var authorization = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, Clock.systemUTC(), false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
+        var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
+        var subject = principal.subjectId();
+        var scope = new Scope(RUN + "-src-tenant", RUN + "-src-space");
+        var actor = new ExecutionContext(RUN + "-src-dispatch", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
+                Set.of("ai:invoke"), RUN), Instant.now().plusSeconds(600), null, null, RUN, RUN + "-dispatch-key");
+        String article = RUN + "-source-article";
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article);
+        String resourceKey = PlatformJson.resourceKey(ref);
+        var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
+                ResourceVisibilityEnum.EXPLICIT, 0);
+        var recipient = new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
+        var grantTime = Instant.parse("2026-01-01T00:00:00Z");
+        var read = new ResourceGrant(RUN + "-source-read", ref, recipient, com.arte.core.constant.platform.PlatformActions.ARTICLE_READ,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, grantTime, 0);
+        var egress = new ResourceGrant(RUN + "-source-egress", ref, recipient, com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, grantTime, 0);
+        var original = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true).validate(new ArticleContracts.DocumentInput(
+                ArticleContracts.CANVAS_SCHEMA_VERSION, """
+                {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"text"},"content":[{"type":"text","text":"固定资料"}]}]}
+                """));
+        var fixed = new ResourceVersionRef(ref.type().value(), article, "1", null, null, original.digest());
+        var mismatched = new ResourceVersionRef(ref.type().value(), article, "1", null, null, ContentDigests.sha256("wrong version"));
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                                created_by, updated_by, created_at, updated_at)
+                            VALUES (:article, :tenant, :workspace, 'ACTIVE', 'source', '', 1, 1, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_revision (tenant_id, workspace_id, article_id, revision_no, document_schema, digest_version,
+                                converter_version, canonical_json, content_digest, metadata_snapshot, origin_kind, created_by, created_at)
+                            VALUES (:tenant, :workspace, :article, 1, :schema, :digestVersion, :converter, :json, :digest, :metadata, 'CREATE', :subject, UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("subject", subject).bind("digest", original.digest()).bind("json", original.json())
+                            .bind("schema", original.schemaVersion()).bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION)
+                            .bind("converter", ArticleDocumentCodec.CONVERTER_VERSION)
+                            .bind("metadata", ArticleJdbcStore.writeRevisionMetadata("source", new ArticleWriting.Metadata("", null, null, null))).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :article, :payload, 0)
+                            """).bind("key", resourceKey).bind("type", ref.type().value()).bind("article", article).bind("payload", json.write(acl)).then())
+                    .thenMany(Flux.just(read, egress).concatMap(grant -> db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then()))
+                    .then().block(FIXTURE_DEADLINE);
+
+            authorization.check(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE);
+            assertThrows(IllegalStateException.class, () ->
+                    authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> transactions.required(() ->
+                    authorization.requireInReactiveTransaction(List.of(mismatched), Purpose.DISPATCH, actor)).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> transactions.required(() ->
+                    db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
+                            .then(authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor))).block(DEADLINE));
+            transactions.required(() -> authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor)).block(DEADLINE);
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :resource").bind("resource", resourceKey).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :resource").bind("resource", resourceKey).then())
+                    .then(scopeSql(scope, "DELETE FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(scope, "DELETE FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(purgeWorkspaceTenantRows(scope.tenantId())).block(FIXTURE_DEADLINE);
         }
     }
 

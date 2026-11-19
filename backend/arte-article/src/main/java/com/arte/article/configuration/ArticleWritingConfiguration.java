@@ -103,8 +103,10 @@ class ArticleWritingConfiguration {
     @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
     ArticleAiContextAdapter articleAiContextAdapter(ArticleJdbcStore store, ArticlePersistenceContext context,
                                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                    WorkspaceWriteGuard guard, IdentityProvider identities, ObjectProvider<ArticleCanvasAiStore> canvasMaterials) {
-        return new ArticleAiContextAdapter(store, authorization, guard, identities, context.transactions(), Clock.systemUTC()).canvasMaterials(canvasMaterials::getIfAvailable);
+                                                    WorkspaceWriteGuard guard, IdentityProvider identities, ObjectProvider<ArticleCanvasAiStore> canvasMaterials,
+                                                    ObjectProvider<ArticleAiContextAdapter.DispatchSources> dispatchSources) {
+        return new ArticleAiContextAdapter(store, authorization, guard, identities, context.transactions(), Clock.systemUTC())
+                .canvasMaterials(canvasMaterials::getIfAvailable).dispatchSources(dispatchSources.getIfAvailable());
     }
 
     @Bean

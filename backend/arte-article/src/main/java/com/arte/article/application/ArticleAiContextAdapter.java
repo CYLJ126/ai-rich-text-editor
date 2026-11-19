@@ -59,10 +59,28 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private final JdbcTransactionRunner tx;
     private final Clock clock;
     private Supplier<ArticleCanvasAiStore> canvasMaterials = () -> null;
+    private DispatchSources dispatchSources;
 
     public ArticleAiContextAdapter canvasMaterials(Supplier<ArticleCanvasAiStore> source) {
         this.canvasMaterials = source;
         return this;
+    }
+
+    public ArticleAiContextAdapter dispatchSources(DispatchSources source) {
+        this.dispatchSources = source;
+        return this;
+    }
+
+    /**
+     * 所有派发资料从调用方持有的同源响应式写事务读取。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 22:01 ✾
+     */
+    public interface DispatchSources {
+        Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
+
+        Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
     }
 
     public ArticleAiContextAdapter(ArticleJdbcStore store, AuthorizationService authorization, WorkspaceWriteGuard guard,
@@ -179,6 +197,9 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<Void> authorize(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        if (dispatchSources != null && purpose == Purpose.DISPATCH) {
+            return dispatchSources.check(refs, purpose, context);
+        }
         if (purpose == Purpose.EXTERNAL_SEND) {
             return Mono.<Void>fromCallable(() -> tx.required(() -> {
                 requireInCurrentTransaction(refs, purpose, context);
@@ -198,6 +219,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             });
             return null;
         })).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
+        return dispatchSources == null ? Mono.error(unavailable()) : dispatchSources.requireInReactiveTransaction(refs, purpose, context);
     }
 
     @Override
@@ -298,7 +324,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return material;
     }
 
-    private static long fixedVersion(String raw) {
+    public static long fixedVersion(String raw) {
         long version = Long.parseLong(raw);
         if (version <= 0 || !Long.toString(version).equals(raw)) {
             throw unavailable();
@@ -339,7 +365,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         }
     }
 
-    private static List<AccessRequest> requests(Scope scope, List<ResourceVersionRef> refs, Purpose purpose) {
+    public static List<AccessRequest> requests(Scope scope, List<ResourceVersionRef> refs, Purpose purpose) {
         return refs.stream().flatMap(ref -> {
             if (!ARTICLE.value().equals(ref.resourceType())) {
                 throw unavailable();

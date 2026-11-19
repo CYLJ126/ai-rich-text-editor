@@ -86,6 +86,10 @@ public final class ArticleCanvasAiStore {
         return get("material", target, subject, id, false, Material.class);
     }
 
+    public static Material decodeMaterial(String body) {
+        return JSON.readValue(body, Material.class);
+    }
+
     public Optional<Thread> thread(ArticleCanvasAi.TargetRef target, String subject, String id, boolean lock) {
         return get("thread", target, subject, id, lock, Thread.class);
     }
