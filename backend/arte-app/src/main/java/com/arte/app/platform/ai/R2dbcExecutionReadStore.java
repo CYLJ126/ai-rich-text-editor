@@ -1,11 +1,13 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -28,7 +30,7 @@ import java.util.Objects;
 @Primary
 @Component
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-public final class R2dbcExecutionReadStore implements ExecutionReadStore {
+public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -37,6 +39,46 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
+    }
+
+    @Override
+    public Mono<Invocation> find(ExecutionOwner owner, String invocationId) {
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(invocationId, "invocationId");
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :invocation AND owner_key = :owner")
+                .bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).mapValue(String.class).one()
+                .map(payload -> currentInvocation(payload, owner, invocationId));
+    }
+
+    @Override
+    public Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId) {
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(invocationId, "invocationId");
+        ContractChecks.id(attemptId, "attemptId");
+        return database.sql("""
+                        SELECT i.workspace_snapshot AS invocation, a.workspace_snapshot AS attempt FROM arte_ai_attempt a
+                        JOIN arte_ai_invocation i ON i.id_key = a.invocation_key
+                        WHERE i.id_key = :invocation AND i.owner_key = :owner AND a.id_key = :attempt
+                        """).bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner))
+                .bind("attempt", CanonicalJson.key(attemptId)).map((row, metadata) -> {
+                    currentInvocation(row.get("invocation", String.class), owner, invocationId);
+                    var attempt = codec.decode(row.get("attempt", String.class), Attempt.class);
+                    if (!attempt.invocationId().equals(invocationId) || !attempt.attemptId().equals(attemptId))
+                        throw new IllegalStateException("Attempt key or invocation mismatch");
+                    return attempt;
+                }).one();
+    }
+
+    private Invocation currentInvocation(String payload, ExecutionOwner owner, String invocationId) {
+        var invocation = codec.decode(payload, Invocation.class);
+        var context = invocation.request().context();
+        if (!invocationId.equals(context.executionId()) || !owner.equals(ExecutionOwners.from(context)))
+            throw new IllegalStateException("Invocation key or ownership mismatch");
+        return invocation;
+    }
+
+    private static String ownerKey(ExecutionOwner owner) {
+        return CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
     }
 
     @Override

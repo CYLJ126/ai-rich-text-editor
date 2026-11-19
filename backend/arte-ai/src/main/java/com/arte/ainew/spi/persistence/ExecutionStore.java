@@ -19,7 +19,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:40 ✾
  **/
-public interface ExecutionStore extends ExecutionRecoveryStore {
+public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupStore {
     /**
      * 原子提交幂等记录、Invocation、可选 Turn／会话 CAS、首事件和派发 Outbox；成功才可返回 Accepted。
      */
@@ -38,11 +38,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore {
     default Mono<StoreOutcome<Invocation>> accept(ExecutionCommands.Accept command, Runnable authorization, Runnable persistContext) {
         return Mono.error(new UnsupportedOperationException("Atomic context admission is required"));
     }
-
-    /**
-     * 当前授权归属不匹配与不存在均不返回对象；调用者仍负责校验权限／grant。
-     */
-    Mono<Invocation> find(ExecutionOwner owner, String invocationId);
 
     /**
      * 按耐久受理作用域读取原调用，供应用在会话版本／时间检查之前核对幂等摘要；不授予访问权。
@@ -71,8 +66,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore {
      * 耐久取消事实，不依赖通知、进程内对象或事件保留窗口。
      */
     Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
-
-    Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId);
 
     Mono<StoreOutcome<Attempt>> createAttempt(ExecutionCommands.CreateAttempt command);
 

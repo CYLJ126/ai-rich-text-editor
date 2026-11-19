@@ -66,6 +66,7 @@ public final class GenerationDispatcher {
     private final AiAdmissionAuthorizationGuard admissionGuard;
     private final AiExecutionPolicyProvider policies;
     private final ExecutionStore executionStore;
+    private ExecutionLookupStore lookups;
     private ExecutionRecoveryStore expiredExecutions;
     private final ExecutionEventStore executionEventStore;
     private final ExecutionOutboxStore executionOutboxStore;
@@ -92,6 +93,11 @@ public final class GenerationDispatcher {
         return this;
     }
 
+    public GenerationDispatcher executionLookups(ExecutionLookupStore store) {
+        this.lookups = Objects.requireNonNull(store);
+        return this;
+    }
+
     /**
      * 生产装配显式提供控制面端口，不创建或探测固定配置兼容门面。
      */
@@ -109,6 +115,7 @@ public final class GenerationDispatcher {
         this.admissionGuard = Objects.requireNonNull(guard);
         this.policies = Objects.requireNonNull(policies);
         this.executionStore = executionStore;
+        this.lookups = executionStore;
         this.expiredExecutions = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionOutboxStore = executionOutboxStore;
@@ -152,7 +159,7 @@ public final class GenerationDispatcher {
                             return settle(invocation);
                         }
                         if (invocation.activeAttemptId() != null) {
-                            return executionStore.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
+                            return lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
                                     .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                                     .flatMap(attempt -> {
                                         if (invocation.state() == Invocation.State.QUEUED) {
@@ -259,7 +266,7 @@ public final class GenerationDispatcher {
                         return startAtomically(invocation, message, prepared, timing, atomic);
                     return executionOutboxStore.validateClaim(message).flatMap(GenerationDispatcher::applied)
                             .then(invocation.activeAttemptId() == null ? Mono.just(1)
-                                    : executionStore.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
+                                    : lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
                                     .map(previous -> previous.attemptNumber() + 1))
                             .flatMap(number -> executionStore.createAttempt(new ExecutionCommands.CreateAttempt(version(invocation),
                                     CanonicalJson.key(message.invocationId(), "attempt-" + number), message.workerId(), newAiExecutionProperties.attemptLease())))
@@ -273,7 +280,7 @@ public final class GenerationDispatcher {
         var amount = GenerationPricing.amount(prepared.rate(), prepared.snapshot().budget().maxInputTokens(),
                 prepared.request().input().options().maxOutputTokens());
         return (invocation.activeAttemptId() == null ? Mono.just(1)
-                : executionStore.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
+                : lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                 .map(previous -> previous.attemptNumber() + 1))
                 .flatMap(number -> {
@@ -352,7 +359,7 @@ public final class GenerationDispatcher {
     }
 
     private Mono<Invocation> load(ExecutionOwner owner, String id) {
-        return executionStore.find(owner, id).switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
+        return lookups.find(owner, id).switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
     }
 
     private static ExecutionCommands.Version version(Invocation invocation) {
@@ -372,7 +379,7 @@ public final class GenerationDispatcher {
             return Mono.empty();
         }
         var owner = ExecutionOwners.from(invocation.request().context());
-        return executionStore.findAttempt(owner, invocation.request().context().executionId(), invocation.activeAttemptId())
+        return lookups.findAttempt(owner, invocation.request().context().executionId(), invocation.activeAttemptId())
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                 .flatMap(attempt -> attempt.budgetReservationId() == null ? Mono.empty()
                         : budgetService.reservation(owner, attempt.budgetReservationId())
@@ -514,7 +521,7 @@ public final class GenerationDispatcher {
 
         <T> Mono<T> guarded(Function<ExecutionCommands.Guard, Mono<StoreOutcome<T>>> operation, int retries) {
             return load(message.owner(), message.invocationId()).flatMap(invocation ->
-                    executionStore.findAttempt(message.owner(), message.invocationId(), claimed.attemptId())
+                    lookups.findAttempt(message.owner(), message.invocationId(), claimed.attemptId())
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                             .flatMap(attempt -> {
                                 if (!attempt.workerId().equals(claimed.workerId()) || attempt.fencingToken() != claimed.fencingToken()) {

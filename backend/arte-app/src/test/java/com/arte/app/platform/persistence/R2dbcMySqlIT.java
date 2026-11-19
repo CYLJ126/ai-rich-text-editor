@@ -1279,8 +1279,13 @@ class R2dbcMySqlIT {
             assertEquals(legacy.snapshots(owner, batch).block(DEADLINE), actual);
             assertEquals(1, actual.size());
             assertEquals(InvocationBudgetState.PENDING_RECONCILIATION, actual.getFirst().budgetState());
-            assertEquals(List.of(), reads.snapshots(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-stranger"),
-                    batch).block(DEADLINE));
+            var stranger = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-stranger");
+            assertEquals(List.of(), reads.snapshots(stranger, batch).block(DEADLINE));
+            assertEquals(legacy.find(owner, executionId).block(DEADLINE), reads.find(owner, executionId).block(DEADLINE));
+            assertEquals(legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE), reads.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertNull(reads.find(stranger, executionId).block(DEADLINE));
+            assertNull(reads.findAttempt(stranger, executionId, attemptId).block(DEADLINE));
+            assertNull(reads.findAttempt(owner, RUN + "-other", attemptId).block(DEADLINE));
             assertThrows(IllegalArgumentException.class, () -> reads.snapshots(owner, java.util.Collections.nCopies(21, executionId)));
 
             var mismatched = new BudgetReservation(reservationId, reservation.budgetRef(), RUN + "-other", attemptId,

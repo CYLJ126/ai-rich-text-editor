@@ -1396,6 +1396,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 含素材的白板提交及复制沿用事务外校验、落库复核和固定版本引用。已移除画布写入 HTTP 入口的 JDBC 调用，
   3 项画布回归及 1 项 `arte_verify` 用例通过，覆盖带素材提交、固定源版本复制、撤销直接授予后按已有引用复制、素材引用落库，
   以及回执重放不重复读取对象。附件、目录、集合、交付及文章内部调用方仍经同步事务。
+- 模型派发、续租后的状态复核及结算恢复使用 R2DBC 按归属读取 Invocation 和 Attempt。17 项 AI 回归通过，Redis HTTP 节点用例
+  因缺少隔离 Redis 跳过。1 项 `arte_verify` 用例通过，覆盖与 JDBC 快照一致、其他主体不可见、Attempt 与错误 Invocation 组合不可见。
+  模型派发写入仍依赖执行事务内的 JDBC 授权复核。
   AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，能找到 MyBatis、Druid 以及 MySQL JDBC 驱动，`DataSourceConfig` 仍装配

@@ -1,0 +1,18 @@
+package com.arte.ainew.spi.persistence;
+
+import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import reactor.core.publisher.Mono;
+
+/**
+ * 派发和恢复按明确归属读取调用及尝试，不授予执行权限。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 21:25 ✾
+ */
+public interface ExecutionLookupStore {
+    Mono<Invocation> find(ExecutionOwner owner, String invocationId);
+
+    Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId);
+}
