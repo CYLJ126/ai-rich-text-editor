@@ -34,7 +34,7 @@ import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.FINISHED;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 同库事务和权威结果测试；模型子结果为固定测试夹具，无真实模型／工具／业务库。

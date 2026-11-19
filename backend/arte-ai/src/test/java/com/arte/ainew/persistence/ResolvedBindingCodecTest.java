@@ -6,14 +6,14 @@ import com.arte.ainew.pojo.control.ExecutionTarget;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 使用真实内部编码器及旧目录形状，验证版本、封闭目标和既有生成目录兼容。

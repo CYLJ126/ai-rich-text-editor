@@ -32,9 +32,9 @@ import com.arte.ainew.web.controller.NewAiConversationController;
 import com.arte.ainew.web.controller.NewAiConversationSearchController;
 import com.arte.ainew.web.controller.NewAiInvocationController;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.arte.ainew.search.SearchSyncFixture.AT;
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -95,7 +95,7 @@ public class SearchQualityAcceptanceTest {
     long started;
     com.zaxxer.hikari.HikariDataSource pool;
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         env.setup("s5");
         env.app.dispose();
@@ -219,8 +219,8 @@ public class SearchQualityAcceptanceTest {
             var status = f.store.status(env.g);
             monitor.add(Map.of("elapsedMs", System.currentTimeMillis() - started, "status", status));
             if ("READY".equals(status.state())) return;
-            assertTrue("Backfill failed: " + status, status.failures() == 0);
-            assertTrue("Backfill timeout: " + status, System.currentTimeMillis() < deadline);
+            assertTrue(status.failures() == 0, "Backfill failed: " + status);
+            assertTrue(System.currentTimeMillis() < deadline, "Backfill timeout: " + status);
             writeReport();
             Thread.sleep(1000);
         }
@@ -258,7 +258,7 @@ public class SearchQualityAcceptanceTest {
                 while (true) {
                     all.addAll(p.records());
                     if (p.nextCursor() == null) break;
-                    assertTrue("Unbounded pages", ++pages < 20);
+                    assertTrue(++pages < 20, "Unbounded pages");
                     p = page(q, p.nextCursor(), c);
                 }
             } finally {
@@ -267,7 +267,7 @@ public class SearchQualityAcceptanceTest {
             var actual = all.stream().map(ConversationSearch.Item::entryKey).toList();
             if (!new HashSet<>(actual).equals(expected) || actual.size() != new HashSet<>(actual).size())
                 issues.add(id + ": expected=" + expected + ", actual=" + actual);
-            assertTrue(id + " foreign result", Collections.disjoint(actual, ids(label.path("forbidden"))));
+            assertTrue(Collections.disjoint(actual, ids(label.path("forbidden"))), id + " foreign result");
             if (!wantedTop.isEmpty()) {
                 ranked++;
                 if (all.stream().limit(5).map(ConversationSearch.Item::entryKey).anyMatch(wantedTop::contains)) top5++;
@@ -293,8 +293,8 @@ public class SearchQualityAcceptanceTest {
         report.put("top5Queries", top5);
         report.put("locationChecks", located);
         writeReport();
-        assertTrue("Fixed label mismatches: " + issues, issues.isEmpty());
-        assertTrue("Top5 gate", top5 >= Math.ceil(ranked * .90));
+        assertTrue(issues.isEmpty(), "Fixed label mismatches: " + issues);
+        assertTrue(top5 >= Math.ceil(ranked * .90), "Top5 gate");
         verifyHttpAndAccess();
         measureFreshness();
         awaitBrowser();
@@ -316,7 +316,7 @@ public class SearchQualityAcceptanceTest {
         try {
             var r = mvc.perform(post("/ai-new/" + endpoint).contentType("application/json").content(json.writeValueAsString(body))).andReturn();
             if (r.getRequest().isAsyncStarted()) r = mvc.perform(asyncDispatch(r)).andReturn();
-            assertEquals(r.getResponse().getContentAsString(), status, r.getResponse().getStatus());
+            assertEquals(status, r.getResponse().getStatus(), r.getResponse().getContentAsString());
             return r.getResponse().getContentAsString();
         } finally {
             SecurityContextHolder.clearContext();
@@ -412,7 +412,7 @@ public class SearchQualityAcceptanceTest {
                 } finally {
                     close(p, c);
                 }
-                assertTrue("Freshness timeout " + pending.keySet(), System.currentTimeMillis() < deadline);
+                assertTrue(System.currentTimeMillis() < deadline, "Freshness timeout " + pending.keySet());
                 if (!pending.isEmpty()) Thread.sleep(500);
             }
         } finally {
@@ -431,7 +431,7 @@ public class SearchQualityAcceptanceTest {
         report.put("freshnessSamplePattern", "10 conversation groups, 30 committed events in one burst; 2 concurrent search clients");
         report.put("freshnessLoad", Map.of("concurrentBackgroundQueries", 2, "queries", queries.get(), "errors", errors.get(), "elapsedMs", System.currentTimeMillis() - start, "manualRefresh", false));
         report.put("queryLatency", Map.of("samples", latencies.size(), "p95Ms", latencies.stream().sorted().toList().get(Math.max(0, (int) Math.ceil(latencies.size() * .95) - 1)), "includesClose", true));
-        assertEquals("Load query failures", 0, errors.get());
+        assertEquals(0, errors.get(), "Load query failures");
         writeReport();
     }
 
@@ -501,7 +501,7 @@ public class SearchQualityAcceptanceTest {
             Files.writeString(ready, "http://127.0.0.1:" + port + "/arte/ai-new/\n");
             long deadline = System.currentTimeMillis() + 900_000;
             while (!Files.exists(stop)) {
-                assertTrue("Browser acceptance timed out", System.currentTimeMillis() < deadline);
+                assertTrue(System.currentTimeMillis() < deadline, "Browser acceptance timed out");
                 Thread.sleep(250);
             }
             report.put("browserBridge", "Completed; fixed test identity + MVC controllers + real dependencies");
@@ -521,7 +521,7 @@ public class SearchQualityAcceptanceTest {
         Files.writeString(path, json.writerWithDefaultPrettyPrinter().writeValueAsString(report));
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         if (lifecycle != null) lifecycle.stop();
         if (pool != null) pool.close();

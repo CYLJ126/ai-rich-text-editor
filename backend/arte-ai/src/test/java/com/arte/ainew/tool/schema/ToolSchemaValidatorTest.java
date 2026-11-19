@@ -5,7 +5,7 @@ import com.arte.ainew.application.tool.schema.ToolSchemaValidator.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.value.StructuredValue.*;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 import static com.arte.ainew.application.tool.schema.ToolSchemaValidator.Code.*;
 import static com.arte.ainew.application.tool.schema.ToolSchemaValidator.Code.MAX_ITEMS;
 import static com.arte.ainew.application.tool.schema.ToolSchemaValidator.Purpose.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 覆盖文档子集、嵌套错误位置和资源边界；不依赖 Spring、目录、数据库或外部服务。
@@ -114,7 +114,7 @@ public class ToolSchemaValidatorTest {
                 "number", number("0.1"), "integer", number("2.0"), "boolean", new BooleanValue(true), "null", NullValue.INSTANCE);
         for (var entry : instances.entrySet()) {
             var schema = compile(object("type", text(entry.getKey())), OUTPUT);
-            assertTrue(entry.getKey(), schema.validate(entry.getValue(), 1024).valid());
+            assertTrue(schema.validate(entry.getValue(), 1024).valid(), entry.getKey());
             StructuredValue wrong = entry.getKey().equals("string") ? number("1") : text("wrong");
             assertCode(TYPE, schema.validate(wrong, 1024));
         }
@@ -336,7 +336,7 @@ public class ToolSchemaValidatorTest {
         var json = JsonMapper.builder().build();
         for (var value : cases) {
             int bytes = json.writeValueAsString(nativeValue(value)).getBytes(StandardCharsets.UTF_8).length;
-            assertTrue(value.toString(), open.validate(value, bytes).valid());
+            assertTrue(open.validate(value, bytes).valid(), value.toString());
             assertCode(LIMIT_EXCEEDED, open.validate(value, bytes - 1));
         }
     }

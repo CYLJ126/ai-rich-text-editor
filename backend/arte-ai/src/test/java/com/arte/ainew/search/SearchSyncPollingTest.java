@@ -7,9 +7,9 @@ import com.arte.ainew.pojo.search.SearchSync.Kind;
 import com.arte.ainew.pojo.search.SearchSync.LostLease;
 import com.arte.ainew.pojo.search.SearchSync.Unit;
 import com.arte.ainew.spi.search.ConversationSearchSyncStore;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import java.lang.reflect.InvocationTargetException;
@@ -23,20 +23,20 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.search.SearchSyncFixture.properties;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchSyncPollingTest {
     private static final String G = "search-test-g01";
     private SearchSyncFixture f;
     private StoreProbe probe;
 
-    @Before
+    @BeforeEach
     public void setup() {
         f = new SearchSyncFixture();
         probe = new StoreProbe();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         f.close();
     }
@@ -147,7 +147,7 @@ public class SearchSyncPollingTest {
         f.jdbc.update("UPDATE arte_ai_search_checkpoint SET rounds=1,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
         dataSource.sql.clear();
         worker.tick(G);
-        assertEquals(dataSource.sql.toString(), 13, dataSource.sql.size());
+        assertEquals(13, dataSource.sql.size(), dataSource.sql.toString());
         assertEquals(1, dataSource.sql.stream().filter(sql -> sql.contains("lane IN ('C','T','I','E')")).count());
         assertTrue(dataSource.sql.stream().noneMatch(sql -> sql.startsWith("INSERT IGNORE")));
     }

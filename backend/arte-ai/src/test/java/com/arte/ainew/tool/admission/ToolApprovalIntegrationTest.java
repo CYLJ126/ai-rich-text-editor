@@ -10,7 +10,7 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 JDBC／MyBatis／同库事务：固定摘要、授权、竞争与回滚；无业务库、模型或写工具。

@@ -28,9 +28,9 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -107,7 +107,7 @@ public class ToolManagementHttpTest {
         return new Fixture(base.provider(), schema, base.revision(), base.adapterRef());
     }
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         var messages = new org.springframework.context.support.ResourceBundleMessageSource();
         messages.setBasename("i18n/messages");
@@ -149,7 +149,7 @@ public class ToolManagementHttpTest {
         return new ToolManagementService(catalog, releases, bindings, releaseService, bindingService, publication, node, discoveryStore);
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         com.arte.core.i18n.MessageUtils.setMessageSource(null);
         beanValidator.close();
@@ -733,7 +733,7 @@ public class ToolManagementHttpTest {
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
         String response = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(response, expected, result.getResponse().getStatus());
+        assertEquals(expected, result.getResponse().getStatus(), response);
         return json.readTree(response);
     }
 

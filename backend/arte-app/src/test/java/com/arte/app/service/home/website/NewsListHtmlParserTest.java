@@ -5,9 +5,10 @@ import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.serialize.SerializerFactory;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -20,12 +21,13 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.List;
 
+@EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
 public class NewsListHtmlParserTest {
 
     private final ObjectMapper objectMapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
     //绕过 SSL，只能在测试使用，不能上到生产
-    @Before
+    @BeforeEach
     public void setUp() throws NoSuchAlgorithmException, KeyManagementException {
         SSLContext sslContext = SSLContext.getInstance("TLS");
         sslContext.init(null, new TrustManager[]{new X509TrustManager() {
@@ -55,7 +57,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://segmentfault.com/${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 思否 最新资讯 https://segmentfault.com/news
@@ -68,7 +70,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://segmentfault.com/${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 思否 最新博客 https://segmentfault.com/blogs/newest
@@ -81,7 +83,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://segmentfault.com/${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 思否 极客观点 https://segmentfault.com/site/thinking
@@ -94,7 +96,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://segmentfault.com/${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 思否 周榜资讯 https://segmentfault.com/news/hottest/weekly
@@ -107,7 +109,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://segmentfault.com/${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // oschina 资讯
@@ -120,8 +122,8 @@ public class NewsListHtmlParserTest {
         config.setProxy(Boolean.FALSE);
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
     }
 
     // 人人都是产品经理-推荐文章 完成
@@ -133,7 +135,7 @@ public class NewsListHtmlParserTest {
         config.setFieldMapping(".content>a#href||url,.content>a#title||title,.about(text)||summary");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 中国政府网 头条 完成
@@ -146,7 +148,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://www.gov.cn/${url#subBefore3}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 中国支付清算协会 完成
@@ -165,7 +167,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://www.pcac.org.cn${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 安全内参 完成
@@ -184,7 +186,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://www.secrss.com/logo_lg.png");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // oschina AI & 大数据 完成
@@ -197,8 +199,8 @@ public class NewsListHtmlParserTest {
         config.setFieldMapping(".zone-item-title>a#href||url,a(text)||title,.article-item__content(text)||summary");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
     }
 
     // Java技术站 AI 完成
@@ -210,8 +212,8 @@ public class NewsListHtmlParserTest {
         config.setFieldMapping("a#href||url,a#title||title,.entry-excerpt(text)||summary");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.get(0).getTitle(), list.get(0).getSummary()));
     }
 
     // 金管局 政策法规
@@ -224,7 +226,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://www.nfra.gov.cn/cn/view/pages/");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // v2ex
@@ -237,7 +239,7 @@ public class NewsListHtmlParserTest {
         config.setFormatter("https://www.v2ex.com${url}");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     /*// 人民银行 TODO
@@ -249,7 +251,7 @@ public class NewsListHtmlParserTest {
         config.setFieldMapping("text||title,href||url");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }*/
 
     // 中商情报网 首页 https://big5.askci.com/news/chanye/
@@ -263,7 +265,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://image1.askci.com/ranking-list/images/logo-20200708.png");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 中商情报网 热门排行榜 https://top.askci.com/
@@ -277,7 +279,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://image1.askci.com/ranking-list/images/logo-20200708.png");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // Reportify 新闻 https://reportify.cn/news
@@ -291,7 +293,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://files.reportify.cn/static/media/logo_with_…?imageMogr2/quality/75/thumbnail/128x/format/webp");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // Reportify 热门 https://reportify.cn/hotspot
@@ -305,7 +307,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://files.reportify.cn/static/media/logo_with_…?imageMogr2/quality/75/thumbnail/128x/format/webp");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 经济参考报 要闻 https://www.jjckb.cn/yw.htm
@@ -319,7 +321,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://www.jjckb.cn/images/2020weblogo.gif");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 经济参考报 信息披露平台 https://www.jjckb.cn//xinpi/xinpipt.htm
@@ -333,7 +335,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://www.jjckb.cn/images/2020weblogo.gif");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 同花顺 头条 https://www.10jqka.com.cn/
@@ -347,7 +349,7 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://s.thsi.cn/cd/news-p-fe-app-news-flow-home/home/_next/static/media/logo.1c8fc73f.png");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 证券时报网 要闻 https://stcn.com/article/list/yw.html
@@ -361,6 +363,6 @@ public class NewsListHtmlParserTest {
         config.setLogoUrl("https://static-web.stcn.com/static/images/stcn.png");
         NewsListHtmlParser parser = new NewsListHtmlParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 }

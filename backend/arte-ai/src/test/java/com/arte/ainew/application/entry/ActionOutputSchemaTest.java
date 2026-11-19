@@ -5,12 +5,12 @@ import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ActionOutputSchemaTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();

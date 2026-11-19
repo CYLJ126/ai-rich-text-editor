@@ -38,7 +38,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.sun.net.httpserver.HttpServer;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -61,7 +61,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * H2 MySQL 模式＋真实本地 HTTP／SSE 的完整闭环，不访问当前数据库或真实模型，不读取实际凭据。
@@ -689,10 +689,10 @@ public class DispatchIntegrationTest {
             var replacement = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions, measured, settings, rig.timer);
             replacement.start();
             try {
-                assertTrue("automatic recovery must complete", done.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS), "automatic recovery must complete");
                 long discovered = Duration.between(eligible, entered.get()).toNanos();
-                assertTrue("must not recover before both leases expire", discovered >= 0);
-                assertTrue("discovery must fit one configured recovery scan", discovered <= settings.pollInterval().toNanos());
+                assertTrue(discovered >= 0, "must not recover before both leases expire");
+                assertTrue(discovered <= settings.pollInterval().toNanos(), "discovery must fit one configured recovery scan");
                 assertEquals(Invocation.State.UNKNOWN, rig.invocation(accepted).state());
                 assertNull(rig.fixture.executions.conversationExecutionState(owner, conversation.conversationId()).block(WAIT).activeExecution());
                 assertEquals(BudgetReservation.State.PENDING_RECONCILIATION, rig.fixture.executions.reservation(owner, "er6-held").block(WAIT).state());

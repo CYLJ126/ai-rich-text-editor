@@ -3,7 +3,7 @@ package com.arte.ainew.tool.execution;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.pojo.execution.StoreOutcome;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import javax.sql.DataSource;
@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.arte.ainew.pojo.execution.OutboxMessage.WorkClass.TOOL_SHORT;
 import static com.arte.ainew.tool.execution.ToolSchedulingIntegrationTest.WAIT;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * P05 使用真实 JDBC 核对领取往返、整批游标提交及当前许可的防重约束。

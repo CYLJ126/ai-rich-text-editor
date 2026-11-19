@@ -2,7 +2,6 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.persistence.mapper.PlatformAuditMapper;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
-import com.arte.core.datasource.dynamic.DbContextHolder;
 import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.pojo.platform.CommandScope;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,17 +69,10 @@ class AuditSinkServiceTest {
     void persistsAllFieldsAndNullScopesUsingPhysicalAppConnection() {
         var scopes = List.of(new CommandScope(null, null), new CommandScope("tenant", null),
                 new CommandScope("tenant", "space"));
-        // 专用 Mapper 不读取旧 UserContext，也不沿用调用线程的路由键。
-        try {
-            DbContextHolder.setDataSourceKey("chlorophyll");
-            tx.required(() -> {
-                for (int i = 0; i < scopes.size(); i++) service.append(entry("audit-" + i, scopes.get(i)));
-                return null;
-            });
-            assertEquals("chlorophyll", DbContextHolder.getDataSourceKey());
-        } finally {
-            DbContextHolder.clearDataSourceKey();
-        }
+        tx.required(() -> {
+            for (int i = 0; i < scopes.size(); i++) service.append(entry("audit-" + i, scopes.get(i)));
+            return null;
+        });
         for (int i = 0; i < scopes.size(); i++) {
             var expected = entry("audit-" + i, scopes.get(i));
             var saved = mapper.selectById(expected.id());

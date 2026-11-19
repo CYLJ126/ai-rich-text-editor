@@ -30,9 +30,9 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,7 +50,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 无供应商的完整受理集成：真实事务、两个应用实例、授权隔离、故障回滚与持久化结果。
@@ -65,7 +65,7 @@ public class AdmissionIntegrationTest {
     private AdmissionFixture first;
     private AdmissionFixture second;
 
-    @Before
+    @BeforeEach
     public void setup() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -76,7 +76,7 @@ public class AdmissionIntegrationTest {
         second = new AdmissionFixture(dataSource, scheduler);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();

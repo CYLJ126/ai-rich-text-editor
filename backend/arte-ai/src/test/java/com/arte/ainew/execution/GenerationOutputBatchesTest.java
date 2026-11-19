@@ -4,7 +4,7 @@ import com.arte.ainew.application.execution.GenerationOutputBatches;
 import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.pojo.generation.GenerationSignal;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
@@ -12,8 +12,8 @@ import reactor.test.StepVerifier;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class GenerationOutputBatchesTest {
     private GenerationSignal delta(String text) {

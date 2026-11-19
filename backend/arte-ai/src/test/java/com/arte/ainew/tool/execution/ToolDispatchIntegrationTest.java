@@ -18,7 +18,7 @@ import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实受理、网关、领域适配、MyBatis 和通用 Worker；模型／业务数据库／Redis 均不参与。

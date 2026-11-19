@@ -8,9 +8,9 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync.*;
 import com.arte.ainew.spi.search.ConversationSearchSource;
 import com.arte.ainew.spi.search.ConversationSearchWriter;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.*;
@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
 import static com.arte.ainew.search.SearchSyncFixture.properties;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchSyncWorkerTest {
     SearchSyncFixture f;
@@ -30,14 +30,14 @@ public class SearchSyncWorkerTest {
     ConversationSearchSyncWorker worker;
     static final String G = "search-test-g01";
 
-    @Before
+    @BeforeEach
     public void setup() {
         f = new SearchSyncFixture();
         writer = new MemoryWriter();
         worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G));
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         f.close();
     }
@@ -72,7 +72,7 @@ public class SearchSyncWorkerTest {
             assertEquals(0, next.changed());
             written += next.written();
         }
-        assertTrue("Full reconciliation may rewrite unchanged entries without reporting source changes", written > 0);
+        assertTrue(written > 0, "Full reconciliation may rewrite unchanged entries without reporting source changes");
     }
 
     @Test
@@ -100,10 +100,10 @@ public class SearchSyncWorkerTest {
             var messages = events.stream().map(event -> event.getMessage().getFormattedMessage()).toList();
             assertEquals(1, messages.size());
             String report = messages.getFirst();
-            assertTrue(report, report.contains("ticks=1, leaseSkips=0"));
-            assertTrue(report, report.contains("scanned=1, processed=1, changed=1, written=1"));
-            assertTrue(report, report.contains("nextDelayMs=100, nextRunAt="));
-            assertFalse(report, report.contains("nextRunAt=null"));
+            assertTrue(report.contains("ticks=1, leaseSkips=0"), report);
+            assertTrue(report.contains("scanned=1, processed=1, changed=1, written=1"), report);
+            assertTrue(report.contains("nextDelayMs=100, nextRunAt="), report);
+            assertFalse(report.contains("nextRunAt=null"), report);
         } finally {
             lifecycle.stop();
             logger.removeAppender(appender);
@@ -127,7 +127,7 @@ public class SearchSyncWorkerTest {
                 break;
             }
         }
-        assertTrue("Continuous discovery must not permanently replenish the due queue", ready);
+        assertTrue(ready, "Continuous discovery must not permanently replenish the due queue");
         assertEquals(12, writer.docs.size());
         assertTrue(Math.abs(f.store.now() - System.currentTimeMillis()) < 2500);
     }

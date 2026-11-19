@@ -6,8 +6,6 @@ import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
 import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyMapper;
 import com.arte.app.pojo.platform.*;
-import com.arte.core.datasource.dynamic.DbContextHolder;
-import com.arte.core.datasource.dynamic.MultipleDataSourceHelper;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
@@ -15,12 +13,10 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -65,7 +61,7 @@ class PlatformMybatisConfigurationTest {
             assertNull(context.getStartupFailure());
             assertNotNull(context.getBean(UserMapper.class));
             assertEquals(1, context.getBeansOfType(SqlSessionFactory.class).size());
-            assertSame(context.getBean("multipleDataSource"), context.getBean(SqlSessionFactory.class)
+            assertSame(context.getBean("appDataSource"), context.getBean(SqlSessionFactory.class)
                     .getConfiguration().getEnvironment().getDataSource());
             var configuration = context.getBean(PlatformMybatisSession.class).factory().getConfiguration();
             assertSame(context.getBean("appDataSource"), configuration.getEnvironment().getDataSource());
@@ -97,21 +93,14 @@ class PlatformMybatisConfigurationTest {
     }
 
     @Test
-    void mappersIgnoreThreadRouteAndOldCreatorFilters() {
+    void mappersUseTheSingleDataSourceWithoutOldCreatorFilters() {
         runner.run(context -> {
             var mapper = context.getBean(PlatformTenantMapper.class);
-            try {
-                DbContextHolder.setDataSourceKey("chlorophyll");
-                assertEquals("app tenant", mapper.selectById("tenant").getName());
-                assertEquals(1, mapper.insert(tenant("new", "platform-only")));
-                var app = new JdbcTemplate(context.getBean("appDataSource", DataSource.class));
-                var other = new JdbcTemplate(context.getBean("chlorophyllDataSource", DataSource.class));
-                assertEquals(1, app.queryForObject("SELECT COUNT(*) FROM arte_platform_tenant WHERE id='new'", Integer.class));
-                assertEquals(0, other.queryForObject("SELECT COUNT(*) FROM arte_platform_tenant WHERE id='new'", Integer.class));
-                assertEquals("chlorophyll", DbContextHolder.getDataSourceKey());
-            } finally {
-                DbContextHolder.clearDataSourceKey();
-            }
+            var app = new JdbcTemplate(context.getBean("appDataSource", DataSource.class));
+            assertEquals(1, context.getBeansOfType(DataSource.class).size());
+            assertEquals("app tenant", mapper.selectById("tenant").getName());
+            assertEquals(1, mapper.insert(tenant("new", "platform-only")));
+            assertEquals(1, app.queryForObject("SELECT COUNT(*) FROM arte_platform_tenant WHERE id='new'", Integer.class));
         });
     }
 
@@ -239,18 +228,6 @@ class PlatformMybatisConfigurationTest {
         @Bean(name = "appDataSource")
         DataSource app() throws Exception {
             return database("app tenant");
-        }
-
-        @Bean(name = "chlorophyllDataSource")
-        DataSource other() throws Exception {
-            return database("other tenant");
-        }
-
-        @Bean(name = "multipleDataSource")
-        @Primary
-        DataSource route(@Qualifier("appDataSource") DataSource app,
-                         @Qualifier("chlorophyllDataSource") DataSource other) {
-            return MultipleDataSourceHelper.multipleDataSource(Map.of("app", app, "chlorophyll", other), app);
         }
 
         private DataSource database(String name) throws Exception {

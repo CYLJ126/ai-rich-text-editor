@@ -5,11 +5,14 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class PlatformPackageBoundaryTest {
     private static final Path SOURCE = Path.of("src/main/java/com/arte/core");
+    private static final Pattern ENUM_DECLARATION = Pattern.compile("\\benum\\s+([A-Za-z_$][\\w$]*)");
 
     @Test
     void newDomainAndContractsHaveNoReverseDependenciesOrReactiveOrPersistenceTypes() throws Exception {
@@ -31,15 +34,34 @@ class PlatformPackageBoundaryTest {
     }
 
     @Test
-    void roleAndStateEnumsStayInEnumsPackagesAndPublicApisContainNoStubImplementation() throws Exception {
+    void contractPackagesAllowOnlyTheExistingViewEnumAndFailClosedDefaults() throws Exception {
         for (String area : List.of("pojo/platform", "pojo/workspace", "pojo/access", "api/platform",
                 "api/workspace", "api/access", "spi/platform", "spi/workspace", "spi/access")) {
             try (var paths = Files.walk(SOURCE.resolve(area))) {
                 for (Path path : paths.filter(p -> p.toString().endsWith(".java")).toList()) {
                     var source = Files.readString(path);
-                    assertFalse(source.matches("(?s).*\\benum\\s+[A-Za-z].*"), path.toString());
+                    var relativePath = SOURCE.relativize(path);
+                    var enums = ENUM_DECLARATION.matcher(source).results()
+                            .map(declaration -> declaration.group(1)).toList();
+                    var expectedEnums = relativePath.equals(Path.of("pojo/workspace/TenantDirectoryViews.java"))
+                            ? List.of("ViewLevel") : List.<String>of();
+                    assertEquals(expectedEnums, enums, path.toString());
                     assertFalse(source.contains("return null;"), path.toString());
-                    assertFalse(source.contains("UnsupportedOperationException"), path.toString());
+                    // Optional closure ports reject calls when an adapter has not implemented them.
+                    var remaining = source.replaceAll("\\s+", " ");
+                    if (relativePath.equals(Path.of("spi/workspace/TenantStore.java"))) {
+                        remaining = remaining.replaceFirst(Pattern.quote(
+                                "default Optional<Tenant> lockForClosure(com.arte.core.pojo.platform.Scope scope, String operationId) { "
+                                        + "throw new UnsupportedOperationException(\"Durable closure gate is not installed\"); }"), "");
+                    } else if (relativePath.equals(Path.of("spi/workspace/WorkspaceMembershipStore.java"))) {
+                        remaining = remaining.replaceFirst(Pattern.quote(
+                                "default boolean ownsWorkspace(String tenantId, String subjectId) { "
+                                        + "throw new UnsupportedOperationException(\"Tenant membership cascade is unavailable\"); }"), "");
+                        remaining = remaining.replaceFirst(Pattern.quote(
+                                "default void revokeTenantAccess(String tenantId, String subjectId) { "
+                                        + "throw new UnsupportedOperationException(\"Tenant membership cascade is unavailable\"); }"), "");
+                    }
+                    assertFalse(remaining.contains("UnsupportedOperationException"), path.toString());
                 }
             }
         }

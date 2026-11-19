@@ -15,7 +15,7 @@ import com.arte.ainew.pojo.entry.EntryRequests;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 import java.time.Duration;
@@ -23,8 +23,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 检查跨契约身份／授权上限和输出事实，避免在未来组装链路中混用不同执行的数据。

@@ -4,7 +4,7 @@ import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.List;
@@ -12,7 +12,7 @@ import java.util.Map;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 完整覆盖层的递归规则与不可放宽的策略交集。

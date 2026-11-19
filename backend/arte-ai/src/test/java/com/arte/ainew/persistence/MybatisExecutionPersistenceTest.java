@@ -22,9 +22,9 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.arte.ainew.pojo.execution.ExecutionCommands.*;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 两个独立适配器共享数据库，用真实事务验证竞争、故障回滚与跨实例恢复；不访问旧 AI／供应商。
@@ -57,7 +57,7 @@ public class MybatisExecutionPersistenceTest {
     private JacksonExecutionRecordCodec codec;
     private JdbcTemplate jdbc;
 
-    @Before
+    @BeforeEach
     public void setUp() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -69,7 +69,7 @@ public class MybatisExecutionPersistenceTest {
         jdbc = new JdbcTemplate(dataSource);
     }
 
-    @After
+    @AfterEach
     public void tearDown() {
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();

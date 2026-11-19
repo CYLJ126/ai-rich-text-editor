@@ -23,9 +23,9 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -47,7 +47,7 @@ import static com.arte.ainew.pojo.tool.ToolBindingSettings.VersionPolicy.FOLLOW_
 import static com.arte.ainew.pojo.tool.ToolBindingSettings.VersionPolicy.PINNED;
 import static com.arte.ainew.tool.binding.ToolBindingConstraintsTest.policy;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实隔离 MyBatis/H2 事务：不连接开发库，不调用工具。
@@ -85,7 +85,7 @@ public class ToolBindingStoreTest {
     private MybatisToolReleaseStore releases;
     private MybatisToolBindingStore first, second;
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -103,7 +103,7 @@ public class ToolBindingStoreTest {
         second = store(limits);
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

@@ -17,9 +17,9 @@ import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestAuthorizations;
 import com.arte.core.enums.ResultCodeEnum;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -38,7 +38,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 H2 事务验证：异步预检允许不替代受理／派发写入时的当前政策。
@@ -70,7 +70,7 @@ public class ExecutionPolicyGuardIntegrationTest {
         }
     };
 
-    @Before
+    @BeforeEach
     public void setup() {
         source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -85,7 +85,7 @@ public class ExecutionPolicyGuardIntegrationTest {
         f.initializeBudget("alice");
     }
 
-    @After
+    @AfterEach
     public void close() {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

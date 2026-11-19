@@ -22,10 +22,10 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSession;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -46,7 +46,7 @@ import java.util.*;
 import static com.arte.ainew.search.SearchSyncFixture.AT;
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 三个真实依赖，只创建随机库／索引／Redis 命名空间；不调用模型或扫描业务库。
@@ -69,7 +69,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
     NewAiSearchProperties p;
     final Set<String> searches = new HashSet<>();
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         setup("s3");
     }
@@ -77,7 +77,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
     void setup(String stage) throws Exception {
         if (!stage.matches("s[1-5]")) throw new IllegalArgumentException("Invalid acceptance stage");
         String jdbc = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL"), redisUrl = System.getenv("ARTE_SEARCH_IT_REDIS_URL");
-        Assume.assumeTrue(jdbc != null && url != null && redisUrl != null);
+        Assumptions.assumeTrue(jdbc != null && url != null && redisUrl != null);
         if (!jdbc.matches("jdbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Isolated local MySQL admin URL required");
         admin = new DriverManagerDataSource(jdbc, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
@@ -152,7 +152,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
         es.indices().refresh(b -> b.index(target));
     }
 
-    @After
+    @AfterEach
     public void clean() throws Exception {
         try {
             if (service != null) for (String id : searches)

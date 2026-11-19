@@ -9,7 +9,7 @@ import com.arte.ainew.config.NewAiAdmissionConfiguration;
 import com.arte.ainew.config.NewAiExecutionConfiguration;
 import com.arte.ainew.config.NewAiGenerationConfiguration;
 import com.arte.ainew.testing.TestSources;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -20,7 +20,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.util.Map;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 启用执行但未启用 Worker 时，Spring 装配必须保持启动零 SQL／零模型交互。
@@ -109,7 +109,7 @@ public class ExecutionAssemblyTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("events",
                     Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-events.transport", "redis")));
             var error = assertThrows(org.springframework.beans.BeansException.class, () -> refresh(context));
-            assertTrue(error.getMessage(), error.getMessage().contains("RedissonClient"));
+            assertTrue(error.getMessage().contains("RedissonClient"), error.getMessage());
         }
     }
 
@@ -122,7 +122,7 @@ public class ExecutionAssemblyTest {
     @Test
     public void redisHttpOnlyNodeAutomaticallySubscribesWithoutDatabaseAccess() throws Exception {
         String address = System.getProperty("arte.ai-new.test.redis-address");
-        org.junit.Assume.assumeTrue("Use an isolated local test Redis", address != null && address.startsWith("redis://127.0.0.1:"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(address != null && address.startsWith("redis://127.0.0.1:"), "Use an isolated local test Redis");
         var redisConfig = new org.redisson.config.Config();
         redisConfig.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(2)
                 .setSubscriptionConnectionMinimumIdleSize(1).setSubscriptionConnectionPoolSize(2);

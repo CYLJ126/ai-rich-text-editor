@@ -20,7 +20,7 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.*;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 MyBatis／同库事务／隔离 H2；无模型、工具、业务数据源或后台 Worker。
@@ -454,10 +454,10 @@ public class ToolChatRunStoreTest {
             for (int i = 0; i < 3; i++) {
                 var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + arguments).redirectErrorStream(true).start();
                 try {
-                    assertTrue("Digest probe timed out", process.waitFor(30, TimeUnit.SECONDS));
+                    assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Digest probe timed out");
                     String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                    assertEquals(output, 0, process.exitValue());
-                    assertTrue(output, output.lines().anyMatch(line -> line.equals("RUN_DIGEST=" + expected)));
+                    assertEquals(0, process.exitValue(), output);
+                    assertTrue(output.lines().anyMatch(line -> line.equals("RUN_DIGEST=" + expected)), output);
                 } finally {
                     process.destroyForcibly();
                 }

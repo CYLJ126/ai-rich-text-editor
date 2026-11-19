@@ -14,8 +14,8 @@ import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
-import org.junit.Assume;
-import org.junit.Test;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.config.Config;
 import reactor.core.scheduler.Schedulers;
@@ -27,7 +27,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 显式环境变量启用；只创建随机命名的临时索引／Redis 键，finally 清理。
@@ -43,7 +43,7 @@ public class SearchInfrastructureIntegrationTest {
     @Test
     public void realIkPitForwardBackwardAndTitleOnlyWithMoreThanTenThousandHits() throws Exception {
         String url = System.getenv("ARTE_SEARCH_IT_ES_URL");
-        Assume.assumeTrue(url != null);
+        Assumptions.assumeTrue(url != null);
         String prefix = "arte-search-s1-" + UUID.randomUUID().toString().replace("-", "");
         String index = prefix + "-g01", alias = prefix + "-read";
         var cfg = new NewAiSearchProperties(false, false, false, false, false,
@@ -207,7 +207,7 @@ public class SearchInfrastructureIntegrationTest {
     @Test
     public void realRedisUsesOnlyAnExpiringIsolatedTestKey() {
         String url = System.getenv("ARTE_SEARCH_IT_REDIS_URL");
-        Assume.assumeTrue(url != null);
+        Assumptions.assumeTrue(url != null);
         var config = new Config();
         var single = config.useSingleServer().setAddress(url).setConnectionMinimumIdleSize(1).setConnectionPoolSize(2);
         String password = System.getenv("ARTE_SEARCH_IT_REDIS_PASSWORD");

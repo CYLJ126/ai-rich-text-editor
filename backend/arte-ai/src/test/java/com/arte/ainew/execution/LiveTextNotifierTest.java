@@ -6,7 +6,7 @@ import com.arte.ainew.application.execution.LiveTextPublisher;
 import com.arte.ainew.common.execution.LiveTextDelta;
 import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
@@ -14,7 +14,7 @@ import reactor.test.StepVerifier;
 import java.time.Duration;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class LiveTextNotifierTest {
     private final ExecutionOwner owner = new ExecutionOwner("tenant", "workspace", "alice");

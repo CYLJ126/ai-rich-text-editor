@@ -21,7 +21,7 @@ import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiBudgetController;
 import com.arte.ainew.web.controller.NewAiConfigurationController;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -36,7 +36,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.util.*;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 验证 Spring 属性绑定、默认关闭、Bean 名隔离、物理数据源选择及启动零 SQL。
@@ -84,7 +84,6 @@ public class ConfigurationAssemblyTest {
             flatten("arte.ai-new", AdmissionFixture.properties(), values);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("new-ai-test", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("physical app datasource"));
-            context.registerBean("multipleDataSource", DataSource.class, () -> forbidden("primary routing datasource"), bd -> bd.setPrimary(true));
             context.registerBean("chatService", String.class, () -> "existing-bean");
             context.register(NewAiAdmissionConfiguration.class, com.arte.ainew.config.NewAiToolConfiguration.class,
                     NewAiHttpContext.class, NewAiBudgetController.class, NewAiConfigurationController.class);
@@ -171,7 +170,7 @@ public class ConfigurationAssemblyTest {
     }
 
     @Test
-    public void commandsUsePhysicalDatasourceEvenWhenRoutingDatasourceIsPrimary() {
+    public void commandsUseTheSinglePhysicalDataSource() {
         var physical = new JdbcDataSource();
         physical.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(physical);
@@ -182,10 +181,10 @@ public class ConfigurationAssemblyTest {
             values.put("arte.ai-new-chat-command.send-enabled", false);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixed-config", values));
             context.registerBean("appDataSource", DataSource.class, () -> physical);
-            context.registerBean("multipleDataSource", DataSource.class, () -> forbidden("routing datasource"), bd -> bd.setPrimary(true));
             context.register(NewAiAdmissionConfiguration.class);
             TestSources.install(context);
             context.refresh();
+            assertEquals(1, context.getBeansOfType(DataSource.class).size());
             var chatCommands = context.getBean(com.arte.ainew.application.entry.ChatCommandService.class);
             assertFalse(chatCommands.sendsEnabled());
             var execution = context.getBean(ExecutionContextFactory.class).create(

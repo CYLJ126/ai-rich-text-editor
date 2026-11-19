@@ -12,11 +12,15 @@
     <name>arte-ai</name>
 
     <properties>
-        <spring-ai-bom.version>2.0.0</spring-ai-bom.version>
         <langchain4j-embeddings.version>1.15.0-beta25</langchain4j-embeddings.version>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- 将 ES 编码高亮转换为纯文本与区间，不把原始 HTML 返回界面。 -->
         <dependency>
             <groupId>org.apache.commons</groupId>
@@ -35,11 +39,6 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>test</scope>
         </dependency>
         <!-- 新执行上下文直接依赖 Reactor 与身份契约，不启用新的 Web 栈。 -->
         <dependency>
@@ -86,11 +85,6 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>junit</groupId>
-            <artifactId>junit</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-test</artifactId>
             <scope>test</scope>
@@ -101,19 +95,6 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
-
-    <dependencyManagement>
-        <dependencies>
-            <!-- Spring AI 依赖管理 -->
-            <dependency>
-                <groupId>org.springframework.ai</groupId>
-                <artifactId>spring-ai-bom</artifactId>
-                <version>${spring-ai-bom.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
 
     <build>
         <!-- 部署 DDL 仅作为测试资源；不进入运行时 classpath 或应用 JAR。 -->

@@ -109,7 +109,7 @@ Use both flags to build locally and start Kibana:
 
 docker compose down -v permanently removes the database, indexes, uploaded files and generated security keys.
 
-MySQL initialization files run only when mysql-data is empty. Back up an existing installation before using mysql/migrate-nip-to-arte.sql.
+MySQL initializes the single arte database when mysql-data is empty.
 
 For article attachments, the bundled Nginx template accepts up to 512 MiB on `/arte/article/attachments/completeUpload`
 and streams `/arte/article/attachments/read` with response buffering disabled. Apply the same route settings on any

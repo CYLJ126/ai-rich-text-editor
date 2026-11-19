@@ -13,7 +13,7 @@ import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ToolCall;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
@@ -28,7 +28,7 @@ import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.ainew.spi.persistence.DispatchPreparationStore.BillingMode.CHARGE;
 import static com.arte.ainew.spi.persistence.DispatchPreparationStore.BillingMode.FREE;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 两个真实存储实例、同库预算与故障回滚；没有实际模型或业务工具调用。
@@ -103,7 +103,7 @@ public class ToolChatBudgetStoreTest {
                 child = null;
                 return;
             }
-            assertTrue(accepted.toString(), accepted.successful());
+            assertTrue(accepted.successful(), accepted.toString());
             child = accepted.value();
             claim = first.claim(OutboxMessage.Kind.DISPATCH, "worker", Duration.ofSeconds(45), 10).block(WAIT).stream()
                     .filter(m -> m.invocationId().equals(step.childExecutionId())).findFirst().orElseThrow();

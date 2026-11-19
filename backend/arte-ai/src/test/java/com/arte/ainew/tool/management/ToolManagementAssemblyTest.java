@@ -4,7 +4,7 @@ import com.arte.ainew.application.tool.management.ToolManagementService;
 import com.arte.ainew.config.NewAiToolManagementConfiguration;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.ainew.web.controller.NewAiToolController;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 开关关闭时没有管理路由／依赖；开启时没有宿主授权不能以空实现启动。

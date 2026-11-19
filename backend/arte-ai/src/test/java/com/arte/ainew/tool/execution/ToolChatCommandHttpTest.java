@@ -8,9 +8,9 @@ import com.arte.ainew.web.ConversationExceptionHandler;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiToolChatCommandController;
 import com.arte.ainew.web.controller.NewAiToolChatController;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Clock;
 import java.util.List;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -40,7 +40,7 @@ public class ToolChatCommandHttpTest {
     final JsonMapper json = JsonMapper.builder().build();
     final UsernamePasswordAuthenticationToken login = UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of());
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         r = new ToolChatLoopTest.Rig();
         var contexts = new NewAiHttpContext(new ExecutionContextFactory(new TestAuthorizationResolver(r.properties), Clock.systemUTC()), r.properties.deployment());
@@ -57,7 +57,7 @@ public class ToolChatCommandHttpTest {
         SecurityContextHolder.getContext().setAuthentication(login);
     }
 
-    @After
+    @AfterEach
     public void close() throws Exception {
         SecurityContextHolder.clearContext();
         if (validator != null) validator.close();
@@ -79,7 +79,7 @@ public class ToolChatCommandHttpTest {
         var request = post("/ai-new/tool-chat/" + endpoint).principal(login).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body);
         var result = mvc.perform(request).andReturn();
         if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return result.getResponse().getContentAsString();
     }
 

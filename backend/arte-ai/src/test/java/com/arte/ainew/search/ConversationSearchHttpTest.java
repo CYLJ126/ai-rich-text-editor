@@ -6,9 +6,9 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.web.ConversationExceptionHandler;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiConversationSearchController;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Duration;
 import java.util.List;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -32,7 +32,7 @@ public class ConversationSearchHttpTest {
     final JsonMapper json = JsonMapper.builder().build();
     static final String SCOPE = "\"scope\":{\"tenantId\":\"search-tenant\",\"workspaceId\":\"search-space\"}";
 
-    @Before
+    @BeforeEach
     public void setup() {
         q = new SearchQueryFixture();
         var properties = new TestAiConfiguration(true, "appDataSource", "release", new NewAiProperties.Persistence(2, 100), new NewAiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
@@ -43,7 +43,7 @@ public class ConversationSearchHttpTest {
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of()));
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         if (validator != null) validator.close();
@@ -53,7 +53,7 @@ public class ConversationSearchHttpTest {
     private String send(String endpoint, String body, int status) throws Exception {
         var result = mvc.perform(post("/ai-new/conversation/" + endpoint).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en-US").content(body)).andReturn();
         if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return result.getResponse().getContentAsString();
     }
 

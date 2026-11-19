@@ -25,9 +25,9 @@ import com.arte.ainew.web.controller.NewAiConversationController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -56,7 +56,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -77,7 +77,7 @@ public class ChatHttpIntegrationTest {
     private MockMvc mvc;
     private LocalValidatorFactoryBean validator;
 
-    @Before
+    @BeforeEach
     public void setup() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -117,7 +117,7 @@ public class ChatHttpIntegrationTest {
                 .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         validator.close();
@@ -135,7 +135,7 @@ public class ChatHttpIntegrationTest {
             result.getAsyncResult(5000);
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return result;
     }
 
@@ -249,7 +249,7 @@ public class ChatHttpIntegrationTest {
         String ticket = preview.path("confirmation").asString();
         var payload = Map.of("scope", SCOPE, "intent", intent, "confirmation", ticket);
         var accepted = command("send", payload, "send-once", 200);
-        assertEquals(accepted.toString(), "ACCEPTED", accepted.path("state").asString());
+        assertEquals("ACCEPTED", accepted.path("state").asString(), accepted.toString());
         assertEquals(accepted, command("status", query, null, 200));
         assertEquals(accepted, command("continue", query, "send-once", 200));
         assertEquals(accepted, command("send", payload, "send-once", 200));
@@ -319,7 +319,7 @@ public class ChatHttpIntegrationTest {
         var c = fixture.conversations.find(id, fixture.context("alice", "query-scope-test")).block(AdmissionFixture.TIMEOUT);
         next.put("conversationVersion", c.version());
         var preview = command("preflight", Map.of("scope", SCOPE, "intent", next), null, 200);
-        assertTrue(preview.toString(), preview.path("canReuse").asBoolean());
+        assertTrue(preview.path("canReuse").asBoolean(), preview.toString());
         var revoke = Map.of("scope", SCOPE, "conversationId", id, "version", confirmed.path("version").asLong());
         assertTrue(command("confirmation/revoke", revoke, null, 200).asBoolean());
         assertTrue(command("confirmation/get", query, null, 200).isNull());

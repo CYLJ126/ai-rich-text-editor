@@ -1,13 +1,13 @@
 package com.arte.ainew.config;
 
 import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 
 import java.util.Map;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class NewAiLocalEmbeddingConfigurationTest {
     @Test

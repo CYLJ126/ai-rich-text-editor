@@ -12,7 +12,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolBindingStore;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.ainew.spi.persistence.ToolReleaseStore;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.fixture;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 双开关、显式宿主执行授权及资源释放；构造期间禁止存储、发现、授权或业务执行。

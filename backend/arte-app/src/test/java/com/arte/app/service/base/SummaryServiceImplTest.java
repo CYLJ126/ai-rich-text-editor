@@ -3,7 +3,7 @@ package com.arte.app.service.base;
 import com.arte.app.api.base.SummaryService;
 import com.arte.app.common.enums.SummaryOperationTypeEnum;
 import lombok.extern.slf4j.Slf4j;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 @Slf4j
 //@RunWith(SpringRunner.class)

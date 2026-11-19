@@ -10,7 +10,7 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.ToolManagementExceptionHandler;
 import com.arte.ainew.web.controller.NewAiToolSubmissionController;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -24,8 +24,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -83,7 +83,7 @@ public class ToolSubmissionHttpTest {
     public void previewThenSubmitAndReplayShareOneDurableInvocation() throws Exception {
         try (var r = new Rig()) {
             var preview = r.postTo("previewInvocation", r.body(), null);
-            assertEquals(preview.getResponse().getContentAsString(), 200, preview.getResponse().getStatus());
+            assertEquals(200, preview.getResponse().getStatus(), preview.getResponse().getContentAsString());
             var data = JSON.readTree(preview.getResponse().getContentAsString()).get("data");
             assertEquals("FREE", data.get("billingMode").asString());
             assertFalse(data.has("target"));
@@ -92,7 +92,7 @@ public class ToolSubmissionHttpTest {
             var body = r.body().substring(0, r.body().length() - 1) + ",\"expectedPlanDigest\":\"" + data.get("planDigest").asString() + "\"}";
             var first = r.postTo("invokeTool", body, "same");
             var replay = r.postTo("invokeTool", body, "same");
-            assertEquals(first.getResponse().getContentAsString(), 202, first.getResponse().getStatus());
+            assertEquals(202, first.getResponse().getStatus(), first.getResponse().getContentAsString());
             assertEquals(202, replay.getResponse().getStatus());
             assertEquals(JSON.readTree(first.getResponse().getContentAsString()).get("data"), JSON.readTree(replay.getResponse().getContentAsString()).get("data"));
             assertEquals(1, r.f.count("arte_ai_invocation"));
@@ -124,7 +124,7 @@ public class ToolSubmissionHttpTest {
             var submit = previewBody.substring(0, previewBody.length() - 1) + ",\"expectedPlanDigest\":\"" + digest + "\"}";
             r.authorizationDelay = Duration.ofMillis(1200);
             var result = r.postTo("invokeTool", submit, "deadline");
-            assertEquals(result.getResponse().getContentAsString(), 504, result.getResponse().getStatus());
+            assertEquals(504, result.getResponse().getStatus(), result.getResponse().getContentAsString());
             assertEquals(0, r.f.count("arte_ai_invocation"));
         }
     }

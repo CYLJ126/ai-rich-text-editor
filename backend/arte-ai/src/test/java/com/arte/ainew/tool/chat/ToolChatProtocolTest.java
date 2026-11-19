@@ -17,7 +17,7 @@ import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 受控供应商帧；验证协议与固定材料，不访问数据库、网络或业务工具。

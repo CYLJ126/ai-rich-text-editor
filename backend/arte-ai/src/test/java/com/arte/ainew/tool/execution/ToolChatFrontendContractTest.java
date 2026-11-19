@@ -4,9 +4,9 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.tool.chat.ToolChatQueryService;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.tool.ToolChatRun;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 前端重新生成的服务端安全边界，使用真实同库受理及固定工具集合。

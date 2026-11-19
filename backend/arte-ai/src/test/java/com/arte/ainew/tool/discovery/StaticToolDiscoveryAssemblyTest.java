@@ -7,7 +7,7 @@ import com.arte.ainew.config.NewAiToolProperties;
 import com.arte.ainew.spi.adapter.BusinessToolAdapter;
 import com.arte.ainew.spi.adapter.StaticToolDefinitionSource;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.adapter;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.fixture;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * TOOL 独立开关、严格属性、显式登记、启动零副作用及资源释放。

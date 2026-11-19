@@ -4,7 +4,7 @@ import com.arte.ainew.pojo.tool.ToolAdmissionInput;
 import com.arte.ainew.serialization.ToolAdmissionDigests;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -13,7 +13,7 @@ import java.time.Duration;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 独立受理的意图与部署契约，独立于运行身份、当前选版及模型预算。

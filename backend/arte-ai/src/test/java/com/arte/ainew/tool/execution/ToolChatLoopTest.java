@@ -36,7 +36,7 @@ import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Flux;
@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 H2 受理、Run／Invocation Worker 和本地业务网关；模型以固定流代替，不访问供应商或业务库。
@@ -441,7 +441,7 @@ public class ToolChatLoopTest {
             assertEquals(0, r.count("arte_ai_tool_chat_run"));
             var accepted = commands.send(intent, preview.confirmation(), com.arte.ainew.pojo.entry.ChatCommands.Confirmation.ONCE,
                     "public-run", r.session, r.context).block(WAIT);
-            assertEquals(accepted.toString(), com.arte.ainew.pojo.entry.ChatCommands.State.ACCEPTED, accepted.state());
+            assertEquals(com.arte.ainew.pojo.entry.ChatCommands.State.ACCEPTED, accepted.state(), accepted.toString());
             assertEquals(accepted, commands.continueSend(r.conversation, "public-run", r.session, r.context).block(WAIT));
             assertEquals(source, r.runs.snapshot(r.f.owner, accepted.executionId()).block(WAIT).initialContext().assistant());
             assertEquals(1, r.count("arte_ai_turn"));
@@ -454,7 +454,7 @@ public class ToolChatLoopTest {
                 r.dispatch();
             }
             var run = r.runs.find(r.f.owner, accepted.executionId()).block(WAIT);
-            assertEquals(run.toString(), ToolChatRun.State.SUCCEEDED, run.state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, run.state(), run.toString());
             assertEquals(2, r.modelCalls.get());
             assertEquals(1, r.f.invocations.get());
             assertTrue(r.sent.stream().allMatch(request -> request.messages().getFirst().content()
@@ -487,7 +487,7 @@ public class ToolChatLoopTest {
             r.until(run -> run.state() == ToolChatRun.State.WAITING_TOOL);
             r.restart();
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertEquals(2, r.modelCalls.get());
             assertEquals(1, r.f.invocations.get());
             var query = new com.arte.ainew.application.tool.chat.ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads);
@@ -524,7 +524,7 @@ public class ToolChatLoopTest {
             var id = r.run().checkpoint().children().getFirst();
             r.restart();
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertEquals(2, r.modelCalls.get());
             assertEquals(1, r.f.invocations.get());
             assertEquals(3, r.count("arte_ai_invocation"));
@@ -647,7 +647,7 @@ public class ToolChatLoopTest {
             // Run 仍展示审批等待时，已批准的原子调用也能由统一派发器取得资格。
             r.dispatch();
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertEquals(1, r.f.invocations.get());
             assertEquals(3, r.count("arte_ai_invocation"));
         }
@@ -704,7 +704,7 @@ public class ToolChatLoopTest {
             r.tick(); // 已受理但未执行，不能再占第二个名额。
             assertEquals(2, r.count("arte_ai_invocation"));
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertEquals(3, r.f.invocations.get());
             assertEquals(2, r.modelCalls.get());
             assertEquals(3, r.sent.getLast().messages().stream().filter(m -> m.role() == ChatMessage.Role.TOOL).count());
@@ -729,7 +729,7 @@ public class ToolChatLoopTest {
             r.providerUsage = new Usage(Usage.Basis.PROVIDER_REPORTED, 100000L, 1000L, 101000L);
             r.submit();
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertTrue(r.runs.budgets(r.f.owner, "run").block(WAIT).getFirst().blocked());
             assertEquals(1, r.modelCalls.get());
         }
@@ -799,7 +799,7 @@ public class ToolChatLoopTest {
                     "trusted-test-receipt", "a".repeat(64), result);
             assertTrue(outcomes.finish(claim, evidence, "CONFIRMED", false).block(WAIT));
             r.until(run -> run.state().terminal());
-            assertEquals(r.run().toString(), ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             assertEquals(1, r.f.invocations.get());
             assertEquals(2, r.modelCalls.get());
         }

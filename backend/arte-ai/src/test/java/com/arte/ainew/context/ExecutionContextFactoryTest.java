@@ -3,8 +3,8 @@ package com.arte.ainew.context;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
-import org.junit.After;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -25,14 +25,14 @@ import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ExecutionContextFactoryTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-04T00:00:00Z"), ZoneOffset.UTC);
     private final ExecutionContextRequest request = new ExecutionContextRequest(
             "tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), null, null, null, "request-key");
 
-    @After
+    @AfterEach
     public void clearSecurity() {
         SecurityContextHolder.clearContext();
     }

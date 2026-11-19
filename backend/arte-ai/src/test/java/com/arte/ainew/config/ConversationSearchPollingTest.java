@@ -2,11 +2,11 @@ package com.arte.ainew.config;
 
 import com.arte.ainew.application.search.ConversationSearchSyncWorker.Polling;
 import com.arte.ainew.application.search.ConversationSearchSyncWorker.TickResult;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class ConversationSearchPollingTest {
     private final NewAiSearchProperties.Sync config = new NewAiSearchProperties.Sync(null, null, null, null, null, null, null, null, null);

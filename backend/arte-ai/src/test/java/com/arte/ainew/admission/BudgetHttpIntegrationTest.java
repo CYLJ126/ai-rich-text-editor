@@ -22,9 +22,9 @@ import com.arte.ainew.web.request.BudgetRequests;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.env.MapPropertySource;
@@ -49,7 +49,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -70,7 +70,7 @@ public class BudgetHttpIntegrationTest {
     private LocalValidatorFactoryBean validator;
     private MockMvc mvc;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -94,7 +94,7 @@ public class BudgetHttpIntegrationTest {
                 .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         validator.close();
@@ -123,7 +123,7 @@ public class BudgetHttpIntegrationTest {
             result.getAsyncResult(5000);
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return json.readTree(result.getResponse().getContentAsString());
     }
 

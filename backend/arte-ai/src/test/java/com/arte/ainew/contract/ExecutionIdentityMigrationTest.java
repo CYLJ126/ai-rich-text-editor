@@ -17,7 +17,7 @@ import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 迁移前固定样本验证执行身份、归属、编码与幂等键，禁止用当前实现重建预期样本。

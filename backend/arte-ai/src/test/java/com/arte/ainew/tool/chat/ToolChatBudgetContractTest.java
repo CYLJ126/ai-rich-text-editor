@@ -5,7 +5,7 @@ import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ainew.serialization.ToolChatRunDigests;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -15,7 +15,7 @@ import java.util.Collections;
 import java.util.Currency;
 import java.util.List;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ToolChatBudgetContractTest {
 

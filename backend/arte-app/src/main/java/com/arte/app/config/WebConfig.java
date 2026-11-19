@@ -3,16 +3,10 @@ package com.arte.app.config;
 import com.arte.app.config.bean.LoginProperties;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.web.interceptor.ValidateInterceptor;
-import com.arte.core.serialize.SerializerFactory;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.Redisson;
-import org.redisson.api.RedissonClient;
-import org.redisson.codec.JsonJackson3Codec;
-import org.redisson.config.Config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.converter.*;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
@@ -22,7 +16,6 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -32,12 +25,14 @@ import java.nio.charset.StandardCharsets;
  * @since 2024/7/12 10:57
  */
 @Slf4j
-@Configuration
-@ComponentScan("com.arte.core")
+@Configuration(proxyBeanMethods = false)
 public class WebConfig implements WebMvcConfigurer {
 
     @Resource
     private ValidateInterceptor validateInterceptor;
+
+    @Resource
+    private JsonMapper objectMapper;
 
     @Bean
     @ConfigurationProperties(prefix = "login")
@@ -57,19 +52,6 @@ public class WebConfig implements WebMvcConfigurer {
         return new BCryptPasswordEncoder();
     }
 
-    @Bean
-    public JsonMapper objectMapper() {
-        return SerializerFactory.buildJsonMapperWithoutTypeProperty();
-    }
-
-    @Bean
-    public RedissonClient redissonClient() throws IOException {
-        Config config = Config.fromYAML(WebConfig.class.getResource("/redisson.yml"));
-        JsonJackson3Codec codec = new JsonJackson3Codec(SerializerFactory.buildJsonMapperWithTypeProperty());
-        config.setCodec(codec);
-        return Redisson.create(config);
-    }
-
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         // 权限校验 目前只为adminController服务
@@ -86,7 +68,7 @@ public class WebConfig implements WebMvcConfigurer {
         builder.addCustomConverter(new ResourceHttpMessageConverter());
         builder.addCustomConverter(new FormHttpMessageConverter());
         // Jackson3 放最后做兜底 JSON 序列化
-        builder.addCustomConverter(new JacksonJsonHttpMessageConverter(objectMapper()));
+        builder.addCustomConverter(new JacksonJsonHttpMessageConverter(objectMapper));
     }
 
 }

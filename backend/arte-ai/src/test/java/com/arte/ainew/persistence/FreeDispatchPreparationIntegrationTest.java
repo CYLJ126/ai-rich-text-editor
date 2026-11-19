@@ -17,9 +17,9 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -36,7 +36,7 @@ import java.util.concurrent.Executors;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.spi.persistence.DispatchPreparationStore.BillingMode.FREE;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 无预算账户的隔离数据库验证 FREE 原子派发；直接使用内部存储，不提前开放 TOOL 受理或执行。
@@ -54,7 +54,7 @@ public class FreeDispatchPreparationIntegrationTest {
     private Invocation invocation;
     private OutboxMessage claim;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID()
@@ -68,7 +68,7 @@ public class FreeDispatchPreparationIntegrationTest {
         claim = claim();
     }
 
-    @After
+    @AfterEach
     public void close() {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

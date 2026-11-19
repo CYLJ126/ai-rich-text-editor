@@ -2,7 +2,7 @@ package com.arte.ainew.admission;
 
 import com.arte.ainew.config.HttpRuntimeOptions;
 import com.arte.ainew.config.NewAiHttpProperties;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -12,8 +12,8 @@ import org.springframework.core.env.MapPropertySource;
 import java.time.Duration;
 import java.util.Map;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 验证三类 HTTP 参数的独立绑定、缺省值及资源边界，无数据库或网络依赖。

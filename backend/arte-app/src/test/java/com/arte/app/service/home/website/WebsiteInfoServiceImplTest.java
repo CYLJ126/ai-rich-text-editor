@@ -1,37 +1,41 @@
 package com.arte.app.service.home.website;
 
-import cn.hutool.core.date.DatePattern;
-import cn.hutool.core.date.DateUtil;
-import cn.hutool.core.io.FileUtil;
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
-import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.enums.HttpRequestTypeEnum;
-import lombok.extern.slf4j.Slf4j;
-import org.junit.Test;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
 
-import java.util.Date;
+import java.net.InetSocketAddress;
+import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * @author zhangsc
- * @since 2026/6/4 15:05
- */
-@Slf4j
-public class WebsiteInfoServiceImplTest {
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class WebsiteInfoServiceImplTest {
 
     @Test
-    public void testLogoGetter() {
-        String logoUrl = "https://static.segmentfault.com/main_site_next/prod/_next/static/media/logo-b.1ef53c6e.svg";
-        WebsiteInfoDto websiteInfo = new WebsiteInfoDto();
-        websiteInfo.setLogoUrl(logoUrl);
-        websiteInfo.setRequestType(HttpRequestTypeEnum.GET);
-        websiteInfo.setRequestHeaders("referer||https://segmentfault.com/");
-        HttpRequest httpRequest = NewsListFetcher.buildHttpRequest(HttpRequestTypeEnum.GET, logoUrl, websiteInfo.getRequestHeaders(), "", false, "", 7890, 6000);
-        try (HttpResponse response = httpRequest.execute()) {
-            byte[] imageBytes = response.bodyBytes();
-            FileUtil.writeBytes(imageBytes, "d:/" + DateUtil.format(new Date(), DatePattern.PURE_DATETIME_FORMAT));
-        } catch (Exception e) {
-            log.error("获取网站 logo 失败", e);
+    void sendsLogoRequestHeadersAndReadsBinaryResponse() throws Exception {
+        byte[] image = {0, 1, 2, 3};
+        var receivedReferer = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/logo", exchange -> {
+            try (exchange) {
+                receivedReferer.set(exchange.getRequestHeaders().getFirst("Referer"));
+                exchange.sendResponseHeaders(200, image.length);
+                exchange.getResponseBody().write(image);
+            }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/logo";
+            var request = NewsListFetcher.buildHttpRequest(HttpRequestTypeEnum.GET, url,
+                    "referer||https://example.com/", "", false, "", 0, 1000);
+            try (var response = request.execute()) {
+                assertEquals(200, response.getStatus());
+                assertArrayEquals(image, response.bodyBytes());
+                assertEquals("https://example.com/", receivedReferer.get());
+            }
+        } finally {
+            server.stop(0);
         }
     }
 }

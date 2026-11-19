@@ -28,9 +28,9 @@ import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiConfigurationController;
 import com.arte.ainew.web.request.ConfigurationRequests;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.env.MapPropertySource;
@@ -53,7 +53,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -76,7 +76,7 @@ public class ConfigurationHttpIntegrationTest {
     private TestControlCatalog catalog;
     private ExecutionContextFactory factory;
 
-    @Before
+    @BeforeEach
     public void setup() {
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
@@ -89,7 +89,7 @@ public class ConfigurationHttpIntegrationTest {
         login("alice");
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         validator.close();
@@ -165,7 +165,7 @@ public class ConfigurationHttpIntegrationTest {
             result.getAsyncResult(5000);
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return json.readTree(result.getResponse().getContentAsString());
     }
 
@@ -198,7 +198,7 @@ public class ConfigurationHttpIntegrationTest {
         assertEquals(60, option.path("defaults").path("timeoutSeconds").asLong());
         var body = values.toString();
         for (var secret : List.of("example.invalid", "test-credential", "credential", "connection", "grant", "owner", "rate", "release-v1")) {
-            assertFalse(body, body.contains(secret));
+            assertFalse(body.contains(secret), body);
         }
         login("bob");
         assertEquals(json.valueToTree(List.of("bob-budget")), options().get(0).path("budgetRefs"));

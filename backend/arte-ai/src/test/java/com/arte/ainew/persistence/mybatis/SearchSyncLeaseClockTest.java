@@ -3,9 +3,9 @@ package com.arte.ainew.persistence.mybatis;
 import com.arte.ainew.config.NewAiSearchProperties;
 import com.arte.ainew.pojo.search.SearchSync.*;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -24,7 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 用受控的旧 SQL 时钟采样和单调耗时模拟锁等待，不用 H2 的时钟行为冒充 MySQL。
@@ -39,7 +39,7 @@ public class SearchSyncLeaseClockTest {
     private MybatisConversationSearchSyncStore store;
     private Lease lease;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var raw = new JdbcDataSource();
         raw.setURL("jdbc:h2:mem:lease-clock-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
@@ -55,7 +55,7 @@ public class SearchSyncLeaseClockTest {
         dataSource.sql.clear();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         jdbc.execute("DROP ALL OBJECTS");
     }
@@ -97,7 +97,7 @@ public class SearchSyncLeaseClockTest {
         dataSource.sample.set(before - 10000);
         store.renew(lease, Duration.ofSeconds(60));
         long until = jdbc.queryForObject("SELECT lease_until FROM arte_ai_search_generation WHERE generation=?", Long.class, G);
-        assertTrue("Renewal must use the current write statement's database clock", until >= before + 60000);
+        assertTrue(until >= before + 60000, "Renewal must use the current write statement's database clock");
     }
 
     @Test

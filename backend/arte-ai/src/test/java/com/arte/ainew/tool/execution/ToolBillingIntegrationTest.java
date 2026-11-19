@@ -10,7 +10,7 @@ import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -18,7 +18,7 @@ import java.util.Currency;
 import java.util.List;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 H2 目录、受理、Worker、账户及结算；账单来自受信测试适配器，不访问收费供应商。

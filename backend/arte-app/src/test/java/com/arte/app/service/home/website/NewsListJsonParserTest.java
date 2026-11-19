@@ -4,16 +4,15 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.io.IoUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.core.util.ReflectUtil;
-import com.arte.app.pojo.home.website.FieldMapping;
 import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.enums.HttpRequestTypeEnum;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.serialize.SerializerFactory;
 import lombok.extern.slf4j.Slf4j;
-import org.junit.Assert;
-import org.junit.Test;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -26,7 +25,6 @@ import java.util.List;
  * @since 2025/4/10 14:18
  */
 @Slf4j
-@SpringBootTest()
 public class NewsListJsonParserTest {
 
     private final ObjectMapper objectMapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
@@ -46,11 +44,7 @@ public class NewsListJsonParserTest {
         websiteInfo.setConditionPath("/code");
         websiteInfo.setConditionValue("200");
         websiteInfo.setDataPath("/data/www-info-list-new/info/list");
-        websiteInfo.setFieldMappings(List.of(
-                new FieldMapping("/itemId", "id"),
-                new FieldMapping("/title", "title"),
-                new FieldMapping("/url", "url")
-        ));
+        websiteInfo.setFieldMapping("itemId||id,title||title,url||url");
 
         String content = getContent("csdn.json");
 
@@ -58,9 +52,9 @@ public class NewsListJsonParserTest {
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> news = parser.parseJson(content, websiteInfo);
 
-        Assert.assertEquals(2, news.size());
-        Assert.assertEquals("146926489", news.get(0).getId());
-        Assert.assertEquals("146926507", news.get(1).getId());
+        Assertions.assertEquals(2, news.size());
+        Assertions.assertEquals("146926489", news.get(0).getId());
+        Assertions.assertEquals("146926507", news.get(1).getId());
     }
 
     @Test
@@ -68,22 +62,21 @@ public class NewsListJsonParserTest {
         WebsiteInfoDto websiteInfo = new WebsiteInfoDto();
         websiteInfo.setProxy(Boolean.FALSE);
         websiteInfo.setDataPath("");
-        websiteInfo.setFieldMappings(List.of(
-                new FieldMapping("/id", "id")
-        ));
+        websiteInfo.setFieldMapping("id||id");
 
         String content = getContent("moTianLun.json");
 
         NewsListJsonParser parser = new NewsListJsonParser();
+        ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> news = parser.parseJson(content, websiteInfo);
 
-        Assert.assertEquals(2, news.size());
-        Assert.assertEquals("1902901654186373120", news.get(0).getId());
-        Assert.assertEquals("1906964860232024064", news.get(1).getId());
+        Assertions.assertEquals(2, news.size());
+        Assertions.assertEquals("1902901654186373120", news.get(0).getId());
+        Assertions.assertEquals("1906964860232024064", news.get(1).getId());
     }
 
     @Test
-    public void analyzeJuejin() {
+    public void analyzeJuejin() throws IOException {
         WebsiteInfoDto websiteInfo = new WebsiteInfoDto();
         websiteInfo.setProxy(Boolean.FALSE);
         websiteInfo.setRequestType(HttpRequestTypeEnum.POST);
@@ -95,12 +88,13 @@ public class NewsListJsonParserTest {
         websiteInfo.setInformationUrl("https://api.juejin.cn/recommend_api/v1/article/recommend_all_feed?aid=2608&uuid=&spider=0");
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
-        List<NewsVo> list = parser.parseNews(websiteInfo);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        List<NewsVo> list = parser.parseJson(getContent("juejin.json"), websiteInfo);
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 中国电子银行网 首页 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse6() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -115,11 +109,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 中国外汇交易中心
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse7() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -132,11 +127,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 金管局 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse8() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -151,11 +147,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 金管局 统计信息 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse9() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -170,11 +167,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 掘金 AICoding 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse10() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -190,11 +188,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 掘金 AI 刷题 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse11() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -210,11 +209,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 百度开发者中心 人工智能 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void pars12() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setProxy(Boolean.FALSE);
@@ -229,11 +229,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // CSDN 人工智能 完成
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse13() {
         WebsiteInfoDto websiteInfo = new WebsiteInfoDto();
         websiteInfo.setConditionPath("/code");
@@ -247,7 +248,7 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(websiteInfo);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 未央网 推荐 TODO
@@ -262,12 +263,13 @@ public class NewsListJsonParserTest {
         config.mapFields();
         NewsListJsonParser parser = new NewsListJsonParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }*/
 
     // 财联社 头条 https://www.cls.cn/v3/depth/home/assembled/1000?app=CailianpressWeb&os=web&sv=8.7.9&sign=b02d8f7bc4c45eeb3e86904203597da2
     // TODO TOP3 没有取到，在不同节点
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse14() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setConditionPath("/errno");
@@ -282,11 +284,12 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // TODO 证券时报网 快讯 https://stcn.com/article/list.html?type=kx
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse15() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setConditionPath("/state");
@@ -306,12 +309,13 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
 
     // oschina 博客
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse16() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setInformationUrl("https://apiv1.oschina.net/oschinapi/home/blogTime?pageNum=1&pageSize=30&tag=0");
@@ -325,12 +329,13 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
     }
 
     // oschina 博客
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse17() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setInformationUrl("https://apiv1.oschina.net/oschinapi/home/blogHot?pageNum=1&pageSize=30&tag=4");
@@ -344,12 +349,13 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
     }
 
     // 中国政府网 最新政策
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse18() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setInformationUrl("https://www.gov.cn/zhengce/zuixin/ZUIXINZHENGCE.json");
@@ -361,12 +367,13 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
     }
 
     // 中国政府网 政策解读
     @Test
+    @EnabledIfSystemProperty(named = "arte.test.live-news", matches = "true")
     public void parse19() {
         WebsiteInfoDto config = new WebsiteInfoDto();
         config.setInformationUrl("https://www.gov.cn/zhengce/jiedu/ZCJD_QZ.json");
@@ -378,7 +385,7 @@ public class NewsListJsonParserTest {
         NewsListJsonParser parser = new NewsListJsonParser();
         ReflectUtil.setFieldValue(parser, "objectMapper", objectMapper);
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
-        Assert.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertFalse(CharSequenceUtil.isAllBlank(list.getFirst().getTitle(), list.getFirst().getSummary()));
     }
 }

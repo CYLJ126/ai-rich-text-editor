@@ -8,9 +8,9 @@ import com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.spi.adapter.StaticToolDefinitionSource;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.ainew.application.tool.discovery.StaticToolDiscovery.Code.*;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 临时 H2 的真实 MyBatis 事务验证；不连接配置中的业务数据库。
@@ -40,7 +40,7 @@ public class StaticToolDiscoveryPersistenceTest {
     private JdbcTemplate jdbc;
     private MybatisToolCatalogStore store;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -50,7 +50,7 @@ public class StaticToolDiscoveryPersistenceTest {
         store = new MybatisToolCatalogStore(dataSource, new JacksonExecutionRecordCodec(), scheduler, Clock.systemUTC());
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

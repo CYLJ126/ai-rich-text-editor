@@ -20,9 +20,9 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -42,7 +42,7 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.pojo.tool.ToolRelease.State.*;
 import static com.arte.ainew.pojo.tool.ToolReleaseCommand.Action.*;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 临时 H2 与真实 MyBatis 事务，验证生命周期、预检、兼容边、防重及审计回滚；不实际执行工具。
@@ -77,7 +77,7 @@ public class ToolReleaseTest {
     private MybatisToolCatalogStore catalog;
     private MybatisToolReleaseStore first, second;
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -94,7 +94,7 @@ public class ToolReleaseTest {
         second = new MybatisToolReleaseStore(dataSource, codec, scheduler, clock);
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

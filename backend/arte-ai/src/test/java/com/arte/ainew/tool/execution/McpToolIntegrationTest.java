@@ -19,7 +19,7 @@ import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.spi.adapter.HttpToolAdapter;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 回环 MCP＋H2 真受理／派发；不访问真实 MCP 或业务数据库。
@@ -187,7 +187,7 @@ public class McpToolIntegrationTest {
                 assertTrue(r.methods.isEmpty()); // 共用旧入口拒绝后，正式远端入口仍可完成握手与调用。
                 return f.gateway.invoke(call);
             })).pollOnce().block(WAIT);
-            assertEquals(String.valueOf(f.invocation("one").error()) + r.methods, Invocation.State.SUCCEEDED, f.invocation("one").state());
+            assertEquals(Invocation.State.SUCCEEDED, f.invocation("one").state(), String.valueOf(f.invocation("one").error()) + r.methods);
             assertEquals(List.of("initialize", "notifications/initialized", "tools/list", "tools/call"), r.methods);
             assertEquals(1, r.calls.get());
             assertEquals(1, r.deletes.get());
@@ -207,7 +207,7 @@ public class McpToolIntegrationTest {
                 r.type.set(type);
                 f.submit("one");
                 f.worker(f.dispatcher).pollOnce().block(WAIT);
-                assertEquals(String.valueOf(f.invocation("one").error()) + r.methods, Invocation.State.SUCCEEDED, f.invocation("one").state());
+                assertEquals(Invocation.State.SUCCEEDED, f.invocation("one").state(), String.valueOf(f.invocation("one").error()) + r.methods);
                 assertEquals(1, r.calls.get());
                 assertEquals(0, r.deletes.get());
             }
@@ -220,8 +220,8 @@ public class McpToolIntegrationTest {
                 r.fault.set(fault);
                 f.submit("one");
                 f.worker(f.dispatcher).pollOnce().block(WAIT);
-                assertEquals(fault, Invocation.State.FAILED, f.invocation("one").state());
-                assertEquals(fault, 0, r.calls.get());
+                assertEquals(Invocation.State.FAILED, f.invocation("one").state(), fault);
+                assertEquals(0, r.calls.get(), fault);
                 assertFalse(f.codec.encode(new InvocationResult.Tool(HttpToolIntegrationTest.result(f, "one"))).contains("private-"));
             }
     }
@@ -237,7 +237,7 @@ public class McpToolIntegrationTest {
                     try (var f = new ToolExecutionFixture(r.adapter)) {
                         f.submit("one");
                         f.worker(f.dispatcher).pollOnce().block(WAIT);
-                        assertEquals(type + "/" + fault, Invocation.State.SUCCEEDED, f.invocation("one").state());
+                        assertEquals(Invocation.State.SUCCEEDED, f.invocation("one").state(), type + "/" + fault);
                         assertEquals(object("status", text("UP")), HttpToolIntegrationTest.result(f, "one").output());
                         assertEquals(1, r.calls.get());
                         assertEquals(1, r.deletes.get());
@@ -255,8 +255,8 @@ public class McpToolIntegrationTest {
                 try (var f = new ToolExecutionFixture(r.adapter)) {
                     f.submit("one");
                     f.worker(f.dispatcher).pollOnce().block(WAIT);
-                    assertEquals(fault, Invocation.State.FAILED, f.invocation("one").state());
-                    assertEquals(fault, 0, r.calls.get());
+                    assertEquals(Invocation.State.FAILED, f.invocation("one").state(), fault);
+                    assertEquals(0, r.calls.get(), fault);
                 }
             }
     }
@@ -286,7 +286,7 @@ public class McpToolIntegrationTest {
                 try (var f = new ToolExecutionFixture(r.adapter)) {
                     f.submit("one");
                     f.worker(f.dispatcher).pollOnce().block(WAIT);
-                    assertEquals(fault, Invocation.State.FAILED, f.invocation("one").state());
+                    assertEquals(Invocation.State.FAILED, f.invocation("one").state(), fault);
                     assertEquals(1, r.calls.get());
                     assertEquals(ExecutionError.SideEffect.NONE, HttpToolIntegrationTest.result(f, "one").sideEffect());
                 }
@@ -300,7 +300,7 @@ public class McpToolIntegrationTest {
                 r.fault.set(fault);
                 f.submit("one");
                 f.worker(f.dispatcher).pollOnce().block(WAIT);
-                assertEquals(fault, Invocation.State.FAILED, f.invocation("one").state());
+                assertEquals(Invocation.State.FAILED, f.invocation("one").state(), fault);
                 assertEquals(1, r.calls.get());
                 assertEquals(ExecutionError.SideEffect.NONE, HttpToolIntegrationTest.result(f, "one").sideEffect());
             }
@@ -439,7 +439,7 @@ public class McpToolIntegrationTest {
                 if (fault.equals("events")) r.type.set("text/event-stream");
                 f.submit("one");
                 f.worker(f.dispatcher).pollOnce().block(WAIT);
-                assertEquals(fault, Invocation.State.FAILED, f.invocation("one").state());
+                assertEquals(Invocation.State.FAILED, f.invocation("one").state(), fault);
                 assertEquals(0, r.calls.get());
             }
     }

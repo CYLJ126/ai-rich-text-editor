@@ -11,13 +11,13 @@ import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 校验目标事实、旧构造器兼容和调用信封边界，不装配工具执行器。

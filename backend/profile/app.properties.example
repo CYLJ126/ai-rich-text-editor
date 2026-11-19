@@ -9,9 +9,6 @@ spring.datasource.druid.app.url=your-database-url-here
 spring.datasource.druid.app.username=your-database-username-here
 spring.datasource.druid.app.password=your-database-password-here
 # ======================== 另一个数据库连接池配置（暂无用处，可扩展多数据源），见 com.arte.app.config.DataSourceConfig ========================
-spring.datasource.druid.chlorophyll.url=your-database-url-here
-spring.datasource.druid.chlorophyll.username=your-database-username-here
-spring.datasource.druid.chlorophyll.password=your-database-password-here
 # ======================== Elasticsearch 配置 ========================
 elasticsearch.uris=your-elasticsearch-uris-here
 elasticsearch.username=your-elasticsearch-username-here

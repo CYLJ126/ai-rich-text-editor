@@ -9,7 +9,7 @@ import com.arte.ainew.serialization.ToolAdmissionDigests;
 import com.arte.ainew.web.response.InvocationResultResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 预览零写入、相对方案确认及重放；复用真实 H2／MyBatis 受理事务。

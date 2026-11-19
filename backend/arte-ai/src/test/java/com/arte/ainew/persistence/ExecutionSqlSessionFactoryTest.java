@@ -9,9 +9,9 @@ import com.arte.ainew.persistence.mybatis.mapper.SystemMapper;
 import org.apache.ibatis.session.ExecutorType;
 import org.apache.ibatis.session.LocalCacheScope;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.core.io.ClassPathResource;
@@ -28,17 +28,23 @@ import java.sql.Connection;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证独立工厂的插件隔离、缓存策略以及 Spring 管理的跨 Mapper 事务。 */
 public class ExecutionSqlSessionFactoryTest {
     private JdbcDataSource dataSource;
-    @Before public void setup() {
+
+    @BeforeEach
+    public void setup() {
         dataSource=new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
     }
-    @After public void cleanup() { new JdbcTemplate(dataSource).execute("DROP ALL OBJECTS"); }
+
+    @AfterEach
+    public void cleanup() {
+        new JdbcTemplate(dataSource).execute("DROP ALL OBJECTS");
+    }
 
     @Test public void constructingPersistenceDoesNotAccessDatabaseOrExecuteDdl() {
         var guarded = new DelegatingDataSource(dataSource) {

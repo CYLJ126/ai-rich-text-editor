@@ -7,7 +7,7 @@ import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.pojo.tool.ToolRiskProfile;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -20,7 +20,7 @@ import java.util.*;
 import static com.arte.ainew.pojo.control.CapabilityDescriptor.Feature.*;
 import static com.arte.ainew.pojo.control.CapabilityDescriptor.SideEffect.*;
 import static com.arte.ainew.pojo.tool.ToolExecutionPolicy.ApprovalMode.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * S1-01：验证定义身份、不可变快照和跨风险／策略约束，不启动应用、数据库或工具。

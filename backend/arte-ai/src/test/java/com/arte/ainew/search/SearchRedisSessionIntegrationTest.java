@@ -6,10 +6,10 @@ import com.arte.ainew.infrastructure.search.RedisConversationSearchSessions;
 import com.arte.ainew.pojo.search.SearchSession;
 import com.arte.ainew.spi.search.ConversationSearchIndex.Pit;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -24,7 +24,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchRedisSessionIntegrationTest {
     RedissonClient redis;
@@ -33,10 +33,10 @@ public class SearchRedisSessionIntegrationTest {
     NewAiSearchProperties properties;
     static final Duration WAIT = Duration.ofSeconds(2);
 
-    @Before
+    @BeforeEach
     public void setup() {
         String url = System.getenv("ARTE_SEARCH_IT_REDIS_URL");
-        Assume.assumeTrue(url != null);
+        Assumptions.assumeTrue(url != null);
         var config = new Config();
         config.setThreads(2).setNettyThreads(2);
         var server = config.useSingleServer().setAddress(url);
@@ -48,7 +48,7 @@ public class SearchRedisSessionIntegrationTest {
         sessions = new RedisConversationSearchSessions(redis, properties);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         if (redis != null) {
             try {

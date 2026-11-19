@@ -4,8 +4,8 @@ import cn.hutool.core.collection.CollUtil;
 import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.enums.HttpRequestTypeEnum;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
@@ -41,7 +41,7 @@ public class NewsListStringParserTest {
         config.setRequestType(HttpRequestTypeEnum.GET);
         NewsListStringParser parser = new NewsListStringParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 36氪 财经 https://36kr.com/information/ccs
@@ -65,7 +65,7 @@ public class NewsListStringParserTest {
         config.setProxy(Boolean.FALSE);
         NewsListStringParser parser = new NewsListStringParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 
     // 36氪 浙江 https://36kr.com/local/zhejiang
@@ -84,6 +84,6 @@ public class NewsListStringParserTest {
         config.setProxy(Boolean.FALSE);
         NewsListStringParser parser = new NewsListStringParser();
         List<NewsVo> list = parser.parseNews(config);
-        Assert.assertTrue(CollUtil.isNotEmpty(list));
+        Assertions.assertTrue(CollUtil.isNotEmpty(list));
     }
 }

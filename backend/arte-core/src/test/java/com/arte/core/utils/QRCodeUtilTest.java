@@ -1,20 +1,28 @@
 package com.arte.core.utils;
 
-import org.junit.Assert;
-import org.junit.Test;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
-@SpringBootTest
-public class QRCodeUtilTest {
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class QRCodeUtilTest {
+
+    @TempDir
+    Path temporaryFolder;
 
     @Test
-    public void generateQRCode() throws Exception {
-        String logoPath = "D:\\temp\\Snipaste_2025-05-27_17-50-08.png";
-        String codePath = "D:\\temp\\QrCode.png";
-        String content = "https://www.baidu.com";
-        QRCodeUtil.generateQrCode(new File(logoPath), new File(codePath), content);
-        Assert.assertTrue(new File(codePath).exists());
+    void generateQRCode() throws Exception {
+        var logo = temporaryFolder.resolve("logo.png");
+        var output = temporaryFolder.resolve("qr.png");
+        assertTrue(ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB), "png", logo.toFile()));
+
+        QRCodeUtil.generateQrCode(logo.toFile(), output.toFile(), "https://example.com");
+
+        assertTrue(Files.size(output) > 0);
     }
 }

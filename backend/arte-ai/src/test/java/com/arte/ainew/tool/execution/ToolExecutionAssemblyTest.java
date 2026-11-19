@@ -14,7 +14,7 @@ import com.arte.ainew.spi.auth.ToolAdmissionAccess;
 import com.arte.ainew.spi.auth.ToolExecutionAccess;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.gateway.ToolGateway;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.fixture;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * TOOL 可独立于模型定义／网关装配；启动不得 SQL、发现、授权或调用业务，缺资格不能发明默认授权。

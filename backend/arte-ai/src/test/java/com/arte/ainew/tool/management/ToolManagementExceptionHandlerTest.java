@@ -8,9 +8,9 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.MethodParameter;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -24,7 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 缺失请求头给出可修正的提示；日志只保留声明名称和固定原因，不泄露请求值或正文。
@@ -32,7 +32,7 @@ import static org.junit.Assert.*;
 public class ToolManagementExceptionHandlerTest {
     private final ToolManagementExceptionHandler handler = new ToolManagementExceptionHandler();
 
-    @Before
+    @BeforeEach
     public void messages() {
         var source = new ResourceBundleMessageSource();
         source.setBasename("i18n/messages");
@@ -41,7 +41,7 @@ public class ToolManagementExceptionHandlerTest {
         MessageUtils.setMessageSource(source);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         MessageUtils.setMessageSource(null);
     }

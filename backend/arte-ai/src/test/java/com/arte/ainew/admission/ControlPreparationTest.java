@@ -13,8 +13,8 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestAuthorizations;
 import com.arte.ainew.testing.TestControlCatalog;
-import org.junit.After;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -27,8 +27,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ControlPreparationTest {
     private final Source source = new Source();
@@ -84,7 +84,7 @@ public class ControlPreparationTest {
         }
     }
 
-    @After
+    @AfterEach
     public void clear() {
         SecurityContextHolder.clearContext();
     }

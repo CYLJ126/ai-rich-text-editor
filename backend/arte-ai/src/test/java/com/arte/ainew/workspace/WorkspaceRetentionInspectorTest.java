@@ -21,16 +21,16 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 使用真实快照编码验证未知执行和资金预留，不对账、不篡改 owner。
@@ -46,7 +46,7 @@ public class WorkspaceRetentionInspectorTest {
     Scope scope = new Scope("tenant", "space");
     Instant at = Instant.parse("2026-11-10T00:00:00Z");
 
-    @Before
+    @BeforeEach
     public void setup() {
         source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
@@ -55,7 +55,7 @@ public class WorkspaceRetentionInspectorTest {
             jdbc.execute("CREATE TABLE " + table + "(id_key VARCHAR(64) PRIMARY KEY,workspace_snapshot CLOB)");
     }
 
-    @After
+    @AfterEach
     public void close() {
         jdbc.execute("DROP ALL OBJECTS");
     }

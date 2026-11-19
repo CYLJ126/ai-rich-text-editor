@@ -6,14 +6,14 @@ import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Currency;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * FREE 与既有收费命令兼容边界；不把零金额或缺失参数自动解释为免费。

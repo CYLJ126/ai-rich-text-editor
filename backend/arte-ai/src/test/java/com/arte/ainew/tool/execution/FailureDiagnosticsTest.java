@@ -20,7 +20,7 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import reactor.core.publisher.Mono;
 
@@ -30,7 +30,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 捕获真实日志事件，验证诊断字段、脱敏栈及执行语义；不连接供应商或业务库。
@@ -127,7 +127,7 @@ public class FailureDiagnosticsTest {
             var event = logs.find("protocol rejected");
             String message = rendered(event);
             for (var field : List.of("runId=run", "traceId=root-trace", "phase=WAITING_MODEL", "childIds=", "reason=STRUCTURED_OUTPUT_NOT_SUPPORTED"))
-                assertTrue(message, message.contains(field));
+                assertTrue(message.contains(field), message);
             assertFalse(message.contains("private-"));
             assertNull(event.getThrown());
             assertEquals(0, r.f.invocations.get());
@@ -147,7 +147,7 @@ public class FailureDiagnosticsTest {
             var event = logs.find("failure committed");
             String message = rendered(event);
             for (var field : List.of("code=RUN_DEADLINE_EXCEEDED", "traceId=root-trace", "previousPhase=READY_MODEL", "deadline=" + originalDeadline, "observedAt=", "remainingMs=-"))
-                assertTrue(message, message.contains(field));
+                assertTrue(message.contains(field), message);
             assertNull(event.getThrown());
             assertEquals(ToolChatRun.State.TIMED_OUT, r.run().state());
             assertEquals(0, r.modelCalls.get());

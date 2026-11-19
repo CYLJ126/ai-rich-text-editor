@@ -7,9 +7,9 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.ainew.spi.search.ConversationSearchReads;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Duration;
@@ -21,17 +21,17 @@ import java.util.concurrent.TimeUnit;
 import static com.arte.ainew.search.SearchQueryFixture.query;
 import static com.arte.ainew.search.SearchSyncFixture.AT;
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ConversationSearchServiceTest {
     private SearchQueryFixture q;
 
-    @Before
+    @BeforeEach
     public void setup() {
         q = new SearchQueryFixture();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         q.close();
     }

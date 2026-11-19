@@ -45,8 +45,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 隔离 H2 与真实目录／治理／受理事务；权限表只模拟宿主当前资格，不代表平台 RBAC 已接线。

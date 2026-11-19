@@ -1,7 +1,7 @@
 package com.arte.ainew.tool.chat;
 
 import com.arte.ainew.config.NewAiToolChatProperties;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertiesPropertySource;
@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 验证 profile 经 Maven 过滤后真实进入运行时；不创建 Worker、连接数据库或读取凭据。
@@ -59,7 +59,7 @@ public class ToolChatProfileConfigurationTest {
         var environment = runtime();
         for (var suffix : List.of("enabled", "worker-enabled", "poll-interval", "lease", "batch-size")) {
             String key = PREFIX + "." + suffix;
-            assertEquals(key, expected.getProperty(key), environment.getProperty(key));
+            assertEquals(expected.getProperty(key), environment.getProperty(key), key);
             assertFalse(environment.getRequiredProperty(key).contains("@"));
         }
         var bound = Binder.get(environment).bind(PREFIX, NewAiToolChatProperties.class).get();

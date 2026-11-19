@@ -17,10 +17,10 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync.*;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import reactor.core.scheduler.Schedulers;
@@ -34,7 +34,7 @@ import java.util.concurrent.*;
 
 import static com.arte.ainew.search.SearchSyncFixture.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 显式启用；真实 MySQL 随机数据库、ES 随机索引，finally 清理。
@@ -50,10 +50,10 @@ public class SearchSyncInfrastructureIntegrationTest {
     private ConversationSearchSyncWorker worker;
     private ConversationSearchMaintenance maintenance;
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         String jdbc = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL");
-        Assume.assumeTrue(jdbc != null && url != null);
+        Assumptions.assumeTrue(jdbc != null && url != null);
         if (!jdbc.matches("jdbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Isolated localhost MySQL admin URL required");
         admin = new DriverManagerDataSource(jdbc, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
@@ -83,7 +83,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         maintenance = new ConversationSearchMaintenance(writer, f.store, cfg, Schedulers.boundedElastic(), worker, new JdbcConversationSearchIndexLock(f.ds, cfg));
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         try {
             if (es != null && prefix != null) for (String name : List.of(prefix + "-g01", prefix + "-g02"))
@@ -298,7 +298,7 @@ public class SearchSyncInfrastructureIntegrationTest {
             lifecycle.start();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (!init.isReady()) {
-                assertTrue("initialization did not recover", System.nanoTime() < deadline);
+                assertTrue(System.nanoTime() < deadline, "initialization did not recover");
                 Thread.sleep(25);
             }
             var pit = index.open(Duration.ofSeconds(10)).block();
@@ -315,7 +315,7 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     @Test
     public void scheduledSecondRoundUsesDatabaseEpochWithoutForcingCheckpointsDue() throws Exception {
-        assertTrue("Database epoch must ignore JDBC/session timezone mismatch", Math.abs(f.store.now() - System.currentTimeMillis()) < 2500);
+        assertTrue(Math.abs(f.store.now() - System.currentTimeMillis()) < 2500, "Database epoch must ignore JDBC/session timezone mismatch");
         f.conversation("clock", "before-clock-change");
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-clock-regression");
         var lifecycle = new com.arte.ainew.config.ConversationSearchScanLifecycle(worker, properties(prefix, g), scheduler);
@@ -331,7 +331,7 @@ public class SearchSyncInfrastructureIntegrationTest {
             while (true) {
                 var result = es.get(b -> b.index(g).id(id), Map.class);
                 if ("after-clock-change".equals(result.source().get("title"))) break;
-                assertTrue("Continuous scan did not resume after its first round", System.currentTimeMillis() < deadline);
+                assertTrue(System.currentTimeMillis() < deadline, "Continuous scan did not resume after its first round");
                 Thread.sleep(100);
             }
         } finally {

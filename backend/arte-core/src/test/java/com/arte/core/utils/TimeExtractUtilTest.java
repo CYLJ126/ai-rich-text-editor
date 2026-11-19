@@ -3,16 +3,16 @@ package com.arte.core.utils;
 import cn.hutool.core.lang.Pair;
 import cn.hutool.core.util.StrUtil;
 import com.arte.core.enums.MyTimeUnit;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 public class TimeExtractUtilTest {
 
     @Test
     public void extractLineTime() {
-        // 取最后一个时间，返回内容为去除“-2h”后的剩余内容
+        // 取最后一个时间，移除“-2h”并清理首尾空白。
         String line = " #CFCA 签署相关3h需求、接口问题讨论-2h；";
         Pair<String, Double> pair = TimeExtractUtil.extractLineTime(line, MyTimeUnit.MINUTE);
-        assert StrUtil.equals(pair.getKey(), " #CFCA 签署相关3h需求、接口问题讨论；");
+        assert StrUtil.equals(pair.getKey(), "#CFCA 签署相关3h需求、接口问题讨论；");
         assert pair.getValue() == 120.0;
 
         // 时间在中间，返回内容为去除“-30min”后的剩余内容

@@ -13,9 +13,9 @@ import com.arte.ainew.web.controller.NewAiConversationController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageParam;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -57,7 +57,7 @@ public class ConversationHttpIntegrationTest {
     private MockMvc mvc;
     private LocalValidatorFactoryBean validator;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -73,7 +73,7 @@ public class ConversationHttpIntegrationTest {
         login("alice");
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         validator.close();
@@ -91,7 +91,7 @@ public class ConversationHttpIntegrationTest {
             result.getAsyncResult(5000);
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return result;
     }
 
@@ -211,9 +211,9 @@ public class ConversationHttpIntegrationTest {
             assertTrue(failure.getMessage().getFormattedMessage().contains("sqlState=" + expectedSqlState));
             var sqlFailure = events.stream().map(event -> event.getMessage().getFormattedMessage())
                     .filter(message -> message.startsWith("New AI SQL failed")).findFirst().orElseThrow();
-            assertTrue(sqlFailure, sqlFailure.contains("AdmissionMapper." + statement));
-            assertTrue(sqlFailure, sqlFailure.contains(sqlFragment));
-            assertTrue(sqlFailure, sqlFailure.contains("sqlState=" + expectedSqlState));
+            assertTrue(sqlFailure.contains("AdmissionMapper." + statement), sqlFailure);
+            assertTrue(sqlFailure.contains(sqlFragment), sqlFailure);
+            assertTrue(sqlFailure.contains("sqlState=" + expectedSqlState), sqlFailure);
             assertTrue(events.stream().anyMatch(event -> event.getMessage().getFormattedMessage().contains("AI conversation query failed, operation=listConversations, traceId=" + context.traceId())));
             var messages = events.stream().map(event -> event.getMessage().getFormattedMessage()).toList().toString();
             assertFalse(messages.contains("debug-test-secret"));

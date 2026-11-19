@@ -9,7 +9,7 @@ import com.arte.ainew.pojo.tool.ToolApprovalReceipt;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.test.scheduler.VirtualTimeScheduler;
 
@@ -17,7 +17,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 虚拟时钟验证恢复生命周期、失败后续扫及关闭开关，无真实等待或数据库。

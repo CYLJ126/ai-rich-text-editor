@@ -1,11 +1,11 @@
 package com.arte.core.utils;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.StatusEnum;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;

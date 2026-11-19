@@ -20,7 +20,7 @@ import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Proxy;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 普通文本资格、未知费用与父子执行隔离的统一判定契约；不调用外部模型。
@@ -78,7 +78,7 @@ public class ConversationExecutionPolicyTest {
             if (state == Invocation.State.WAITING_APPROVAL) continue;
             var invocation = invocation(TEXT, state, null, true, "HTTP_500");
             assertTrue(ConversationExecutionPolicy.ordinaryText(invocation, CONVERSATION, TURN));
-            assertEquals(state.name(), !state.terminal(), ConversationExecutionPolicy.blocksConversation(invocation, CONVERSATION, TURN));
+            assertEquals(!state.terminal(), ConversationExecutionPolicy.blocksConversation(invocation, CONVERSATION, TURN), state.name());
         }
         // 停止和其他未知错误使用同一资格规则，不靠取消错误码取得例外。
         assertFalse(ConversationExecutionPolicy.blocksConversation(invocation(TEXT, Invocation.State.UNKNOWN, null, true, "INVOCATION_CANCELLED"), CONVERSATION, TURN));

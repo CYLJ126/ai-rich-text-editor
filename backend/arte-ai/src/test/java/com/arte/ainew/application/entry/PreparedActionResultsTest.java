@@ -6,11 +6,11 @@ import com.arte.ainew.api.entry.WritingActionDefinition.Schema;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.ModelResult;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class PreparedActionResultsTest {
 

@@ -19,7 +19,7 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestSources;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -39,7 +39,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 装配不访问数据源、供应商或环境变量值，默认关闭及自定义凭据解析器可替换。

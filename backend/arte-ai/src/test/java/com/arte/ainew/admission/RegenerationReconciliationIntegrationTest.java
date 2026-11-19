@@ -19,9 +19,9 @@ import com.arte.ainew.testing.TestAuthorizations;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -36,7 +36,7 @@ import java.time.Instant;
 import java.util.*;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实事务、持久化输出及双实例竞争；无供应商请求。
@@ -48,7 +48,7 @@ public class RegenerationReconciliationIntegrationTest {
     private Scheduler scheduler;
     private AdmissionFixture first, second;
 
-    @Before
+    @BeforeEach
     public void setup() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -60,7 +60,7 @@ public class RegenerationReconciliationIntegrationTest {
         first.initializeBudget("alice");
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();
@@ -741,7 +741,7 @@ public class RegenerationReconciliationIntegrationTest {
             response.getAsyncResult(5000);
             response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(response)).andReturn();
         }
-        assertEquals(response.getResponse().getContentAsString(), status, response.getResponse().getStatus());
+        assertEquals(status, response.getResponse().getStatus(), response.getResponse().getContentAsString());
         return json.readTree(response.getResponse().getContentAsString());
     }
 

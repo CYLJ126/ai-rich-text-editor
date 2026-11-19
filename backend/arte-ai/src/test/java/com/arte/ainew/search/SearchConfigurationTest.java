@@ -17,7 +17,7 @@ import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.search.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -31,7 +31,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchConfigurationTest {
     private AnnotationConfigApplicationContext context(Map<String, Object> values) {

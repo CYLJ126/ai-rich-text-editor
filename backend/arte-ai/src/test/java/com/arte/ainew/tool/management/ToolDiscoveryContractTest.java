@@ -5,14 +5,14 @@ import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
 import com.arte.ainew.pojo.tool.ToolRelease;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.pojo.platform.Scope;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 发现审计的部署结构与白名单版本必须与当前管理持久化一致。

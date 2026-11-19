@@ -14,7 +14,7 @@ import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.spi.auth.ToolAdmissionAccess;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 MyBatis／物理事务验证，不调用业务工具，不依赖平台库、Redis 或外部模型。
@@ -509,7 +509,7 @@ public class ToolAdmissionIntegrationTest {
                             completed.countDown();
                         }
                     })).timeout(Duration.ofSeconds(2)).toFuture();
-            assertTrue("Transaction must reach the post-write deadline check", atFinalCheck.await(5, TimeUnit.SECONDS));
+            assertTrue(atFinalCheck.await(5, TimeUnit.SECONDS), "Transaction must reach the post-write deadline check");
             assertInstanceOfTimeout(assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS)));
             release.countDown();
             assertTrue(completed.await(5, TimeUnit.SECONDS));
@@ -517,8 +517,8 @@ public class ToolAdmissionIntegrationTest {
             Mono.fromRunnable(() -> {
             }).subscribeOn(writer).block(WAIT);
             assertEquals(TransactionSynchronization.STATUS_ROLLED_BACK, completionStatus.get());
-            assertFalse("HTTP cancellation must not interrupt an active JDBC transaction", interrupted.get());
-            assertTrue("Late errors must not reach the global dropped-error handler", dropped.isEmpty());
+            assertFalse(interrupted.get(), "HTTP cancellation must not interrupt an active JDBC transaction");
+            assertTrue(dropped.isEmpty(), "Late errors must not reach the global dropped-error handler");
             assertCounts(f, 0);
             assertEquals(0, f.wakeups.get());
         } finally {

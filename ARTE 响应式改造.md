@@ -364,11 +364,14 @@ Jupiter/Platform 6.0.3，子模块不单独覆盖版本。
 </profiles>
 ```
 
-- test 只运行单测；verify -Parte-reactive-it 同时运行单测与集成测试，不在两个插件重复运行同一个类。既有集成测试名称不符合规则时重命名并核对清单，不能直接排除。
+- test 运行单测。verify -Pdev,arte-reactive-it 同时运行单测与集成测试，并保留 dev 的 Maven
+  资源过滤。既有集成测试名称不符合规则时重命名或显式声明，并按清单核对插件是否重复执行。
 - 本次以外部启动的真实 MySQL/Redis/ES 为验收服务，不为此次修订新增 Testcontainers 或其他测试依赖。服务地址、TLS
   和凭据从测试环境注入；profile 开启后依赖缺失应失败，不用条件跳过伪装通过。
 - 现有 workspace-baseline profile 的 testIncludes 仅用于局部诊断，不能作为全量验收命令。R1 核查父子 POM
   的有效配置，清除覆盖上述发现规则的意外限制。
+- 浏览器桥接用例和 NewAiManualIT 保留显式运行。访问实时站点的新闻解析样本以 arte.test.live-news=true 显式运行。新闻离线样本和回环
+  HTTP 用例由默认测试执行，手工用例与跳过原因计入验收清单。
 - 模块没有对应类型测试时可以无报告，但必须在 R0 清单中明确登记；凡清单列出的测试出现未发现、未执行或新增无依据跳过，CI
   验收均失败。R1 保存 mvn -version、有效 POM、引擎及两类执行报告，禁止靠“构建成功”代替数量核对。
 
@@ -1119,6 +1122,14 @@ R0 出口当成容量已验收。
 
 出口：依赖收敛，旧行为回归通过；明确没有把版本升级认作响应式完成。
 
+阶段记录（2026-11-19）：目标版本已解析，单 JDBC 数据源、基础 Bean 拆分及 Jupiter 迁移已在工作区实施。既有定向 verify 通过 116
+例，14 个实时网站样本按条件跳过。拼音排序恢复使用 Hutool 支持的运行期组件 io.github.biezhi:TinyPinyin:
+2.0.3.RELEASE。包边界测试与现有 TenantDirectoryViews.ViewLevel 及三个缺少适配器实现时明确拒绝的存储默认方法对齐，其余边界检查保持有效。R1
+处于验收中。
+
+本轮标准 verify -Pdev,arte-reactive-it 中，arte-core 的 308 个测试全部通过。构建进入 arte-ai 后发现 5 个断言失败、6 个执行错误及
+2 个条件跳过。R1 的全量验收仍待通过。
+
 ### R2：响应式基础 SPI、单数据源与事务
 
 - 通过 Boot 原生配置接入唯一 ConnectionFactory/DatabaseClient/响应式事务管理器，迁移到单 R2DBC 数据源。
@@ -1368,7 +1379,7 @@ QPS，不能因响应变慢而降低实际发压后仍称容量达标。使用�
 
 ```shell
 mvn -f backend/pom.xml clean verify
-mvn -f backend/pom.xml clean verify -Parte-reactive-it
+mvn -f backend/pom.xml clean verify -Pdev,arte-reactive-it
 mvn -f backend/pom.xml dependency:tree -Dscope=runtime
 mvn -f backend/pom.xml dependency:tree -Dscope=test
 ```

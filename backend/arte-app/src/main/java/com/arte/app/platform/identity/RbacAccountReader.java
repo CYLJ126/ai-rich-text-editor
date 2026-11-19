@@ -14,7 +14,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * 账号权威读取：复用 UserMapper，使用 app 物理库，不经过用户缓存、创建人过滤或线程路由。
+ * 账号权威读取复用 UserMapper，由 app 物理库返回当前账户事实。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾

@@ -1,7 +1,7 @@
 package com.arte.ainew.tool.management;
 
 import com.sun.net.httpserver.HttpServer;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
 import java.net.InetSocketAddress;

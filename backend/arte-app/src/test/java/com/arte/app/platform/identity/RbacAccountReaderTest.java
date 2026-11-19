@@ -6,18 +6,15 @@ import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.rbac.UserServiceImpl;
-import com.arte.app.web.aspect.DataSourceSwitchAspect;
-import com.arte.core.datasource.dynamic.DbContextHolder;
-import com.arte.core.datasource.dynamic.MultipleDataSourceHelper;
 import com.arte.core.enums.StatusEnum;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.*;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -34,7 +31,6 @@ import javax.sql.DataSource;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实 Mapper、路由库和事务装配，核验复用不改变旧用户管理，也不削弱身份读取。
+ * 真实 Mapper、单数据源和事务装配，核验复用不改变旧用户管理，也不削弱身份读取。
  */
 class RbacAccountReaderTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
@@ -53,17 +49,17 @@ class RbacAccountReaderTest {
                     "mybatis-plus.configuration.cache-enabled=true");
 
     @Test
-    void oldMapperRemainsDefaultAndItsCrudUsesOriginalRoutingTransaction() {
+    void defaultMapperCrudUsesTheSingleDataSourceTransaction() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
-            var route = context.getBean("multipleDataSource", DataSource.class);
             var app = context.getBean("appDataSource", DataSource.class);
             var users = context.getBean(DefaultUserConsumer.class).users;
             assertSame(context.getBean("userMapper"), users);
             assertNotSame(context.getBean("identityUserMapper"), users);
             assertEquals(1, context.getBeansOfType(SqlSessionFactory.class).size());
-            assertSame(route, context.getBean(SqlSessionFactory.class).getConfiguration().getEnvironment().getDataSource());
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(route));
+            assertEquals(1, context.getBeansOfType(DataSource.class).size());
+            assertSame(app, context.getBean(SqlSessionFactory.class).getConfiguration().getEnvironment().getDataSource());
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(app));
             tx.executeWithoutResult(status -> {
                 assertEquals("alice", users.selectById(1).getUserName());
                 assertEquals(1, users.deleteById(1));
@@ -75,60 +71,49 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void identityReadsPhysicalAppEvenWhenThreadRoutesToAnotherDatabase() {
+    void identityAndDefaultMapperReadTheSamePhysicalAccount() {
         runner.run(context -> {
             var reader = context.getBean(RbacAccountReader.class);
             var users = context.getBean(DefaultUserConsumer.class).users;
-            try {
-                DbContextHolder.setDataSourceKey("chlorophyll");
-                assertEquals(StatusEnum.CLOSED, users.selectIdentityById(1).getFirst().getStatus());
-                var account = reader.findById(1L).orElseThrow();
-                assertEquals("alice", account.name());
-                assertTrue(account.active());
-                assertEquals(LocalDateTime.of(2026, 10, 10, 10, 0), account.createdAt());
-                assertTrue(reader.findByName("alice' OR '1'='1").isEmpty());
-            } finally {
-                DbContextHolder.clearDataSourceKey();
-            }
+            var row = users.selectIdentityById(1).getFirst();
+            var account = reader.findById(1L).orElseThrow();
+            assertEquals(row.getId().longValue(), account.id());
+            assertEquals(row.getStatus(), account.status());
+            assertEquals("alice", account.name());
+            assertTrue(account.active());
+            assertEquals(LocalDateTime.of(2026, 10, 10, 10, 0), account.createdAt());
+            assertTrue(reader.findByName("alice' OR '1'='1").isEmpty());
         });
     }
 
     @Test
-    void realDatasourceAspectSkipsIdentityMapperAndPreservesCallerRoute() {
-        runner.withUserConfiguration(RoutingAspect.class).run(context -> {
+    void identityLockedReadParticipatesInTheSingleDataSourceTransaction() {
+        runner.run(context -> {
+            var app = context.getBean("appDataSource", DataSource.class);
             var reader = context.getBean(RbacAccountReader.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
-            try {
-                DbContextHolder.setDataSourceKey("chlorophyll");
-                assertTrue(reader.findById(1L).orElseThrow().active());
-                assertEquals("chlorophyll", DbContextHolder.getDataSourceKey());
-                var tx = new TransactionTemplate(new DataSourceTransactionManager(
-                        context.getBean("appDataSource", DataSource.class)));
-                tx.executeWithoutResult(status -> {
-                    assertTrue(reader.findCurrentById(1).orElseThrow().active());
-                    assertEquals("chlorophyll", DbContextHolder.getDataSourceKey());
-                });
-                // 旧 Mapper 仍按原切面切到 app 并清理路由。
-                assertEquals(StatusEnum.DOING, users.selectIdentityById(1).getFirst().getStatus());
-                assertNull(DbContextHolder.getDataSourceKey());
-            } finally {
-                DbContextHolder.clearDataSourceKey();
-            }
+            assertThrows(IllegalStateException.class, () -> reader.findCurrentById(1));
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(app));
+            tx.executeWithoutResult(status -> {
+                new JdbcTemplate(app).update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
+                assertEquals(StatusEnum.CLOSED, reader.findCurrentById(1).orElseThrow().status());
+                status.setRollbackOnly();
+            });
+            assertTrue(reader.findById(1L).orElseThrow().active());
         });
     }
 
     @Test
     void identityQueriesBypassExistingSessionCacheAndDoNotLoadPasswords() {
         runner.run(context -> {
-            var route = context.getBean("multipleDataSource", DataSource.class);
+            var source = context.getBean("appDataSource", DataSource.class);
             var users = context.getBean(DefaultUserConsumer.class).users;
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(route));
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             tx.executeWithoutResult(status -> {
                 var first = users.selectIdentityById(1).getFirst();
                 assertEquals(StatusEnum.DOING, first.getStatus());
                 assertNull(first.getPassword());
                 // JDBC 更新不经过 MyBatis 的缓存失效逻辑；同一 SqlSession 的第二次读取仍须执行 SQL。
-                new JdbcTemplate(route).update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
+                new JdbcTemplate(source).update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
                 assertEquals(StatusEnum.CLOSED, users.selectIdentityById(1).getFirst().getStatus());
                 status.setRollbackOnly();
             });
@@ -138,10 +123,10 @@ class RbacAccountReaderTest {
     @Test
     void loginXmlReadsCurrentCredentialsAndProfileWithoutSessionCache() {
         runner.run(context -> {
-            var route = context.getBean("multipleDataSource", DataSource.class);
+            var source = context.getBean("appDataSource", DataSource.class);
             var users = context.getBean(DefaultUserConsumer.class).users;
-            var jdbc = new JdbcTemplate(route);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(route));
+            var jdbc = new JdbcTemplate(source);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             tx.executeWithoutResult(status -> {
                 jdbc.update("UPDATE arte_rbac_user SET mobile='new-mobile',email='new-email' WHERE id=1");
                 var first = users.selectLoginByName("alice").getFirst();
@@ -179,8 +164,8 @@ class RbacAccountReaderTest {
             var session = ((JwtUserDto) service.loadUserByUsername("large-account")).userOnlineInfo();
             assertEquals(id, session.getId());
             assertEquals("large-hash", session.getPassword());
-            var route = context.getBean("multipleDataSource", DataSource.class);
-            new TransactionTemplate(new DataSourceTransactionManager(route)).executeWithoutResult(status -> {
+            var source = context.getBean("appDataSource", DataSource.class);
+            new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(status -> {
                 assertEquals(1, users.deleteById(id));
                 assertNull(users.selectById(id));
                 status.setRollbackOnly();
@@ -190,13 +175,12 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void loginSuspendsBoundForeignRoutingTransactionAndRestoresItsConnection() {
-        runner.withUserConfiguration(RoutingAspect.class).run(context -> {
-            var route = context.getBean("multipleDataSource", DataSource.class);
-            var other = context.getBean("chlorophyllDataSource", DataSource.class);
+    void loginReadsCommittedCredentialsAndRestoresTheCallerTransaction() {
+        runner.run(context -> {
+            var app = context.getBean("appDataSource", DataSource.class);
             var users = context.getBean(DefaultUserConsumer.class).users;
-            new JdbcTemplate(other).update("UPDATE arte_rbac_user SET status=1,password='foreign-hash' WHERE id=1");
-            var manager = new DataSourceTransactionManager(route);
+            var jdbc = new JdbcTemplate(app);
+            var manager = new DataSourceTransactionManager(app);
             var tx = new TransactionTemplate(manager);
             var service = new LoginUserService();
             ReflectionTestUtils.setField(service, "baseMapper", users);
@@ -205,24 +189,21 @@ class RbacAccountReaderTest {
             proxyFactory.setInterfaces(UserDetailsService.class);
             proxyFactory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
             var login = (UserDetailsService) proxyFactory.getProxy();
-            try {
-                DbContextHolder.setDataSourceKey("chlorophyll");
-                tx.executeWithoutResult(status -> {
-                    var connection = DataSourceUtils.getConnection(route);
-                    // 已绑定其他库时，普通 Mapper 的 app 切面不能更换事务连接。
-                    assertEquals("foreign-hash", users.selectLoginByName("alice").getFirst().getPassword());
-                    var details = (JwtUserDto) login.loadUserByUsername("alice");
-                    assertEquals("sensitive-hash", details.getPassword());
-                    assertEquals("tag:list", details.getAuthorities().iterator().next().getAuthority());
-                    assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-                    assertSame(connection, DataSourceUtils.getConnection(route));
-                    assertEquals("foreign-hash", new JdbcTemplate(route).queryForObject(
-                            "SELECT password FROM arte_rbac_user WHERE id=1", String.class));
-                    status.setRollbackOnly();
-                });
-            } finally {
-                DbContextHolder.clearDataSourceKey();
-            }
+            tx.executeWithoutResult(status -> {
+                var connection = DataSourceUtils.getConnection(app);
+                jdbc.update("UPDATE arte_rbac_user SET password='pending-hash' WHERE id=1");
+                assertEquals("pending-hash", users.selectLoginByName("alice").getFirst().getPassword());
+
+                var details = (JwtUserDto) login.loadUserByUsername("alice");
+                assertEquals("sensitive-hash", details.getPassword());
+                assertEquals("tag:list", details.getAuthorities().iterator().next().getAuthority());
+
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                assertSame(connection, DataSourceUtils.getConnection(app));
+                assertEquals("pending-hash", jdbc.queryForObject(
+                        "SELECT password FROM arte_rbac_user WHERE id=1", String.class));
+                status.setRollbackOnly();
+            });
         });
     }
 
@@ -267,19 +248,6 @@ class RbacAccountReaderTest {
             return source(1);
         }
 
-        @Bean(name = "chlorophyllDataSource")
-        DataSource other() {
-            return source(3);
-        }
-
-        @Bean(name = "multipleDataSource")
-        @Primary
-        DataSource route(@Qualifier("appDataSource") DataSource appDataSource,
-                         @Qualifier("chlorophyllDataSource") DataSource chlorophyllDataSource) {
-            return MultipleDataSourceHelper.multipleDataSource(
-                    Map.of("app", appDataSource, "chlorophyll", chlorophyllDataSource), appDataSource);
-        }
-
         @Bean
         DefaultUserConsumer consumer(UserMapper users) {
             return new DefaultUserConsumer(users);
@@ -298,14 +266,8 @@ class RbacAccountReaderTest {
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
-    @EnableAspectJAutoProxy
-    @Import(DataSourceSwitchAspect.class)
-    static class RoutingAspect {
-    }
-
     /**
-     * 只替代权限缓存，登录方法、Mapper、事务通知和数据源切面均执行实际代码。
+     * 只替代权限缓存，登录方法、Mapper、事务通知和单数据源均使用实际装配。
      */
     private static class LoginUserService extends UserServiceImpl {
         private final long accountId;

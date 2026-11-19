@@ -17,7 +17,7 @@ import com.arte.ainew.testing.TestControlCatalog;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -31,7 +31,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class AiResourceEntitlementServiceTest {
     private final TestAiConfiguration properties = AdmissionFixture.properties();

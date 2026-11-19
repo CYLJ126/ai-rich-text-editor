@@ -4,9 +4,9 @@ import com.arte.ainew.persistence.mybatis.mapper.SystemMapper;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 隔离真实数据库验证原子准备、重复领取、预算不足及派发标记失败后的整体回滚。
@@ -37,7 +37,7 @@ public class DispatchPreparationIntegrationTest {
     private Invocation invocation;
     private OutboxMessage claim;
 
-    @Before
+    @BeforeEach
     public void setup() {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
@@ -54,7 +54,7 @@ public class DispatchPreparationIntegrationTest {
         claim = fixture.executions.claim(OutboxMessage.Kind.DISPATCH, "worker", Duration.ofMinutes(2), 1).block(wait).getFirst();
     }
 
-    @After
+    @AfterEach
     public void close() {
         scheduler.dispose();
         jdbc.execute("DROP ALL OBJECTS");

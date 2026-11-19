@@ -16,9 +16,9 @@ import com.arte.core.pojo.value.StructuredValue.BooleanValue;
 import com.arte.core.pojo.value.StructuredValue.ObjectValue;
 import com.arte.core.pojo.value.StructuredValue.StringValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -41,7 +41,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 两个独立 MyBatis 适配器共享 H2，验证真正的事务、防漂移、故障及版本读取。
@@ -126,7 +126,7 @@ public class ToolCatalogStoreTest {
         assertThrows(IllegalStateException.class, () -> first.findArtifacts(tool.definition()).block(WAIT));
     }
 
-    @Before
+    @BeforeEach
     public void setup() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
@@ -149,7 +149,7 @@ public class ToolCatalogStoreTest {
         second = new MybatisToolCatalogStore(dataSource, codec, scheduler, CLOCK);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         if (scheduler != null) scheduler.dispose();
         if (jdbc != null) jdbc.execute("DROP ALL OBJECTS");

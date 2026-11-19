@@ -42,9 +42,9 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -69,7 +69,7 @@ import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ResourceContextIntegrationTest {
 
@@ -92,7 +92,7 @@ public class ResourceContextIntegrationTest {
     private JdbcTemplate jdbc;
     private JdbcDataSource db;
 
-    @Before
+    @BeforeEach
     public void setup() {
         db = new JdbcDataSource();
         db.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -104,7 +104,7 @@ public class ResourceContextIntegrationTest {
         fixture.initializeBudget("alice");
     }
 
-    @After
+    @AfterEach
     public void close() {
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();
@@ -329,7 +329,7 @@ public class ResourceContextIntegrationTest {
             return Flux.just(result(call.request().input().sources().getFirst()));
         });
         var completedRewrite = invocation(secondReceipt);
-        assertEquals(completedRewrite.toString(), Invocation.State.SUCCEEDED, completedRewrite.state());
+        assertEquals(Invocation.State.SUCCEEDED, completedRewrite.state(), completedRewrite.toString());
         version = fixture.conversations.find(conversation, current).block(WAIT).version();
         source.denied = ResourceContextAdapter.Purpose.HISTORY;
         var excluded = service.preflight(intent(conversation, version, "exclude", List.of(), ContextRequest.HistoryMode.EXCLUDE_MANAGED, null),
@@ -475,8 +475,8 @@ public class ResourceContextIntegrationTest {
             var accepted = features.service().submitPrepared(preview.prepareId(), runtime).block(WAIT);
             dispatch(accepted, call -> Flux.just(writingResult(example.getKey())));
             var result = features.service().result(accepted.executionId(), runtime).block(WAIT);
-            assertEquals(result.toString(), PreparedActionService.Status.INVALID_OUTPUT, result.status());
-            assertEquals(result.toString(), example.getValue(), result.reason());
+            assertEquals(PreparedActionService.Status.INVALID_OUTPUT, result.status(), result.toString());
+            assertEquals(example.getValue(), result.reason(), result.toString());
             assertNull(result.value());
             assertNotNull(result.resultDigest());
         }
@@ -744,7 +744,7 @@ public class ResourceContextIntegrationTest {
         java.util.Arrays.sort(nanos);
         double p95 = nanos[94] / 1_000_000.0;
         System.out.printf(java.util.Locale.ROOT, "Local template validation p95 = %.3f ms (n=100)%n", p95);
-        assertTrue("Local validation p95 should be within 100 ms", p95 <= 100);
+        assertTrue(p95 <= 100, "Local validation p95 should be within 100 ms");
     }
 
     private static ActionMessageTemplate.Editor templateEditor() {

@@ -21,7 +21,7 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 
@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真正走本地 HTTP／Spring SSE codec／池化连接；不访问数据库或真实供应商。
@@ -342,9 +342,9 @@ public class GenerationGatewayTest {
             rig.gateway.generate(call).collectList().block(WAIT);
             // [DONE] 经 takeUntil 结束正常模型响应，下游停止消费会取消协议正文流。
             for (var stage : List.of("PROVIDER_REQUEST_SENT", "PROVIDER_HEADERS", "PROVIDER_FIRST_DATA_FRAME", "PROVIDER_STREAM_END_CANCEL")) {
-                assertTrue(messages.toString(), messages.stream().anyMatch(message -> message.contains("stage=" + stage)
+                assertTrue(messages.stream().anyMatch(message -> message.contains("stage=" + stage)
                         && message.contains("invocationId=" + call.runtime().execution().executionId())
-                        && message.contains("attemptId=" + call.attempt().attemptId())));
+                        && message.contains("attemptId=" + call.attempt().attemptId())), messages.toString());
             }
             assertFalse(messages.toString().contains("test-token"));
             assertFalse(messages.toString().contains("你好"));

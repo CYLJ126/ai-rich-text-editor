@@ -13,9 +13,9 @@ import com.arte.ainew.pojo.tool.ToolSchemaDefinition;
 import com.arte.ainew.spi.adapter.StaticToolDefinitionSource;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Scheduler;
@@ -34,7 +34,7 @@ import java.util.function.Function;
 
 import static com.arte.ainew.application.tool.discovery.StaticToolDiscovery.Code.*;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 验证显式登记、完整快照、安全失败及并发边界，不以工具实际执行替代发现验收。
@@ -49,13 +49,13 @@ public class StaticToolDiscoveryTest {
     private Scheduler scheduler;
     private MemoryStore store;
 
-    @Before
+    @BeforeEach
     public void setup() {
         scheduler = Schedulers.newBoundedElastic(2, 16, "tool-discovery-test");
         store = new MemoryStore();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         scheduler.dispose();
     }
@@ -207,7 +207,7 @@ public class StaticToolDiscoveryTest {
             return Mono.just(first.definitions());
         }));
         discovery.refresh().block(WAIT);
-        assertTrue(thread.get(), thread.get().startsWith("tool-discovery-test"));
+        assertTrue(thread.get().startsWith("tool-discovery-test"), thread.get());
     }
 
     @Test

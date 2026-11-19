@@ -12,7 +12,7 @@ import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实 H2 领取与提交事务＋可控协调器；验证调度，不访问真实模型或当前数据库。
@@ -46,7 +46,7 @@ public class DispatchWorkerIntegrationTest {
     private static void await(BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + WAIT.toNanos();
         while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(10);
-        assertTrue("等待 Worker 条件超时", condition.getAsBoolean());
+        assertTrue(condition.getAsBoolean(), "等待 Worker 条件超时");
     }
 
     private static final class Task {

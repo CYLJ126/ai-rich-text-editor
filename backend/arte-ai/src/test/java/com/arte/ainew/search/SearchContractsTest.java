@@ -14,13 +14,13 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.ainew.web.request.ConversationSearchRequests;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.*;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchContractsTest {
     private static final ExecutionOwner OWNER = new ExecutionOwner("tenant", "workspace", "subject");

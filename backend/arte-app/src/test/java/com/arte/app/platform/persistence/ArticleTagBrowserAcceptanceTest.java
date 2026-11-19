@@ -1,7 +1,6 @@
 package com.arte.app.platform.persistence;
 
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
-import com.arte.app.config.WebConfig;
 import com.arte.app.platform.identity.*;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
@@ -20,6 +19,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.serialize.SerializerFactory;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.hc.core5.http.HttpHost;
@@ -69,7 +69,7 @@ class ArticleTagBrowserAcceptanceTest {
             "/arte/article/articles/save", "/arte/article/articles/locate", "/arte/article/reading/update");
     private final ResourceAclIntegrationTest fixture = new ResourceAclIntegrationTest();
     private final ThreadLocal<TrustedActor> actor = new ThreadLocal<>();
-    private final JsonMapper json = new WebConfig().objectMapper();
+    private final JsonMapper json = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
     @Test
     void browserBridge() throws Exception {

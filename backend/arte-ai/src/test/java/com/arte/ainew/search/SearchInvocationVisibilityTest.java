@@ -11,9 +11,9 @@ import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.testing.TestAuthorizations;
 import com.arte.core.enums.ResultCodeEnum;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -21,14 +21,14 @@ import java.util.Map;
 
 import static com.arte.ainew.search.SearchSyncFixture.AT;
 import static com.arte.ainew.serialization.CanonicalJson.key;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchInvocationVisibilityTest {
 
     SearchQueryFixture q;
     DefaultExecutionEventService events;
 
-    @Before
+    @BeforeEach
     public void setup() {
         q = new SearchQueryFixture();
         q.f.conversation("conv", "title");
@@ -45,7 +45,7 @@ public class SearchInvocationVisibilityTest {
         events = new DefaultExecutionEventService(TestAuthorizations.create(q.resolver, null, q.clock), store, store, payloads, null, q.clock, null, null, visibility);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         q.close();
     }

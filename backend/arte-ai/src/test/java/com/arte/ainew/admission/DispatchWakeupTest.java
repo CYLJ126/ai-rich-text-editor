@@ -2,7 +2,7 @@ package com.arte.ainew.admission;
 
 import com.arte.ainew.application.execution.*;
 import com.arte.ainew.config.NewAiEventProperties;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.listener.MessageListener;
@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 受控 Redis Topic 验证提示协议与异步广播；不访问外部 Redis。
@@ -143,7 +143,7 @@ public class DispatchWakeupTest {
             var barrier = new CountDownLatch(1);
             timer.schedule(barrier::countDown);
             assertTrue(barrier.await(5, TimeUnit.SECONDS));
-            assertTrue("积压提示必须有界合并", calls.get() <= 4);
+            assertTrue(calls.get() <= 4, "积压提示必须有界合并");
             relay.stop();
             int stopped = calls.get();
             notifier.committed();

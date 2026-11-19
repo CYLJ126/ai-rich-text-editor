@@ -24,7 +24,7 @@ import com.arte.ainew.web.ToolManagementExceptionHandler;
 import com.arte.ainew.web.controller.NewAiToolApprovalController;
 import com.arte.ainew.web.controller.NewAiToolSubmissionController;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -45,7 +45,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
@@ -173,7 +173,7 @@ public class ToolApprovalFlowTest {
         }
 
         JsonNode data(MvcResult r, int status) throws Exception {
-            assertEquals(r.getResponse().getContentAsString(), status, r.getResponse().getStatus());
+            assertEquals(status, r.getResponse().getStatus(), r.getResponse().getContentAsString());
             return JSON.readTree(r.getResponse().getContentAsString()).get("data");
         }
 

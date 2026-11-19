@@ -22,7 +22,7 @@ import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.WAITING_MODEL;
 import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.WAITING_TOOLS;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 当前模型配置、真实本地工具发布和账户上的选择验证；选择器不创建或执行子调用。

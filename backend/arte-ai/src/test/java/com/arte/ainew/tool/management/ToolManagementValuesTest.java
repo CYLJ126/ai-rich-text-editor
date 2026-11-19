@@ -3,14 +3,14 @@ package com.arte.ainew.tool.management;
 import com.arte.ainew.web.ToolManagementValues;
 import com.arte.ainew.web.request.ToolManagementRequests;
 import com.arte.core.pojo.value.StructuredValue;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.TreeMap;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 精确 JSON、重复键、体积／深度和凭据字段边界，不依赖数据库。

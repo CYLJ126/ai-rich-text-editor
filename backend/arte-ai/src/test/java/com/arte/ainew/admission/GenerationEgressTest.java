@@ -6,7 +6,7 @@ import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.core.pojo.reference.DefinitionRef;
 import io.netty.util.concurrent.DefaultEventExecutor;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 无网络验证出口及已校验地址固定，不依赖实际 DNS 或供应商密钥。

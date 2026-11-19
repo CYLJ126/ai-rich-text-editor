@@ -30,7 +30,7 @@ import com.arte.ainew.web.controller.NewAiToolInvocationController;
 import com.arte.ainew.web.controller.NewAiToolSubmissionController;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
@@ -48,8 +48,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -174,14 +174,14 @@ public class ToolSubmissionExecutionTest {
             var input = Map.of("scope", Map.of("tenantId", "tenant", "workspaceId", "workspace"),
                     "input", Map.of("bindingId", r.f.binding.bindingId(), "arguments", Map.of(), "timeoutSeconds", 30));
             var preview = request(mvc, "/ai-new/tool/previewInvocation", json.writeValueAsString(input), null);
-            assertEquals(preview.getResponse().getContentAsString(), 200, preview.getResponse().getStatus());
+            assertEquals(200, preview.getResponse().getStatus(), preview.getResponse().getContentAsString());
             assertEquals(0, r.f.invocations.get());
             var digest = json.readTree(preview.getResponse().getContentAsString()).get("data").get("planDigest").asString();
             var command = new java.util.HashMap<String, Object>(input);
             command.put("expectedPlanDigest", digest);
             var body = json.writeValueAsString(command);
             var first = request(mvc, "/ai-new/tool/invokeTool", body, "original-key");
-            assertEquals(first.getResponse().getContentAsString(), 202, first.getResponse().getStatus());
+            assertEquals(202, first.getResponse().getStatus(), first.getResponse().getContentAsString());
             var id = json.readTree(first.getResponse().getContentAsString()).get("data").get("executionId").asString();
             r.f.worker(r.f.dispatcher).pollOnce().block(WAIT);
             var query = json.writeValueAsString(Map.of("scope", input.get("scope"), "invocationId", id));

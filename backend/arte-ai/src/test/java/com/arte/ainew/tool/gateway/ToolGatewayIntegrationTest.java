@@ -36,9 +36,9 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 真实隔离 H2：发现／发布／固定绑定、FREE 准备后执行网关；无 HTTP 受理、外部模型或业务数据库。
@@ -105,7 +105,7 @@ public class ToolGatewayIntegrationTest {
     private ToolBindingResolution plan;
     private DefaultToolGateway gateway;
 
-    @Before
+    @BeforeEach
     public void setup() throws Exception {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
@@ -124,7 +124,7 @@ public class ToolGatewayIntegrationTest {
         risk = new ToolRiskProfile(CapabilityDescriptor.SideEffect.READ_ONLY, false, ToolRiskProfile.Idempotency.NONE, Set.of("resource:read"), Set.of());
     }
 
-    @After
+    @AfterEach
     public void cleanup() throws Exception {
         invocationScheduler.dispose();
         metadata.dispose();

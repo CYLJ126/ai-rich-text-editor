@@ -6,9 +6,9 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.CommonException;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.ResultContext;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 
@@ -18,11 +18,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** 统一准入结果码、存储拒绝转换及跨线程展示语言的集成契约。 */
 public class AdmissionExceptionTest {
-    @Before public void initializeMessages() {
+    @BeforeEach
+    public void initializeMessages() {
         var source = new ResourceBundleMessageSource();
         source.setBasename("i18n/messages");
         source.setDefaultEncoding("UTF-8");
@@ -31,7 +32,8 @@ public class AdmissionExceptionTest {
         LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
     }
 
-    @After public void clearMessages() {
+    @AfterEach
+    public void clearMessages() {
         MessageUtils.setMessageSource(null);
         LocaleContextHolder.resetLocaleContext();
     }
@@ -76,7 +78,7 @@ public class AdmissionExceptionTest {
         for (var outcome : StoreOutcome.Code.values()) {
             if (outcome == StoreOutcome.Code.APPLIED || outcome == StoreOutcome.Code.REPLAYED) { continue; }
             var error = AdmissionException.fromStoreRejection(outcome);
-            assertNotEquals(outcome.name(), ResultCodeEnum.AI_ADMISSION_EXCEPTION, error.getResultCode());
+            assertNotEquals(ResultCodeEnum.AI_ADMISSION_EXCEPTION, error.getResultCode(), outcome.name());
             assertEquals("AI_" + outcome.name(), error.getResultCode().name());
             assertEquals(responseCodes.get(outcome), ResultContext.exception(error).getCode());
         }
@@ -119,10 +121,10 @@ public class AdmissionExceptionTest {
             LocaleContextHolder.setLocale(locale);
             for (var value : values) {
                 if (!value.name().startsWith("AI_")) { continue; }
-                assertFalse(value.name(), value.getDesc().startsWith("result."));
+                assertFalse(value.getDesc().startsWith("result."), value.name());
                 var error = new AdmissionException(value);
                 assertEquals(value, error.getResultCode());
-                assertFalse(value.name(), ResultContext.exception(error).getDesc().contains("result.ai.admission."));
+                assertFalse(ResultContext.exception(error).getDesc().contains("result.ai.admission."), value.name());
             }
         }
     }

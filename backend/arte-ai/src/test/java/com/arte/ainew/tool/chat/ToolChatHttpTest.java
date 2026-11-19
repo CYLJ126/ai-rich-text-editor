@@ -8,9 +8,9 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.web.ConversationExceptionHandler;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiToolChatController;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,7 +25,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -44,7 +44,7 @@ public class ToolChatHttpTest {
     final JsonMapper json = JsonMapper.builder().build();
     static final String QUERY = "{\"scope\":{\"tenantId\":\"tenant\",\"workspaceId\":\"workspace\"},\"runId\":\"run\"}";
 
-    @Before
+    @BeforeEach
     public void setup() {
         c = new ToolChatHistoryStoreTest.Chat();
         c.accept();
@@ -62,7 +62,7 @@ public class ToolChatHttpTest {
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of()));
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         if (validator != null) validator.close();
@@ -72,7 +72,7 @@ public class ToolChatHttpTest {
     String send(String endpoint, String body, int status) throws Exception {
         var result = mvc.perform(post("/ai-new/tool-chat/" + endpoint).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en-US").content(body)).andReturn();
         if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return result.getResponse().getContentAsString();
     }
 

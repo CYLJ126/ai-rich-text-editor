@@ -13,9 +13,9 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.sql.SQLException;
@@ -24,7 +24,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ExecutionSqlDiagnosticsTest {
     private final ArrayList<LogEvent> events = new ArrayList<>();
@@ -37,7 +37,7 @@ public class ExecutionSqlDiagnosticsTest {
     };
     private Level previous;
 
-    @Before
+    @BeforeEach
     public void capture() {
         previous = logger.getLevel();
         appender.start();
@@ -45,7 +45,7 @@ public class ExecutionSqlDiagnosticsTest {
         logger.setLevel(Level.DEBUG);
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         logger.removeAppender(appender);
         logger.setLevel(previous);

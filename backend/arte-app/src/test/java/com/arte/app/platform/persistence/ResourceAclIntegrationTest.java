@@ -5,7 +5,6 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.pojo.automation.Automation;
 import com.arte.ainew.pojo.budget.Money;
-import com.arte.app.config.WebConfig;
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
 import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
@@ -44,6 +43,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.workspace.*;
+import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
@@ -968,7 +968,7 @@ class ResourceAclIntegrationTest {
         String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("http-comment-document"), scope, null,
                 "文章批注", articleDocument("甲🌱乙"))).value().articleId();
         ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
-        var mapper = new WebConfig().objectMapper();
+        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
         String canonical = fixture.writing().get(alice, target).document().canonicalJson();
         String node = mapper.readTree(canonical).path("content").get(0).path("attrs").path("nodeId").asString();
         Anchor anchor = new Anchor(1, node, 1, 3, sha("🌱".getBytes(StandardCharsets.UTF_8)));
@@ -1752,7 +1752,7 @@ class ResourceAclIntegrationTest {
         String id = resource.resourceId();
         ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
         give("tag-reader", "bob", Set.of(ARTICLE_READ));
-        var mapper = new WebConfig().objectMapper();
+        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
         String targetJson = mapper.writeValueAsString(target);
         String first = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 1, "names", List.of("ＡＲＴＥ")));
         String clear = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 2, "names", List.of()));
@@ -1836,7 +1836,7 @@ class ResourceAclIntegrationTest {
             assertTrue(writing.list(carol, home, FeedView.ALL, null, selection).items().isEmpty());
             assertTrue(writing.list(bob, home, FeedView.ALL, null, new ArticleSearch.TagSelection(scope, parent.id())).items().isEmpty());
             assertEquals(1, writing.list(bob, home, FeedView.ALL, "java", null).items().size());
-            var mapper = new WebConfig().objectMapper();
+            var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class),
                             context.getBean(ArticleSearchController.class)).setControllerAdvice(new ArticleWritingErrors())
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper)).build();

@@ -18,7 +18,7 @@ import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.tool.ToolAdmissionInput;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.ainew.pojo.execution.OutboxMessage.WorkClass.*;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 隔离 H2 的真实队列／领取／许可／Worker；只验证调度行为，不代表 W1—W4 生产压测。
@@ -242,7 +242,7 @@ public class ToolSchedulingIntegrationTest {
             assertThrows(Exception.class, () -> r.submit("one"));
             for (String table : List.of("arte_ai_invocation", "arte_ai_acceptance", "arte_ai_event", "arte_ai_outbox",
                     "arte_ai_tool_execution_snapshot", "arte_ai_queue_capacity"))
-                assertEquals(table, 0, r.f.count(table));
+                assertEquals(0, r.f.count(table), table);
             assertEquals(wakeups, r.f.wakeups.get());
             r.f.jdbc.execute("ALTER TABLE arte_ai_outbox DROP CONSTRAINT fail_queue");
             r.submit("two");
@@ -258,7 +258,7 @@ public class ToolSchedulingIntegrationTest {
             assertEquals(DispatchSchedulingException.Reason.UNAVAILABLE, failure.reason());
             for (String table : List.of("arte_ai_invocation", "arte_ai_acceptance", "arte_ai_event", "arte_ai_outbox",
                     "arte_ai_tool_execution_snapshot", "arte_ai_queue_capacity", "arte_ai_dispatch_pool"))
-                assertEquals(table, 0, r.f.count(table));
+                assertEquals(0, r.f.count(table), table);
             assertEquals(wakeups, r.f.wakeups.get());
             r.f.jdbc.execute("ALTER TABLE arte_ai_queue_capacity DROP CONSTRAINT fail_reservation");
             r.submit("one");
@@ -606,7 +606,7 @@ public class ToolSchedulingIntegrationTest {
                 assertTrue(longEntered.await(5, TimeUnit.SECONDS));
                 r.raw("short", "b", "short", TOOL_SHORT);
                 r.raw("generation", "c", "model", GENERATION);
-                assertTrue("Other classes must run while long tool is still blocked", others.await(5, TimeUnit.SECONDS));
+                assertTrue(others.await(5, TimeUnit.SECONDS), "Other classes must run while long tool is still blocked");
                 assertEquals(1, r.number("SELECT COUNT(*) FROM arte_ai_outbox WHERE invocation_id='long' AND delivered=0 AND kind='DISPATCH'"));
             } finally {
                 finish.tryEmitEmpty();
@@ -704,12 +704,12 @@ public class ToolSchedulingIntegrationTest {
             long waitUntil = System.nanoTime() + Duration.ofSeconds(2).toNanos();
             while (r.f.jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", java.sql.Timestamp.class).toInstant()
                     .toEpochMilli() < expired.leaseExpiresAt().toEpochMilli()) {
-                assertTrue("Database clock did not reach lease expiry", System.nanoTime() < waitUntil);
+                assertTrue(System.nanoTime() < waitUntil, "Database clock did not reach lease expiry");
                 Thread.sleep(1);
             }
             var running = r.invocation("one");
             var queued = r.store.queueExpiredRetry(new ExecutionCommands.Version(r.f.owner, "one", running.version()), Duration.ZERO).block(WAIT);
-            assertTrue(queued.code().name(), queued.successful());
+            assertTrue(queued.successful(), queued.code().name());
             r.f.jdbc.update("UPDATE arte_ai_outbox SET queue_deadline=0 WHERE kind='DISPATCH'");
             r.store.expireQueued(64).block(WAIT);
             assertEquals(Invocation.State.TIMED_OUT, r.invocation("one").state());

@@ -6,7 +6,7 @@ import com.arte.ainew.application.execution.DefaultInvocationCoordinator;
 import com.arte.ainew.application.execution.InvocationDispatchWorker;
 import com.arte.ainew.config.*;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 验证 Maven 参数实际进入运行时配置，完整示例可绑定；不访问数据库、凭据值或模型。
@@ -74,7 +74,7 @@ public class ProfileConfigurationTest {
     public void mavenFilteredProfileConfigurationIsCompleteAndCanAssemble() throws Exception {
         var resource = new ClassPathResource(RESOURCE);
         var text = resource.getContentAsString(StandardCharsets.UTF_8);
-        assertFalse("Unresolved Maven profile parameters", text.contains("@arte.ai-new"));
+        assertFalse(text.contains("@arte.ai-new"), "Unresolved Maven profile parameters");
         verifyAssembly(new PropertiesPropertySourceLoader().load("filtered-profile", resource));
     }
 
@@ -92,7 +92,7 @@ public class ProfileConfigurationTest {
         var rendered = new StringBuilder();
         while (matcher.find()) {
             var value = parameters.getProperty(matcher.group(1));
-            assertNotNull("Missing example parameter: " + matcher.group(1), value);
+            assertNotNull(value, "Missing example parameter: " + matcher.group(1));
             matcher.appendReplacement(rendered, java.util.regex.Matcher.quoteReplacement(value));
         }
         matcher.appendTail(rendered);
@@ -109,7 +109,6 @@ public class ProfileConfigurationTest {
         assertTrue(host.contains("classpath:ainew/config/local-embedding.properties"));
         assertFalse(new ClassPathResource("application-ai.yml").exists());
         var runtime = new ClassPathResource(RESOURCE).getContentAsString(StandardCharsets.UTF_8);
-        assertFalse("Credential values must not enter application resource",
-                Pattern.compile("sk-[a-zA-Z0-9]{20,}").matcher(runtime).find());
+        assertFalse(Pattern.compile("sk-[a-zA-Z0-9]{20,}").matcher(runtime).find(), "Credential values must not enter application resource");
     }
 }

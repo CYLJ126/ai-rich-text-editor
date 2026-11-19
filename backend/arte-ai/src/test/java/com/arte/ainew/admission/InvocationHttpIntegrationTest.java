@@ -33,10 +33,10 @@ import com.arte.ainew.web.request.InvocationRequests;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -73,7 +73,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -109,7 +109,7 @@ public class InvocationHttpIntegrationTest {
     private DefaultExecutionEventService eventService;
     private final AtomicInteger wakeups = new AtomicInteger();
 
-    @Before
+    @BeforeEach
     public void setup() {
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -184,7 +184,7 @@ public class InvocationHttpIntegrationTest {
                 .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
     }
 
-    @After
+    @AfterEach
     public void cleanup() {
         SecurityContextHolder.clearContext();
         worker.stop();
@@ -211,7 +211,7 @@ public class InvocationHttpIntegrationTest {
             result.getAsyncResult(5000);
             result = mvc.perform(asyncDispatch(result)).andReturn();
         }
-        assertEquals(result.getResponse().getContentAsString(), status, result.getResponse().getStatus());
+        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         return json.readTree(result.getResponse().getContentAsString());
     }
 
@@ -388,9 +388,9 @@ public class InvocationHttpIntegrationTest {
         assertTrue(stream.getResponse().getContentType().toLowerCase(java.util.Locale.ROOT).contains("charset=utf-8"));
         assertEquals("no", stream.getResponse().getHeader("X-Accel-Buffering"));
         var body = stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertFalse(body, body.contains("\\u4f60"));
-        assertTrue(body, body.contains("event:invocation"));
-        assertTrue(body, body.contains("TERMINAL"));
+        assertFalse(body.contains("\\u4f60"), body);
+        assertTrue(body.contains("event:invocation"), body);
+        assertTrue(body.contains("TERMINAL"), body);
         assertFalse(body.contains("private user input"));
         var notifications = Arrays.stream(body.split("\n")).filter(line -> line.startsWith("data:"))
                 .map(line -> json.readTree(line.substring(5))).toList();
@@ -488,10 +488,10 @@ public class InvocationHttpIntegrationTest {
             while (!stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8).contains("保留空白")
                     && System.nanoTime() < end) Thread.sleep(5);
             var body = stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(body, body.contains("event:text-delta"));
-            assertTrue(body, body.contains("保留空白"));
-            assertTrue(body, body.contains("\"offset\":1"));
-            assertFalse(body, body.contains("\"kind\":\"OUTPUT\""));
+            assertTrue(body.contains("event:text-delta"), body);
+            assertTrue(body.contains("保留空白"), body);
+            assertTrue(body.contains("\"offset\":1"), body);
+            assertFalse(body.contains("\"kind\":\"OUTPUT\""), body);
             assertFalse(work.isDone());
             assertTrue(fixture.executions.replay(AdmissionFixture.owner("alice-id"), new ExecutionEvent.Cursor(id, 0), 256).block()
                     .value().events().stream().noneMatch(event -> event.kind() == ExecutionEvent.Kind.OUTPUT));
@@ -660,7 +660,7 @@ public class InvocationHttpIntegrationTest {
             releaseBudget(reservation);
             assertEquals(5, publisher.pollOnce().block().intValue());
             assertTrue(closed.await(5, TimeUnit.SECONDS));
-            assertTrue(errors.toString(), errors.isEmpty());
+            assertTrue(errors.isEmpty(), errors.toString());
             assertEquals(List.of(1L, 2L, 3L, 4L, 5L), events.stream().map(ExecutionEvent::sequence).toList());
             assertEquals("RELEASED", send(STATUS, query(id), 200).path("data").path("budgetState").asString());
             assertEquals(0, fixture.executions.account(AdmissionFixture.owner("alice-id"), "alice-budget").block().held().amount().signum());
@@ -672,7 +672,7 @@ public class InvocationHttpIntegrationTest {
 
     private RedissonClient isolatedRedis() {
         String address = System.getProperty("arte.ai-new.test.redis-address");
-        Assume.assumeTrue("Run with an isolated Redis test endpoint", address != null && address.startsWith("redis://127.0.0.1:"));
+        Assumptions.assumeTrue(address != null && address.startsWith("redis://127.0.0.1:"), "Run with an isolated Redis test endpoint");
         var config = new Config();
         config.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(2)
                 .setSubscriptionConnectionMinimumIdleSize(1).setSubscriptionConnectionPoolSize(2);
@@ -793,7 +793,7 @@ public class InvocationHttpIntegrationTest {
             busB.start();
             awaitReady(busB);
             assertTrue(closed.await(5, TimeUnit.SECONDS));
-            assertTrue(errors.toString(), errors.isEmpty());
+            assertTrue(errors.isEmpty(), errors.toString());
             assertEquals(List.of(1L, 2L, 3L, 4L, 5L), observed.stream().map(ExecutionEvent::sequence).toList());
             assertFalse(settings.workerEnabled()); // HTTP-only 节点也订阅。
             assertEquals(0, modelCalls.get());
@@ -866,7 +866,7 @@ public class InvocationHttpIntegrationTest {
         assertEquals(6, wakeups.get());
         assertEquals(6, publisher.pollOnce().block().intValue());
         assertTrue(complete.await(5, TimeUnit.SECONDS));
-        assertTrue(errors.toString(), errors.isEmpty());
+        assertTrue(errors.isEmpty(), errors.toString());
         assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L), observed.stream().map(ExecutionEvent::sequence).toList());
         assertEquals(ExecutionEvent.Kind.BUDGET_CHANGED, observed.getLast().kind());
         assertEquals(0, publisher.pollOnce().block().intValue());
@@ -947,7 +947,7 @@ public class InvocationHttpIntegrationTest {
         var eventPublisher = new ExecutionEventPublisher(batches, new LocalExecutionEventNotifier(), settings, timer);
         try {
             eventPublisher.start();
-            assertTrue("All three batches must finish before the 5 second recovery timer", acknowledged.await(2, TimeUnit.SECONDS));
+            assertTrue(acknowledged.await(2, TimeUnit.SECONDS), "All three batches must finish before the 5 second recovery timer");
         } finally {
             eventPublisher.stop();
         }
@@ -985,7 +985,7 @@ public class InvocationHttpIntegrationTest {
         assertFalse(status.path("partial").asBoolean());
         assertFalse(status.path("conversation").path("turnId").asString().isBlank());
         for (var field : List.of("request", "context", "owner", "authorization", "requestDigest", "contextSnapshotId", "result")) {
-            assertFalse(field, status.has(field));
+            assertFalse(status.has(field), field);
         }
         assertFalse(status.toString().contains("private user input"));
         assertFalse(status.toString().contains("alice-budget"));
@@ -1037,8 +1037,8 @@ public class InvocationHttpIntegrationTest {
         assertEquals(InvocationBudgetState.SETTLED, snapshots.getFirst().budgetState());
         assertNotNull(snapshots.getFirst().result());
         assertNull(snapshots.getLast().invocation());
-        assertEquals(statements.toString(), 4, statements.size());
-        assertTrue(statements.toString(), statements.stream().allMatch(sql -> sql.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").contains(" IN ")));
+        assertEquals(4, statements.size(), statements.toString());
+        assertTrue(statements.stream().allMatch(sql -> sql.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").contains(" IN ")), statements.toString());
         assertFalse(statements.stream().anyMatch(sql -> sql.toUpperCase(Locale.ROOT).contains("FOR UPDATE")));
         statements.clear();
         var version = snapshots.getFirst().invocation().version();

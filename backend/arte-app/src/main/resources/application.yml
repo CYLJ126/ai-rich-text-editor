@@ -81,11 +81,6 @@ spring:
         username: @spring.datasource.druid.app.username@
         password: @spring.datasource.druid.app.password@
         driver-class-name: com.mysql.cj.jdbc.Driver
-      chlorophyll:
-        url: @spring.datasource.druid.chlorophyll.url@
-        username: @spring.datasource.druid.chlorophyll.username@
-        password: @spring.datasource.druid.chlorophyll.password@
-        driver-class-name: com.mysql.cj.jdbc.Driver
 
 # Elasticsearch 配置
 elasticsearch:

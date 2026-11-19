@@ -6,7 +6,7 @@ import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -23,8 +23,8 @@ import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * H2 基线与 SQL 成本验证，不宣称等于生产 MySQL 延迟。
@@ -68,7 +68,7 @@ public class ConversationListPerformanceTest {
                     }
                     jdbc.batchUpdate("INSERT INTO arte_ai_conversation_metadata(id_key,owner_key,conversation_id,title,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_text,user_message_count,last_message_micros,sort_micros,created_micros,statistics_ready,active) VALUES (?,?,?,?,0,?,false,false,NULL,0,NULL,?,1000000,true,true)", values);
                     var plan = jdbc.queryForObject("EXPLAIN SELECT conversation_id FROM arte_ai_conversation_metadata WHERE owner_key=? AND pinned=false AND active=true AND sort_micros<1005000 ORDER BY sort_micros DESC,conversation_id DESC LIMIT 21", String.class, owner);
-                    assertTrue(plan, plan.toLowerCase(Locale.ROOT).contains("idx_ai_conversation_list"));
+                    assertTrue(plan.toLowerCase(Locale.ROOT).contains("idx_ai_conversation_list"), plan);
                     queries.clear();
                     var first = store.conversationList(OWNER, new ConversationList.Query(false, 20, null, true)).block();
                     assertEquals(Long.valueOf(size - pins), first.total());

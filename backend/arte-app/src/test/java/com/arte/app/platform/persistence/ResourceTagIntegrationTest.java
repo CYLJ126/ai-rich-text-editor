@@ -1,6 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.config.WebConfig;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.tag.PlatformTagConfiguration;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -21,6 +20,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.tag.ResourceTags.*;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
+import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -322,7 +322,7 @@ class ResourceTagIntegrationTest {
             webContext.registerBean(PlatformAuthenticatedExecutor.class, () -> executor);
             webContext.register(ResourceTagController.class);
             webContext.refresh();
-            var mapper = new WebConfig().objectMapper();
+            var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
             MockMvc mvc = MockMvcBuilders.standaloneSetup(webContext.getBean(ResourceTagController.class))
                     .setControllerAdvice(new PlatformExceptionHandler())
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper)).build();

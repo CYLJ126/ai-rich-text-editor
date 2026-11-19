@@ -18,7 +18,7 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ClassPathResource;
@@ -39,7 +39,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 装配兼容验收：显式来源、启动零 IO、空文件种子、端口替换及真实受理。
@@ -242,8 +242,8 @@ public class ControlPlaneAssemblyCompatibilityTest {
     public void productionAssemblyAndHostAdaptersDoNotUseTheLegacyFacadeOrRawDefinitionLookup() throws Exception {
         for (var file : List.of("NewAiAdmissionConfiguration", "NewAiExecutionConfiguration", "NewAiGenerationConfiguration", "NewAiToolExecutionConfiguration", "NewAiToolChatExecutionConfiguration")) {
             var source = Files.readString(Path.of("src/main/java/com/arte/ainew/config/" + file + ".java"));
-            assertFalse(file, source.contains("TestControlCatalog"));
-            assertFalse(file, source.contains("source.definitions()"));
+            assertFalse(source.contains("TestControlCatalog"), file);
+            assertFalse(source.contains("source.definitions()"), file);
         }
         var paid = Files.readString(Path.of("../arte-app/src/main/java/com/arte/app/platform/ai/PlatformPaidToolAccess.java"));
         assertFalse(paid.contains("TestAiConfiguration"));
