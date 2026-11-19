@@ -1303,6 +1303,32 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelDispatchReadsLegacyContextWithExactOwnerAndDigest() {
+        var codec = new JacksonExecutionRecordCodec();
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var payloads = new com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-dispatch-context-tenant", RUN + "-dispatch-context-space", RUN + "-dispatch-context-user");
+        Instant now = Instant.now();
+        var snapshot = new ContextSnapshot(RUN + "-dispatch-context", null, new DefinitionRef("binding", RUN, "1"), List.of(
+                new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("dispatch snapshot")), List.of(), null)),
+                List.of(), new ContextBudget(8192, 4096, 1024, 1024), 10, true, "fixture", List.of(), "0".repeat(64), now, now.plusSeconds(600));
+        String key = CanonicalJson.key(CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), snapshot.snapshotId());
+        try {
+            assertEquals(StoreOutcome.Code.APPLIED, payloads.put(owner, snapshot).block(DEADLINE).code());
+            assertEquals(payloads.find(owner, snapshot.snapshotId()).block(DEADLINE), reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertNull(reads.findSnapshot(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), snapshot.snapshotId()).block(DEADLINE));
+            assertNull(reads.findSnapshot(owner, RUN + "-missing").block(DEADLINE));
+            db.sql("UPDATE arte_ai_context_snapshot SET payload_digest = :digest WHERE id_key = :id")
+                    .bind("id", key).bind("digest", "1".repeat(64)).then().block(DEADLINE);
+            assertThrows(IllegalStateException.class, () -> reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", key).then()
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("context-payload", key)).then())
+                    .block(DEADLINE);
+        }
+    }
+
+    @Test
     void modelAttemptCreationBindsVersionFencingAndRetryEvidence() {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());

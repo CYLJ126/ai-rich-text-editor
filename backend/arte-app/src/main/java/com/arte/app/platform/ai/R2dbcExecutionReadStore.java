@@ -3,11 +3,13 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -30,7 +32,7 @@ import java.util.Objects;
 @Primary
 @Component
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore {
+public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore, ContextSnapshotReader {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -79,6 +81,24 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
 
     private static String ownerKey(ExecutionOwner owner) {
         return CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+    }
+
+    @Override
+    public Mono<ContextSnapshot> findSnapshot(ExecutionOwner owner, String snapshotId) {
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(snapshotId, "snapshotId");
+        String ownerKey = ownerKey(owner);
+        return database.sql("""
+                        SELECT payload_digest, workspace_snapshot FROM arte_ai_context_snapshot
+                        WHERE id_key = :id AND owner_key = :owner
+                        """).bind("id", CanonicalJson.key(ownerKey, snapshotId)).bind("owner", ownerKey).map((row, metadata) -> {
+                    String payload = row.get("workspace_snapshot", String.class);
+                    if (!CanonicalJson.sha256(payload).equals(row.get("payload_digest", String.class)))
+                        throw new IllegalStateException("Context snapshot integrity verification failed");
+                    var snapshot = codec.decode(payload, ContextSnapshot.class);
+                    if (!snapshotId.equals(snapshot.snapshotId())) throw new IllegalStateException("Snapshot identity mismatch");
+                    return snapshot;
+                }).one();
     }
 
     @Override

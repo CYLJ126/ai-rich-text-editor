@@ -11,7 +11,7 @@ import reactor.core.publisher.Mono;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 13:09 ✾
  */
-public interface ContextSnapshotStore {
+public interface ContextSnapshotStore extends ContextSnapshotReader {
     /**
      * owner＋snapshotId 唯一；同内容返回 REPLAYED、不同内容返回 IDEMPOTENCY_CONFLICT，不覆盖旧输入。
      */
@@ -28,4 +28,9 @@ public interface ContextSnapshotStore {
      * 必须带 owner 读取；不存在返回 empty，应用边界转换为明确错误并重新授权。
      */
     Mono<ContextSnapshot> find(ExecutionOwner owner, String snapshotId);
+
+    @Override
+    default Mono<ContextSnapshot> findSnapshot(ExecutionOwner owner, String snapshotId) {
+        return find(owner, snapshotId);
+    }
 }

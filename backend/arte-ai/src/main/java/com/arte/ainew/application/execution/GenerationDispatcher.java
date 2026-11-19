@@ -71,7 +71,7 @@ public final class GenerationDispatcher {
     private ExecutionRecoveryStore expiredExecutions;
     private final ExecutionEventStore executionEventStore;
     private final ExecutionOutboxStore executionOutboxStore;
-    private final ContextSnapshotStore contextSnapshotStore;
+    private final ContextSnapshotReader contextSnapshotStore;
     private final ExecutionResultStore executionResultStore;
     private final BudgetService budgetService;
     private final ModelGateway modelGateway;
@@ -110,7 +110,7 @@ public final class GenerationDispatcher {
     public GenerationDispatcher(AdmissionAuthorization admissionAuthorization, CapabilityCatalog capabilities, BindingManager bindings,
                                 PublishedAiCatalog publishedCatalog, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                 ExecutionStore executionStore, ExecutionEventStore executionEventStore, ExecutionOutboxStore executionOutboxStore,
-                                ContextSnapshotStore contextSnapshotStore, ExecutionResultStore executionResultStore, BudgetService budgetService,
+                                ContextSnapshotReader contextSnapshotStore, ExecutionResultStore executionResultStore, BudgetService budgetService,
                                 ModelGateway modelGateway, NewAiProperties newAiProperties, NewAiExecutionProperties newAiExecutionProperties,
                                 Clock clock, LiveTextNotifier liveTextNotifier) {
         this.publishedCatalog = Objects.requireNonNull(publishedCatalog);
@@ -228,7 +228,7 @@ public final class GenerationDispatcher {
         return policies.current(current).flatMap(policy -> Mono.defer(() -> {
                     var request = new InvocationRequest<>(persisted.capability(), persisted.binding(), persisted.kind(),
                             generation, persisted.options(), current);
-                    return contextSnapshotStore.find(message.owner(), invocation.contextSnapshotId())
+                    return contextSnapshotStore.findSnapshot(message.owner(), invocation.contextSnapshotId())
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)))
                             .flatMap(snapshot -> {
                                 var validation = capabilities.validate(request);
