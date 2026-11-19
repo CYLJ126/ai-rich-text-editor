@@ -1,5 +1,8 @@
 package com.arte.article.spi;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
 import java.util.Optional;
 
 /**
@@ -19,6 +22,11 @@ public interface ArticlePrivateObjectStore {
      * 按预期大小读取私有对象。
      */
     byte[] read(String key, long expectedSize);
+
+    /** 异步读取私有对象。既有同步实现使用有界 IO 线程。 */
+    default Mono<byte[]> readAsync(String key, long expectedSize) {
+        return Mono.fromCallable(() -> read(key, expectedSize)).subscribeOn(Schedulers.boundedElastic());
+    }
 
     /**
      * 创建可取消的读取。只有调用 read 时才开始传输。

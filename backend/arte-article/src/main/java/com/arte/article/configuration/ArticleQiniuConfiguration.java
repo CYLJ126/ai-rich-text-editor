@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.net.URI;
@@ -90,6 +91,29 @@ public class ArticleQiniuConfiguration {
         }
 
         @Override
+        public Mono<byte[]> readAsync(String key, long expectedSize) {
+            return Mono.create(sink -> {
+                var request = readRequest(key, expectedSize);
+                sink.onCancel(request::cancel);
+                request.call().enqueue(new Callback() {
+                    @Override
+                    public void onFailure(Call call, IOException failure) {
+                        sink.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
+                    }
+
+                    @Override
+                    public void onResponse(Call call, Response response) {
+                        try (response) {
+                            sink.success(request.bytes(response));
+                        } catch (IOException | ArticleFailure failure) {
+                            sink.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
+                        }
+                    }
+                });
+            });
+        }
+
+        @Override
         public Optional<ReadRequest> prepareRead(String key, long expectedSize) {
             return Optional.of(readRequest(key, expectedSize));
         }
@@ -108,18 +132,19 @@ public class ArticleQiniuConfiguration {
             @Override
             public byte[] read() {
                 try (Response response = call.execute()) {
-                    ResponseBody body = response.body();
-                    if (response.code() != 200 || body == null || body.contentLength() >= 0 && body.contentLength() != expectedSize) {
-                        throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
-                    }
-                    byte[] payload = body.byteStream().readNBytes((int) expectedSize + 1);
-                    if (payload.length != expectedSize) {
-                        throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
-                    }
-                    return payload;
+                    return bytes(response);
                 } catch (IOException exception) {
                     throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
                 }
+            }
+
+            private byte[] bytes(Response response) throws IOException {
+                ResponseBody body = response.body();
+                if (response.code() != 200 || body == null || body.contentLength() >= 0 && body.contentLength() != expectedSize)
+                    throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                byte[] payload = body.byteStream().readNBytes((int) expectedSize + 1);
+                if (payload.length != expectedSize) throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                return payload;
             }
 
             @Override

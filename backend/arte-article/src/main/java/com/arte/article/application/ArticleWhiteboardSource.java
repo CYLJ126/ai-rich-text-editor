@@ -24,7 +24,7 @@ import java.util.TreeSet;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/18 13:26 ✾
  */
-final class ArticleWhiteboardSource {
+public final class ArticleWhiteboardSource {
 
     private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(128).build())
@@ -37,7 +37,7 @@ final class ArticleWhiteboardSource {
             "points", "pressures", "simulatePressure", "lastCommittedPoint", "startBinding", "endBinding", "startArrowhead", "endArrowhead", "elbowed", "fixedSegments", "startIsSpecial", "endIsSpecial",
             "fontSize", "fontFamily", "text", "textAlign", "verticalAlign", "containerId", "originalText", "autoResize", "lineHeight", "fileId", "status", "scale", "crop", "name");
 
-    record Asset(String fileId, String attachmentId, String mediaType, long size, String sha256) {
+    public record Asset(String fileId, String attachmentId, String mediaType, long size, String sha256) {
     }
 
     private ArticleWhiteboardSource() {
@@ -47,7 +47,7 @@ final class ArticleWhiteboardSource {
         return "{\"format\":\"arte-whiteboard-v1\",\"scene\":{\"type\":\"excalidraw\",\"elements\":[],\"appState\":{\"viewBackgroundColor\":\"#ffffff\"}},\"assets\":[]}";
     }
 
-    static List<Asset> validate(String source) {
+    public static List<Asset> validate(String source) {
         JsonNode root = JSON.readTree(source);
         fields(root, Set.of("format", "scene", "assets"), "source");
         require("arte-whiteboard-v1".equals(root.path("format").asString()), "format");

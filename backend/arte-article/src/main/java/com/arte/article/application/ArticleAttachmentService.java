@@ -64,7 +64,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
     /**
      * 超过内联存储上限的附件按 4 MiB 分块保存。
      */
-    static final int PART_BYTES = 4 * 1024 * 1024;
+    public static final int PART_BYTES = 4 * 1024 * 1024;
     /**
      * 单张打包 PNG 和一次公开交付的派生图片总量共用此字节上限。
      */
@@ -227,7 +227,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
         return complete(actor, scope, meta, ticket.id(), bytes, limit).value().id();
     }
 
-    static int packagedLimit(String media) {
+    public static int packagedLimit(String media) {
         // 一张公开派生 PNG 可能比原始图片大。恢复其包或创建副本时保留交付字节。
         return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : INLINE_BYTES;
     }
@@ -744,11 +744,11 @@ public final class ArticleAttachmentService implements AutoCloseable {
         }
     }
 
-    private static String objectKey(String id) {
+    public static String objectKey(String id) {
         return "arte-article/v1/" + ArticleAnchors.digest(id.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String partKey(String id, int part) {
+    public static String partKey(String id, int part) {
         return objectKey(id + "/part/" + part);
     }
 

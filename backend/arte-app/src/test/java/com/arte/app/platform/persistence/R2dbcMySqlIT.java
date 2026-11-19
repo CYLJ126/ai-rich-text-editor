@@ -695,7 +695,8 @@ class R2dbcMySqlIT {
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
                 new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false,
-                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class));
+                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class),
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-create-article-tenant", RUN + "-create-article-space");
@@ -788,15 +789,37 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void articleRevisionsKeepAclBindingsProjectionsAndReceiptsAtomic() {
+    void articleRevisionsKeepAclBindingsProjectionsAndReceiptsAtomic() throws Exception {
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
         var identity = new R2dbcRbacIdentityService(db, transactions, provider);
         var json = new PlatformJson();
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
+        var imageBuffer = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", imageBuffer);
+        byte[] pixels = imageBuffer.toByteArray();
+        String pixelDigest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(pixels));
+        var reads = new AtomicInteger();
+        var objects = new com.arte.article.spi.ArticlePrivateObjectStore() {
+            public void write(String key, byte[] data) { throw new AssertionError("unexpected object write"); }
+            public byte[] read(String key, long size) { throw new AssertionError("blocking object read"); }
+            public void delete(String key) { throw new AssertionError("unexpected object delete"); }
+
+            @Override
+            public Mono<byte[]> readAsync(String key, long size) {
+                return transactions.isTransactionActive().map(active -> {
+                    assertFalse(active, "object read cannot retain the database transaction");
+                    assertEquals(pixels.length, size);
+                    reads.incrementAndGet();
+                    return pixels;
+                });
+            }
+        };
+        var objectBeans = new StaticListableBeanFactory(Map.of("objects", objects));
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true,
-                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class));
+                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class),
+                objectBeans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-checkpoint-tenant", RUN + "-checkpoint-space");
@@ -1083,11 +1106,35 @@ class R2dbcMySqlIT {
             assertNotEquals(appliedCanvas.value().version().canvasId(), copied.value().version().canvasId());
             assertEquals(appliedCanvas.value().version().sourceDigest(), copied.value().version().sourceDigest());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE).delivery());
+            scopeSql(scope, """
+                            UPDATE arte_article_attachment SET storage_state = 'EXTERNAL', payload = NULL, byte_size = :size, digest = :digest
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id
+                            """).bind("id", replacement).bind("size", pixels.length).bind("digest", pixelDigest).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", attach.id()).bind("key", attachmentKey).bind("source", PlatformJson.resourceGrantSourceKey(attach))
+                            .bind("payload", json.write(attach)).then()).block(DEADLINE);
+            String imageSource = """
+                    {"format":"arte-whiteboard-v1","scene":{"type":"excalidraw","appState":{"viewBackgroundColor":"#ffffff"},
+                    "elements":[{"type":"image","id":"one-image","fileId":"asset","x":0,"y":0,"width":1,"height":1,"angle":0}]},
+                    "assets":[{"fileId":"asset","attachmentId":"%s","mediaType":"image/png","size":%d,"sha256":"%s"}]}
+                    """.formatted(replacement, pixels.length, pixelDigest);
+            var withAsset = new com.arte.article.contract.ArticleCanvas.SaveDraft(scope, article, branch, position, "asset-editor", null, 0,
+                    new com.arte.article.contract.ArticleCanvas.Source("whiteboard", "带素材白板", imageSource, CanonicalJson.sha256(imageSource), 1));
+            var assetMeta = new CommandMeta(RUN + "-whiteboard-with-asset", RUN);
+            var assetDraft = revisions.saveCanvasDraft(auth, assetMeta, withAsset).block(DEADLINE);
+            assertEquals(1, reads.get());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.saveCanvasDraft(auth, assetMeta, withAsset).block(DEADLINE).delivery());
+            assertEquals(1, reads.get());
+            assertEquals(replacement, db.sql("""
+                            SELECT attachment_id FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_DRAFT' AND reference_id = :id
+                            """).bind("id", assetDraft.value().canvasDraftId()).mapValue(String.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(18L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(19L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(9L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(6L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
