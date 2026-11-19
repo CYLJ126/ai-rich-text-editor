@@ -1,6 +1,5 @@
 package com.arte.app.pojo.base;
 
-import com.baomidou.mybatisplus.annotation.TableField;
 import com.arte.app.common.enums.SummaryOperationTypeEnum;
 import lombok.Getter;
 import lombok.Setter;
@@ -29,6 +28,5 @@ public class SummaryDto extends SummaryPo implements Serializable {
     /**
      * 操作类型
      */
-    @TableField(exist = false)
     private SummaryOperationTypeEnum operationType;
 }

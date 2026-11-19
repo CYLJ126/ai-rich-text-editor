@@ -1,31 +1,72 @@
 package com.arte.app.service.base;
 
 import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.base.SummaryService;
 import com.arte.app.common.enums.SummaryOperationTypeEnum;
-import com.arte.app.mapper.base.SummaryMapper;
 import com.arte.app.pojo.base.SummaryDto;
-import com.arte.app.pojo.base.SummaryPo;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.FormatUtil;
-import lombok.extern.slf4j.Slf4j;
+import jakarta.annotation.Resource;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 /**
  * @author zhangsc
  * @since 2025/9/27 14:39
  */
-@Slf4j
 @Service
-public class SummaryServiceImpl extends ServiceImpl<SummaryMapper, SummaryDto> implements SummaryService {
+public class SummaryServiceImpl implements SummaryService {
+
+    private static final String BY_TARGET = """
+            SELECT id, target_id, type, content FROM arte_base_summary WHERE target_id = :targetId AND type = :type
+            """;
+
+    @Resource
+    private DatabaseClient databaseClient;
+
+    @Resource
+    private PublicTransactionRunner transactions;
 
     @Override
-    public SummaryDto getSummaryByTargetIdAndType(Integer id, String type) {
-        QueryWrapper<SummaryDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(SummaryPo.COL_TYPE, type);
-        queryWrapper.eq(SummaryPo.COL_TARGET_ID, id);
-        return getOne(queryWrapper);
+    public Mono<Boolean> saveSummary(SummaryDto summary) {
+        int targetId = summary.getTargetId();
+        String type = summary.getType();
+        Integer requestedId = summary.getId();
+        String content = summary.getContent();
+        return transactions.required(() -> {
+            String sql = BY_TARGET + (requestedId == null ? " FOR UPDATE" : " AND id = :id FOR UPDATE");
+            var match = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type);
+            if (requestedId != null) match = match.bind("id", requestedId);
+            return match.mapValue(Integer.class).one()
+                    .flatMap(id -> databaseClient.sql("UPDATE arte_base_summary SET content = :content WHERE id = :id")
+                            .bind("content", StrUtil.nullToEmpty(content)).bind("id", id).fetch().rowsUpdated()
+                            .map(rows -> rows == 1))
+                    .switchIfEmpty(Mono.defer(() -> insert(targetId, type, requestedId, content)));
+        });
+    }
+
+    private Mono<Boolean> insert(int targetId, String type, Integer requestedId, String content) {
+        if (content == null) return Mono.error(new IllegalArgumentException("error.field.summaryContentRequired"));
+        String sql = requestedId == null
+                ? "INSERT INTO arte_base_summary (target_id, type, content) VALUES (:targetId, :type, :content)"
+                : "INSERT INTO arte_base_summary (id, target_id, type, content) VALUES (:id, :targetId, :type, :content)";
+        var insert = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type).bind("content", content);
+        if (requestedId != null) insert = insert.bind("id", requestedId);
+        return insert.fetch().rowsUpdated().map(rows -> rows == 1);
+    }
+
+    @Override
+    public Mono<SummaryDto> getSummaryByTargetIdAndType(Integer id, String type) {
+        return databaseClient.sql(BY_TARGET).bind("targetId", id).bind("type", type)
+                .map((row, metadata) -> {
+                    var summary = new SummaryDto();
+                    summary.setId(row.get("id", Integer.class));
+                    summary.setTargetId(row.get("target_id", Integer.class));
+                    summary.setType(row.get("type", String.class));
+                    summary.setContent(row.get("content", String.class));
+                    return summary;
+                }).one();
     }
 
     @Override

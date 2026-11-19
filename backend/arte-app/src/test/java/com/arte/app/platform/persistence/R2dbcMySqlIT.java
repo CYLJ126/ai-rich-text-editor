@@ -4,10 +4,12 @@ import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
+import com.arte.app.service.base.SummaryServiceImpl;
 import com.arte.app.service.home.WebsiteInfoServiceImpl;
 import com.arte.app.service.rbac.MenuOperationServiceImpl;
 import com.arte.app.service.rbac.MenuServiceImpl;
@@ -41,6 +43,7 @@ import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -350,6 +353,47 @@ class R2dbcMySqlIT {
     private static PublicEvent deliveryEvent(String id) {
         return new PublicEvent(id, new CommandScope(null, null), "test:delivery", 1, 0,
                 Instant.parse("2026-11-19T00:00:00Z"), Map.of());
+    }
+
+    @Test
+    void summarySavePreservesNaturalKeyChecksAndRollsBackWithCaller() {
+        var service = new SummaryServiceImpl();
+        ReflectionTestUtils.setField(service, "databaseClient", db);
+        ReflectionTestUtils.setField(service, "transactions", transactions);
+        String type = RUN + "-sum";
+        // The current schema limits the type to 16 characters.
+        int targetId = 10;
+        var summary = new SummaryDto();
+        summary.setTargetId(targetId).setType(type);
+        try {
+            assertNull(service.getSummaryByTargetIdAndType(targetId, type).block(DEADLINE));
+            assertThrows(IllegalArgumentException.class, () -> service.saveSummary(summary).block(DEADLINE));
+            summary.setContent("first");
+            assertTrue(service.saveSummary(summary).block(DEADLINE));
+            var first = service.getSummaryByTargetIdAndType(targetId, type).block(DEADLINE);
+            assertNotNull(first);
+            assertEquals("first", first.getContent());
+
+            summary.setId(first.getId() + 1).setContent("incorrect id");
+            assertThrows(DuplicateKeyException.class, () -> service.saveSummary(summary).block(DEADLINE));
+            assertEquals("first", service.getSummaryByTargetIdAndType(targetId, type).block(DEADLINE).getContent());
+
+            summary.setId(first.getId()).setContent(null);
+            assertTrue(service.saveSummary(summary).block(DEADLINE));
+            assertTrue(service.saveSummary(summary).block(DEADLINE));
+            assertEquals("", service.getSummaryByTargetIdAndType(targetId, type).block(DEADLINE).getContent());
+
+            summary.setContent("rollback");
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.saveSummary(summary)
+                    .then(Mono.error(new IllegalStateException("rollback fixture")))).block(DEADLINE));
+            var finalRow = service.getSummaryByTargetIdAndType(targetId, type).block(DEADLINE);
+            assertNotNull(finalRow);
+            assertEquals(first.getId(), finalRow.getId());
+            assertEquals("", finalRow.getContent());
+        } finally {
+            db.sql("DELETE FROM arte_base_summary WHERE target_id = :targetId AND type = :type")
+                    .bind("targetId", targetId).bind("type", type).then().block(DEADLINE);
+        }
     }
 
     @Test

@@ -3,11 +3,9 @@ package com.arte.app.web.controller.base;
 import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
-import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.arte.app.api.base.SummaryService;
 import com.arte.app.pojo.base.SummaryDto;
-import com.arte.app.pojo.base.SummaryPo;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,8 +13,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
-import java.util.Objects;
+import java.util.Locale;
 
 /**
  * <p>
@@ -35,29 +34,20 @@ public class SummaryController {
 
     @PostMapping("/saveSummary")
     @PreAuthorize("@pcs.check('summary:add')")
-    public ResultContext<Boolean> saveSummary(@RequestBody SummaryDto param) {
+    public Mono<ResultContext<Boolean>> saveSummary(@RequestBody SummaryDto param, Locale locale) {
         Assert.notNull(param.getTargetId(), MessageUtils.get("error.field.summaryTargetIdRequired"));
         Assert.notNull(param.getType(), MessageUtils.get("error.field.summaryTargetTypeRequired"));
-        QueryWrapper<SummaryDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(SummaryPo.COL_TARGET_ID, param.getTargetId());
-        queryWrapper.eq(SummaryPo.COL_TYPE, param.getType());
-        queryWrapper.eq(Objects.nonNull(param.getId()), SummaryPo.COL_ID, param.getId());
-        SummaryDto one = summaryService.getOne(queryWrapper);
-        if (Objects.isNull(one)) {
-            Assert.notNull(param.getContent(), MessageUtils.get("error.field.summaryContentRequired"));
-            return ResultContext.wrap(() -> summaryService.save(param));
-        } else {
-            one.setContent(StrUtil.nullToEmpty(param.getContent()));
-            return ResultContext.wrap(one, summaryService::updateById);
-        }
+        return summaryService.saveSummary(param).map(saved -> ResultContext.success(saved, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getSummaryByTargetIdAndType")
     @PreAuthorize("@pcs.check('summary:list')")
-    public ResultContext<SummaryDto> getSummaryByTargetIdAndType(@RequestBody SummaryDto param) {
+    public Mono<ResultContext<SummaryDto>> getSummaryByTargetIdAndType(@RequestBody SummaryDto param, Locale locale) {
         Assert.notNull(param.getTargetId(), MessageUtils.get("error.field.summaryTargetIdRequired"));
         Assert.notNull(param.getType(), MessageUtils.get("error.field.summaryTargetTypeRequired"));
-        return ResultContext.wrap(() -> summaryService.getSummaryByTargetIdAndType(param.getTargetId(), param.getType()));
+        return summaryService.getSummaryByTargetIdAndType(param.getTargetId(), param.getType())
+                .map(summary -> ResultContext.success(summary, ResultCodeEnum.SUCCESS, locale))
+                .defaultIfEmpty(ResultContext.success(null, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/formatContent")

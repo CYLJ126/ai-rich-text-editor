@@ -1,8 +1,5 @@
 package com.arte.app.pojo.base;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -23,7 +20,6 @@ import java.io.Serializable;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_base_summary")
 public class SummaryPo implements Serializable {
 
     @Serial
@@ -31,7 +27,6 @@ public class SummaryPo implements Serializable {
     /**
      * 主键
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**
@@ -49,11 +44,4 @@ public class SummaryPo implements Serializable {
      */
     private String content;
 
-    public static final String COL_ID = "id";
-
-    public static final String COL_TYPE = "type";
-
-    public static final String COL_TARGET_ID = "target_id";
-
-    public static final String COL_CONTENT = "content";
 }

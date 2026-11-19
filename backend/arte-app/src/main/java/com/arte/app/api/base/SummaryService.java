@@ -1,8 +1,8 @@
 package com.arte.app.api.base;
 
-import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.common.enums.SummaryOperationTypeEnum;
 import com.arte.app.pojo.base.SummaryDto;
+import reactor.core.publisher.Mono;
 
 /**
  * <p>
@@ -12,7 +12,9 @@ import com.arte.app.pojo.base.SummaryDto;
  * @author zhangsc
  * @since 2025-02-08
  */
-public interface SummaryService extends IService<SummaryDto> {
+public interface SummaryService {
+
+    Mono<Boolean> saveSummary(SummaryDto summary);
 
     /**
      * 根据目标 ID 和时间维度获取总结内容
@@ -20,7 +22,7 @@ public interface SummaryService extends IService<SummaryDto> {
      * @param type 时间维度
      * @return 总结内容
      */
-    SummaryDto getSummaryByTargetIdAndType(Integer id, String type);
+    Mono<SummaryDto> getSummaryByTargetIdAndType(Integer id, String type);
 
     /**
      * 格式化总结内容
