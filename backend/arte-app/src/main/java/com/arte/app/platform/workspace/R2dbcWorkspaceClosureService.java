@@ -15,6 +15,7 @@ import com.arte.core.enums.workspace.ClosureWorkStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PageQuery;
@@ -26,26 +27,32 @@ import com.arte.core.pojo.workspace.ClosureOperation;
 import com.arte.core.pojo.workspace.ClosurePreview;
 import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace;
+import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.Function;
 
 /**
- * 使用平台写事务内的当前身份和范围读取工作区生命周期能力及关闭进度。
+ * 在平台写事务内处理保留型关闭命令、进度查询和后台推进。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 20:01 ✾
@@ -53,7 +60,10 @@ import java.util.function.Function;
 @Component
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceClosureService {
+    private static final Logger LOG = LoggerFactory.getLogger(R2dbcWorkspaceClosureService.class);
     private static final String CLOSE = "workspace:close";
+    private static final String CLOSURE_WORKER_ACTOR = "system:workspace-closure";
+    private static final Duration WORK_LEASE = Duration.ofSeconds(30);
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -65,6 +75,7 @@ public final class R2dbcWorkspaceClosureService {
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformIdGenerator ids;
     private final Clock clock;
+    private final String worker = UUID.randomUUID().toString();
 
     public R2dbcWorkspaceClosureService(DatabaseClient database, PublicTransactionRunner transactions,
                                        R2dbcRbacIdentityService identities, R2dbcWorkspaceWriteService writes,
@@ -131,8 +142,7 @@ public final class R2dbcWorkspaceClosureService {
                 || !(receipt.value() instanceof ClosureView view) || !view.scope().equals(command.scope())
                 || !view.operationId().equals(receipt.operationId()) || view.version() != receipt.resultVersion())
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, command.meta().traceId()));
-        return governance.then(store.lockOperation(command.scope(), receipt.operationId())
-                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND))))
+        return governance.then(lockOperation(command.scope(), receipt.operationId()))
                 .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
                         view, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }
@@ -168,6 +178,78 @@ public final class R2dbcWorkspaceClosureService {
         });
     }
 
+    @Scheduled(initialDelay = 5000, fixedDelay = 5000)
+    public Mono<Void> scan() {
+        return Mono.defer(() -> store.ready().filter(Boolean::booleanValue).flatMap(ignored -> store.unfinished()))
+                .flatMapMany(Flux::fromIterable)
+                .concatMap(operation -> advance(operation.scope(), operation.id())
+                        .onErrorResume(failure -> {
+                            LOG.warn("Workspace closure remains pending, operation={}", operation.id(), failure);
+                            return Mono.empty();
+                        }), 1)
+                .then();
+    }
+
+    /** 只推进旧事务或当前事务已登记的关闭操作。 */
+    public Mono<Void> advance(Scope scope, String operationId) {
+        var meta = new CommandMeta(operationId, "workspace-closure");
+        return cleanArticleWork(scope, operationId).then(transactions.required(() -> lockWorkspaceForClosure(scope)
+                .flatMap(workspace -> lockOperation(scope, operationId).flatMap(operation -> {
+                    if (operation.state() == ClosureWorkStateEnum.DONE) return Mono.empty();
+                    if (workspace.state() != WorkspaceStateEnum.CLOSING)
+                        return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                    return Flux.fromIterable(retention.domains()).concatMap(domain -> store.ensureWork(operation, domain), 1).then()
+                            .then(store.lockWork(operation)).flatMap(items -> recordProgress(workspace, operation, items, meta));
+                }))));
+    }
+
+    private Mono<Void> cleanArticleWork(Scope scope, String operationId) {
+        if (!retention.articleInstalled()) return Mono.empty();
+        return transactions.required(() -> lockWorkspaceForClosure(scope)
+                        .filter(workspace -> workspace.state() == WorkspaceStateEnum.CLOSING)
+                        .flatMap(workspace -> lockOperation(scope, operationId))
+                        .filter(operation -> operation.state() != ClosureWorkStateEnum.DONE)
+                        .flatMap(operation -> retention.cancelArticleWork(scope, PlatformTimes.businessNow(clock))))
+                .onErrorResume(failure -> {
+                    LOG.warn("Article closure cleanup remains pending, operation={}", operationId, failure);
+                    return Mono.empty();
+                });
+    }
+
+    private Mono<Workspace> lockWorkspaceForClosure(Scope scope) {
+        return access.lockTenant(scope.tenantId()).then(access.lockWorkspace(scope));
+    }
+
+    private Mono<ClosureOperation> lockOperation(Scope scope, String operationId) {
+        return store.lockOperation(scope, operationId).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private Mono<Void> recordProgress(Workspace workspace, ClosureOperation operation,
+                                      List<R2dbcWorkspaceClosureStore.WorkSnapshot> items, CommandMeta meta) {
+        if (items.size() > 100) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        return retention.inspect(operation.scope()).flatMap(inspections -> Flux.fromIterable(items)
+                .concatMap(item -> store.claim(item, worker, PlatformTimes.businessNow(clock), WORK_LEASE, meta)
+                        .flatMap(claim -> {
+                            var inspection = inspections.get(claim.domain());
+                            if (inspection == null) inspection = retention.unavailable(claim.domain(), "PARTICIPANT_UNAVAILABLE");
+                            var blockers = inspection.blockers();
+                            return store.saveProgress(claim, blockers, meta).thenReturn(blockers.isEmpty());
+                        }).defaultIfEmpty(false), 1)
+                .collectList()
+                .flatMap(results -> finishProgress(workspace, operation, !results.isEmpty() && results.stream().allMatch(Boolean::booleanValue), meta)));
+    }
+
+    private Mono<Void> finishProgress(Workspace workspace, ClosureOperation operation, boolean done, CommandMeta meta) {
+        var state = done ? ClosureWorkStateEnum.DONE : ClosureWorkStateEnum.WAITING_EVIDENCE;
+        var persisted = store.replaceOperation(operation, state, PlatformTimes.notBefore(clock, operation.updatedAt()), meta);
+        if (!done) return persisted;
+        var scope = operation.scope();
+        long epoch = Math.incrementExact(workspace.authEpoch());
+        return persisted.then(writes.transitionWorkspace(workspace, WorkspaceStateEnum.DELETED, Math.incrementExact(workspace.version()), epoch, meta))
+                .then(effects.append(CLOSURE_WORKER_ACTOR, new CommandScope(scope.tenantId(), scope.workspaceId()), "workspace:deleted",
+                        operation.id(), epoch, Map.of("retention", "PRESERVE")));
+    }
+
     public Mono<Capabilities> capabilities(Authentication authentication, Scope scope) {
         return currentScope(authentication, scope, current -> store.ready().map(installed -> {
             boolean allowed = current.governor() && !current.defaultSpace();
@@ -182,8 +264,7 @@ public final class R2dbcWorkspaceClosureService {
     public Mono<ClosureView> progress(Authentication authentication, Scope scope, String operationId) {
         return currentScope(authentication, scope, current -> {
             if (!current.governor()) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
-            return store.lockOperation(scope, operationId).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
-                    .flatMap(store::view);
+            return lockOperation(scope, operationId).flatMap(store::view);
         });
     }
 

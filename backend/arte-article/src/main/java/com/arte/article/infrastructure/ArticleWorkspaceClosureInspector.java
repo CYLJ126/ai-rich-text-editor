@@ -1,20 +1,11 @@
 package com.arte.article.infrastructure;
 
-import com.arte.core.enums.workspace.WorkspaceStateEnum;
-import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
-import com.arte.core.pojo.workspace.ClosureOperation;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import com.arte.core.spi.workspace.ClosureWorkStore;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector;
-import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -102,60 +93,4 @@ public final class ArticleWorkspaceClosureInspector implements WorkspaceClosureI
         return new ClosureBlocker(domain(), "retention", code, retryable);
     }
 
-    /**
-     * 已进入关闭的空间可以结束可取消的任务，字节迁移仍等待对象存储确认。
-     */
-    public static final class Cleanup {
-        private final JdbcTemplate jdbc;
-        private final JdbcTransactionRunner tx;
-        private final WorkspaceStore workspaces;
-        private final ClosureWorkStore closures;
-
-        public Cleanup(ArticlePersistenceContext context, WorkspaceStore workspaces, ClosureWorkStore closures) {
-            jdbc = new JdbcTemplate(context.dataSource());
-            tx = context.transactions();
-            this.workspaces = workspaces;
-            this.closures = closures;
-        }
-
-        @Scheduled(initialDelay = 6000, fixedDelay = 5000)
-        public void poll() {
-            if (closures == null || !closures.ready()) {
-                return;
-            }
-            List<ClosureOperation> operations = tx.readOnly(() -> closures.listUnfinished(new PageQuery(1, 25)).records());
-            for (ClosureOperation operation : operations) {
-                tx.required(() -> {
-                    Scope scope = operation.scope();
-                    if (workspaces.find(scope).filter(workspace -> workspace.state() == WorkspaceStateEnum.CLOSING).isPresent()) {
-                        cancel(scope);
-                    }
-                    return null;
-                });
-            }
-        }
-
-        private void cancel(Scope scope) {
-            jdbc.update("""
-                    UPDATE arte_article_attachment SET state='RETIRED',version=version+1,
-                      retired_at=?,retired_by='system:workspace-closure'
-                    WHERE tenant_id=? AND workspace_id=? AND state='UPLOADING' AND storage_state='LOCAL'
-                    """, Timestamp.from(Instant.now()), scope.tenantId(), scope.workspaceId());
-            for (String table : List.of("export", "share_job")) {
-                jdbc.update("UPDATE arte_article_" + table + " SET state='CANCELLED'" + WHERE + " AND state='PENDING'",
-                        scope.tenantId(), scope.workspaceId());
-            }
-            jdbc.update("""
-                    UPDATE arte_article_delivery_candidate SET state='CANCELLED'
-                    WHERE state='PENDING' AND delivery_id IN
-                      (SELECT id FROM arte_article_delivery WHERE tenant_id=? AND workspace_id=?)
-                    """, scope.tenantId(), scope.workspaceId());
-            jdbc.update("UPDATE arte_article_search_work SET state='CANCELLED',lease_until=NULL" + WHERE
-                    + " AND state IN ('PENDING','RUNNING','FAILED')", scope.tenantId(), scope.workspaceId());
-            jdbc.update("""
-                    UPDATE arte_article_search_scope SET state='CANCELLED',version=version+1,build_generation=NULL,lease_until=NULL
-                    WHERE tenant_id=? AND workspace_id=? AND state IN ('BUILDING','PAUSED','FAILED')
-                    """, scope.tenantId(), scope.workspaceId());
-        }
-    }
 }

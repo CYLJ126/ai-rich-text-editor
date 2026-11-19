@@ -21,9 +21,11 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Set;
+import java.time.Instant;
+import java.time.Duration;
 
 /**
- * 读取保留型关闭操作和工作项，并校验 JSON 与物理索引的一致性。
+ * 持久化保留型关闭操作及工作项，并校验 JSON 与物理索引的一致性。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 20:01 ✾
@@ -79,6 +81,57 @@ final class R2dbcWorkspaceClosureStore {
                 .onErrorResume(DuplicateKeyException.class, failure -> Mono.empty());
     }
 
+    Mono<List<ClosureOperation>> unfinished() {
+        return database.sql("SELECT * FROM arte_platform_workspace_closure WHERE state <> 3 ORDER BY updated_at, id LIMIT 20")
+                .map((row, metadata) -> operation(row)).all().collectList();
+    }
+
+    Mono<List<WorkSnapshot>> lockWork(ClosureOperation operation) {
+        return database.sql("""
+                        SELECT * FROM arte_platform_workspace_closure_work
+                        WHERE operation_id = :id ORDER BY domain, work_key LIMIT 101 FOR UPDATE
+                        """).bind("id", operation.id()).map((row, metadata) -> work(row, operation)).all().collectList();
+    }
+
+    Mono<ClosureWorkItem> claim(WorkSnapshot current, String worker, Instant now, Duration lease, CommandMeta meta) {
+        var old = current.item();
+        if (old.leaseUntil() != null && old.leaseUntil().isAfter(now)) return Mono.empty();
+        long fencing = Math.incrementExact(current.lastFence());
+        var claimed = new ClosureWorkItem(old.operationId(), old.scope(), old.domain(), old.workKey(), old.targetRefs(),
+                ClosureWorkStateEnum.RUNNING, Math.incrementExact(old.version()), worker, fencing, now.plus(lease));
+        return R2dbcWorkspaceWriteService.writeOne(database.sql("""
+                        UPDATE arte_platform_workspace_closure_work
+                        SET version = :version, fencing = :fencing, lease_until = :until, payload = :payload
+                        WHERE operation_id = :id AND domain = :domain AND work_key = :key AND version = :expected AND fencing = :last
+                        """).bind("version", claimed.version()).bind("fencing", fencing).bind("until", PlatformUtcTimes.encode(claimed.leaseUntil()))
+                .bind("payload", json.write(new WorkSnapshot(claimed, current.blockers()))).bind("id", claimed.operationId())
+                .bind("domain", claimed.domain()).bind("key", claimed.workKey()).bind("expected", old.version()).bind("last", current.lastFence()), meta)
+                .thenReturn(claimed);
+    }
+
+    Mono<Void> saveProgress(ClosureWorkItem claim, List<ClosureBlocker> blockers, CommandMeta meta) {
+        var state = blockers.isEmpty() ? ClosureWorkStateEnum.DONE : ClosureWorkStateEnum.WAITING_EVIDENCE;
+        var next = new ClosureWorkItem(claim.operationId(), claim.scope(), claim.domain(), claim.workKey(), claim.targetRefs(),
+                state, Math.incrementExact(claim.version()), null, null, null);
+        return R2dbcWorkspaceWriteService.writeOne(database.sql("""
+                        UPDATE arte_platform_workspace_closure_work SET version = :version, lease_until = NULL, payload = :payload
+                        WHERE operation_id = :id AND domain = :domain AND work_key = :key AND version = :expected AND fencing = :fencing
+                        """).bind("version", next.version()).bind("payload", json.write(new WorkSnapshot(next, blockers)))
+                .bind("id", next.operationId()).bind("domain", next.domain()).bind("key", next.workKey())
+                .bind("expected", claim.version()).bind("fencing", claim.fencing()), meta);
+    }
+
+    Mono<Void> replaceOperation(ClosureOperation previous, ClosureWorkStateEnum state, Instant now, CommandMeta meta) {
+        var changed = new ClosureOperation(previous.id(), previous.scope(), previous.requestedBy(), previous.reason(),
+                state, Math.incrementExact(previous.version()), previous.acceptedAt(), now);
+        return R2dbcWorkspaceWriteService.writeOne(database.sql("""
+                        UPDATE arte_platform_workspace_closure SET state = :state, version = :version, updated_at = :updated, payload = :payload
+                        WHERE id = :id AND tenant_id = :tenant AND workspace_id = :space AND version = :expected
+                        """).bind("state", state.getValue()).bind("version", changed.version()).bind("updated", PlatformUtcTimes.encode(now))
+                .bind("payload", json.write(changed)).bind("id", previous.id()).bind("tenant", previous.scope().tenantId())
+                .bind("space", previous.scope().workspaceId()).bind("expected", previous.version()), meta);
+    }
+
     Mono<ClosureView> view(ClosureOperation operation) {
         return database.sql("""
                         SELECT * FROM arte_platform_workspace_closure_work
@@ -119,11 +172,12 @@ final class R2dbcWorkspaceClosureStore {
     private WorkSnapshot work(Row row, ClosureOperation operation) {
         var value = json.read(row.get("payload", String.class), WorkSnapshot.class);
         var item = value.item();
+        long fencing = row.get("fencing", Long.class);
         if (!item.scope().equals(operation.scope()) || !item.operationId().equals(row.get("operation_id", String.class))
                 || !item.domain().equals(row.get("domain", String.class)) || !item.workKey().equals(row.get("work_key", String.class))
-                || item.version() != row.get("version", Long.class))
+                || item.version() != row.get("version", Long.class) || item.fencing() != null && item.fencing() != fencing)
             throw new IllegalStateException("Invalid closure work envelope");
-        return value;
+        return new WorkSnapshot(item, value.blockers(), fencing);
     }
 
     /**
@@ -132,8 +186,13 @@ final class R2dbcWorkspaceClosureStore {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 20:01 ✾
      */
-    private record WorkSnapshot(ClosureWorkItem item, List<ClosureBlocker> blockers) {
-        private WorkSnapshot {
+    record WorkSnapshot(ClosureWorkItem item, List<ClosureBlocker> blockers,
+                        @com.fasterxml.jackson.annotation.JsonIgnore Long lastFence) {
+        private WorkSnapshot(ClosureWorkItem item, List<ClosureBlocker> blockers) {
+            this(item, blockers, null);
+        }
+
+        WorkSnapshot {
             blockers = List.copyOf(blockers);
         }
     }

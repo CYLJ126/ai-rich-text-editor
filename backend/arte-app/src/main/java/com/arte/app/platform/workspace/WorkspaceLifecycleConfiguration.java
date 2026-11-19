@@ -14,7 +14,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -74,28 +73,4 @@ public class WorkspaceLifecycleConfiguration {
         return lifecycle;
     }
 
-    @Bean
-    ClosureScanner workspaceClosureScanner(DefaultWorkspaceLifecycleService lifecycle) {
-        return new ClosureScanner(lifecycle);
-    }
-
-    /**
-     * 后台仅推进已登记操作，不接受客户端工作项、金额或新执行。
-     */
-    public static final class ClosureScanner {
-        private final DefaultWorkspaceLifecycleService lifecycle;
-
-        ClosureScanner(DefaultWorkspaceLifecycleService lifecycle) {
-            this.lifecycle = lifecycle;
-        }
-
-        @Scheduled(initialDelay = 5000, fixedDelay = 5000)
-        public void scan() {
-            try {
-                lifecycle.advanceUnfinished();
-            } catch (RuntimeException failure) {
-                org.slf4j.LoggerFactory.getLogger(getClass()).warn("Workspace closure scan unavailable; retrying later", failure);
-            }
-        }
-    }
 }

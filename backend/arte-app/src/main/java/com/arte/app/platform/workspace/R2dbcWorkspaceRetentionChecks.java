@@ -10,6 +10,7 @@ import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
@@ -25,6 +26,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -109,8 +111,35 @@ public final class R2dbcWorkspaceRetentionChecks {
         }).onErrorResume(RuntimeException.class, failure -> Mono.just(unavailable(domain, "AUTHORITY_UNAVAILABLE")));
     }
 
-    private Inspection unavailable(String domain, String code) {
+    Inspection unavailable(String domain, String code) {
         return new Inspection(List.of(new ClosureBlocker(domain, "retention", code, !domain.equals("article") || !articleRequired)), Map.of());
+    }
+
+    boolean articleInstalled() {
+        return installedDomains.contains("article");
+    }
+
+    Mono<Void> cancelArticleWork(Scope scope, Instant now) {
+        return scoped(scope, """
+                        UPDATE arte_article_attachment SET state = 'RETIRED', version = version + 1,
+                            retired_at = :time, retired_by = 'system:workspace-closure'
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = 'UPLOADING' AND storage_state = 'LOCAL'
+                        """).bind("time", PlatformUtcTimes.encode(now)).then()
+                .thenMany(Flux.just("export", "share_job").concatMap(table -> scoped(scope, "UPDATE arte_article_" + table
+                        + " SET state = 'CANCELLED' WHERE tenant_id = :tenant AND workspace_id = :space AND state = 'PENDING'").then(), 1))
+                .then(scoped(scope, """
+                        UPDATE arte_article_delivery_candidate SET state = 'CANCELLED'
+                        WHERE state = 'PENDING' AND delivery_id IN
+                          (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant AND workspace_id = :space)
+                        """).then())
+                .then(scoped(scope, """
+                        UPDATE arte_article_search_work SET state = 'CANCELLED', lease_until = NULL
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state IN ('PENDING', 'RUNNING', 'FAILED')
+                        """).then())
+                .then(scoped(scope, """
+                        UPDATE arte_article_search_scope SET state = 'CANCELLED', version = version + 1, build_generation = NULL, lease_until = NULL
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state IN ('BUILDING', 'PAUSED', 'FAILED')
+                        """).then());
     }
 
     private Mono<Inspection> resources(Scope scope, Set<String> tables) {

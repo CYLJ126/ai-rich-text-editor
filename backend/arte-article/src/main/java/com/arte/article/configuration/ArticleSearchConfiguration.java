@@ -9,7 +9,6 @@ import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.transport.ArticlePublicSearchController;
 import com.arte.article.transport.ArticleSearchController;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.spi.workspace.ClosureWorkStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -107,12 +106,6 @@ class ArticleSearchConfiguration {
     @Bean
     ArticleWorkspaceClosureInspector articleWorkspaceClosureInspector(ArticlePersistenceContext context) {
         return new ArticleWorkspaceClosureInspector(context);
-    }
-
-    @Bean
-    ArticleWorkspaceClosureInspector.Cleanup articleClosureCleanup(ArticlePersistenceContext context, WorkspaceStore spaces,
-                                                                   ObjectProvider<ClosureWorkStore> closures) {
-        return new ArticleWorkspaceClosureInspector.Cleanup(context, spaces, closures.getIfAvailable());
     }
 
     @Bean

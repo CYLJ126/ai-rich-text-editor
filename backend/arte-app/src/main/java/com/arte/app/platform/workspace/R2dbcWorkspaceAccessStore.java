@@ -110,7 +110,7 @@ public final class R2dbcWorkspaceAccessStore {
                 .switchIfEmpty(Mono.error(R2dbcWorkspaceAccessStore::missing));
     }
 
-    private Mono<Workspace> lockWorkspace(Scope scope) {
+    Mono<Workspace> lockWorkspace(Scope scope) {
         return scoped("""
                         SELECT tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at
                         FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace FOR UPDATE

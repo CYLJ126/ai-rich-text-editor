@@ -3550,6 +3550,99 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void workspaceClosureWorkerRetainsObjectsWaitsForBudgetAndFencesPreviousLease() {
+        Instant now = Instant.parse("2026-11-19T12:30:00Z");
+        var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
+        var later = Clock.offset(clock, Duration.ofMinutes(1));
+        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var article = org.mockito.Mockito.mock(com.arte.core.spi.workspace.WorkspaceClosureInspector.class);
+        org.mockito.Mockito.when(article.domain()).thenReturn("article");
+        var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment().withProperty("arte.article.writing.enabled", "true"),
+                new StaticListableBeanFactory(), List.of(article));
+        var original = workspaceClosureService(identity, json, clock, retention);
+        var replacement = workspaceClosureService(identity, json, later, retention);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-advance-tenant", RUN + "-advance-space");
+        String id = RUN + "-advance-operation";
+        String attachment = RUN + "-advance-local";
+        String retained = RUN + "-advance-retained";
+        String budget = RUN + "-advance-budget";
+        String accountKey = CanonicalJson.key(budget);
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+        var currency = Currency.getInstance("CNY");
+        var held = new Money(BigDecimal.ONE, currency);
+        var account = new BudgetCommands.Account(budget, owner, held, held, new Money(BigDecimal.ZERO, currency),
+                new DefinitionRef("rate", RUN + "-advance-rate", "1"), 0);
+        var operation = new ClosureOperation(id, scope, subject, "retention", ClosureWorkStateEnum.PENDING, 0, now, now);
+        var claim = new ClosureWorkItem(id, scope, "ai", "retention", Set.of(scope.workspaceId()), ClosureWorkStateEnum.RUNNING,
+                1, "previous-worker", 5L, now.plusSeconds(30));
+        var fence = db.sql("SELECT fencing FROM arte_platform_workspace_closure_work WHERE operation_id = :id AND domain = 'ai'")
+                .bind("id", id).mapValue(Long.class).one();
+        var attachmentStates = db.sql("SELECT id, state FROM arte_article_attachment WHERE id IN (:ids)")
+                .bind("ids", List.of(attachment, retained)).map((row, metadata) -> Map.entry(row.get("id", String.class), row.get("state", String.class)))
+                .all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace SET state = 2, version = 1, auth_epoch = 5 WHERE tenant_id = :tenant AND id = :workspace").then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace_closure (id, tenant_id, workspace_id, state, version, updated_at, payload)
+                            VALUES (:id, :tenant, :workspace, 0, 0, :updated, :payload)
+                            """).bind("id", id).bind("updated", com.arte.app.service.platform.PlatformUtcTimes.encode(now))
+                            .bind("payload", json.write(operation)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_workspace_closure_work (operation_id, domain, work_key, version, fencing, lease_until, payload)
+                            VALUES (:id, 'ai', 'retention', 1, 5, :until, :payload)
+                            """).bind("id", id).bind("until", com.arte.app.service.platform.PlatformUtcTimes.encode(claim.leaseUntil()))
+                            .bind("payload", json.write(new JdbcWorkspaceClosureStore.Work(claim, List.of()))).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
+                                digest, state, storage_state, version, expires_at, created_at)
+                            VALUES (:id, :tenant, :workspace, :owner, 'draft.png', 'image/png', 10, :digest, 'UPLOADING', 'LOCAL', 0, '2030-01-01', UTC_TIMESTAMP(6)),
+                                   (:retained, :tenant, :workspace, :owner, 'ready.png', 'image/png', 10, :digest, 'READY', 'LOCAL', 1, '2030-01-01', UTC_TIMESTAMP(6))
+                            """).bind("id", attachment).bind("retained", retained).bind("owner", subject).bind("digest", "c".repeat(64)).then())
+                    .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
+                            .bind("id", accountKey).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                            .bind("data", new JacksonExecutionRecordCodec().encode(account)).then()).block(DEADLINE);
+
+            original.advance(scope, id).block(DEADLINE);
+            assertEquals(ClosureWorkStateEnum.WAITING_EVIDENCE, original.progress(auth, scope, id).block(DEADLINE).state());
+            assertEquals(5L, fence.block(DEADLINE));
+            assertEquals(Map.of(attachment, "RETIRED", retained, "READY"), attachmentStates.block(DEADLINE));
+            replacement.advance(scope, id).block(DEADLINE);
+            var waiting = replacement.progress(auth, scope, id).block(DEADLINE);
+            assertEquals(ClosureWorkStateEnum.WAITING_EVIDENCE, waiting.state());
+            assertTrue(waiting.blockers().contains(new ClosureBlocker("ai", "retention", "BUDGET_HELD", true)));
+            assertEquals(6L, fence.block(DEADLINE));
+
+            db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then().block(DEADLINE);
+            replacement.advance(scope, id).then(replacement.advance(scope, id)).block(DEADLINE);
+            var done = replacement.progress(auth, scope, id).block(DEADLINE);
+            assertEquals(ClosureWorkStateEnum.DONE, done.state());
+            assertTrue(done.blockers().isEmpty());
+            assertEquals(3L, done.version());
+            assertEquals(7L, fence.block(DEADLINE));
+            assertEquals(Map.of(attachment, "RETIRED", retained, "READY"), attachmentStates.block(DEADLINE));
+            var space = scopeSql(scope, "SELECT state, version, auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .fetch().one().block(DEADLINE);
+            assertEquals(WorkspaceStateEnum.DELETED.getValue(), space.get("state"));
+            assertEquals(2L, space.get("version"));
+            assertEquals(6L, space.get("auth_epoch"));
+            assertEquals("system:workspace-closure", db.sql("""
+                            SELECT actor_subject_id FROM arte_platform_audit WHERE operation_id = :id AND action = 'workspace:deleted'
+                            """).bind("id", id).mapValue(String.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()
+                    .then(db.sql("DELETE FROM arte_article_attachment WHERE id IN (:ids)").bind("ids", List.of(attachment, retained)).then())
+                    .then(db.sql("DELETE FROM arte_platform_workspace_closure_work WHERE operation_id = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_platform_workspace_closure WHERE id = :id").bind("id", id).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
+    }
+
     private static R2dbcWorkspaceClosureService workspaceClosureService(R2dbcRbacIdentityService identity, PlatformJson json, Clock clock,
                                                                         R2dbcWorkspaceRetentionChecks retention) {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
