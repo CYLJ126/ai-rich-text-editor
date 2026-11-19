@@ -173,9 +173,10 @@ public class PlatformToolExecutionConfiguration {
                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
                                           TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences,
                                           ToolUsagePolicy tools, NewAiToolApprovalProperties properties,
-                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
+                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                          ObjectProvider<R2dbcToolUseAuthorization> reactive) {
         return new PlatformToolApprovalAccess(platform, identities,
                 new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences),
-                transactions, tools, properties, scheduler, clock);
+                transactions, tools, properties, scheduler, clock).reactive(reactive.getIfAvailable());
     }
 }

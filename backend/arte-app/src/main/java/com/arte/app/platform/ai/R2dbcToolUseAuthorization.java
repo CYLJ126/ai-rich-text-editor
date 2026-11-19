@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Set;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
 /**
@@ -84,11 +85,43 @@ public final class R2dbcToolUseAuthorization {
                         return operations.permitted(principal.subjectName(), List.of("admin", "aiTool:invoke"));
                     }).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
                     .flatMap(enabled -> enabled && clock.instant().isBefore(context.deadline()) ? Mono.just(EXECUTION_SCOPES) : Mono.error(denied()));
-        })).onErrorMap(PlatformException.class, error -> switch (error.getCode()) {
+        })).onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
+    }
+
+    Mono<Void> requireApproval(ExecutionContext context, boolean requester, boolean deciding, Set<String> required) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            var authorization = context.authorization();
+            var principal = authorization.principal();
+            boolean confirmation = requester && deciding;
+            if (principal.kind() != ExecutionPrincipal.Kind.USER || !clock.instant().isBefore(context.deadline())
+                    || confirmation && !EXECUTION_SCOPES.containsAll(required)) return Mono.error(denied());
+            var scope = new Scope(authorization.tenantId(), authorization.workspaceId());
+            var action = confirmation ? WORKSPACE_AI_USE : WORKSPACE_READ;
+            var menu = !requester ? List.of("aiTool:approve") : List.of("admin", confirmation ? "aiTool:invoke" : "aiTool:list");
+            return identities.requireCurrentExecutionPrincipal(principal)
+                    .flatMap(current -> workspaces.currentSnapshot(current, scope))
+                    .flatMap(workspace -> DefaultRolePermissions.workspace(action, workspace) == AccessReasonEnum.ALLOWED
+                            ? operations.permitted(principal.subjectName(), menu) : Mono.error(denied()))
+                    .flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
+                    .flatMap(enabled -> (enabled || requester && !deciding) && clock.instant().isBefore(context.deadline())
+                            ? Mono.<Void>empty() : Mono.error(denied()));
+        })).onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
+    }
+
+    Mono<Void> checkApproval(ExecutionContext context, boolean requester, boolean deciding, Set<String> required) {
+        return Mono.defer(() -> {
+            var remaining = java.time.Duration.between(clock.instant(), context.deadline());
+            if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());
+            return transactions.required(() -> requireApproval(context, requester, deciding, required)).timeout(remaining);
+        });
+    }
+
+    private static RuntimeException mapDenial(PlatformException error) {
+        return switch (error.getCode()) {
             case UNAUTHENTICATED, ACCESS_DENIED, POLICY_DENIED, NOT_FOUND, SPACE_READ_ONLY, SPACE_CLOSING,
                  CAPABILITY_NOT_ENABLED, IDENTITY_CONFLICT, TENANT_INACTIVE -> denied();
             default -> error;
-        });
+        };
     }
 
     private Mono<Boolean> enabled(Scope scope) {

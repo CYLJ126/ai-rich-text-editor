@@ -145,6 +145,8 @@ import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
 import com.arte.app.platform.ai.R2dbcToolAdmissionStore;
 import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
 import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
+import com.arte.app.platform.ai.R2dbcToolApprovalDecisionStore;
+import com.arte.ainew.pojo.tool.ToolApprovalCommand;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRecoveryStore;
@@ -298,6 +300,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
+import reactor.core.scheduler.Scheduler;
 
 import javax.sql.DataSource;
 import java.net.URI;
@@ -2060,8 +2063,9 @@ class R2dbcMySqlIT {
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
     }
 
-    @Test
-    void fixedToolBindingRechecksCurrentReleaseInCallerTransaction() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fixedToolBindingRechecksCurrentReleaseInCallerTransaction(boolean approvalRequired) {
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
         var source = context.getBean(DataSource.class);
@@ -2082,9 +2086,14 @@ class R2dbcMySqlIT {
         var schemas = local.definitions().schemas().stream().map(schema -> new ToolSchemaDefinition(
                 new DefinitionRef("schema", RUN + "-" + schema.definition().id(), "1"), schema.document(), schema.checksum())).toList();
         var toolRef = new DefinitionRef("tool", "fixture." + RUN + "-governance", "1");
+        var mode = approvalRequired ? ToolExecutionPolicy.ApprovalMode.REQUESTER_CONFIRMATION : ToolExecutionPolicy.ApprovalMode.NONE;
+        var defaults = base.tool().defaultPolicy();
+        var toolPolicy = new ToolExecutionPolicy(approvalRequired ? Duration.ofMinutes(2) : defaults.timeout(),
+                defaults.maxAttempts(), defaults.retryBackoff(), defaults.maxInputBytes(),
+                defaults.maxOutputBytes(), mode);
         var unsigned = new ToolDefinition(toolRef, provider.definition().id(), base.tool().title(), base.tool().description(), base.tool().tags(),
                 base.tool().capability(), schemas.get(0).definition(), schemas.get(1).definition(), schemas.get(2).definition(),
-                base.tool().defaultConfiguration(), base.tool().capabilities(), base.tool().risk(), base.tool().defaultPolicy(), "0".repeat(64));
+                base.tool().defaultConfiguration(), base.tool().capabilities(), base.tool().risk(), toolPolicy, "0".repeat(64));
         var tool = new ToolDefinition(toolRef, unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(),
                 unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(), unsigned.defaultConfiguration(),
                 unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned));
@@ -2093,7 +2102,7 @@ class R2dbcMySqlIT {
         var actor = new TrustedActor(new com.arte.core.pojo.platform.Principal(owner.subjectId(),
                 com.arte.core.enums.platform.PrincipalKindEnum.USER, com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE), now);
         var review = new ToolReleaseCommand.Review(List.of(new ToolReleaseCommand.Example(tool.defaultConfiguration(), tool.defaultConfiguration())),
-                "Verification fixture", null, ToolExecutionPolicy.ApprovalMode.NONE, null, null);
+                "Verification fixture", null, mode, null, null);
         var publication = new ToolRelease.Publication(ToolReleaseDigests.contract(revision, provider, schemas), "1".repeat(64), review, owner.subjectId(), now);
         var published = new ToolRelease(toolRef, ToolRelease.State.PUBLISHED, 1, publication, null, null, now);
         String toolKey = CanonicalJson.key(toolRef.type(), toolRef.id(), toolRef.version());
@@ -2115,8 +2124,9 @@ class R2dbcMySqlIT {
             assertEquals(preview, current.inspect(owner, header.bindingId(), artifacts::set).block(DEADLINE));
             assertEquals(schemas, artifacts.get().schemas());
             assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
-            verifyDirectToolAdmission(current, codec, preview.value(), schemas);
-            assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
+            if (approvalRequired) verifyToolApprovalDecisions(current, codec, preview.value(), schemas, source, scheduler, legacy, catalog);
+            else verifyDirectToolAdmission(current, codec, preview.value(), schemas);
+            assertEquals(approvalRequired ? 1L : 0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
             var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
             var plan = expected.value();
             assertNotNull(plan);
@@ -2157,6 +2167,92 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_tool_schema WHERE id_key IN (:ids)").bind("ids", schemas.stream()
                             .map(schema -> CanonicalJson.key(schema.definition().type(), schema.definition().id(), schema.definition().version())).toList()).then())
                     .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private void verifyToolApprovalDecisions(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
+                                             ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, DataSource source, Scheduler scheduler,
+                                             com.arte.ainew.persistence.mybatis.MybatisToolBindingStore legacyBindings,
+                                             com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore catalog) {
+        var legacyExecution = new com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence(source, codec, scheduler);
+        var legacyAdmission = new com.arte.ainew.persistence.mybatis.MybatisToolAdmissionStore(source, codec, scheduler,
+                legacyExecution, legacyBindings, catalog);
+        var approvals = new R2dbcToolApprovalReadStore(db, codec);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+                2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
+        var props = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, props);
+        var completion = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox,
+                new R2dbcExecutionResultStore(db, transactions, codec, budgets), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
+        var wakeup = new LocalDispatchNotifier();
+        var store = new R2dbcToolApprovalDecisionStore(db, transactions, codec, budgets, approvals,
+                new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props), bindings, outbox, completion, wakeup);
+        var owner = binding.owner();
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var tool = binding.tool().tool();
+        String execution = RUN + "-native-tool-approval", id = CanonicalJson.key(execution);
+        var deadline = now.plus(binding.effectivePolicy().timeout());
+        var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN), deadline, null, null, RUN, execution);
+        var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC tool decision")));
+        var input = new ToolAdmissionInput(binding.definition().id(), values, null, null, null);
+        var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
+                new ExecutionOptions(deadline, 1, binding.effectivePolicy().maxOutputBytes(), 0, 0, binding.effectivePolicy().timeout()), actor);
+        var snapshot = new ToolExecutionSnapshot(input, request, binding, binding.effectivePolicy(), schemas, now);
+        var pending = new ToolApproval.Plan(binding.effectivePolicy().approvalMode(), Set.of(), deadline.minusSeconds(30), Duration.ofSeconds(30));
+        var approval = ToolApproval.pending(snapshot, pending);
+        var notifications = new AtomicInteger();
+        var listener = wakeup.commits().subscribe(ignored -> notifications.incrementAndGet());
+        try {
+            assertEquals(StoreOutcome.Code.APPLIED, legacyAdmission.awaitApproval(snapshot, pending, ignored -> {}).block(DEADLINE).code());
+            for (var decision : ToolApprovalCommand.Decision.values()) {
+                var command = new ToolApprovalCommand(owner, execution, approval.approvalId(), 0, approval.subjectDigest(), decision, execution);
+                boolean approved = decision == ToolApprovalCommand.Decision.APPROVE;
+                var denied = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
+                assertThrows(AccessDeniedException.class, () -> store.decide(command, denied, (current, fixed) -> Mono.empty()).block(DEADLINE));
+                assertEquals("rollback tool decision", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                        db.sql("DELETE FROM arte_ai_dispatch_pool WHERE pool_key = 'default'").then()
+                                .then(store.decide(command, owner, (current, fixed) -> transactions.requireWritable()
+                                        .then(Mono.fromRunnable(() -> assertEquals(snapshot, fixed)))))
+                                .doOnNext(saved -> {
+                                    assertEquals(StoreOutcome.Code.APPLIED, saved.code());
+                                    assertEquals(approved ? Invocation.State.QUEUED : Invocation.State.FAILED, saved.value().invocation().state());
+                                    assertEquals(approved ? ToolApproval.State.APPROVED : ToolApproval.State.REJECTED, saved.value().approval().state());
+                                }).flatMap(saved -> store.decide(command, owner, (current, fixed) -> transactions.requireWritable())
+                                        .doOnNext(replay -> {
+                                            assertEquals(StoreOutcome.Code.REPLAYED, replay.code());
+                                            assertEquals(saved.value(), replay.value());
+                                        }))
+                                .then(db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id AND kind = 'DISPATCH'")
+                                        .bind("id", id).mapValue(String.class).all().collectList()
+                                        .doOnNext(kinds -> assertEquals(approved ? List.of("DISPATCH") : List.of(), kinds)))
+                                .then(approvals.inbox(owner, null, 5)).doOnNext(inbox -> assertTrue(inbox.records().isEmpty()))
+                                .then(Mono.error(new IllegalStateException("rollback tool decision")))).block(DEADLINE)).getMessage());
+                assertEquals(ToolApproval.State.PENDING, approvals.find(owner, execution).block(DEADLINE).state());
+            }
+            var reject = new ToolApprovalCommand(owner, execution, approval.approvalId(), 0, approval.subjectDigest(),
+                    ToolApprovalCommand.Decision.REJECT, execution);
+            var result = Mono.zip(store.decide(reject, owner, (current, fixed) -> transactions.requireWritable()),
+                    store.decide(reject, owner, (current, fixed) -> transactions.requireWritable())).block(DEADLINE);
+            assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.REPLAYED), Set.of(result.getT1().code(), result.getT2().code()));
+            assertEquals(result.getT1().value(), result.getT2().value());
+            assertEquals(ToolApproval.State.REJECTED, approvals.find(owner, execution).block(DEADLINE).state());
+            assertThrows(AccessDeniedException.class, () -> store.decide(reject, owner,
+                    (current, fixed) -> Mono.error(new AccessDeniedException("approval operation revoked"))).block(DEADLINE));
+            assertEquals(0, notifications.get());
+        } finally {
+            listener.dispose();
+            db.sql("DELETE FROM arte_ai_tool_approval_audience WHERE invocation_key = :id").bind("id", id).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_approval WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_execution_snapshot WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_acceptance WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", id).then()).block(FIXTURE_DEADLINE);
         }
     }
 
@@ -2465,6 +2561,8 @@ class R2dbcMySqlIT {
                 actor.deadline(), null, null, RUN, RUN + "-tool-admit-key");
         var admission = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
         Mono<Set<String>> verifyToolUse = ReflectionTestUtils.invokeMethod(admission, "require", admissionContext, LocalTextTools.TOOL, Set.of("ai:invoke"));
+        Mono<Void> verifyConfirmation = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, true, true, Set.of("ai:invoke"));
+        Mono<Void> verifyReviewer = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, false, true, Set.of());
         var revoke = db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'aiTool:invoke'")
                 .bind("actor", ACTOR).then();
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -2476,6 +2574,10 @@ class R2dbcMySqlIT {
                         .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor").bind("actor", ACTOR).then())
                         .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
                         .then(verifyToolUse.single().doOnNext(scopes -> assertEquals(Set.of("ai:invoke", "ai:read"), scopes)))
+                        .then(verifyConfirmation)
+                        .then(verifyReviewer.then(Mono.<Void>error(new AssertionError("Independent approval admitted without explicit operation")))
+                                .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                        .then(grant(ACTOR, "user_to_operation", "aiTool:approve")).then(verifyReviewer)
                         .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.CANCEL))
                         .switchIfEmpty(Mono.error(new AssertionError("Tool cancellation permit was not issued")))
                         .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
@@ -2483,6 +2585,8 @@ class R2dbcMySqlIT {
                                 .then(permit.requireInReactiveTransaction().then(Mono.<Void>error(new AssertionError("Revoked tool permission passed")))
                                         .onErrorResume(AccessDeniedException.class, denied -> Mono.empty())))
                         .then(verifyToolUse.then(Mono.<Void>error(new AssertionError("Revoked tool admission permission passed")))
+                                .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                        .then(verifyConfirmation.then(Mono.<Void>error(new AssertionError("Revoked confirmation permission passed")))
                                 .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
                         .then(Mono.error(new IllegalStateException("rollback tool cancellation permission fixture"))))
                 .block(FIXTURE_DEADLINE));

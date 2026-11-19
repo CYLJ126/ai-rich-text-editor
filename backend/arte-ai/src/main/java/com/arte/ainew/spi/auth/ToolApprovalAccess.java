@@ -26,5 +26,13 @@ public interface ToolApprovalAccess {
 
     interface Permit {
         void requireInCurrentTransaction(ToolApproval approval, ToolExecutionSnapshot snapshot);
+
+        default boolean supportsReactiveTransaction() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction(ToolApproval approval, ToolExecutionSnapshot snapshot) {
+            return Mono.error(new UnsupportedOperationException("Reactive approval authorization unavailable"));
+        }
     }
 }

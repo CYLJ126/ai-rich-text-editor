@@ -11,6 +11,7 @@ import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.spi.auth.ToolApprovalAccess;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.ToolApprovalDecisionStore;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
@@ -35,6 +36,7 @@ public final class ToolApprovalService {
     private final ToolExecutionSnapshotReader snapshots;
     private final ExecutionLookupStore executions;
     private final ToolApprovalAccess access;
+    private final ToolApprovalDecisionStore reactiveDecisions;
 
     public ToolApprovalService(ToolApprovalStore approvals, ToolAdmissionStore snapshots, ExecutionStore executions, ToolApprovalAccess access) {
         this(approvals, approvals, snapshots, executions, access);
@@ -42,11 +44,17 @@ public final class ToolApprovalService {
 
     public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
                                ExecutionLookupStore executions, ToolApprovalAccess access) {
+        this(approvals, reads, snapshots, executions, access, null);
+    }
+
+    public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
+                               ExecutionLookupStore executions, ToolApprovalAccess access, ToolApprovalDecisionStore reactiveDecisions) {
         this.approvals = approvals;
         this.reads = reads;
         this.snapshots = snapshots;
         this.executions = executions;
         this.access = access;
+        this.reactiveDecisions = reactiveDecisions;
     }
 
     public record Detail(ToolApproval approval, ToolExecutionSnapshot snapshot, Invocation invocation,
@@ -90,8 +98,14 @@ public final class ToolApprovalService {
                                  String key, ExecutionContext context) {
         return get(approvalId, null, context).flatMap(detail -> access.authorize(detail.approval(), detail.snapshot(), context, true)
                         .switchIfEmpty(Mono.error(new AccessDeniedException("Approval decision denied")))
-                        .flatMap(permit -> approvals.decide(new ToolApprovalCommand(detail.approval().owner(), detail.approval().invocationId(),
-                                approvalId, version, digest, decision, key), ExecutionOwners.from(context), permit::requireInCurrentTransaction)))
+                        .flatMap(permit -> {
+                            var command = new ToolApprovalCommand(detail.approval().owner(), detail.approval().invocationId(),
+                                    approvalId, version, digest, decision, key);
+                            var actor = ExecutionOwners.from(context);
+                            return reactiveDecisions != null && permit.supportsReactiveTransaction()
+                                    ? reactiveDecisions.decide(command, actor, permit::requireInReactiveTransaction)
+                                    : approvals.decide(command, actor, permit::requireInCurrentTransaction);
+                        }))
                 .map(result -> {
                     if (!result.successful()) throw AdmissionException.fromStoreRejection(result.code());
                     return new Decision(result.value().approval(), result.value().invocation());

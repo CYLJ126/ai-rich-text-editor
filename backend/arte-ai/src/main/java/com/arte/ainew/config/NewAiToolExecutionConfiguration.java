@@ -148,8 +148,9 @@ public class NewAiToolExecutionConfiguration {
     @Bean
     @ConditionalOnBean(ToolApprovalAccess.class)
     ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
-                                            ExecutionLookupStore executions, ToolApprovalAccess access) {
-        return new ToolApprovalService(approvals, reads, snapshots, executions, access);
+                                            ExecutionLookupStore executions, ToolApprovalAccess access,
+                                            ObjectProvider<com.arte.ainew.spi.persistence.ToolApprovalDecisionStore> decisions) {
+        return new ToolApprovalService(approvals, reads, snapshots, executions, access, decisions.getIfAvailable());
     }
 
     /**

@@ -40,6 +40,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
     private final NewAiToolApprovalProperties properties;
     private final Scheduler scheduler;
     private final Clock clock;
+    private R2dbcToolUseAuthorization reactive;
 
     public PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
                                       WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
@@ -52,6 +53,11 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
         this.properties = properties;
         this.scheduler = scheduler;
         this.clock = clock;
+    }
+
+    PlatformToolApprovalAccess reactive(R2dbcToolUseAuthorization authorization) {
+        this.reactive = authorization;
+        return this;
     }
 
     private <T> Mono<T> io(ExecutionContext context, Supplier<T> work) {
@@ -98,6 +104,26 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
     @Override
     public Mono<Permit> authorize(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {
+        if (reactive != null) return Mono.defer(() -> {
+            boolean requester = checkActor(approval, snapshot, actor, deciding);
+            return reactive.checkApproval(actor, requester, deciding, snapshot.binding().tool().tool().risk().requiredScopes())
+                    .thenReturn(new Permit() {
+                        public void requireInCurrentTransaction(ToolApproval actual, ToolExecutionSnapshot fixed) {
+                            check(actual, fixed, actor, deciding);
+                        }
+
+                        public boolean supportsReactiveTransaction() {
+                            return true;
+                        }
+
+                        public Mono<Void> requireInReactiveTransaction(ToolApproval actual, ToolExecutionSnapshot fixed) {
+                            return Mono.defer(() -> {
+                                boolean current = checkActor(actual, fixed, actor, deciding);
+                                return reactive.requireApproval(actor, current, deciding, fixed.binding().tool().tool().risk().requiredScopes());
+                            });
+                        }
+                    });
+        });
         return io(actor, () -> {
             check(approval, snapshot, actor, deciding);
             return (Permit) (actual, fixed) -> check(actual, fixed, actor, deciding);
@@ -106,24 +132,28 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
     private void check(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {
         transactions.requireWritable();
+        boolean requester = checkActor(approval, snapshot, actor, deciding);
+        locks.subject(actor.authorization().principal().subjectId());
+        if (!requester) platform.requireApprovalReadInCurrentTransaction(actor, true);
+        else if (deciding) platform.requireConfirmationInCurrentTransaction(actor, snapshot.binding().tool().tool().risk().requiredScopes());
+        else platform.requireApprovalReadInCurrentTransaction(actor, false);
+    }
+
+    private boolean checkActor(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {
         if (!actor.authorization().tenantId().equals(approval.owner().tenantId()) || !actor.authorization().workspaceId().equals(approval.owner().workspaceId()))
             throw denied();
         tools.requireFree(snapshot.input(), snapshot.binding());
         String subject = actor.authorization().principal().subjectId();
-        locks.subject(subject);
         boolean requester = subject.equals(approval.owner().subjectId());
         if (requester) {
             if (deciding && approval.plan().mode() != ToolExecutionPolicy.ApprovalMode.REQUESTER_CONFIRMATION)
                 throw denied();
-            if (deciding)
-                platform.requireConfirmationInCurrentTransaction(actor, snapshot.binding().tool().tool().risk().requiredScopes());
-            else platform.requireApprovalReadInCurrentTransaction(actor, false);
         } else {
             if (approval.plan().mode() != ToolExecutionPolicy.ApprovalMode.INDEPENDENT_APPROVAL
                     || !approval.plan().approverSubjectIds().contains(subject) || !configured(snapshot).contains(subject))
                 throw denied();
-            platform.requireApprovalReadInCurrentTransaction(actor, true);
         }
+        return requester;
     }
 
     private Set<String> configured(ToolExecutionSnapshot snapshot) {
