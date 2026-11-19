@@ -1250,6 +1250,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - `POST /workspace/leaveWorkspace` 使用 R2DBC 原子撤销成员资格和待处理邀请，并更新工作区版本和授权代次、写入审计、Outbox 与回执。
   定向 verify 通过 122 例。`arte_verify` 验证负责人拒绝退出、归档空间允许普通成员退出、同键并发只提交一次、重新加入后拒绝旧回执，
   以及外层事务失败时的回滚。其他成员治理命令按各自事务边界迁移。
+- 租户和工作区的拒绝邀请入口使用 R2DBC，在同一事务复核受邀主体、邀请范围、待处理状态及有效期，保存拒绝、审计、Outbox 和回执。
+  定向 verify 通过 100 例，`arte_verify` 覆盖尚无成员关系时拒绝两种邀请、跨范围拒绝、过期拒绝、并发同键重放及外层回滚。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis

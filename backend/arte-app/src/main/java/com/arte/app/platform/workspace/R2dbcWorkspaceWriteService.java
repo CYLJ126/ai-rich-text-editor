@@ -31,10 +31,14 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.TenantCommands.DeclineTenantInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
+import com.arte.core.pojo.workspace.WorkspaceViews.InvitationView;
+import com.arte.core.pojo.workspace.WorkspaceViews.TenantInvitationView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -51,6 +55,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -58,7 +63,7 @@ import java.util.function.Function;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
 /**
- * 工作区创建、改名和退出事务，提交前复核权限并保存审计、Outbox 和幂等回执。
+ * 工作区写入和成员命令，提交前复核权限并保存审计、Outbox 和幂等回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:51 ✾
@@ -69,6 +74,8 @@ public final class R2dbcWorkspaceWriteService {
     private static final String CREATE = "workspace:create";
     private static final String RENAME = "workspace:rename";
     private static final String LEAVE = "workspace:member:leave";
+    private static final String DECLINE_TENANT = "tenant:invitation:decline";
+    private static final String DECLINE_WORKSPACE = "workspace:invitation:decline";
     private static final String SCHEMA = "workspace:view:v1";
 
     private final DatabaseClient database;
@@ -183,6 +190,101 @@ public final class R2dbcWorkspaceWriteService {
                     .switchIfEmpty(Mono.defer(() -> membershipSnapshot(principal, scope, locked)
                             .flatMap(snapshot -> leave(command, identity, digest, snapshot)))));
         }));
+    }
+
+    public Mono<CommandReceipt<TenantInvitationView>> declineTenantInvitation(Authentication authentication, DeclineTenantInvitation command) {
+        return decline(authentication, command.meta(), command.invitationId(), command.expectedInvitationVersion(),
+                DECLINE_TENANT, DefaultMembershipGovernanceService.TENANT_INVITATION,
+                row -> new TenantInvitationView(command.invitationId(), row.scope().tenantId(), row.subject(),
+                        InvitationStateEnum.DECLINED, row.expiresAt(), row.version()));
+    }
+
+    public Mono<CommandReceipt<InvitationView>> declineInvitation(Authentication authentication, DeclineInvitation command) {
+        return decline(authentication, command.meta(), command.invitationId(), command.expectedInvitationVersion(),
+                DECLINE_WORKSPACE, DefaultMembershipGovernanceService.SPACE_INVITATION,
+                row -> new InvitationView(command.invitationId(), new Scope(row.scope().tenantId(), row.scope().workspaceId()), row.subject(),
+                        WorkspaceRoleEnum.fromValue(row.role()), InvitationStateEnum.DECLINED, row.expiresAt(), row.version()));
+    }
+
+    private <T> Mono<CommandReceipt<T>> decline(Authentication authentication, CommandMeta meta, String id, long expected,
+                                                String type, String schema, Function<InvitationRow, T> view) {
+        var actor = identities.requireCurrentActor(authentication);
+        String digest = DefaultCommandExecutor.digest(List.of(id, Long.toString(expected)));
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            boolean tenantOnly = type.equals(DECLINE_TENANT);
+            return invitation(id, principal.subjectId(), tenantOnly, false).flatMap(located -> {
+                var scope = located.scope();
+                Mono<Void> gate = tenantOnly ? access.lockTenant(scope.tenantId())
+                        .then(access.lockTenantMember(scope.tenantId(), principal.subjectId())).then()
+                        : access.lock(principal, new Scope(scope.tenantId(), scope.workspaceId())).then();
+                var identity = new CommandIdentity(principal.subjectId(), scope, type, meta.operationKey());
+                return gate.then(receipts.findCurrent(identity).singleOptional())
+                        .flatMap(saved -> invitation(id, principal.subjectId(), tenantOnly, true).flatMap(row -> {
+                            if (!scope.equals(row.scope())) return Mono.error(missingInvitation());
+                            if (saved.isPresent()) return replayDecline(saved.get(), digest, schema, row, view, meta);
+                            if (row.state() != InvitationStateEnum.PENDING.getValue() || row.version() != expected
+                                    || !row.expiresAt().isAfter(clock.instant())) {
+                                return Mono.error(new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "membership"));
+                            }
+                            return applyDecline(id, identity, meta, digest, schema, row, view);
+                        }));
+            });
+        }));
+    }
+
+    private <T> Mono<CommandReceipt<T>> replayDecline(StoredCommandReceipt stored, String digest, String schema, InvitationRow row,
+                                                      Function<InvitationRow, T> view, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(error(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta));
+        var receipt = stored.receipt();
+        if (!schema.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.value() == null) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta));
+        }
+        T current = view.apply(row);
+        if (row.state() != InvitationStateEnum.DECLINED.getValue() || row.version() != receipt.resultVersion() || !current.equals(receipt.value())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "membership"));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                current, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private <T> Mono<CommandReceipt<T>> applyDecline(String id, CommandIdentity identity, CommandMeta meta, String digest, String schema,
+                                                      InvitationRow row, Function<InvitationRow, T> view) {
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        long version = Math.incrementExact(row.version());
+        var declined = new InvitationRow(row.scope(), row.subject(), row.role(), InvitationStateEnum.DECLINED.getValue(), row.expiresAt(), version);
+        return writeOne(database.sql("""
+                        UPDATE arte_platform_membership_invitation SET state = :declined, version = :version
+                        WHERE id = :id AND target_subject_id = :subject AND state = :pending AND version = :expected
+                        """).bind("id", id).bind("subject", row.subject()).bind("declined", declined.state())
+                .bind("pending", row.state()).bind("version", version).bind("expected", row.version()), meta)
+                .then(effects.append(row.subject(), row.scope(), identity.commandType(), operation, version, Map.of("recordId", id)))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, schema, view.apply(declined), version)));
+    }
+
+    private Mono<InvitationRow> invitation(String id, String subject, boolean tenantOnly, boolean lock) {
+        return database.sql("""
+                        SELECT tenant_id, workspace_id, target_subject_id, role, state, expires_at, version
+                        FROM arte_platform_membership_invitation WHERE id = :id AND target_subject_id = :subject
+                        """ + (tenantOnly ? " AND workspace_id IS NULL" : " AND workspace_id IS NOT NULL") + (lock ? " FOR UPDATE" : ""))
+                .bind("id", id).bind("subject", subject).map((row, metadata) -> new InvitationRow(
+                        new CommandScope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
+                        row.get("target_subject_id", String.class), row.get("role", Integer.class), row.get("state", Integer.class),
+                        PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class)), row.get("version", Long.class))).one()
+                .switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::missingInvitation));
+    }
+
+    private static PlatformException missingInvitation() {
+        return new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "membership");
+    }
+
+    /**
+     * 待拒绝邀请的范围、当前状态和版本。
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 16:37 ✾
+     */
+    private record InvitationRow(CommandScope scope, String subject, int role, int state, Instant expiresAt, long version) {
     }
 
     private Mono<CommandReceipt<Void>> replayLeave(StoredCommandReceipt saved, LeaveWorkspace command, String digest,

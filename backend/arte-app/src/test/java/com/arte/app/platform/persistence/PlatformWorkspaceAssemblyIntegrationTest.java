@@ -87,6 +87,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces);
             when(writes.leave(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.leave(actor, call.getArgument(1))));
+            when(writes.declineTenantInvitation(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.declineTenantInvitation(actor, call.getArgument(1))));
+            when(writes.declineInvitation(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.decline(actor, call.getArgument(1))));
             return writes;
         }
 

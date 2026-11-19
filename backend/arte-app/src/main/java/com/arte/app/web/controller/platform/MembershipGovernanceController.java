@@ -341,15 +341,17 @@ public class MembershipGovernanceController {
     @PostMapping("/declineTenantInvitation")
     public Mono<ResultContext<CommandReceipt<TenantInvitationView>>> declineTenantInvitation(Authentication auth,
                                                                                              @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.declineTenantInvitation(actor, new TenantCommands.DeclineTenantInvitation(
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion())));
+        return workspaceWrites.declineTenantInvitation(auth, new TenantCommands.DeclineTenantInvitation(
+                        new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/declineWorkspaceInvitation")
     public Mono<ResultContext<CommandReceipt<InvitationView>>> declineWorkspaceInvitation(Authentication auth,
                                                                                           @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.decline(actor, new WorkspaceCommands.DeclineInvitation(
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion())));
+        return workspaceWrites.declineInvitation(auth, new WorkspaceCommands.DeclineInvitation(
+                        new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/changeTenantMemberRole")
