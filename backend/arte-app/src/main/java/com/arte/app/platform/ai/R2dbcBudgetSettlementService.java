@@ -6,7 +6,6 @@ import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
@@ -27,12 +26,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -43,7 +44,7 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 
 /**
- * 通过 R2DBC 查询预算快照，并原子结算账户、运行预算、预留、耐久事件及 Outbox。
+ * 通过 R2DBC 读取预算快照，预留费用并原子结算账本及耐久事件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 16:32 ✾
@@ -57,20 +58,100 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final LocalExecutionEventNotifier notifier;
-    private final MybatisExecutionPersistence budgets;
-
     public R2dbcBudgetSettlementService(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                        LocalExecutionEventNotifier notifier, MybatisExecutionPersistence budgets) {
+                                        LocalExecutionEventNotifier notifier) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.notifier = notifier;
-        this.budgets = budgets;
     }
 
     @Override
     public Mono<StoreOutcome<BudgetReservation>> reserve(BudgetCommands.Reserve command) {
-        return budgets.reserve(command);
+        var expected = command.guard().invocation();
+        return transactions.required(() -> lockInvocation(expected.owner(), expected.invocationId())
+                        .flatMap(fact -> reserve(command, fact)))
+                .onErrorResume(Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> reserve(BudgetCommands.Reserve command, ExecutionFact fact) {
+        var guard = command.guard();
+        var context = fact.invocation().request().context();
+        require(context.parentExecutionId() == null, INVALID_STATE);
+        require(context.budgetRef() != null, NOT_FOUND);
+        return lockAccount(guard.invocation().owner(), context.budgetRef(), NOT_FOUND)
+                .flatMap(account -> database.sql("SELECT workspace_snapshot, purpose FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE")
+                        .bind("id", key(guard.attemptId()))
+                        .map((row, metadata) -> new ReservationAttempt(
+                                codec.decode(row.get("workspace_snapshot", String.class), Attempt.class), row.get("purpose", String.class)))
+                        .one().switchIfEmpty(Mono.defer(() -> Mono.error(rejected(
+                                fact.invocation().version() == guard.invocation().expectedVersion() ? NOT_FOUND : VERSION_CONFLICT))))
+                        .flatMap(locked -> reserve(command, fact, account, locked)));
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> reserve(BudgetCommands.Reserve command, ExecutionFact fact,
+                                                          BudgetCommands.Account account, ReservationAttempt locked) {
+        var guard = command.guard();
+        var attempt = locked.attempt();
+        // 已关联的历史预留仍可重放，包括失去租约或后续进入终态的 Attempt。
+        if (attempt.invocationId().equals(fact.executionId()) && attempt.budgetReservationId() != null) {
+            require(attempt.attemptId().equals(guard.attemptId()), INVALID_STATE);
+            return snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE",
+                            key(attempt.budgetReservationId()), BudgetReservation.class)
+                    .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                    .map(previous -> {
+                        require(previous.attemptId().equals(attempt.attemptId()) && previous.invocationId().equals(fact.executionId())
+                                && previous.budgetRef().equals(account.budgetRef()), INVALID_STATE);
+                        require(previous.reservationId().equals(command.reservationId()) && previous.reserved().equals(command.amount())
+                                && previous.rateVersion().equals(command.rateVersion())
+                                && Duration.between(previous.reservedAt(), previous.expiresAt()).equals(command.retention()), IDEMPOTENCY_CONFLICT);
+                        return StoreOutcome.replayed(previous);
+                    });
+        }
+        require(fact.invocation().version() == guard.invocation().expectedVersion(), VERSION_CONFLICT);
+        require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
+        require(attempt.attemptId().equals(fact.invocation().activeAttemptId()) && attempt.attemptId().equals(guard.attemptId()), LEASE_LOST);
+        require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
+        require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
+        return databaseTime().flatMap(now -> {
+            require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+            require(!fact.invocation().state().terminal() && "EXECUTE".equals(locked.purpose())
+                    && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED
+                    && (attempt.state() == Attempt.State.CREATED || attempt.state() == Attempt.State.RUNNING)
+                    && fact.invocation().request().options().deadline().isAfter(now), INVALID_STATE);
+            require(account.limit().currency().equals(command.amount().currency()), CURRENCY_MISMATCH);
+            require(account.rateVersion().equals(command.rateVersion()), RATE_MISMATCH);
+            require(account.available().compareTo(command.amount().amount()) >= 0, INSUFFICIENT_BUDGET);
+            return database.sql("""
+                            INSERT INTO arte_ai_lock (lock_key) VALUES (:key)
+                            ON DUPLICATE KEY UPDATE lock_key = lock_key
+                            """).bind("key", key("reservation-id", command.reservationId())).then()
+                    .then(databaseTime())
+                    .flatMap(reservedAt -> writeReservation(command, fact, account, attempt, reservedAt));
+        });
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> writeReservation(BudgetCommands.Reserve command, ExecutionFact fact,
+                                                                   BudgetCommands.Account account, Attempt attempt, Instant reservedAt) {
+        var reservation = new BudgetReservation(command.reservationId(), account.budgetRef(), fact.executionId(), attempt.attemptId(),
+                command.amount(), command.rateVersion(), BudgetReservation.State.RESERVED, 0, reservedAt, reservedAt.plus(command.retention()));
+        var updatedAccount = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(),
+                new Money(account.held().amount().add(command.amount().amount()), account.held().currency()),
+                account.charged(), account.rateVersion(), Math.incrementExact(account.version()));
+        var updatedAttempt = new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(),
+                attempt.fencingToken(), attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()), attempt.state(), attempt.dispatch(),
+                attempt.remoteRequestId(), reservation.reservationId(), attempt.usage(), attempt.error(), attempt.createdAt(), reservedAt);
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_reservation (id_key, account_key, invocation_key, attempt_key, workspace_snapshot)
+                        VALUES (:id, :account, :invocation, :attempt, :snapshot)
+                        """).bind("id", key(reservation.reservationId())).bind("account", key(account.budgetRef()))
+                .bind("invocation", key(fact.executionId())).bind("attempt", key(attempt.attemptId())).bind("snapshot", codec.encode(reservation)))
+                .onErrorMap(DuplicateKeyException.class, failure -> rejected(IDEMPOTENCY_CONFLICT))
+                .then(saveAccount(updatedAccount))
+                .then(writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                        .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(updatedAttempt))))
+                .then(appendEvent(account.owner(), fact, reservation, updatedAccount.version(), Mono.just(reservedAt)))
+                .thenReturn(StoreOutcome.applied(reservation));
     }
 
     @Override
@@ -120,27 +201,28 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         String reservationKey = key(command.settlement().reservationId());
         return transactions.required(() -> snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id",
                         reservationKey, BudgetReservation.class).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
-                .flatMap(pointer -> lockInvocation(command.owner(), pointer).flatMap(invocation ->
+                .flatMap(pointer -> lockInvocation(command.owner(), pointer.invocationId()).flatMap(invocation ->
                         lockRunBudget(invocation.invocation().request().context().parentExecutionId()).flatMap(runBudget ->
-                                lockPriceGuard(invocation, pointer).then(lockAccount(command.owner(), pointer.budgetRef()))
+                                lockPriceGuard(invocation, pointer).then(lockAccount(command.owner(), pointer.budgetRef(), OWNER_MISMATCH))
                                         .flatMap(account -> snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE",
                                                         reservationKey, BudgetReservation.class).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
                                                 .flatMap(reservation -> settle(command, invocation, runBudget, account, reservation)))))))
                 .onErrorResume(Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, BudgetReservation pointer) {
+    private Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, String executionId) {
         return database.sql("SELECT workspace_snapshot, next_sequence, written_bytes FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE")
-                .bind("id", key(pointer.invocationId())).map((row, metadata) -> {
+                .bind("id", key(executionId)).map((row, metadata) -> {
                     var invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
                     require(ExecutionOwners.from(invocation.request().context()).equals(owner), OWNER_MISMATCH);
-                    require(invocation.request().context().executionId().equals(pointer.invocationId()), INVALID_STATE);
+                    require(invocation.request().context().executionId().equals(executionId), INVALID_STATE);
                     return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class));
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
     }
 
-    private Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef) {
+    private Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {
         return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id FOR UPDATE", key(budgetRef), BudgetCommands.Account.class)
+                .switchIfEmpty(Mono.error(() -> rejected(missing)))
                 .filter(account -> account.owner().equals(owner) && account.budgetRef().equals(budgetRef))
                 .switchIfEmpty(Mono.error(() -> rejected(OWNER_MISMATCH)));
     }
@@ -210,7 +292,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .then(writeOne(database.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
                         .bind("id", key(reservation.reservationId())).bind("snapshot", codec.encode(reservation))))
                 .then(insertSettlement(command, reservation, reported, digest))
-                .then(appendEvent(command.owner(), fact, reservation, accountVersion))
+                .then(appendEvent(command.owner(), fact, reservation, accountVersion, databaseTime()))
                 .thenReturn(StoreOutcome.applied(reservation));
     }
 
@@ -219,8 +301,12 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         var updated = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(),
                 new Money(account.held().amount().subtract(reservation.reserved().amount()), account.held().currency()),
                 new Money(account.charged().amount().add(settlement.charge().amount()), account.charged().currency()), account.rateVersion(), version);
+        return saveAccount(updated);
+    }
+
+    private Mono<Void> saveAccount(BudgetCommands.Account account) {
         return writeOne(database.sql("UPDATE arte_ai_account SET workspace_snapshot = :snapshot WHERE id_key = :id")
-                .bind("id", key(account.budgetRef())).bind("snapshot", codec.encode(updated)));
+                .bind("id", key(account.budgetRef())).bind("snapshot", codec.encode(account)));
     }
 
     private Mono<Void> blockPriceIfExceeded(BudgetCommands.Settle command, ExecutionFact fact, BudgetReservation previous) {
@@ -303,14 +389,19 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .bind("run", key(balance.runId())).bind("currency", currency.getCurrencyCode()).bind("expected", balance.version()));
     }
 
-    private Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, BudgetReservation reservation, long accountVersion) {
+    private Mono<Instant> databaseTime() {
+        return database.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli);
+    }
+
+    private Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, BudgetReservation reservation, long accountVersion,
+                                   Mono<Instant> eventTime) {
         String invocationKey = key(fact.executionId());
         long sequence = Math.incrementExact(fact.nextSequence());
         var payload = new ExecutionPayload.BudgetChanged(InvocationBudgetState.valueOf(reservation.state().name()), reservation.version(), accountVersion);
-        return database.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
-                .mapValue(Long.class).one().flatMap(now -> {
+        return eventTime.flatMap(now -> {
                     var event = new ExecutionEvent<>(1, fact.executionId(), reservation.attemptId(), sequence, payload.eventKind(),
-                            Instant.ofEpochMilli(now), "budget-changed", 1, payload);
+                            now, "budget-changed", 1, payload);
                     return writeOne(database.sql("""
                                     INSERT INTO arte_ai_event (invocation_key, sequence_no, workspace_snapshot) VALUES (:id, :sequence, :snapshot)
                                     """).bind("id", invocationKey).bind("sequence", sequence).bind("snapshot", codec.encode(event)));
@@ -356,6 +447,15 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
 
     private static Rejected rejected(StoreOutcome.Code code) {
         return new Rejected(code);
+    }
+
+    /**
+     * 预留写入所锁定的执行尝试及其租约用途。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 18:18 ✾
+     */
+    private record ReservationAttempt(Attempt attempt, String purpose) {
     }
 
     /**

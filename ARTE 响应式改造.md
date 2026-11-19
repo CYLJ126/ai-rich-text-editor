@@ -1221,10 +1221,14 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   定向 verify 通过 135 例，包含执行组装、HTTP/SSE、隔离 Redis 和真实 MySQL。
 - 生成和付费工具的自动预算结算使用 R2DBC。保持同库锁序、结算键去重和预留版本 CAS，原子保存账户、Run 预算、分配与预留、结算事实、
   耐久事件及 Outbox，提交后唤醒发布器。定向 verify 通过 13 例。`arte_verify` 覆盖欠缺证据时拒绝释放、未知费用保持预留、并发同键只写
-  一次、外层回滚后不唤醒、实际超额记账及阻断、Run 分配同步和既有 JDBC 账本查询的兼容。预留与派发准备、人工核对及其他执行状态事务仍待迁移。
+  一次、外层回滚后不唤醒、实际超额记账及阻断、Run 分配同步和既有 JDBC 账本查询的兼容。
 - 自动结算使用的 `BudgetService` 账户、预留和最终账单查询使用 R2DBC。独立查询使用同库只读快照，调用方已有 R2DBC 事务时读取该事务的
   当前视图。装配及结构检查通过 12 例。`arte_verify` 的预算用例通过，覆盖跨归属查询返回空、待核对时无最终账单、事务内读取尚未提交的结算及
   回滚后读取结果。首次运行在验收账号播种触发 15 秒等待上限，独立复验使用 `-Darte.reactive.it.fixture-timeout-seconds=45`。
+- 独立调用的 `BudgetService.reserve` 使用 R2DBC。事务核验调用归属、Attempt 版本及租约、币种、费率和余额，原子更新账户、Attempt、
+  预留、耐久事件和 Outbox，在提交后唤醒发布器。145 个定向回归通过。首轮实库夹具混用了应用进程和 MySQL 时钟，改用数据库时钟后
+  `arte_verify` 的预留、结算和快照三例均通过，覆盖高精度金额、同键并发只扣留一次、回滚不唤醒和 JDBC 账本互读。正式派发的原子
+  准备流程仍通过原事务执行预留，含 Run 子调用的预算及权限门控。
 - AI 执行与工具聊天的 `EVENT`、`RUN_EVENT` 通知 Outbox 使用 R2DBC 领取、核验、续租、延后和确认。领取沿用数据库时钟、锁键和
   fencing token，通知在领取事务提交后发送。`arte_verify` 验证了与现有 JDBC 消费者并发只领取一次、续租互认、错误归属和旧 token 拒绝、
   延后、租约到期重领及确认回滚与重放。定向 verify 通过 80 例，其中真实 MySQL 21 例，包含隔离 Redis 上的 HTTP/SSE 测试。
@@ -1319,7 +1323,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类入队与释放、派发准备与预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队与释放、派发准备中的预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。

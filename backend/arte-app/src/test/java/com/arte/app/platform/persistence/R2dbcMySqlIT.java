@@ -13,6 +13,7 @@ import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionCommands;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
@@ -1056,11 +1057,110 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiBudgetReservationPreservesFencingReplayAndAtomicLedgerWithLegacyReaders() {
+        var codec = new JacksonExecutionRecordCodec();
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var notifier = new LocalExecutionEventNotifier();
+        var service = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
+        var owner = new ExecutionOwner(RUN + "-reserve-tenant", RUN + "-reserve-space", RUN + "-reserve-subject");
+        String executionId = RUN + "-reserve-execution";
+        String attemptId = RUN + "-reserve-attempt";
+        String budgetRef = RUN + "-reserve-account";
+        String reservationId = RUN + "-reserve-budget";
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String invocationKey = CanonicalJson.key(executionId);
+        String accountKey = CanonicalJson.key(budgetRef);
+        var rate = new DefinitionRef("rate", RUN + "-reserve-rate", "1");
+        var cny = Currency.getInstance("CNY");
+        var zero = new Money(BigDecimal.ZERO, cny);
+        var quote = new Money(new BigDecimal("0.123456789012345678"), cny);
+        var account = new BudgetCommands.Account(budgetRef, owner, new Money(BigDecimal.ONE, cny), zero, zero, rate, 0);
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var scope = new ExecutionContext(executionId, RUN,
+                new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                        owner.tenantId(), owner.workspaceId(), Set.of("ai:read"), RUN), now.plusSeconds(600),
+                null, budgetRef, RUN, RUN + "-reserve-operation");
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"),
+                new DefinitionRef("binding", RUN, "1"), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
+                new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
+        var invocation = new Invocation(request, "1".repeat(64), null, null, null,
+                Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
+        var attempt = new Attempt(attemptId, executionId, 1, RUN, 1, now.plusSeconds(600), 0,
+                Attempt.State.RUNNING, Attempt.Dispatch.NOT_STARTED, null, null, Usage.unknown(), null, now, now);
+        var guard = ExecutionCommands.Guard.from(owner, invocation, attempt);
+        var retention = Duration.ofMinutes(5);
+        var command = new BudgetCommands.Reserve(guard, reservationId, quote, rate, retention);
+        var wakeups = new AtomicInteger();
+        var subscription = notifier.wakeups().skip(1).subscribe(ignored -> wakeups.incrementAndGet());
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 1, 1, 0, 0, 0)
+                            """).bind("id", invocationKey).bind("owner", ownerKey).bind("data", codec.encode(invocation)).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :data)
+                            """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", invocationKey)
+                            .bind("data", codec.encode(attempt)).then())
+                    .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
+                            .bind("id", accountKey).bind("owner", ownerKey).bind("data", codec.encode(account)).then()).block(DEADLINE);
+
+            var stale = new ExecutionCommands.Guard(guard.invocation(), attemptId, 0, RUN, 2);
+            assertEquals(StoreOutcome.Code.LEASE_LOST, service.reserve(new BudgetCommands.Reserve(stale, reservationId,
+                    quote, rate, retention)).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.RATE_MISMATCH, service.reserve(new BudgetCommands.Reserve(guard, reservationId,
+                    quote, new DefinitionRef("rate", RUN + "-wrong-rate", "1"), retention)).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.CURRENCY_MISMATCH, service.reserve(new BudgetCommands.Reserve(guard, reservationId,
+                    new Money(BigDecimal.ONE, Currency.getInstance("USD")), rate, retention)).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.INSUFFICIENT_BUDGET, service.reserve(new BudgetCommands.Reserve(guard, reservationId,
+                    new Money(BigDecimal.TEN, cny), rate, retention)).block(DEADLINE).code());
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.reserve(command)
+                    .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                    .then(Mono.error(new IllegalStateException("rollback budget reserve fixture")))).block(DEADLINE));
+            assertEquals("rollback budget reserve fixture", rollback.getMessage());
+            assertEquals(account, legacy.account(owner, budgetRef).block(DEADLINE));
+            assertEquals(attempt, legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_reservation", "invocation_key", invocationKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            assertEquals(0, wakeups.get());
+
+            var results = Mono.zip(service.reserve(command), service.reserve(command)).block(DEADLINE);
+            assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.REPLAYED), Set.of(results.getT1().code(), results.getT2().code()));
+            assertEquals(results.getT1().value(), results.getT2().value());
+            assertEquals(results.getT1().value(), legacy.reserve(command).block(DEADLINE).value());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, service.reserve(new BudgetCommands.Reserve(guard, reservationId,
+                    quote, rate, retention.plusSeconds(1))).block(DEADLINE).code());
+            var updatedAttempt = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
+            assertEquals(reservationId, updatedAttempt.budgetReservationId());
+            assertEquals(1L, updatedAttempt.version());
+            var updatedAccount = legacy.account(owner, budgetRef).block(DEADLINE);
+            assertEquals(quote, updatedAccount.held());
+            assertEquals(1L, updatedAccount.version());
+            assertEquals(1L, countOrganizationRows("arte_ai_reservation", "invocation_key", invocationKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            assertEquals(1, wakeups.get());
+        } finally {
+            subscription.dispose();
+            db.sql("DELETE FROM arte_ai_reservation WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("reservation-id", reservationId)).then())
+                    .block(DEADLINE);
+        }
+    }
+
+    @Test
     void aiBudgetSettlementPreservesUnknownHoldAndCommitsFinalRunLedgerAndOutboxTogether() {
         var codec = new JacksonExecutionRecordCodec();
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var notifier = new LocalExecutionEventNotifier();
-        var settlements = new R2dbcBudgetSettlementService(db, transactions, codec, notifier, legacy);
+        var settlements = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var owner = new ExecutionOwner(RUN + "-bill-tenant", RUN + "-bill-space", RUN + "-bill-subject");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
         String execution = RUN + "-bill-execution";
