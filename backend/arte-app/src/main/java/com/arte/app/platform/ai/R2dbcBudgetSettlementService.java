@@ -119,20 +119,24 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                     && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED
                     && (attempt.state() == Attempt.State.CREATED || attempt.state() == Attempt.State.RUNNING)
                     && fact.invocation().request().options().deadline().isAfter(now), INVALID_STATE);
-            require(account.limit().currency().equals(command.amount().currency()), CURRENCY_MISMATCH);
-            require(account.rateVersion().equals(command.rateVersion()), RATE_MISMATCH);
-            require(account.available().compareTo(command.amount().amount()) >= 0, INSUFFICIENT_BUDGET);
-            return database.sql("""
-                            INSERT INTO arte_ai_lock (lock_key) VALUES (:key)
-                            ON DUPLICATE KEY UPDATE lock_key = lock_key
-                            """).bind("key", key("reservation-id", command.reservationId())).then()
-                    .then(databaseTime())
-                    .flatMap(reservedAt -> writeReservation(command, fact, account, attempt, reservedAt));
+            return reserveLocked(command, fact, attempt, account).map(StoreOutcome::applied);
         });
     }
 
-    private Mono<StoreOutcome<BudgetReservation>> writeReservation(BudgetCommands.Reserve command, ExecutionFact fact,
-                                                                   BudgetCommands.Account account, Attempt attempt, Instant reservedAt) {
+    Mono<BudgetReservation> reserveLocked(BudgetCommands.Reserve command, ExecutionFact fact, Attempt attempt, BudgetCommands.Account account) {
+        require(account.limit().currency().equals(command.amount().currency()), CURRENCY_MISMATCH);
+        require(account.rateVersion().equals(command.rateVersion()), RATE_MISMATCH);
+        require(account.available().compareTo(command.amount().amount()) >= 0, INSUFFICIENT_BUDGET);
+        return database.sql("""
+                        INSERT INTO arte_ai_lock (lock_key) VALUES (:key)
+                        ON DUPLICATE KEY UPDATE lock_key = lock_key
+                        """).bind("key", key("reservation-id", command.reservationId())).then()
+                .then(databaseTime())
+                .flatMap(reservedAt -> writeReservation(command, fact, account, attempt, reservedAt));
+    }
+
+    private Mono<BudgetReservation> writeReservation(BudgetCommands.Reserve command, ExecutionFact fact,
+                                                      BudgetCommands.Account account, Attempt attempt, Instant reservedAt) {
         var reservation = new BudgetReservation(command.reservationId(), account.budgetRef(), fact.executionId(), attempt.attemptId(),
                 command.amount(), command.rateVersion(), BudgetReservation.State.RESERVED, 0, reservedAt, reservedAt.plus(command.retention()));
         var updatedAccount = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(),
@@ -150,8 +154,8 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .then(saveAccount(updatedAccount))
                 .then(writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
                         .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(updatedAttempt))))
-                .then(appendEvent(account.owner(), fact, reservation, updatedAccount.version(), Mono.just(reservedAt)))
-                .thenReturn(StoreOutcome.applied(reservation));
+                .then(appendBudgetEvent(account.owner(), fact, reservation, updatedAccount.version(), Mono.just(reservedAt)))
+                .thenReturn(reservation);
     }
 
     @Override
@@ -210,17 +214,21 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .onErrorResume(Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, String executionId) {
-        return database.sql("SELECT workspace_snapshot, next_sequence, written_bytes FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE")
+    Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, String executionId) {
+        return database.sql("""
+                        SELECT workspace_snapshot, next_sequence, written_bytes, next_attempt, next_fence
+                        FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE
+                        """)
                 .bind("id", key(executionId)).map((row, metadata) -> {
                     var invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
                     require(ExecutionOwners.from(invocation.request().context()).equals(owner), OWNER_MISMATCH);
                     require(invocation.request().context().executionId().equals(executionId), INVALID_STATE);
-                    return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class));
+                    return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class),
+                            row.get("next_attempt", Integer.class), row.get("next_fence", Long.class));
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
     }
 
-    private Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {
+    Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {
         return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id FOR UPDATE", key(budgetRef), BudgetCommands.Account.class)
                 .switchIfEmpty(Mono.error(() -> rejected(missing)))
                 .filter(account -> account.owner().equals(owner) && account.budgetRef().equals(budgetRef))
@@ -292,7 +300,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .then(writeOne(database.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
                         .bind("id", key(reservation.reservationId())).bind("snapshot", codec.encode(reservation))))
                 .then(insertSettlement(command, reservation, reported, digest))
-                .then(appendEvent(command.owner(), fact, reservation, accountVersion, databaseTime()))
+                .then(appendBudgetEvent(command.owner(), fact, reservation, accountVersion, databaseTime()))
                 .thenReturn(StoreOutcome.applied(reservation));
     }
 
@@ -389,19 +397,23 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .bind("run", key(balance.runId())).bind("currency", currency.getCurrencyCode()).bind("expected", balance.version()));
     }
 
-    private Mono<Instant> databaseTime() {
+    Mono<Instant> databaseTime() {
         return database.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
                 .mapValue(Long.class).one().map(Instant::ofEpochMilli);
     }
 
-    private Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, BudgetReservation reservation, long accountVersion,
-                                   Mono<Instant> eventTime) {
+    private Mono<Void> appendBudgetEvent(ExecutionOwner owner, ExecutionFact fact, BudgetReservation reservation, long accountVersion,
+                                         Mono<Instant> eventTime) {
+        var payload = new ExecutionPayload.BudgetChanged(InvocationBudgetState.valueOf(reservation.state().name()), reservation.version(), accountVersion);
+        return appendEvent(owner, fact, reservation.attemptId(), payload, "budget-changed", eventTime);
+    }
+
+    Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, String attemptId, ExecutionPayload payload, String type,
+                           Mono<Instant> eventTime) {
         String invocationKey = key(fact.executionId());
         long sequence = Math.incrementExact(fact.nextSequence());
-        var payload = new ExecutionPayload.BudgetChanged(InvocationBudgetState.valueOf(reservation.state().name()), reservation.version(), accountVersion);
         return eventTime.flatMap(now -> {
-                    var event = new ExecutionEvent<>(1, fact.executionId(), reservation.attemptId(), sequence, payload.eventKind(),
-                            now, "budget-changed", 1, payload);
+                    var event = new ExecutionEvent<>(1, fact.executionId(), attemptId, sequence, payload.eventKind(), now, type, 1, payload);
                     return writeOne(database.sql("""
                                     INSERT INTO arte_ai_event (invocation_key, sequence_no, workspace_snapshot) VALUES (:id, :sequence, :snapshot)
                                     """).bind("id", invocationKey).bind("sequence", sequence).bind("snapshot", codec.encode(event)));
@@ -436,16 +448,16 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         return codec.decode(bytes, type);
     }
 
-    private static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
+    static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
         return statement.fetch().rowsUpdated().filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> rejected(VERSION_CONFLICT))).then();
     }
 
-    private static void require(boolean condition, StoreOutcome.Code code) {
+    static void require(boolean condition, StoreOutcome.Code code) {
         if (!condition) throw rejected(code);
     }
 
-    private static Rejected rejected(StoreOutcome.Code code) {
+    static Rejected rejected(StoreOutcome.Code code) {
         return new Rejected(code);
     }
 
@@ -463,7 +475,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 16:32 ✾
      */
-    private record ExecutionFact(Invocation invocation, long nextSequence, long writtenBytes) {
+    record ExecutionFact(Invocation invocation, long nextSequence, long writtenBytes, int nextAttempt, long nextFence) {
         String executionId() { return invocation.request().context().executionId(); }
         boolean paidTool() { return invocation.request().kind() == CapabilityDescriptor.Kind.TOOL; }
     }
@@ -473,8 +485,8 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 16:32 ✾
      */
-    private static final class Rejected extends RuntimeException {
-        private final StoreOutcome.Code code;
+    static final class Rejected extends RuntimeException {
+        final StoreOutcome.Code code;
 
         private Rejected(StoreOutcome.Code code) {
             super(code.name());

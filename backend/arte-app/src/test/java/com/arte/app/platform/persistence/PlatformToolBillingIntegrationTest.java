@@ -58,12 +58,16 @@ class PlatformToolBillingIntegrationTest {
 
         Contract(LocalTextTools text) {
             this.text = text;
+            revision = fixtureRevision(text, PRICE, text.revision().tool().defaultPolicy());
+        }
+
+        static ToolDefinitionRevision fixtureRevision(LocalTextTools text, ToolPrice price, ToolExecutionPolicy policy) {
             var base = text.revision().tool();
             var unsigned = new ToolDefinition(ref("tool", "arte.paid.count"), base.providerId(), "按次收费测试计数", "测试登记的受控计数；每次报价上界 0.25 CNY", base.tags(), ref("capability", "paid-count"),
-                    base.inputSchema(), base.outputSchema(), base.configurationSchema(), base.defaultConfiguration(), base.capabilities(), base.risk(), base.defaultPolicy(), "0".repeat(64), PRICE);
+                    base.inputSchema(), base.outputSchema(), base.configurationSchema(), base.defaultConfiguration(), base.capabilities(), base.risk(), policy, "0".repeat(64), price);
             var signed = new ToolDefinition(unsigned.definition(), unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(), unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(),
-                    unsigned.defaultConfiguration(), unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned), PRICE);
-            revision = new ToolDefinitionRevision(signed, text.revision().provider(), new ExecutionTarget.Local(ref("tool-adapter", "paid-count")));
+                    unsigned.defaultConfiguration(), unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned), price);
+            return new ToolDefinitionRevision(signed, text.revision().provider(), new ExecutionTarget.Local(ref("tool-adapter", "paid-count")));
         }
 
         public ToolDefinitionRevision revision() {
