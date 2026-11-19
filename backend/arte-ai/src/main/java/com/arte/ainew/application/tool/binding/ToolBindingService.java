@@ -71,14 +71,14 @@ public final class ToolBindingService {
      * 只检查当前有效方案与本节点实现，不保存固定解析。
      */
     public Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, String bindingId) {
-        return store.inspect(owner, bindingId).flatMap(this::check);
+        return current.inspect(owner, bindingId).flatMap(this::check);
     }
 
     /**
      * 复用本次解析的不可变材料，不复用后续提交或执行边界的当前治理资格。
      */
     public Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, String bindingId, Consumer<ToolCatalogStore.Batch> artifacts) {
-        return store.inspect(owner, bindingId, artifacts).flatMap(this::check);
+        return current.inspect(owner, bindingId, artifacts).flatMap(this::check);
     }
 
     public Mono<ToolBindingResult<ToolBindingResolution>> resolve(ExecutionOwner owner, String bindingId) {
@@ -90,7 +90,7 @@ public final class ToolBindingService {
     }
 
     public Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef ref) {
-        return store.inspectActive(owner, ref).flatMap(this::check);
+        return current.inspectActive(owner, ref).flatMap(this::check);
     }
 
     private Mono<ToolBindingResult<ToolBindingResolution>> check(ToolBindingResult<ToolBindingResolution> result) {

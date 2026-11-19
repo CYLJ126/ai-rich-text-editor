@@ -2072,7 +2072,7 @@ class R2dbcMySqlIT {
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
                 limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
         var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
-        var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, aiOutbox(newAiExecutionProperties()), clock, runtime);
+        var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, aiOutbox(newAiExecutionProperties()), clock, runtime, scheduler);
         var local = new LocalTextTools(clock);
         var base = local.revision();
         var provider = new ToolProviderDefinition(new DefinitionRef("tool-provider", RUN + "-governance", "1"),
@@ -2108,9 +2108,19 @@ class R2dbcMySqlIT {
                     tool.defaultConfiguration(), Map.of(), null, null);
             var create = new ToolBindingCommand(ToolBindingCommand.Action.SAVE, null, 0, RUN + "-binding-create", "Fixture", settings, null, null, false);
             var header = legacy.execute(actor, owner, create).block(DEADLINE).value().result().value();
+            var preview = legacy.inspect(owner, header.bindingId()).block(DEADLINE);
+            var artifacts = new java.util.concurrent.atomic.AtomicReference<ToolCatalogStore.Batch>();
+            assertEquals(preview, current.inspect(owner, header.bindingId(), artifacts::set).block(DEADLINE));
+            assertEquals(schemas, artifacts.get().schemas());
+            assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
             var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
             var plan = expected.value();
             assertNotNull(plan);
+            assertEquals(ToolBindingResult.Rejection.VERSION_CONFLICT, current.inspectActive(owner, plan.definition()).block(DEADLINE).rejection());
+            var active = legacy.activate(owner, toolRef.id(), header.revision(), 0, RUN + "-binding-activate", () -> {}, scopes -> {})
+                    .block(DEADLINE).value();
+            assertEquals(plan.definition(), active.binding());
+            assertEquals(expected, current.inspectActive(owner, active.binding()).block(DEADLINE));
             assertEquals(expected, current.fixed(owner, plan.definition()).block(DEADLINE));
             var wrong = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
             assertEquals(ToolBindingResult.Rejection.NOT_FOUND, current.fixed(wrong, plan.definition()).block(DEADLINE).rejection());
@@ -2130,7 +2140,9 @@ class R2dbcMySqlIT {
                             .then(Mono.error(new IllegalStateException("rollback release change")))).block(DEADLINE)).getMessage());
             assertEquals(expected, current.fixed(owner, plan.definition()).block(DEADLINE));
         } finally {
-            db.sql("DELETE FROM arte_ai_tool_binding_resolution WHERE tool_key = :id").bind("id", toolKey).then()
+            db.sql("DELETE FROM arte_ai_tool_active_binding WHERE slot_key = :id")
+                    .bind("id", CanonicalJson.key("active-tool-binding", actorKey, toolRef.id())).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding_resolution WHERE tool_key = :id").bind("id", toolKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_binding_revision WHERE tool_key = :id").bind("id", toolKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_binding_command WHERE owner_key = :owner").bind("owner", actorKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_binding WHERE owner_key = :owner").bind("owner", actorKey).then())

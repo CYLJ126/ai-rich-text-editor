@@ -58,22 +58,6 @@ public interface ToolBindingStore extends ToolBindingCurrentReader {
      */
     Mono<ToolBindingResult<ToolBindingResolution>> resolve(ExecutionOwner owner, String bindingId);
 
-    /**
-     * 当前调用方案只读预览；不保存解析材料或锁行，不调用执行器。
-     */
-    default Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, String bindingId) {
-        return Mono.error(new UnsupportedOperationException("Read-only tool inspection is required"));
-    }
-
-    /**
-     * 同次只读解析可携带已核验的固定材料，供受理准备复用；旧适配器可保留原读取方式。
-     */
-    default Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, String bindingId,
-                                                                   Consumer<ToolCatalogStore.Batch> artifacts) {
-        return inspect(owner, bindingId);
-    }
-
-
     /** 返回本空间本人已选的版本。 */
     default Mono<List<ActiveToolBinding>> active(ExecutionOwner owner, List<String> toolIds) {
         return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
@@ -83,11 +67,6 @@ public interface ToolBindingStore extends ToolBindingCurrentReader {
     default Mono<StoreOutcome<ActiveToolBinding>> activate(ExecutionOwner owner, String toolId, DefinitionRef revision,
                                                           long expectedVersion, String operationKey, Runnable authorization,
                                                           Consumer<Set<String>> scopes) {
-        return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
-    }
-
-    /** 只核验当前生效的固定解析，通知调用方版本在准备期间已变化。 */
-    default Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef binding) {
         return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
     }
 

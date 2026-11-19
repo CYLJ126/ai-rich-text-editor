@@ -1,7 +1,7 @@
 package com.arte.ainew.persistence.mybatis;
 
 import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
-import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
+import com.arte.ainew.application.tool.binding.ToolBindingPlanner;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.persistence.mybatis.mapper.SystemMapper;
 import com.arte.ainew.persistence.mybatis.mapper.ToolBindingMapper;
@@ -71,7 +71,7 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
     private final ToolExecutionPolicy serverLimits;
     private final TransactionTemplate transaction;
     private final TransactionTemplate reads;
-    private final ToolSchemaValidator schemas = new ToolSchemaValidator();
+    private final ToolBindingPlanner planner;
 
     public MybatisToolBindingStore(DataSource source, ExecutionRecordCodec codec, Scheduler scheduler, Clock clock,
                                    ToolExecutionPolicy serverLimits, MybatisToolCatalogStore catalog, MybatisToolReleaseStore releases) {
@@ -88,6 +88,7 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
         this.scheduler = Objects.requireNonNull(scheduler);
         this.clock = Objects.requireNonNull(clock);
         this.serverLimits = Objects.requireNonNull(serverLimits);
+        this.planner = new ToolBindingPlanner(serverLimits, codec);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         transaction.setTimeout(30);
         reads = new TransactionTemplate(new DataSourceTransactionManager(source));
@@ -547,40 +548,9 @@ public final class MybatisToolBindingStore implements ToolBindingStore {
         var release = select(settings, creating, now, lock);
         var artifacts = catalog.releaseArtifacts(release.tool());
         if (artifacts == null) throw new IllegalStateException("Missing published tool artifacts");
-        var tool = artifacts.tools().getFirst();
-        String contract = ToolReleaseDigests.contract(tool, artifacts.providers().getFirst(), artifacts.schemas());
-        if (!contract.equals(release.publication().contractDigest()))
-            throw new IllegalStateException("Published contract integrity failure");
-        onArtifacts.accept(artifacts);
-        var origins = tool.tool().risk().allowedNetworkOrigins();
-        if (settings.networkOrigins() != null) {
-            if (!origins.containsAll(settings.networkOrigins())) throw reject(NETWORK_NOT_ALLOWED);
-            origins = settings.networkOrigins();
-        }
-        ToolExecutionPolicy policy;
-        try {
-            policy = ToolBindingConstraints.intersect(ToolBindingConstraints.intersect(tool.tool().defaultPolicy(), settings.policy()), serverLimits);
-        } catch (IllegalArgumentException conflict) {
-            throw reject(POLICY_CONFLICT);
-        }
-        com.arte.core.pojo.value.StructuredValue.ObjectValue configuration;
-        try {
-            configuration = ToolBindingConstraints.merge(tool.tool().defaultConfiguration(), settings.configuration());
-            var schema = artifacts.schemas().stream().filter(s -> s.definition().equals(tool.tool().configurationSchema())).findFirst().orElseThrow();
-            if (!schemas.compile(schema.definition(), schema.document(), ToolSchemaValidator.Purpose.CONFIGURATION)
-                    .validate(configuration, Math.min(MAX_RECORD_BYTES, serverLimits.maxInputBytes())).valid())
-                throw reject(CONFIGURATION_INVALID);
-        } catch (IllegalArgumentException invalid) {
-            throw reject(CONFIGURATION_INVALID);
-        }
-        String configDigest = ToolCatalogDigests.configuration(configuration);
-        String digest = ToolBindingDigests.resolution(revision, owner, tool, contract, configDigest, policy, origins, settings.secrets());
-        var plan = new ToolBindingResolution(new DefinitionRef("binding", revision.id(), "p1-" + digest), revision, owner, tool,
-                contract, configuration, configDigest, policy, origins, settings.secrets());
-        // 默认配置与实际配置都包含在固定材料内；保存前先验收整份材料，避免留下无法解析的绑定。
-        if (CanonicalJson.normalize(codec.encode(plan)).getBytes(StandardCharsets.UTF_8).length > MAX_RECORD_BYTES)
-            throw reject(CONFIGURATION_INVALID);
-        return plan;
+        var result = planner.plan(owner, revision, 0, settings, release, artifacts, onArtifacts);
+        if (!result.successful()) throw reject(result.rejection());
+        return result.value();
     }
 
     private ToolRelease select(ToolBindingSettings settings, boolean creating, Instant now) {
