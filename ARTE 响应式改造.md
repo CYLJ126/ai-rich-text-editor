@@ -1401,6 +1401,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 独立模型调用的 Attempt 创建使用 R2DBC，与工具路径复用序号、fencing、耐久事件和 Outbox 写入，创建后的 Attempt 保持
   `NOT_STARTED`。19 项 AI 回归通过，Redis HTTP 节点用例跳过。4 项 `arte_verify` 用例通过，覆盖旧调用版本拒绝、外层回滚、
   已有外发副作用可能时禁止重试、已知无副作用时递增序号和 fencing，以及原工具派发回归。模型派发标记仍在 JDBC 写事务内复核授权后提交。
+- 模型 Attempt 续租使用 R2DBC，在同一事务核验调用与尝试版本、当前 worker、fencing 和数据库租约时钟。11 项 AI 回归通过，
+  Redis HTTP 节点用例跳过。4 项 `arte_verify` 用例通过，覆盖错误 fencing、旧版本、续租回滚、续租后 fencing 保持，以及三类租约过期恢复。
   AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，能找到 MyBatis、Druid 以及 MySQL JDBC 驱动，`DataSourceConfig` 仍装配

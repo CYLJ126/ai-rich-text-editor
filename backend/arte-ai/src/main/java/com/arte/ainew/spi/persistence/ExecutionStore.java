@@ -69,11 +69,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupS
 
     Mono<StoreOutcome<Attempt>> acquireLease(ExecutionCommands.AcquireLease command);
 
-    /**
-     * 续租也作版本比较；失败后停止发送、追加和提交，不能认为仍拥有执行权。
-     */
-    Mono<StoreOutcome<Attempt>> renewLease(ExecutionCommands.Guard guard, Duration lease);
-
     Mono<StoreOutcome<Attempt>> markDispatch(ExecutionCommands.Dispatch command);
 
     /**

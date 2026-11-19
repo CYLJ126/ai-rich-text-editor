@@ -480,7 +480,7 @@ public final class GenerationDispatcher {
                     Usage.unknown(), null)) : Mono.error(error));
             var heartbeats = Flux.interval(newAiExecutionProperties.attemptLease().dividedBy(3)).concatMap(ignored ->
                     completed.get() ? Mono.empty() : load(message.owner(), message.invocationId()).flatMap(value ->
-                            value.state().terminal() ? Mono.empty() : guarded(guard -> executionStore.renewLease(guard, newAiExecutionProperties.attemptLease()), 3).then()), 1).then();
+                            value.state().terminal() ? Mono.empty() : guarded(guard -> attempts.renewLease(guard, newAiExecutionProperties.attemptLease()), 3).then()), 1).then();
             // 每个执行实例直接读取同库取消事实；通知丢失、API 与 Worker 分处不同实例也可停止。
             var interval = newAiExecutionProperties.pollInterval().compareTo(Duration.ofSeconds(1)) > 0
                     ? Duration.ofSeconds(1) : newAiExecutionProperties.pollInterval();

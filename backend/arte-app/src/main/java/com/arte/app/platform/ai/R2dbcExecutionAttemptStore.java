@@ -6,6 +6,7 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
+import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -22,8 +23,10 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.time.Duration;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
@@ -64,6 +67,30 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
                         .flatMap(fact -> verifyGeneration(command, fact).flatMap(at -> start(command, fact, at))))
                 .map(started -> StoreOutcome.applied(started.attempt()))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<StoreOutcome<Attempt>> renewLease(Guard guard, Duration lease) {
+        validLease(lease);
+        var target = guard.invocation();
+        return transactions.required(() -> budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
+                    var invocation = fact.invocation();
+                    require(invocation.version() == target.expectedVersion(), VERSION_CONFLICT);
+                    return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(attempt -> {
+                        require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
+                        require(guard.attemptId().equals(attempt.attemptId()) && attempt.attemptId().equals(invocation.activeAttemptId()), LEASE_LOST);
+                        require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
+                        require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
+                        return budgets.databaseTime().flatMap(now -> {
+                            require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                            require(!invocation.state().terminal() || invocation.state() == Invocation.State.UNKNOWN, INVALID_STATE);
+                            var renewed = new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(),
+                                    attempt.fencingToken(), now.plus(lease), Math.incrementExact(attempt.version()), attempt.state(), attempt.dispatch(),
+                                    attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), attempt.error(), attempt.createdAt(), now);
+                            return budgets.saveAttempt(renewed).thenReturn(StoreOutcome.applied(renewed));
+                        });
+                    });
+                })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
     private Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {

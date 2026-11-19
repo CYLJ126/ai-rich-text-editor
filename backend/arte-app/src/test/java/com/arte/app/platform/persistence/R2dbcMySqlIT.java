@@ -1342,6 +1342,20 @@ class R2dbcMySqlIT {
             assertEquals(1L, started.fencingToken());
             assertEquals(started, legacy.findAttempt(owner, id, attemptId).block(DEADLINE));
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.createAttempt(create).block(DEADLINE).code());
+            var running = legacy.find(owner, id).block(DEADLINE);
+            var guard = ExecutionCommands.Guard.from(owner, running, started);
+            assertEquals(StoreOutcome.Code.LEASE_LOST, service.renewLease(new ExecutionCommands.Guard(guard.invocation(),
+                    guard.attemptId(), guard.expectedAttemptVersion(), guard.workerId(), guard.fencingToken() + 1), Duration.ofMinutes(2))
+                    .block(DEADLINE).code());
+            assertEquals("model lease rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.renewLease(guard, Duration.ofMinutes(2)).doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                            .then(Mono.error(new IllegalStateException("model lease rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(started, legacy.findAttempt(owner, id, attemptId).block(DEADLINE));
+            var renewed = service.renewLease(guard, Duration.ofMinutes(2)).block(DEADLINE).value();
+            assertEquals(1L, renewed.version());
+            assertEquals(started.fencingToken(), renewed.fencingToken());
+            assertTrue(renewed.leaseExpiresAt().isAfter(started.leaseExpiresAt()));
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.renewLease(guard, Duration.ofMinutes(2)).block(DEADLINE).code());
             var queued = new Invocation(request, accepted.requestDigest(), null, accepted.contextSnapshotId(), null,
                     Invocation.State.QUEUED, 2, attemptId, null, null, accepted.acceptedAt(), started.updatedAt());
             var possible = new ExecutionError("MODEL_RETRY_UNSAFE", ExecutionError.Phase.DISPATCH, true,
