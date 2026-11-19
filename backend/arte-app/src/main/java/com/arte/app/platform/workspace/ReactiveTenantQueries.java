@@ -27,13 +27,16 @@ public final class ReactiveTenantQueries {
     private final TenantQueryService tenants;
     private final TenantDirectoryBrowser browser;
     private final TenantGovernanceService governance;
+    private final R2dbcTenantCreationService creation;
 
     public ReactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                 TenantQueryService tenants, TenantDirectoryBrowser browser, TenantGovernanceService governance) {
+                                 TenantQueryService tenants, TenantDirectoryBrowser browser, TenantGovernanceService governance,
+                                 R2dbcTenantCreationService creation) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.tenants = tenants;
         this.browser = browser;
         this.governance = governance;
+        this.creation = creation;
     }
 
     public Mono<TenantDirectoryBrowser.Page> browse(Authentication authentication, String token, TenantBrowseQuery query) {
@@ -46,7 +49,7 @@ public final class ReactiveTenantQueries {
 
     public Mono<CommandReceipt<WorkspaceViews.TenantView>> createOrganization(Authentication authentication,
                                                                               TenantCommands.CreateOrganization command) {
-        return authenticated.call(authentication, actor -> governance.createOrganization(actor, command));
+        return creation.create(authentication, command);
     }
 
     public Mono<CommandReceipt<WorkspaceViews.TenantView>> updateTenant(Authentication authentication, TenantCommands.UpdateTenant command) {
@@ -54,6 +57,6 @@ public final class ReactiveTenantQueries {
     }
 
     public Mono<TenantDirectoryViews.CreationOptions> creationOptions(Authentication authentication) {
-        return authenticated.call(authentication, tenants::getCreationOptions);
+        return creation.creationOptions(authentication);
     }
 }

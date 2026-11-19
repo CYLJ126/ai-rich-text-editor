@@ -194,7 +194,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
         });
     }
 
-    private String candidate(RbacAccountReader.Account account) {
+    String candidate(RbacAccountReader.Account account) {
         var binding = properties.bindings().stream().filter(b -> b.userId() == account.id()).findFirst();
         var named = legacyGrants.get().stream().filter(g -> g.subjectName().equals(account.name())).toList();
         if (binding.isPresent()) {
@@ -211,7 +211,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
         return UUID.randomUUID().toString();
     }
 
-    private void validateBinding(JdbcPrincipalIdentityStore.AccountBinding binding, RbacAccountReader.Account account) {
+    void validateBinding(JdbcPrincipalIdentityStore.AccountBinding binding, RbacAccountReader.Account account) {
         var identity = binding.identity();
         if (!JdbcPrincipalIdentityStore.PROVIDER.equals(identity.provider())
                 || !String.valueOf(account.id()).equals(identity.externalUserId())
@@ -250,12 +250,12 @@ public final class RbacIdentityProvider implements IdentityProvider {
         return principal(identity, account.get());
     }
 
-    private Principal principal(PrincipalIdentity identity, RbacAccountReader.Account account) {
+    static Principal principal(PrincipalIdentity identity, RbacAccountReader.Account account) {
         return new Principal(identity.subjectId(), PrincipalKindEnum.USER, identity.retiredAt() != null
                 ? PrincipalStatusEnum.DELETED : account.active() ? PrincipalStatusEnum.ACTIVE : PrincipalStatusEnum.SUSPENDED);
     }
 
-    private static PlatformException failure(PlatformErrorCodeEnum code) {
+    static PlatformException failure(PlatformErrorCodeEnum code) {
         return new PlatformException(code, UUID.randomUUID().toString());
     }
 }

@@ -1,16 +1,27 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.workspace.R2dbcTenantCreationService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
+import com.arte.core.api.workspace.TenantGovernanceService;
+import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.security.core.Authentication;
 
 import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.when;
 
 /**
  * 集成测试用真实 Mapper 装配，不替代生产组件扫描。
@@ -24,6 +35,20 @@ final class PlatformServiceTestFactory {
     private final JdbcTransactionRunner tx;
     private final PlatformJson json;
     private final WorkspaceCursorStore cursors;
+
+    static ApplicationContextRunner withTenantCreationDependencies(ApplicationContextRunner context) {
+        return context.withBean(R2dbcTenantCreationService.class, () -> mock(R2dbcTenantCreationService.class));
+    }
+
+    static R2dbcTenantCreationService tenantCreationFixture(PlatformAuthenticatedExecutor authenticated,
+                                                           TenantQueryService queries, TenantGovernanceService governance) {
+        var creation = mock(R2dbcTenantCreationService.class);
+        when(creation.creationOptions(nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), queries::getCreationOptions));
+        when(creation.create(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> governance.createOrganization(actor, call.getArgument(1))));
+        return creation;
+    }
 
     PlatformServiceTestFactory(DataSource source, JdbcTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {
         this.tx = tx;

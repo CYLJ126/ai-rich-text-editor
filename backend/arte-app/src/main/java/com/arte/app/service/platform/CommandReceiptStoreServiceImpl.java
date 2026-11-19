@@ -12,12 +12,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -43,63 +37,6 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
         this.json = Objects.requireNonNull(json);
     }
 
-    private static String digest(CommandIdentity identity) {
-        try {
-            var bytes = new ByteArrayOutputStream();
-            var out = new DataOutputStream(bytes);
-            for (String v :
-                    Arrays.asList(
-                            identity.actorSubjectId(),
-                            identity.scope().tenantId(),
-                            identity.scope().workspaceId(),
-                            identity.commandType(),
-                            identity.operationKey())) {
-                if (v == null) {
-                    out.writeInt(-1);
-                } else {
-                    byte[] b = v.getBytes(StandardCharsets.UTF_8);
-                    out.writeInt(b.length);
-                    out.write(b);
-                }
-            }
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
-        } catch (Exception failure) {
-            throw new IllegalStateException("Cannot encode command identity", failure);
-        }
-    }
-
-    private StoredCommandReceipt decode(PlatformCommandDto row) {
-        StoredCommandReceipt value = json.receipt(row.getReceipt());
-        if (!value.receipt().operationId().equals(row.getOperationId()) || value.version() != row.getVersion()
-                || !digest(value.identity()).equals(row.getIdentityDigest())
-                || !value.identity().actorSubjectId().equals(row.getActorId())
-                || !Objects.equals(value.identity().scope().tenantId(), row.getTenantId())
-                || !Objects.equals(value.identity().scope().workspaceId(), row.getWorkspaceId())
-                || !value.identity().commandType().equals(row.getCommandType())
-                || !value.identity().operationKey().equals(row.getOperationKey())
-                || !value.requestDigest().equals(row.getRequestDigest()) || !value.resultSchema().equals(row.getResultSchema())) {
-            throw new IllegalStateException("Corrupt command envelope");
-        }
-        return value;
-    }
-
-    private PlatformCommandDto encode(StoredCommandReceipt value) {
-        json.validate(value);
-        var row = new PlatformCommandDto();
-        row.setOperationId(value.receipt().operationId());
-        row.setIdentityDigest(digest(value.identity()));
-        row.setActorId(value.identity().actorSubjectId());
-        row.setTenantId(value.identity().scope().tenantId());
-        row.setWorkspaceId(value.identity().scope().workspaceId());
-        row.setCommandType(value.identity().commandType());
-        row.setOperationKey(value.identity().operationKey());
-        row.setRequestDigest(value.requestDigest());
-        row.setResultSchema(value.resultSchema());
-        row.setReceipt(json.write(value));
-        row.setVersion(value.version());
-        return row;
-    }
-
     @Override
     public Optional<StoredCommandReceipt> find(CommandIdentity identity) {
         return find(identity, false);
@@ -112,7 +49,7 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
     }
 
     private Optional<StoredCommandReceipt> find(CommandIdentity identity, boolean current) {
-        Optional<StoredCommandReceipt> found = one(() -> baseMapper.selectIdentity(digest(identity), current), this::decode);
+        Optional<StoredCommandReceipt> found = one(() -> baseMapper.selectIdentity(PlatformJson.commandIdentityDigest(identity), current), json::readCommandReceipt);
         found.ifPresent(value -> {
             if (!value.identity().equals(identity))
                 throw new IllegalStateException("Command identity digest collision");
@@ -122,7 +59,7 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
 
     @Override
     public Optional<StoredCommandReceipt> findByOperationId(String id) {
-        return one(() -> baseMapper.selectById(id), this::decode);
+        return one(() -> baseMapper.selectById(id), json::readCommandReceipt);
     }
 
     @Override
@@ -132,7 +69,7 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
         if (value.receipt().completedAt() != null) {
             PlatformTimePrecision.requireMicros(value.receipt().completedAt());
         }
-        boolean inserted = insertRecord(() -> baseMapper.insert(encode(value)));
+        boolean inserted = insertRecord(() -> baseMapper.insert(json.commandReceiptRow(value)));
         if (!inserted) {
             findCurrent(value.identity());
             Optional<StoredCommandReceipt> byId = findByOperationId(value.receipt().operationId());
@@ -157,6 +94,6 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
                 || !old.requestDigest().equals(value.requestDigest()) || !old.resultSchema().equals(value.resultSchema())) {
             throw new IllegalArgumentException("Immutable command identity changed");
         }
-        return updateRecord(() -> baseMapper.replaceCas(encode(value), expected));
+        return updateRecord(() -> baseMapper.replaceCas(json.commandReceiptRow(value), expected));
     }
 }

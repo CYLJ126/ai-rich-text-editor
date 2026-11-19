@@ -1210,6 +1210,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 资讯站点配置查询和图标缓存未命中时的 SQL 查询切换到 R2DBC，删除该服务的 MyBatis Mapper。既有外部站点加载仍按 5.8.2 验收。
 - 基础总结的查询、新增和更新使用 R2DBC，删除该服务的 MyBatis Mapper。真实 `arte_verify` 验证了自然键与显式主键的冲突处理、
   已有记录空内容更新、重复更新，以及外层事务回滚。该子步骤单独定向 verify 通过 20 例。
+- 创建组织租户和创建资格查询使用 R2DBC。账户、稳定主体关联和权限在事务中锁定复核，新租户、负责人、初始策略、审计、Outbox
+  和命令回执原子提交。回执保留既有摘要和 JSON 结构。定向 verify 通过 158 例，`arte_verify` 验证并发同键只写一次、同键异参拒绝、
+  撤权后重放拒绝、回执主键冲突全部回滚，以及既有 JDBC 身份查询能读取同一个稳定主体。开启工作区后的正式 Spring Boot 装配探针返回 HTTP 2xx。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis
@@ -1225,7 +1228,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   `PlatformToolReviewIntegrationTest` 的相关场景。
 - 真实 DeepSeek 的 `deepseek-flash` 和 `deepseek-v4-pro` 各执行一次 Chat Completions 流式直连探针，均返回 HTTP 200、文本、
   stop、usage 和 [DONE]。这是供应商协议探针。Arte 的模型配置、取消和计费仍按业务链路单独验收。
-- R4 出口待通过。平台工作区、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
+- R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
   上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
   随对应事务链迁移后复验。
 

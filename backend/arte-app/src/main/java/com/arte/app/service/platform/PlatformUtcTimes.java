@@ -15,12 +15,12 @@ import java.util.Objects;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/14 15:28 ✾
  */
-final class PlatformUtcTimes {
+public final class PlatformUtcTimes {
 
     private PlatformUtcTimes() {
     }
 
-    static LocalDateTime encode(Instant value) {
+    public static LocalDateTime encode(Instant value) {
         var utc = LocalDateTime.ofInstant(PlatformTimePrecision.requireMicros(value), ZoneOffset.UTC);
         PlatformChecks.require(utc.getYear() >= 1000 && utc.getYear() <= 9999, "time outside DATETIME range");
         return utc;

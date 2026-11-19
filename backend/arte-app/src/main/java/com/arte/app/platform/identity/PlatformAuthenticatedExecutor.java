@@ -95,10 +95,10 @@ public final class PlatformAuthenticatedExecutor {
      * @return 仅携带最小会话身份字段、供后续核验使用的独立认证副本
      * @throws PlatformException 认证缺失、主体类型不符、必要身份字段缺失或名称不一致
      */
-    private static Authentication capture(Authentication authentication) {
+    static Authentication capture(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof JwtUserDto(UserOnlineInfo online))
-                || online.getId() == null || online.getAccountCreatedAt() == null
+                || online == null || online.getId() == null || online.getAccountCreatedAt() == null
                 || !Objects.equals(authentication.getName(), online.getUserName())) {
             throw new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, UUID.randomUUID().toString());
         }

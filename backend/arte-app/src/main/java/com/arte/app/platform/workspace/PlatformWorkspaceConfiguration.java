@@ -143,7 +143,7 @@ public class PlatformWorkspaceConfiguration {
         return java.util.Objects.requireNonNull(services.membership());
     }
 
-    private static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {
+    static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {
         String value = configuration.organizationPolicyTemplate();
         if (!configuration.organizationCreationEnabled() || value == null || value.isBlank()) {
             return null;
@@ -286,8 +286,10 @@ public class PlatformWorkspaceConfiguration {
 
     @Bean
     ReactiveTenantQueries reactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                                TenantQueryService tenants, TenantDirectoryBrowser browser, @Qualifier("tenantGovernanceService") TenantGovernanceService governance) {
-        return new ReactiveTenantQueries(identities, executor, tenants, browser, governance);
+                                                TenantQueryService tenants, TenantDirectoryBrowser browser,
+                                                @Qualifier("tenantGovernanceService") TenantGovernanceService governance,
+                                                R2dbcTenantCreationService creation) {
+        return new ReactiveTenantQueries(identities, executor, tenants, browser, governance, creation);
     }
 
     /**

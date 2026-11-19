@@ -4,6 +4,13 @@ import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
+import com.arte.app.platform.identity.PlatformIdentityProperties;
+import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
+import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.workspace.R2dbcTenantCreationService;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -22,9 +29,17 @@ import com.arte.core.cache.redis.RedissonCacheManager;
 import com.arte.core.cache.redis.RedissonReactiveCache;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
+import com.arte.core.pojo.workspace.PolicyRules;
+import com.arte.core.pojo.workspace.TenantCommands;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.crypto.Sm3Util;
@@ -46,6 +61,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -58,6 +74,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -65,6 +82,7 @@ import reactor.core.scheduler.Schedulers;
 
 import javax.sql.DataSource;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -353,6 +371,110 @@ class R2dbcMySqlIT {
     private static PublicEvent deliveryEvent(String id) {
         return new PublicEvent(id, new CommandScope(null, null), "test:delivery", 1, 0,
                 Instant.parse("2026-11-19T00:00:00Z"), Map.of());
+    }
+
+    @Test
+    void organizationCreationLocksIdentityAndCommitsTenantAuditOutboxAndReceiptTogether() {
+        var source = context.getBean(DataSource.class);
+        var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+        var legacy = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
+                new TransactionTemplate(new DataSourceTransactionManager(source)),
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var json = new PlatformJson();
+        var identity = new R2dbcRbacIdentityService(db, transactions, legacy);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var template = new OrganizationTenantPolicyTemplate(7L,
+                new PolicyRules(Set.of(), Map.of(), false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()), false, 1, 1);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var service = new R2dbcTenantCreationService(db, transactions, identity, receipts, outbox, json, ids,
+                Clock.systemUTC(), true, template);
+        var auth = authentication(actorCreatedAt, "EnvironmentTenants:create");
+        var command = new TenantCommands.CreateOrganization(new CommandMeta(RUN + "-org", RUN), RUN + "-org");
+        try {
+            assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, assertThrows(PlatformException.class, () ->
+                    service.creationOptions(authentication(actorCreatedAt.plusSeconds(1), "EnvironmentTenants:create"))
+                            .block(DEADLINE)).getCode());
+            assertFalse(service.creationOptions(auth).block(DEADLINE).organizationAllowed(),
+                    "Authorities in the Servlet principal cannot grant organization creation");
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+            db.sql("""
+                            INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
+                            VALUES (:role, :role, '1', :audit, :audit)
+                            """).bind("role", ROLE).bind("audit", RUN).then()
+                    .then(grant(ACTOR, "user_to_role", ROLE))
+                    .then(grant(ROLE, "role_to_operation", "EnvironmentTenants:create")).block(DEADLINE);
+            assertTrue(service.creationOptions(auth).block(DEADLINE).organizationAllowed());
+
+            var concurrent = Mono.zip(service.create(auth, command), service.create(auth, command)).block(DEADLINE);
+            assertNotNull(concurrent);
+            var first = concurrent.getT1();
+            var second = concurrent.getT2();
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(first.delivery(), second.delivery()));
+            assertEquals(first.operationId(), second.operationId());
+            assertEquals(first.value(), second.value());
+            assertEquals(first.acceptedAt(), second.acceptedAt());
+            String subject = legacy.actor(auth).principal().subjectId();
+            assertEquals(subject, db.sql("SELECT created_by FROM arte_platform_tenant WHERE id = :tenant")
+                    .bind("tenant", first.value().id()).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_tenant", "created_by", subject));
+            assertEquals(1L, countOrganizationRows("arte_platform_tenant_member", "tenant_id", first.value().id()));
+            assertEquals(1L, countOrganizationRows("arte_platform_tenant_policy", "tenant_id", first.value().id()));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "operation_id", first.operationId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", first.operationId()));
+            assertEquals(1L, countOrganizationEvents(first.operationId()));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.create(auth, new TenantCommands.CreateOrganization(command.meta(), RUN + "-different"))
+                            .block(DEADLINE)).getCode());
+
+            var failAtReceipt = new AtomicInteger();
+            var failing = new R2dbcTenantCreationService(db, transactions, identity, receipts, outbox, json,
+                    () -> failAtReceipt.getAndIncrement() == 0 ? first.operationId() : ids.nextId(), Clock.systemUTC(), true, template);
+            var rejected = new TenantCommands.CreateOrganization(new CommandMeta(RUN + "-rollback", RUN), RUN + "-rollback");
+            assertThrows(IllegalStateException.class, () -> failing.create(auth, rejected).block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_tenant", "created_by", subject));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals(1L, countOrganizationEvents(first.operationId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+
+            db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("""
+                            SELECT subject_id FROM arte_platform_principal_identity
+                            WHERE provider = 'arte-rbac' AND external_user_id = :accountId
+                            """).bind("accountId", Long.toString(actorId)).mapValue(String.class).one()
+                    .flatMap(subject -> db.sql("""
+                                    DELETE policy FROM arte_platform_tenant_policy policy JOIN arte_platform_tenant tenant
+                                      ON policy.tenant_id = tenant.id WHERE tenant.created_by = :subject
+                                    """).bind("subject", subject).then()
+                            .then(db.sql("DELETE FROM arte_platform_tenant_member WHERE subject_id = :subject")
+                                    .bind("subject", subject).then())
+                            .then(db.sql("DELETE FROM arte_platform_tenant WHERE created_by = :subject")
+                                    .bind("subject", subject).then())
+                            .then(db.sql("DELETE FROM arte_platform_audit WHERE actor_subject_id = :subject")
+                                    .bind("subject", subject).then())
+                            .then(db.sql("DELETE FROM arte_platform_command WHERE actor_id = :subject")
+                                    .bind("subject", subject).then())
+                            .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject")
+                                    .bind("subject", subject).then()))
+                    .then(purgeEvents()).block(DEADLINE);
+        }
+    }
+
+    private static long countOrganizationRows(String table, String column, String value) {
+        return db.sql("SELECT COUNT(*) FROM " + table + " WHERE " + column + " = :value")
+                .bind("value", value).mapValue(Long.class).one().block(DEADLINE);
+    }
+
+    private static long countOrganizationEvents(String operationId) {
+        return db.sql("""
+                        SELECT COUNT(*) FROM arte_platform_outbox
+                        WHERE event_type = 'tenant:organization:created'
+                          AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.operationId')) = :operation
+                        """).bind("operation", operationId).mapValue(Long.class).one().block(DEADLINE);
     }
 
     @Test
