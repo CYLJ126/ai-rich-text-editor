@@ -89,6 +89,10 @@ public final class ToolBindingService {
         return current.fixed(owner, ref).flatMap(this::check);
     }
 
+    public Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref, Consumer<ToolCatalogStore.Batch> artifacts) {
+        return current.fixed(owner, ref, artifacts).flatMap(this::check);
+    }
+
     public Mono<ToolBindingResult<ToolBindingResolution>> inspectActive(ExecutionOwner owner, DefinitionRef ref) {
         return current.inspectActive(owner, ref).flatMap(this::check);
     }

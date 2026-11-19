@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
@@ -83,7 +84,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         var invocation = fact.invocation();
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
         require(invocation.request().kind() == CapabilityDescriptor.Kind.TOOL, INVALID_STATE);
-        return validateClaim(command).then(Mono.defer(() -> lockRun(command, invocation)))
+        return validateClaim(command).then(Mono.defer(() -> lockRun(invocation, command.billingPlan(), null)))
                 .flatMap(balances -> prepare(command, fact, balances));
     }
 
@@ -130,7 +131,13 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 });
     }
 
-    private Mono<List<ToolChatBudget>> lockRun(Command command, Invocation invocation) {
+    Mono<Void> requireRunAdmission(Invocation invocation, ToolExecutionSnapshot snapshot) {
+        var price = snapshot.binding().tool().tool().price();
+        BillingPlan billing = price == null ? new Free() : new Charge(price.perCall(), price.rate(), java.time.Duration.ofHours(1));
+        return lockRun(invocation, billing, snapshot).then();
+    }
+
+    private Mono<List<ToolChatBudget>> lockRun(Invocation invocation, BillingPlan billing, ToolExecutionSnapshot admission) {
         var child = invocation.request().context();
         String parent = child.parentExecutionId();
         if (parent == null) return Mono.just(List.of());
@@ -155,23 +162,31 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                     return new ParentRun(run, snapshot);
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
                 .flatMap(parentRun -> database.sql("""
-                                SELECT command_key FROM arte_ai_tool_chat_run_command WHERE run_key = :run AND command_key = :cancel
+                                SELECT command_key FROM arte_ai_tool_chat_run_command WHERE run_key = :run AND command_key = :cancel FOR UPDATE
                                 """).bind("run", runKey).bind("cancel", ToolChatCommands.CANCEL_MARKER).mapValue(String.class)
                         .one().hasElement().flatMap(cancelled -> budgets.databaseTime().flatMap(now -> {
                             require(!cancelled && parentRun.snapshot().context().deadline().isAfter(now), INVALID_STATE);
-                            return verifyRunStep(command, invocation, parentRun);
+                            return verifyRunStep(billing, invocation, parentRun);
                         })).then(budgets.lockRunBudget(parent))
                         .doOnNext(balances -> {
                             require(balances.stream().map(ToolChatBudget::limit).toList().equals(parentRun.snapshot().budgetPlan().limits()), INVALID_STATE);
                             require(balances.stream().noneMatch(ToolChatBudget::blocked), INVALID_STATE);
+                            if (admission != null) requireFixedRunTool(parentRun.snapshot(), admission);
                         }));
     }
 
-    private Mono<Void> verifyRunStep(Command command, Invocation invocation, ParentRun parent) {
+    private void requireFixedRunTool(ToolChatRunSnapshot root, ToolExecutionSnapshot child) {
+        var entry = root.tools().tool(child.request().input().tool());
+        require(entry.binding().equals(child.binding())
+                && ToolBindingConstraints.intersect(entry.policy(), child.policy()).equals(child.policy())
+                && child.schemas().contains(entry.inputSchema()), INVALID_STATE);
+    }
+
+    private Mono<Void> verifyRunStep(BillingPlan billing, Invocation invocation, ParentRun parent) {
         var input = invocation.request();
         var root = parent.run();
         String executionId = input.context().executionId();
-        return database.sql("SELECT child_key, run_key, payload_digest, snapshot FROM arte_ai_tool_chat_run_step WHERE child_key = :key")
+        return database.sql("SELECT child_key, run_key, payload_digest, snapshot FROM arte_ai_tool_chat_run_step WHERE child_key = :key FOR UPDATE")
                 .bind("key", key(executionId)).map((row, metadata) -> {
                     require(key(root.runId()).equals(row.get("run_key", String.class))
                             && key(executionId).equals(row.get("child_key", String.class)), INVALID_STATE);
@@ -189,9 +204,9 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                         throw rejected(INVALID_STATE);
                     }
                     require(selection.capability().equals(input.capability()) && selection.kind() == input.kind()
-                            && selection.mode() == command.billingPlan().mode()
+                            && selection.mode() == billing.mode()
                             && Objects.equals(selection.budgetRef(), input.context().budgetRef()), INVALID_STATE);
-                    if (command.billingPlan() instanceof Charge charge) {
+                    if (billing instanceof Charge charge) {
                         require(selection.toolPrice() != null && selection.rate().equals(charge.rate())
                                 && selection.toolPrice().perCall().equals(charge.amount()), INVALID_STATE);
                     }

@@ -50,7 +50,7 @@ public final class PlatformPaidToolAccess {
     }
 
     boolean supportsReactiveCharge(ExecutionContext context) {
-        return reactive != null && control != null && accounts != null && context.parentExecutionId() == null;
+        return reactive != null && control != null && accounts != null;
     }
 
     public Mono<ToolAdmissionAccess.Permit> authorize(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
@@ -80,7 +80,7 @@ public final class PlatformPaidToolAccess {
     }
 
     private Mono<ToolAdmissionAccess.Permit> authorizeReactive(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
-        return reactive.beforeDeadline(context, () -> requirePaid(input, context, binding)).map(current -> {
+        return reactive.beforeDeadline(context, () -> requirePaid(input, context, binding, true)).map(current -> {
             var scopes = new HashSet<>(context.authorization().scopes());
             scopes.retainAll(current);
             var authorization = context.authorization().restrictTo(scopes);
@@ -97,7 +97,8 @@ public final class PlatformPaidToolAccess {
                     return Mono.defer(() -> {
                         requireContract(actual.input(), context, actual.binding());
                         if (!Objects.equals(actual.input().budgetRef(), actual.request().context().budgetRef())) throw denied();
-                        return requirePaid(actual.input(), context, actual.binding()).then();
+                        // Run 写事务随后锁根和币种预算；账户与封锁检查留给派发，避免与 Run 持锁反序。
+                        return requirePaid(actual.input(), context, actual.binding(), context.parentExecutionId() == null).then();
                     });
                 }
 
@@ -119,17 +120,19 @@ public final class PlatformPaidToolAccess {
         });
     }
 
-    private Mono<Set<String>> requirePaid(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
+    private Mono<Set<String>> requirePaid(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding, boolean checkAccount) {
         var tool = binding.tool().tool();
         var charged = new ExecutionContext(context.executionId(), context.traceId(), context.authorization(),
                 context.deadline(), context.parentExecutionId(), input.budgetRef(), context.releaseRef(), context.idempotencyKey());
         return reactive.require(context, tool.definition(), tool.risk().requiredScopes())
-                .flatMap(scopes -> control.requireToolBudget(charged, tool.price()).flatMap(definition ->
-                        accounts.toolPriceBlocked(tool.price().rate()).flatMap(blocked -> blocked ? Mono.error(denied())
+                .flatMap(scopes -> control.requireToolBudget(charged, tool.price()).flatMap(definition -> {
+                    if (!checkAccount) return Mono.just(scopes);
+                    return accounts.toolPriceBlocked(tool.price().rate()).flatMap(blocked -> blocked ? Mono.error(denied())
                                 : accounts.lockAccount(definition.owner(), definition.budgetRef(),
                                         com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND))
                                 .filter(account -> definition.limit().equals(account.limit()) && definition.rate().equals(account.rateVersion()))
-                                .switchIfEmpty(Mono.error(PlatformPaidToolAccess::denied)).thenReturn(scopes)))
+                                .switchIfEmpty(Mono.error(PlatformPaidToolAccess::denied)).thenReturn(scopes);
+                }))
                 .onErrorMap(R2dbcBudgetSettlementService.Rejected.class, error -> denied())
                 .onErrorMap(AdmissionException.class, error -> denied());
     }

@@ -2115,10 +2115,11 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"free", "approval", "paid"})
+    @ValueSource(strings = {"free", "approval", "paid", "run-child"})
     void fixedToolBindingRechecksCurrentReleaseInCallerTransaction(String scenario) {
         boolean approvalRequired = scenario.equals("approval");
-        var price = scenario.equals("paid") ? PlatformToolBillingIntegrationTest.PRICE : null;
+        boolean runChild = scenario.equals("run-child");
+        var price = scenario.equals("paid") || runChild ? PlatformToolBillingIntegrationTest.PRICE : null;
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
         var source = context.getBean(DataSource.class);
@@ -2178,11 +2179,12 @@ class R2dbcMySqlIT {
             assertEquals(schemas, artifacts.get().schemas());
             assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
             if (approvalRequired) verifyToolApprovalDecisions(current, codec, preview.value(), schemas, source, scheduler, legacy, catalog);
-            else verifyDirectToolAdmission(current, codec, preview.value(), schemas);
+            else if (!runChild) verifyToolAdmission(current, codec, preview.value(), schemas, false);
             assertEquals(approvalRequired ? 1L : 0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
             var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
             var plan = expected.value();
             assertNotNull(plan);
+            if (runChild) verifyToolAdmission(current, codec, plan, schemas, true);
             assertEquals(ToolBindingResult.Rejection.VERSION_CONFLICT, current.inspectActive(owner, plan.definition()).block(DEADLINE).rejection());
             var active = legacy.activate(owner, toolRef.id(), header.revision(), 0, RUN + "-binding-activate", () -> {}, scopes -> {})
                     .block(DEADLINE).value();
@@ -2240,10 +2242,11 @@ class R2dbcMySqlIT {
         var completion = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox,
                 new R2dbcExecutionResultStore(db, transactions, codec, budgets), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var wakeup = new LocalDispatchNotifier();
+        var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
         var store = new R2dbcToolApprovalDecisionStore(db, transactions, codec, budgets, approvals,
-                new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props), bindings, outbox, completion, wakeup);
+                preparation, bindings, outbox, completion, wakeup);
         var admission = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec),
-                bindings, approvals, budgets, outbox, wakeup, scheduler, Clock.systemUTC());
+                bindings, approvals, budgets, outbox, preparation, wakeup, scheduler, Clock.systemUTC());
         var owner = binding.owner();
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var tool = binding.tool().tool();
@@ -2329,8 +2332,8 @@ class R2dbcMySqlIT {
         }
     }
 
-    private void verifyDirectToolAdmission(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
-                                           ToolBindingResolution binding, List<ToolSchemaDefinition> schemas) {
+    private void verifyToolAdmission(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
+                                     ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, boolean runChild) {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
@@ -2338,30 +2341,37 @@ class R2dbcMySqlIT {
         var dispatch = new LocalDispatchNotifier();
         var subscriptions = new AtomicInteger();
         var observer = dispatch.commits().subscribe(ignored -> subscriptions.incrementAndGet());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
+        var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
         var store = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec), bindings,
-                new R2dbcToolApprovalReadStore(db, codec), budgets, new R2dbcExecutionOutboxStore(db, transactions, budgets, properties),
+                new R2dbcToolApprovalReadStore(db, codec), budgets, outbox, preparation,
                 dispatch, Schedulers.boundedElastic(), Clock.systemUTC());
         var owner = binding.owner();
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        String execution = RUN + "-native-tool-admission";
+        var tool = binding.tool().tool();
+        var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC tool acceptance")));
+        String parent = runChild ? RUN + "-native-tool-parent" : null;
+        var step = runChild ? ToolChatStep.planned(parent, new ToolChatStep.Plan(0,
+                new ToolChatStep.Tool(new ToolCall(RUN + "-native-tool-call", tool.definition(), values))), now) : null;
+        String execution = runChild ? step.childExecutionId() : RUN + "-native-tool-admission";
         String id = CanonicalJson.key(execution);
         var permission = new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
                 owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN);
-        var tool = binding.tool().tool();
         var deadline = now.plus(binding.effectivePolicy().timeout());
         String budget = tool.price() == null ? null : RUN + "-native-tool-budget";
-        var actor = new ExecutionContext(execution, RUN, permission, deadline, null, budget, RUN, execution);
-        var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC tool acceptance")));
+        var actor = new ExecutionContext(execution, RUN, permission, deadline, parent, budget, RUN, runChild ? step.operationKey() : execution);
         var input = new ToolAdmissionInput(binding.definition().id(), values, null, null, null, budget);
         var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
-                new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
+                new ToolInvocation(runChild ? ((ToolChatStep.Tool) step.input()).call().callId()
+                        : ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
                 new ExecutionOptions(deadline, 1, binding.effectivePolicy().maxOutputBytes(), 0, 0, binding.effectivePolicy().timeout()), actor);
         var snapshot = new ToolExecutionSnapshot(input, request, binding, binding.effectivePolicy(), schemas, now);
+        Mono<Void> seedRun = runChild ? seedToolRun(codec, snapshot, step, tool.price().perCall(), now) : Mono.empty();
         try {
             assertThrows(AccessDeniedException.class, () -> store.accept(snapshot,
                     ignored -> Mono.error(new AccessDeniedException("current authorization revoked"))).block(DEADLINE));
             assertEquals("rollback tool admission", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    db.sql("DELETE FROM arte_ai_dispatch_pool WHERE pool_key = 'default'").then()
+                    seedRun.then(db.sql("DELETE FROM arte_ai_dispatch_pool WHERE pool_key = 'default'").then())
                             .then(store.accept(snapshot, ignored -> transactions.requireWritable())).doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
                             .then(store.accept(snapshot, ignored -> transactions.requireWritable())).doOnNext(outcome -> assertEquals(StoreOutcome.Code.REPLAYED, outcome.code()))
                             .then(store.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).single().doOnNext(receipt -> assertEquals(snapshot, receipt.snapshot())))
@@ -2376,6 +2386,19 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", id));
             assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", id));
             assertEquals(0, subscriptions.get());
+            if (runChild) {
+                String runKey = CanonicalJson.key(parent);
+                assertEquals("rollback stopped parent", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                        seedRun.then(db.sql("""
+                                    INSERT INTO arte_ai_tool_chat_run_command (run_key, command_key, request_digest, payload_digest, snapshot)
+                                    VALUES (:run, :cancel, :run, :run, '{}')
+                                    """).bind("run", runKey).bind("cancel", ToolChatCommands.CANCEL_MARKER).then())
+                                .then(store.accept(snapshot, ignored -> transactions.requireWritable()))
+                                .doOnNext(result -> assertEquals(StoreOutcome.Code.INVALID_STATE, result.code()))
+                                .then(Mono.error(new IllegalStateException("rollback stopped parent")))).block(DEADLINE)).getMessage());
+                assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", id));
+                assertEquals(0L, countOrganizationRows("arte_ai_tool_chat_run", "run_key", runKey));
+            }
         } finally {
             observer.dispose();
         }

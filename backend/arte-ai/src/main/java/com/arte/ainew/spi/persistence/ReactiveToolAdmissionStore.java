@@ -14,7 +14,7 @@ import java.util.function.Function;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 07:17 ✾
  */
-public interface ReactiveToolAdmissionStore {
+public interface ReactiveToolAdmissionStore extends ToolExecutionSnapshotReader {
     Mono<ToolAdmissionStore.Accepted> findAccepted(ExecutionOwner owner, String bindingId, String idempotencyKey);
 
     Mono<StoreOutcome<ToolAdmissionStore.Accepted>> accept(ToolExecutionSnapshot snapshot,

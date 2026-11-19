@@ -48,7 +48,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 原子保存独立工具调用的绑定方案、固定快照、回执、审批及事件。
+ * 原子保存工具调用的绑定方案、固定快照、回执、审批及事件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 07:19 ✾
@@ -65,6 +65,7 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
     private final R2dbcToolApprovalReadStore approvals;
     private final R2dbcBudgetSettlementService executions;
     private final R2dbcExecutionOutboxStore outbox;
+    private final R2dbcToolDispatchPreparation preparation;
     private final LocalDispatchNotifier dispatch;
     private final Scheduler metadata;
     private final Clock clock;
@@ -72,7 +73,7 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
     public R2dbcToolAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                    R2dbcExecutionReadStore reads, R2dbcToolBindingCurrentReader bindings, R2dbcToolApprovalReadStore approvals,
                                    R2dbcBudgetSettlementService executions,
-                                   R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch,
+                                   R2dbcExecutionOutboxStore outbox, R2dbcToolDispatchPreparation preparation, LocalDispatchNotifier dispatch,
                                    @Qualifier("newAiPersistenceScheduler") Scheduler metadata, @Qualifier("newAiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
@@ -82,6 +83,7 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
         this.approvals = approvals;
         this.executions = executions;
         this.outbox = outbox;
+        this.preparation = preparation;
         this.dispatch = dispatch;
         this.metadata = metadata;
         this.clock = clock;
@@ -92,6 +94,11 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
         ContractChecks.id(bindingId, "bindingId");
         ContractChecks.id(idempotencyKey, "idempotencyKey");
         return accepted(owner, bindingId, idempotencyKey, false);
+    }
+
+    @Override
+    public Mono<ToolExecutionSnapshot> snapshot(ExecutionOwner owner, String invocationId) {
+        return reads.snapshot(owner, invocationId);
     }
 
     @Override
@@ -116,9 +123,9 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
         var owner = ExecutionOwners.from(context);
         String bindingId = candidate.input().bindingId();
         String operation = context.idempotencyKey();
-        ContractChecks.require(request.kind() == CapabilityDescriptor.Kind.TOOL && owner.equals(candidate.binding().owner())
-                && context.parentExecutionId() == null, "Expected standalone tool admission");
-        boolean authorizeBeforeLock = plan == null && context.budgetRef() == null;
+        ContractChecks.require(request.kind() == CapabilityDescriptor.Kind.TOOL && owner.equals(candidate.binding().owner()),
+                "Expected owned tool admission");
+        boolean authorizeBeforeLock = plan == null && context.budgetRef() == null && context.parentExecutionId() == null;
         return Mono.fromCallable(() -> {
             String snapshot = CanonicalJson.normalize(codec.encode(candidate));
             ContractChecks.require(snapshot.getBytes(StandardCharsets.UTF_8).length <= 8 * 1024 * 1024, "Tool execution snapshot exceeds byte limit");
@@ -209,6 +216,7 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
                                     INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                                         next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, 0, 0, 0, 0, 0)
                                     """).bind("id", id).bind("owner", ownerKey(owner)).bind("snapshot", codec.encode(invocation)))
+                            .then(preparation.requireRunAdmission(invocation, candidate))
                             .then(writeOne(database.sql("""
                                     INSERT INTO arte_ai_acceptance (scope_key, idempotency_key, invocation_key, request_digest)
                                     VALUES (:scope, :key, :id, :digest)

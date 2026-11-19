@@ -1505,6 +1505,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 独立付费工具受理使用 R2DBC 复核空间预算规则、按次费率、费率封锁与账户，受理事务只记载预算引用，继续由派发事务预留。
   6 项 `arte_verify` 用例覆盖受理及回滚、费率封锁、预算规则撤销和账本复验，另有 29 项付费、审批及装配回归通过。
   付费验证使用项目内登记的测试适配器，当前生产工具注册表没有付费适配器。
+- Run 子工具受理通过 R2DBC 读取固定方案、Schema 和回执，新的子调用提交前锁定 Run、原步骤及固定币种预算，复核停止门闩、操作身份与工具计划。
+  8 项 `arte_verify` 用例覆盖子工具原子受理、同键重放、停止时整笔回滚及已受理调用的派发预留，另有 81 项 Run 存储、迁移、装配、工具及审批回归通过。
+  Run 根受理、编排及根控制事务仍待迁移。
 
 #### R4 门禁复验
 
@@ -1523,7 +1526,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 - 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作，
   以及工具 Run 的受理、子调用和控制仍使用 JDBC 或 MyBatis。文章 AI 动作受理须在同一事务复核文章权限、草稿版本与画布工作租约。
-- Run 子调用受理仍依赖 JDBC。核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
+- 核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
   目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。

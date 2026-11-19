@@ -150,16 +150,20 @@ public final class ToolAdmissionService {
             var entry = root.tools().tool(call.tool());
             var input = new ToolAdmissionInput(entry.binding().definition().id(), call.arguments(), entry.policy().timeout(),
                     entry.policy().maxAttempts(), entry.policy().maxOutputBytes(), context.budgetRef());
-            return store.snapshot(ExecutionOwners.from(context), step.childExecutionId()).flatMap(previous -> {
+            var owner = ExecutionOwners.from(context);
+            var artifacts = new AtomicReference<ToolCatalogStore.Batch>();
+            var previousSnapshot = reactiveStore == null ? store.snapshot(owner, step.childExecutionId())
+                    : reactiveStore.snapshot(owner, step.childExecutionId());
+            return previousSnapshot.flatMap(previous -> {
                 require(previous.request().input().callId().equals(call.callId()) && previous.request().input().arguments().equals(call.arguments())
                                 && previous.binding().equals(entry.binding()) && previous.policy().equals(ToolBindingConstraints.intersect(entry.policy(), limits)),
                         ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
                 return permit(previous.input(), context, previous.binding()).flatMap(p -> approval(previous, context, true)
                         .flatMap(a -> commit(previous, new VerifiedPermit(p.permit(), p.authorization(), a), null, false)));
-            }).switchIfEmpty(Mono.defer(() -> bindings.fixed(ExecutionOwners.from(context), entry.binding().definition()).flatMap(binding -> {
+            }).switchIfEmpty(Mono.defer(() -> bindings.fixed(owner, entry.binding().definition(), artifacts::set).flatMap(binding -> {
                 require(binding.successful() && binding.value().equals(entry.binding()), ResultCodeEnum.AI_TOOL_NOT_AVAILABLE);
                 var policy = ToolBindingConstraints.intersect(entry.policy(), limits);
-                return documents(entry.binding(), null).publishOn(scheduler).flatMap(documents -> {
+                return documents(entry.binding(), artifacts.get()).publishOn(scheduler).flatMap(documents -> {
                     validate(input, entry.binding(), documents, policy);
                     return permit(input, context, entry.binding()).flatMap(p -> {
                         Instant deadline = earlier(context.deadline(), step.plannedAt().plus(policy.timeout()));
@@ -338,8 +342,7 @@ public final class ToolAdmissionService {
         return ToolObservation.mono(ADMISSION_COMMIT, snapshot.request().context(), () -> {
                     var prepared = permit.approval();
                     if (reactiveStore != null && permit.permit().supportsReactiveTransaction()
-                            && (prepared.plan() == null || prepared.permit().supportsReactiveTransaction())
-                            && snapshot.request().context().parentExecutionId() == null) {
+                            && (prepared.plan() == null || prepared.permit().supportsReactiveTransaction())) {
                         java.util.function.Function<ToolExecutionSnapshot, Mono<Void>> current = actual ->
                                 (prepared.plan() == null ? Mono.<Void>empty() : prepared.permit().requireInReactiveTransaction(actual, prepared.plan()))
                                         .then(Mono.defer(() -> permit.permit().requireInReactiveTransaction(actual)))

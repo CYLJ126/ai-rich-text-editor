@@ -54,7 +54,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     private Mono<Permit> authorizeReviewed(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         return Mono.defer(() -> {
             verify(input, context, binding);
-            if (reactive != null && context.parentExecutionId() == null) {
+            if (reactive != null) {
                 var tool = binding.tool().tool();
                 return reactive.authorize(context, tool.definition(), tool.risk().requiredScopes()).map(scopes -> {
                     var allowed = new HashSet<>(context.authorization().scopes());

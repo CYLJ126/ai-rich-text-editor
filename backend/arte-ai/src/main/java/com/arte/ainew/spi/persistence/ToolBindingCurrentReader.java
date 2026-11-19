@@ -17,6 +17,10 @@ import java.util.function.Consumer;
 public interface ToolBindingCurrentReader {
     Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref);
 
+    default Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref, Consumer<ToolCatalogStore.Batch> artifacts) {
+        return fixed(owner, ref);
+    }
+
     /** 只读预览当前方案，不保存解析材料。 */
     default Mono<ToolBindingResult<ToolBindingResolution>> inspect(ExecutionOwner owner, String bindingId) {
         return Mono.error(new UnsupportedOperationException("Read-only tool inspection is required"));

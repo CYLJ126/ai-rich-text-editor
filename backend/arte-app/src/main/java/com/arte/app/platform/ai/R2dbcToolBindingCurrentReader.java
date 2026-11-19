@@ -92,6 +92,23 @@ public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentRe
         return transactions.required(() -> fixedInCurrentTransaction(owner, ref));
     }
 
+    @Override
+    public Mono<ToolBindingResult<ToolBindingResolution>> fixed(ExecutionOwner owner, DefinitionRef ref, Consumer<ToolCatalogStore.Batch> artifacts) {
+        return transactions.required(() -> fixedWithArtifacts(owner, ref, artifacts));
+    }
+
+    private Mono<ToolBindingResult<ToolBindingResolution>> fixedWithArtifacts(ExecutionOwner owner, DefinitionRef ref,
+                                                                              Consumer<ToolCatalogStore.Batch> material) {
+        return fixedInCurrentTransaction(owner, ref).flatMap(result -> {
+            if (!result.successful()) return Mono.just(result);
+            return artifacts(result.value().tool().tool().definition()).map(batch -> {
+                verifyContract(result.value(), batch);
+                material.accept(batch);
+                return result;
+            });
+        });
+    }
+
     public Mono<ToolBindingResult<ToolBindingResolution>> fixedInCurrentTransaction(ExecutionOwner owner, DefinitionRef ref) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(ref, "ref").requireType("binding");
@@ -142,14 +159,12 @@ public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentRe
                                 }
                                 return active;
                             }).one()).filter(active -> active.binding().equals(ref))
-                            .flatMap(active -> fixedInCurrentTransaction(owner, ref).flatMap(result -> {
-                                if (!result.successful()) return Mono.just(result);
-                                return artifacts(active.tool()).map(batch -> {
-                                    verifyContract(result.value(), batch);
-                                    artifacts.accept(batch);
-                                    return result;
-                                });
-                            })).defaultIfEmpty(ToolBindingResult.rejected(VERSION_CONFLICT, header.version()));
+                            .flatMap(active -> fixedWithArtifacts(owner, ref, material -> {
+                                if (!material.tools().getFirst().tool().definition().equals(active.tool()))
+                                    throw new IllegalStateException("Active tool binding contract mismatch");
+                                artifacts.accept(material);
+                            }))
+                            .defaultIfEmpty(ToolBindingResult.rejected(VERSION_CONFLICT, header.version()));
                 }).defaultIfEmpty(ToolBindingResult.rejected(NOT_FOUND, null));
     }
 
@@ -177,6 +192,8 @@ public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentRe
                 throw new IllegalStateException("Tool execution schema integrity mismatch");
             }
         };
+        if (candidate.request().context().parentExecutionId() != null)
+            return fixedWithArtifacts(owner, candidate.binding().definition(), check);
         if (input.activeBinding() != null) return activeInCurrentTransaction(owner, input.activeBinding(), check);
         return transactions.requireWritable().then(locks.lockKey(bindingKey(input.bindingId())))
                 .then(header(input.bindingId(), true)).filter(header -> header.owner().equals(owner))
