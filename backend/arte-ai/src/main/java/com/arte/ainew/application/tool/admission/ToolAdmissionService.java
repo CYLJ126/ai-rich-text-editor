@@ -20,6 +20,7 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolReleaseDigests;
 import com.arte.ainew.spi.auth.ToolAdmissionAccess;
 import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.ReactiveToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.core.diagnostics.OperationObservation;
 import com.arte.core.enums.ResultCodeEnum;
@@ -64,6 +65,7 @@ public final class ToolAdmissionService {
     private final ToolBindingService bindings;
     private final ToolCatalogStore catalog;
     private final ToolAdmissionStore store;
+    private ReactiveToolAdmissionStore reactiveStore;
     private final ToolAdmissionAccess access;
     private final ToolSchemaValidator schemas;
     private final ToolExecutionPolicy limits;
@@ -71,6 +73,11 @@ public final class ToolAdmissionService {
     private final Clock clock;
     private final ToolApprovalPolicy approvals;
     private com.arte.ainew.application.tool.billing.ToolBillingService billing;
+
+    public ToolAdmissionService reactiveStore(ReactiveToolAdmissionStore store) {
+        this.reactiveStore = store;
+        return this;
+    }
 
     public ToolAdmissionService paid(com.arte.ainew.application.tool.billing.ToolBillingService service) {
         this.billing = service;
@@ -186,7 +193,7 @@ public final class ToolAdmissionService {
             var artifacts = new AtomicReference<ToolCatalogStore.Batch>();
             // 在调用线程只记录入口时刻，阻塞工作随后排入有界调度器；排队不能推迟总期限起点。
             var work = Mono.defer(() -> ToolObservation.mono(REPLAY_LOOKUP, context,
-                                    () -> store.findAccepted(owner, input.bindingId(), context.idempotencyKey()))
+                                    () -> lookup(owner, input.bindingId(), context.idempotencyKey()))
                             .flatMap(previous -> replay(input, context, previous, expectedPlanDigest))
                             .switchIfEmpty(Mono.defer(() -> ToolObservation.mono(BINDING_RESOLUTION, context, () -> inspect(owner, input, artifacts::set))
                                     .flatMap(result -> {
@@ -327,13 +334,20 @@ public final class ToolAdmissionService {
             require(expectedPlanDigest == null || expectedPlanDigest.equals(ToolApprovalPolicy.previewDigest(actual, permit.approval().plan())),
                     ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
         };
-        return ToolObservation.mono(ADMISSION_COMMIT, snapshot.request().context(), () ->
-                        permit.approval().plan() == null ? store.accept(snapshot, authorization)
-                                : store.awaitApproval(snapshot, permit.approval().plan(), authorization)).flatMap(result -> {
+        return ToolObservation.mono(ADMISSION_COMMIT, snapshot.request().context(), () -> {
+                    if (reactiveStore != null && permit.approval().plan() == null && permit.permit().supportsReactiveTransaction()
+                            && snapshot.request().context().parentExecutionId() == null && snapshot.binding().tool().tool().price() == null) {
+                        return reactiveStore.accept(snapshot, actual -> permit.permit().requireInReactiveTransaction(actual)
+                                .then(Mono.fromRunnable(() -> require(expectedPlanDigest == null
+                                        || expectedPlanDigest.equals(ToolApprovalPolicy.previewDigest(actual, null)), ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT))));
+                    }
+                    return permit.approval().plan() == null ? store.accept(snapshot, authorization)
+                            : store.awaitApproval(snapshot, permit.approval().plan(), authorization);
+                }).flatMap(result -> {
                     if (!result.successful()) {
                         // 并发同键的新计划可能有不同绝对窗口；仅在明确冲突后重读胜者，仍重验意图、摘要、当前资格和原窗口。
                         if (resolveConcurrent && result.code() == StoreOutcome.Code.IDEMPOTENCY_CONFLICT && permit.approval().plan() != null)
-                            return store.findAccepted(snapshot.binding().owner(), snapshot.input().bindingId(), snapshot.request().context().idempotencyKey())
+                            return lookup(snapshot.binding().owner(), snapshot.input().bindingId(), snapshot.request().context().idempotencyKey())
                                     .flatMap(previous -> replay(snapshot.input(), snapshot.request().context(), previous, expectedPlanDigest))
                                     .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT)));
                         if (result.code() == StoreOutcome.Code.VERSION_CONFLICT)
@@ -344,6 +358,10 @@ public final class ToolAdmissionService {
                     return Mono.just(new AcceptedExecution(accepted.request().context().executionId(), AcceptedExecution.Kind.INVOCATION, accepted.acceptedAt()));
                 }).switchIfEmpty(Mono.error(new IllegalStateException("Tool admission store returned no outcome")))
                 .onErrorMap(ToolAdmissionStore.DeadlineExceeded.class, expired -> new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
+    }
+
+    private Mono<ToolAdmissionStore.Accepted> lookup(ExecutionOwner owner, String bindingId, String operation) {
+        return reactiveStore == null ? store.findAccepted(owner, bindingId, operation) : reactiveStore.findAccepted(owner, bindingId, operation);
     }
 
     /**

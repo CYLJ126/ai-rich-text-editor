@@ -27,6 +27,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     private final ToolUsagePolicy tools;
 
     private final PlatformPaidToolAccess paid;
+    private R2dbcToolUseAuthorization reactive;
 
     public PlatformToolExecutionAccess(PlatformToolManagementAccess platform, ToolUsagePolicy tools) {
         this(platform, tools, null);
@@ -36,6 +37,11 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
         this.paid = paid;
         this.platform = platform;
         this.tools = tools;
+    }
+
+    PlatformToolExecutionAccess reactive(R2dbcToolUseAuthorization authorization) {
+        this.reactive = authorization;
+        return this;
     }
 
     @Override
@@ -48,6 +54,34 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     private Mono<Permit> authorizeReviewed(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         return Mono.defer(() -> {
             verify(input, context, binding);
+            if (reactive != null && context.parentExecutionId() == null
+                    && binding.effectivePolicy().approvalMode() == com.arte.ainew.pojo.tool.ToolExecutionPolicy.ApprovalMode.NONE) {
+                var tool = binding.tool().tool();
+                return reactive.authorize(context, tool.definition(), tool.risk().requiredScopes()).map(scopes -> {
+                    var allowed = new HashSet<>(context.authorization().scopes());
+                    allowed.retainAll(scopes);
+                    var authorization = context.authorization().restrictTo(allowed);
+                    return new Permit() {
+                        public ExecutionAuthorization authorization() { return authorization; }
+
+                        public boolean supportsReactiveTransaction() { return true; }
+
+                        public Mono<Void> requireInReactiveTransaction(ToolExecutionSnapshot actual) {
+                            return Mono.defer(() -> {
+                                verify(actual.input(), context, actual.binding());
+                                var effective = actual.binding().tool().tool();
+                                return reactive.require(context, effective.definition(), effective.risk().requiredScopes()).then();
+                            });
+                        }
+
+                        public void requireInCurrentTransaction(ToolExecutionSnapshot actual) {
+                            verify(actual.input(), context, actual.binding());
+                            platform.requireUseInCurrentTransaction(context, actual.binding().tool().tool().risk().requiredScopes());
+                            tools.requireResource(actual.input(), context, actual.binding());
+                        }
+                    };
+                });
+            }
             return platform.authorizeUse(context).map(permit -> {
                 tools.requireResource(input, context, binding);
                 var scopes = new HashSet<>(context.authorization().scopes());

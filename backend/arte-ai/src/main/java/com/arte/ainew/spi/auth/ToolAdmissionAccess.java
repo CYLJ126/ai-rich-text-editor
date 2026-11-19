@@ -56,5 +56,13 @@ public interface ToolAdmissionAccess {
          * 必须检查其 owner、工具及资源资格、必要 scopes 和免费资格；不执行业务工具，不接受客户端构造的 Permit。
          */
         void requireInCurrentTransaction(ToolExecutionSnapshot snapshot);
+
+        default boolean supportsReactiveTransaction() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction(ToolExecutionSnapshot snapshot) {
+            return Mono.error(new IllegalStateException("Reactive tool admission authorization is required"));
+        }
     }
 }

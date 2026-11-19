@@ -26,6 +26,7 @@ import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
 import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.ainew.spi.persistence.ToolOutcomeRecoveryStore;
+import com.arte.ainew.spi.persistence.ReactiveToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
@@ -134,12 +135,14 @@ public class NewAiToolExecutionConfiguration {
                                               MybatisToolAdmissionStore store, ToolAdmissionAccess access, NewAiProperties properties,
                                               @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
                                               NewAiToolApprovalProperties approvals, ObjectProvider<ToolApprovalAccess> approvalAccess,
-                                              ToolApprovalReadStore approvalStore, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
+                                              ToolApprovalReadStore approvalStore, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing,
+                                              ObjectProvider<ReactiveToolAdmissionStore> reactive) {
         var limits = properties.limits();
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(), limits.maxOutputBytes(),
                 ToolExecutionPolicy.ApprovalMode.NONE);
         return new ToolAdmissionService(bindings, catalog, store, access, new ToolSchemaValidator(), policy, scheduler, clock,
-                new ToolApprovalPolicy(approvals, approvalAccess.getIfAvailable(), approvalStore)).paid(billing.getIfAvailable());
+                new ToolApprovalPolicy(approvals, approvalAccess.getIfAvailable(), approvalStore)).paid(billing.getIfAvailable())
+                .reactiveStore(reactive.getIfAvailable());
     }
 
     @Bean

@@ -143,6 +143,22 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     Mono<Void> reserveGenerationQueue(Invocation invocation, DispatchPlan plan) {
         if (!scheduling.enabled()) return Mono.empty();
         if (plan == null || plan.workClass() != WorkClass.GENERATION) return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));
+        return reserveQueue(invocation, plan);
+    }
+
+    DispatchPlan toolDispatchPlan(String provider, Duration declaredTimeout) {
+        var workClass = declaredTimeout.compareTo(scheduling.shortThreshold()) <= 0 ? WorkClass.TOOL_SHORT : WorkClass.TOOL_LONG;
+        return new DispatchPlan(workClass, provider);
+    }
+
+    Mono<Void> reserveToolQueue(Invocation invocation, DispatchPlan plan) {
+        if (!scheduling.enabled() || scheduling.toolManifest() == null) return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
+        if (plan == null || plan.workClass() != WorkClass.TOOL_SHORT && plan.workClass() != WorkClass.TOOL_LONG)
+            return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));
+        return reserveQueue(invocation, plan);
+    }
+
+    private Mono<Void> reserveQueue(Invocation invocation, DispatchPlan plan) {
         var owner = ExecutionOwners.from(invocation.request().context());
         var keys = queueKeys(plan.workClass().name(), key(owner.tenantId(), owner.workspaceId()), key(owner.tenantId(), owner.subjectId()));
         var limits = List.of(scheduling.maxQueued(), scheduling.queue(plan.workClass()), scheduling.workspaceQueued(), scheduling.subjectQueued());
@@ -168,6 +184,16 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     }
 
     Mono<Void> insertGenerationDispatch(Invocation invocation, DispatchPlan plan) {
+        return insertDispatch(invocation, plan, invocation.acceptedAt(), invocation.request().options().deadline().toEpochMilli());
+    }
+
+    Mono<Void> insertToolDispatch(Invocation invocation, DispatchPlan plan, Instant queuedAt) {
+        var wait = plan.workClass() == WorkClass.TOOL_SHORT ? scheduling.shortQueueTimeout() : scheduling.longQueueTimeout();
+        long deadline = Math.min(invocation.request().options().deadline().toEpochMilli(), Math.addExact(queuedAt.toEpochMilli(), wait.toMillis()));
+        return insertDispatch(invocation, plan, queuedAt, deadline);
+    }
+
+    private Mono<Void> insertDispatch(Invocation invocation, DispatchPlan plan, Instant queuedAt, long deadline) {
         var request = invocation.request();
         var owner = ExecutionOwners.from(request.context());
         String execution = request.context().executionId();
@@ -180,11 +206,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId()));
         if (!scheduling.enabled()) return insert;
         return insert.then(R2dbcBudgetSettlementService.writeOne(database.sql("""
-                UPDATE arte_ai_outbox SET work_class = 'GENERATION', provider_key = :provider, space_key = :space, subject_key = :subject,
+                UPDATE arte_ai_outbox SET work_class = :class, provider_key = :provider, space_key = :space, subject_key = :subject,
                     queued_at = :queued, queue_deadline = :deadline, queue_pending = 1, queue_reserved = 1 WHERE message_key = :id
-                """).bind("id", message).bind("provider", key(plan.providerKey())).bind("space", key(owner.tenantId(), owner.workspaceId()))
-                .bind("subject", key(owner.tenantId(), owner.subjectId())).bind("queued", invocation.acceptedAt().toEpochMilli())
-                .bind("deadline", request.options().deadline().toEpochMilli())));
+                """).bind("id", message).bind("class", plan.workClass().name()).bind("provider", key(plan.providerKey()))
+                .bind("space", key(owner.tenantId(), owner.workspaceId())).bind("subject", key(owner.tenantId(), owner.subjectId()))
+                .bind("queued", queuedAt.toEpochMilli()).bind("deadline", deadline)));
     }
 
     private static List<String> queueKeys(String type, String space, String subject) {

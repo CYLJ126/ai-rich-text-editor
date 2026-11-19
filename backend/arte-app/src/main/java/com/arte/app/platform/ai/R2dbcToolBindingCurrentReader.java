@@ -15,6 +15,7 @@ import com.arte.ainew.pojo.tool.ToolBindingSettings;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.pojo.tool.ToolProviderDefinition;
 import com.arte.ainew.pojo.tool.ToolSchemaDefinition;
+import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolBindingDigests;
 import com.arte.ainew.serialization.ToolCatalogDigests;
@@ -166,6 +167,39 @@ public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentRe
                     .defaultIfEmpty(ToolBindingResult.rejected(TOOL_UNAVAILABLE, header.version()))
                     .onErrorResume(InvalidChain.class, failure -> Mono.just(ToolBindingResult.rejected(failure.reason, header.version())));
         });
+    }
+
+    Mono<ToolBindingResult<ToolBindingResolution>> confirmAdmission(ToolExecutionSnapshot candidate) {
+        var owner = candidate.binding().owner();
+        var input = candidate.input();
+        Consumer<ToolCatalogStore.Batch> check = batch -> {
+            if (!new java.util.HashSet<>(batch.schemas()).equals(new java.util.HashSet<>(candidate.schemas()))) {
+                throw new IllegalStateException("Tool execution schema integrity mismatch");
+            }
+        };
+        if (input.activeBinding() != null) return activeInCurrentTransaction(owner, input.activeBinding(), check);
+        return transactions.requireWritable().then(locks.lockKey(bindingKey(input.bindingId())))
+                .then(header(input.bindingId(), true)).filter(header -> header.owner().equals(owner))
+                .flatMap(header -> locks.lockKey(key("tool-release-identity", header.toolId()))
+                        .then(plan(header, true, check)).flatMap(result -> {
+                            if (!result.successful() || !result.value().equals(candidate.binding())) return Mono.just(result);
+                            return recordPlan(result.value()).thenReturn(result);
+                        })).defaultIfEmpty(ToolBindingResult.rejected(NOT_FOUND, null));
+    }
+
+    private Mono<Void> recordPlan(ToolBindingResolution plan) {
+        String payload = CanonicalJson.normalize(codec.encode(plan));
+        return database.sql("""
+                        INSERT INTO arte_ai_tool_binding_resolution (artifact_key, binding_key, revision_key, tool_key, payload_digest, snapshot)
+                        VALUES (:id, :binding, :revision, :tool, :digest, :snapshot)
+                        ON DUPLICATE KEY UPDATE artifact_key = artifact_key
+                        """).bind("id", id(plan.definition())).bind("binding", bindingKey(plan.definition().id()))
+                .bind("revision", id(plan.revision())).bind("tool", id(plan.tool().tool().definition()))
+                .bind("digest", CanonicalJson.sha256(payload)).bind("snapshot", payload).then()
+                .then(resolution(plan.definition())).switchIfEmpty(Mono.error(new IllegalStateException("Tool binding resolution not recorded")))
+                .doOnNext(saved -> {
+                    if (!saved.equals(plan)) throw new IllegalStateException("Tool binding plan identity collision");
+                }).then();
     }
 
     private Mono<ToolRelease> successor(ToolBindingSettings settings, ToolRelease release, Instant now, boolean lock,

@@ -1,0 +1,109 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Set;
+
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
+
+/**
+ * 在工具受理的物理事务中复核当前账户、空间 AI 开关、RBAC 和领域写权限。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/20 07:17 ✾
+ */
+@Component
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+public final class R2dbcToolUseAuthorization {
+    private static final Set<String> EXECUTION_SCOPES = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcCurrentOperations operations;
+    private final PlatformJson json;
+    private final Clock clock;
+
+    public R2dbcToolUseAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                      PlatformJson json, @Qualifier("newAiClock") Clock clock) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.operations = new R2dbcCurrentOperations(database);
+        this.json = json;
+        this.clock = clock;
+    }
+
+    Mono<Set<String>> authorize(ExecutionContext context, DefinitionRef tool, Set<String> required) {
+        return Mono.defer(() -> {
+            var remaining = java.time.Duration.between(clock.instant(), context.deadline());
+            if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());
+            return transactions.required(() -> require(context, tool, required)).timeout(remaining);
+        });
+    }
+
+    Mono<Set<String>> require(ExecutionContext context, DefinitionRef tool, Set<String> required) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            var authorization = context.authorization();
+            var principal = authorization.principal();
+            if (principal.kind() != ExecutionPrincipal.Kind.USER || !authorization.scopes().contains(AdmissionAuthorization.INVOKE)
+                    || !authorization.scopes().containsAll(required) || !EXECUTION_SCOPES.containsAll(required)
+                    || !clock.instant().isBefore(context.deadline())) return Mono.error(denied());
+            var scope = new Scope(authorization.tenantId(), authorization.workspaceId());
+            return identities.requireCurrentExecutionPrincipal(principal)
+                    .flatMap(current -> workspaces.currentSnapshot(current, scope))
+                    .flatMap(workspace -> {
+                        if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) != AccessReasonEnum.ALLOWED
+                                || LocalWorkspaceTools.TOOL.equals(tool)
+                                && DefaultRolePermissions.workspace(WORKSPACE_UPDATE, workspace) != AccessReasonEnum.ALLOWED) {
+                            return Mono.error(denied());
+                        }
+                        return operations.permitted(principal.subjectName(), List.of("admin", "aiTool:invoke"));
+                    }).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
+                    .flatMap(enabled -> enabled && clock.instant().isBefore(context.deadline()) ? Mono.just(EXECUTION_SCOPES) : Mono.error(denied()));
+        })).onErrorMap(PlatformException.class, error -> switch (error.getCode()) {
+            case UNAUTHENTICATED, ACCESS_DENIED, POLICY_DENIED, NOT_FOUND, SPACE_READ_ONLY, SPACE_CLOSING,
+                 CAPABILITY_NOT_ENABLED, IDENTITY_CONFLICT, TENANT_INACTIVE -> denied();
+            default -> error;
+        });
+    }
+
+    private Mono<Boolean> enabled(Scope scope) {
+        return database.sql("""
+                        SELECT payload, version FROM arte_ai_workspace_configuration
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).map((row, metadata) -> {
+                    var value = json.read(row.get("payload", String.class), AiControlData.WorkspaceConfiguration.class);
+                    if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class))
+                        throw new IllegalStateException("Tool AI configuration identity mismatch");
+                    return value.enabled();
+                }).one().defaultIfEmpty(false);
+    }
+
+    private static AccessDeniedException denied() {
+        return new AccessDeniedException("Current tool execution access denied");
+    }
+}

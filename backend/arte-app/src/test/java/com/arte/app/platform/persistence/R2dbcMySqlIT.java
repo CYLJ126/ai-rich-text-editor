@@ -142,6 +142,8 @@ import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
 import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
+import com.arte.app.platform.ai.R2dbcToolAdmissionStore;
+import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
 import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
@@ -2113,6 +2115,8 @@ class R2dbcMySqlIT {
             assertEquals(preview, current.inspect(owner, header.bindingId(), artifacts::set).block(DEADLINE));
             assertEquals(schemas, artifacts.get().schemas());
             assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
+            verifyDirectToolAdmission(current, codec, preview.value(), schemas);
+            assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
             var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
             var plan = expected.value();
             assertNotNull(plan);
@@ -2153,6 +2157,54 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_tool_schema WHERE id_key IN (:ids)").bind("ids", schemas.stream()
                             .map(schema -> CanonicalJson.key(schema.definition().type(), schema.definition().id(), schema.definition().version())).toList()).then())
                     .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private void verifyDirectToolAdmission(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
+                                           ToolBindingResolution binding, List<ToolSchemaDefinition> schemas) {
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+                2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
+        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var dispatch = new LocalDispatchNotifier();
+        var subscriptions = new AtomicInteger();
+        var observer = dispatch.commits().subscribe(ignored -> subscriptions.incrementAndGet());
+        var store = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec), bindings,
+                budgets, new R2dbcExecutionOutboxStore(db, transactions, budgets, properties), dispatch, Schedulers.boundedElastic(), Clock.systemUTC());
+        var owner = binding.owner();
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        String execution = RUN + "-native-tool-admission";
+        String id = CanonicalJson.key(execution);
+        var permission = new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN);
+        var tool = binding.tool().tool();
+        var deadline = now.plus(binding.effectivePolicy().timeout());
+        var actor = new ExecutionContext(execution, RUN, permission, deadline, null, null, RUN, execution);
+        var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC tool acceptance")));
+        var input = new ToolAdmissionInput(binding.definition().id(), values, null, null, null);
+        var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
+                new ExecutionOptions(deadline, 1, binding.effectivePolicy().maxOutputBytes(), 0, 0, binding.effectivePolicy().timeout()), actor);
+        var snapshot = new ToolExecutionSnapshot(input, request, binding, binding.effectivePolicy(), schemas, now);
+        try {
+            assertThrows(AccessDeniedException.class, () -> store.accept(snapshot,
+                    ignored -> Mono.error(new AccessDeniedException("current authorization revoked"))).block(DEADLINE));
+            assertEquals("rollback tool admission", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("DELETE FROM arte_ai_dispatch_pool WHERE pool_key = 'default'").then()
+                            .then(store.accept(snapshot, ignored -> transactions.requireWritable())).doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
+                            .then(store.accept(snapshot, ignored -> transactions.requireWritable())).doOnNext(outcome -> assertEquals(StoreOutcome.Code.REPLAYED, outcome.code()))
+                            .then(store.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).single().doOnNext(receipt -> assertEquals(snapshot, receipt.snapshot())))
+                            .then(db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id ORDER BY kind")
+                                    .bind("id", id).mapValue(String.class).all().collectList().doOnNext(kinds -> assertEquals(List.of("DISPATCH", "EVENT"), kinds)))
+                            .then(db.sql("SELECT work_class FROM arte_ai_outbox WHERE invocation_key = :id AND queue_pending = 1 AND queue_reserved = 1")
+                                    .bind("id", id).mapValue(String.class).one().single().doOnNext(value -> assertEquals("TOOL_LONG", value)))
+                            .then(Mono.error(new IllegalStateException("rollback tool admission")))).block(DEADLINE)).getMessage());
+            assertNull(store.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", id));
+            assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", id));
+            assertEquals(0, subscriptions.get());
+        } finally {
+            observer.dispose();
         }
     }
 
@@ -2408,18 +2460,30 @@ class R2dbcMySqlIT {
         var actor = new ExecutionContext(RUN + "-tool-stop", RUN,
                 new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:read"), RUN),
                 clock.instant().plusSeconds(120), null, null, RUN, RUN + "-tool-stop-key");
+        var admissionContext = new ExecutionContext(RUN + "-tool-admit", RUN,
+                new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
+                actor.deadline(), null, null, RUN, RUN + "-tool-admit-key");
+        var admission = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
+        Mono<Set<String>> verifyToolUse = ReflectionTestUtils.invokeMethod(admission, "require", admissionContext, LocalTextTools.TOOL, Set.of("ai:invoke"));
         var revoke = db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'aiTool:invoke'")
                 .bind("actor", ACTOR).then();
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, principal.subjectId(), json)
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                                VALUES (:tenant, :workspace, :payload, 0)
+                                """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0))).then())
                         .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor").bind("actor", ACTOR).then())
                         .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                        .then(verifyToolUse.single().doOnNext(scopes -> assertEquals(Set.of("ai:invoke", "ai:read"), scopes)))
                         .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.CANCEL))
                         .switchIfEmpty(Mono.error(new AssertionError("Tool cancellation permit was not issued")))
                         .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
                         .flatMap(permit -> permit.requireInReactiveTransaction().then(revoke)
                                 .then(permit.requireInReactiveTransaction().then(Mono.<Void>error(new AssertionError("Revoked tool permission passed")))
                                         .onErrorResume(AccessDeniedException.class, denied -> Mono.empty())))
+                        .then(verifyToolUse.then(Mono.<Void>error(new AssertionError("Revoked tool admission permission passed")))
+                                .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
                         .then(Mono.error(new IllegalStateException("rollback tool cancellation permission fixture"))))
                 .block(FIXTURE_DEADLINE));
         assertEquals("rollback tool cancellation permission fixture", rollback.getMessage());

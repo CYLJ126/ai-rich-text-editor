@@ -56,6 +56,10 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
 
     @Override
     public Mono<ToolExecutionSnapshot> snapshot(ExecutionOwner owner, String invocationId) {
+        return toolSnapshot(owner, invocationId, false);
+    }
+
+    Mono<ToolExecutionSnapshot> toolSnapshot(ExecutionOwner owner, String invocationId, boolean lock) {
         Objects.requireNonNull(owner, "owner");
         ContractChecks.id(invocationId, "invocationId");
         return database.sql("""
@@ -63,7 +67,7 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
                             i.workspace_snapshot AS invocation FROM arte_ai_tool_execution_snapshot s
                         LEFT JOIN arte_ai_invocation i ON i.id_key = s.invocation_key
                         WHERE s.invocation_key = :id AND s.owner_key = :owner
-                        """).bind("id", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                     var payload = row.get("snapshot", String.class);
                     if (!CanonicalJson.sha256(payload).equals(row.get("payload_digest", String.class))) {
                         throw new IllegalStateException("Tool snapshot bytes are corrupt");

@@ -163,8 +163,9 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    PlatformToolExecutionAccess toolExecutionAccess(PlatformToolManagementAccess platform, ToolUsagePolicy tools, ObjectProvider<PlatformPaidToolAccess> paid) {
-        return new PlatformToolExecutionAccess(platform, tools, paid.getIfAvailable());
+    PlatformToolExecutionAccess toolExecutionAccess(PlatformToolManagementAccess platform, ToolUsagePolicy tools, ObjectProvider<PlatformPaidToolAccess> paid,
+                                                      ObjectProvider<R2dbcToolUseAuthorization> reactive) {
+        return new PlatformToolExecutionAccess(platform, tools, paid.getIfAvailable()).reactive(reactive.getIfAvailable());
     }
 
     @Bean
