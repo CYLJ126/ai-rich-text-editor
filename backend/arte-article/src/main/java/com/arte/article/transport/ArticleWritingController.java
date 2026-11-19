@@ -115,19 +115,19 @@ public class ArticleWritingController {
 
     /** 按当前基准版本保存正式正文。 */
     @PostMapping("/articles/save")
-    public ResultContext<?> save(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
+    public Mono<ResultContext<?>> save(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
         SaveInput body = read(raw, SaveInput.class);
         Save command = new Save(meta(key), body.scope(), body.articleId(), required(body.expectedVersion()),
                 body.reason(), body.title(), document(body.document()));
-        return mutate(actor -> service.save(actor, command));
+        return revisions.save(authentication, command).map(ResultContext::success);
     }
 
     /** 更新文章标题和元数据。 */
     @PostMapping("/articles/updateMetadata")
-    public ResultContext<?> metadata(@RequestHeader("Idempotency-Key") String key, @RequestBody MetadataInput body) {
+    public Mono<ResultContext<?>> metadata(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody MetadataInput body) {
         CommandMeta command = meta(key);
-        return mutate(actor -> service.updateMetadata(actor, command, body.target(), required(body.expectedVersion()),
-                body.title(), body.metadata()));
+        return revisions.updateMetadata(authentication, command, body.target(), required(body.expectedVersion()),
+                body.title(), body.metadata()).map(ResultContext::success);
     }
 
     /** 分页查询文章修订历史。 */
@@ -154,10 +154,10 @@ public class ArticleWritingController {
 
     /** 将历史内容恢复为新的正式修订。 */
     @PostMapping("/revisions/restore")
-    public ResultContext<?> restore(@RequestHeader("Idempotency-Key") String key, @RequestBody RestoreInput body) {
+    public Mono<ResultContext<?>> restore(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RestoreInput body) {
         CommandMeta command = meta(key);
-        return mutate(actor -> service.restore(actor, command, body.target(), required(body.expectedVersion()),
-                required(body.revisionNo())));
+        return revisions.restore(authentication, command, body.target(), required(body.expectedVersion()),
+                required(body.revisionNo())).map(ResultContext::success);
     }
 
     /** 为固定修订创建命名检查点。 */

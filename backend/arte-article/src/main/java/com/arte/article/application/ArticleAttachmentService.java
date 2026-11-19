@@ -519,10 +519,16 @@ public final class ArticleAttachmentService implements AutoCloseable {
         return locatedReferences(canonical).stream().map(LocatedReference::reference).toList();
     }
 
-    private record LocatedReference(Reference reference, List<Integer> path) {
+    /**
+     * 正文附件及其在文档中的位置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 17:54 ✾
+     */
+    public record LocatedReference(Reference reference, List<Integer> path) {
     }
 
-    private static List<LocatedReference> locatedReferences(String canonical) {
+    public static List<LocatedReference> locatedReferences(String canonical) {
         List<LocatedReference> found = new ArrayList<>();
         collectReferences(JSON.readTree(canonical), new ArrayList<>(), found);
         if (found.size() > 32) {
@@ -760,7 +766,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
-    private static boolean compatible(String node, String media) {
+    public static boolean compatible(String node, String media) {
         return switch (node) {
             case "image" -> media.startsWith("image/");
             case "audio" -> media.startsWith("audio/");

@@ -32,6 +32,7 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSource
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -60,12 +61,19 @@ final class R2dbcArticleWriteAccess {
         this.organizationEnabled = organizationEnabled;
     }
 
-    Mono<Void> requireReadAndEdit(Principal principal, Target target) {
+    Mono<WorkspaceSnapshot> requireReadAndEdit(Principal principal, Target target) {
         var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> head(target, resource).flatMap(head ->
                 access(head.descriptor()).flatMap(acl -> grants(resource).flatMap(records ->
                         requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
-                                .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT)))))))
+                                .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT)))
+                                .thenReturn(snapshot)))))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Void> requireAttachment(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceDescriptor attachment) {
+        return access(attachment).flatMap(acl -> grants(attachment.resource()).flatMap(records ->
+                requireAction(principal, target, snapshot, new Head(attachment, "UNRESTRICTED"), acl, records, ARTICLE_ATTACHMENT_ATTACH)))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
@@ -148,7 +156,7 @@ final class R2dbcArticleWriteAccess {
     private Mono<Boolean> sourceAllows(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceGrant grant) {
         if (grant.source() != GrantSourceEnum.COLLECTION) return Mono.just(true);
         var kind = grant.target().kind();
-        if (!organizationEnabled || !snapshot.policy().rules().shareTargetKinds().contains(kind)
+        if (!organizationEnabled || !ARTICLE.equals(grant.resource().type()) || !snapshot.policy().rules().shareTargetKinds().contains(kind)
                 || !snapshot.tenant().policy().rules().shareTargetKinds().contains(kind)) return Mono.just(false);
         return scope(target, """
                 SELECT rule.mode, rule.expires_at, rule.container_kind, rule.container_id, source.relation_generation

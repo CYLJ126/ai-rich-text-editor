@@ -24,14 +24,14 @@ import static com.arte.article.contract.ArticleErrorCode.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/18 09:42 ✾
  */
-final class ArticleCanvasDocument {
+public final class ArticleCanvasDocument {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private ArticleCanvasDocument() {
     }
 
-    record Reference(String nodeId, String canvasId, String version, String type) {
+    public record Reference(String nodeId, String canvasId, String version, String type) {
     }
 
     record Node(JsonNode value, ArrayNode siblings, int index, List<String> parents) {
@@ -91,10 +91,7 @@ final class ArticleCanvasDocument {
 
     static void bind(ArticleCanvasStore store, Target target, ArticleDocumentCodec.Document document,
                      String draft, long revision, long inheritedRevision, String inheritedDraft, Long inheritedDraftVersion) {
-        if (!ArticleContracts.CANVAS_SCHEMA_VERSION.equals(document.schemaVersion())) return;
-        visit(JSON.readTree(document.json()), node -> {
-            Reference ref = reference(node);
-            if (ref == null) return;
+        for (Reference ref : bindings(document)) {
             if (store == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
             String branch = draft == null ? "" : draft;
             boolean reserved = store.linked(target, branch, revision, ref.nodeId(), ref.version());
@@ -108,7 +105,17 @@ final class ArticleCanvasDocument {
                 throw new ArticleFailure(CANVAS_CONFLICT);
             }
             if (!reserved) store.link(target, branch, revision, ref.nodeId(), ref.version());
+        }
+    }
+
+    public static List<Reference> bindings(ArticleDocumentCodec.Document document) {
+        if (!ArticleContracts.CANVAS_SCHEMA_VERSION.equals(document.schemaVersion())) return List.of();
+        var bindings = new ArrayList<Reference>();
+        visit(JSON.readTree(document.json()), node -> {
+            Reference ref = reference(node);
+            if (ref != null) bindings.add(ref);
         });
+        return List.copyOf(bindings);
     }
 
     static String positionPathDigest(JsonNode current, Position position) {

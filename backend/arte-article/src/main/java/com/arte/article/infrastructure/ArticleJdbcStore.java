@@ -42,7 +42,7 @@ public final class ArticleJdbcStore {
     private static final String ARTICLE_TAG_TYPE = " AND dt.resource_type='article'";
     private final ArticleSearchStore search;
     private final boolean publicTags;
-    private final JsonMapper json = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     public ArticleJdbcStore(ArticlePersistenceContext context) {
         this(context, null);
@@ -430,13 +430,13 @@ public final class ArticleJdbcStore {
     public void addRevision(Target target, long revision, String title, Metadata metadata, String actor,
                             String origin, Long sourceRevision, ArticleDocumentCodec.Document content, Instant now) {
         insertRevision(target, revision, title, metadata, actor, origin,
-                sourceRevision == null ? null : json.writeValueAsString(Map.of("revisionNo", sourceRevision)), content, now);
+                sourceRevision == null ? null : JSON.writeValueAsString(Map.of("revisionNo", sourceRevision)), content, now);
     }
 
     public void addCopiedRevision(Target target, Target source, long sourceRevision, String title, Metadata metadata,
                                   String actor, ArticleDocumentCodec.Document content, Instant now) {
         insertRevision(target, 1, title, metadata, actor, "COPY",
-                json.writeValueAsString(Map.of("articleId", source.articleId(), "revisionNo", sourceRevision)), content, now);
+                JSON.writeValueAsString(Map.of("articleId", source.articleId(), "revisionNo", sourceRevision)), content, now);
     }
 
     private void insertRevision(Target target, long revision, String title, Metadata metadata, String actor,
@@ -448,7 +448,7 @@ public final class ArticleJdbcStore {
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision,
                 content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
-                content.json(), content.plainText(), content.digest(), json.writeValueAsString(new MetadataSnapshot(title, metadata)),
+                content.json(), content.plainText(), content.digest(), writeRevisionMetadata(title, metadata),
                 origin, source, actor, Timestamp.from(now));
         if (search != null) {
             long version = head(target.scope().tenantId(), target.articleId(), true).orElseThrow().view().articleVersion();
@@ -646,11 +646,19 @@ public final class ArticleJdbcStore {
     }
 
     private MetadataSnapshot metadata(ResultSet result) throws SQLException {
-        JsonNode node = json.readTree(result.getString("metadata_snapshot"));
+        return readRevisionMetadata(result.getString("metadata_snapshot"));
+    }
+
+    public static String writeRevisionMetadata(String title, Metadata metadata) {
+        return JSON.writeValueAsString(new MetadataSnapshot(title, metadata));
+    }
+
+    public static MetadataSnapshot readRevisionMetadata(String value) {
+        JsonNode node = JSON.readTree(value);
         if (node.isString()) {
-            node = json.readTree(node.asString()); // H2 JSON text binding
+            node = JSON.readTree(node.asString()); // H2 JSON text binding
         }
-        return json.treeToValue(node, MetadataSnapshot.class);
+        return JSON.treeToValue(node, MetadataSnapshot.class);
     }
 
     private static RevisionSummary revisionSummary(ResultSet r, String title, List<String> checkpointNames) throws SQLException {
@@ -668,6 +676,6 @@ public final class ArticleJdbcStore {
      * @param title 文章标题或目标副本标题
      * @param metadata 文章标题之外的元数据
      */
-    private record MetadataSnapshot(String title, Metadata metadata) {
+    public record MetadataSnapshot(String title, Metadata metadata) {
     }
 }

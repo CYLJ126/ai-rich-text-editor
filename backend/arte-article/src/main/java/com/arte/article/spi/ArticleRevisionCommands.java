@@ -1,6 +1,9 @@
 package com.arte.article.spi;
 
+import com.arte.article.contract.ArticleContracts.Save;
+import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
+import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -15,4 +18,10 @@ import reactor.core.publisher.Mono;
  */
 public interface ArticleRevisionCommands {
     Mono<CommandReceipt<Checkpoint>> checkpoint(Authentication authentication, CommandMeta meta, Target target, long revisionNo, String name);
+
+    Mono<CommandReceipt<SaveReceipt>> save(Authentication authentication, Save command);
+
+    Mono<CommandReceipt<SaveReceipt>> updateMetadata(Authentication authentication, CommandMeta meta, Target target, long expected, String title, Metadata metadata);
+
+    Mono<CommandReceipt<SaveReceipt>> restore(Authentication authentication, CommandMeta meta, Target target, long expected, long sourceRevision);
 }
