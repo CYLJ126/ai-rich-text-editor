@@ -2,28 +2,45 @@ package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Capabilities;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Record;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.CommandStatusEnum;
+import com.arte.core.enums.workspace.ClosureWorkStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.workspace.ClosureBlocker;
+import com.arte.core.pojo.workspace.ClosureOperation;
 import com.arte.core.pojo.workspace.ClosurePreview;
 import com.arte.core.pojo.workspace.ClosureView;
+import com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 
@@ -36,23 +53,35 @@ import java.util.function.Function;
 @Component
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceClosureService {
+    private static final String CLOSE = "workspace:close";
+    private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceClosureStore store;
     private final R2dbcWorkspaceRetentionChecks retention;
+    private final R2dbcCommandReceiptStore receipts;
+    private final R2dbcWorkspaceMutationEffects effects;
+    private final PlatformIdGenerator ids;
+    private final Clock clock;
 
     public R2dbcWorkspaceClosureService(DatabaseClient database, PublicTransactionRunner transactions,
                                        R2dbcRbacIdentityService identities, R2dbcWorkspaceWriteService writes,
                                        PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
-                                       R2dbcWorkspaceRetentionChecks retention) {
+                                       R2dbcWorkspaceRetentionChecks retention, R2dbcCommandReceiptStore receipts,
+                                       PublicOutboxStore outbox, PlatformIdGenerator ids) {
+        this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.writes = writes;
         this.store = new R2dbcWorkspaceClosureStore(database, json);
         this.retention = retention;
+        this.receipts = receipts;
+        this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
+        this.ids = ids;
+        this.clock = clock;
     }
 
     public Mono<ClosurePreview> preview(Authentication authentication, Scope scope) {
@@ -71,6 +100,70 @@ public final class R2dbcWorkspaceClosureService {
                     inspection.retainedResources().forEach((key, value) -> counts.put(domain + ":" + key, value));
                 });
                 return new ClosurePreview(scope, blockers, counts, space.version());
+            });
+        });
+    }
+
+    public Mono<CommandReceipt<ClosureView>> close(Authentication authentication, CloseWorkspace command) {
+        var scope = command.scope();
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(command.expectedWorkspaceVersion()), command.reason()));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), CLOSE, meta.operationKey());
+            return access.lock(principal, scope).flatMap(locked -> {
+                var governance = Mono.defer(() -> writes.lifecycleContext(principal, scope, locked))
+                        .filter(R2dbcWorkspaceWriteService.LifecycleContext::governor)
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)));
+                return receipts.findCurrent(identity)
+                        .flatMap(saved -> replay(saved, command, digest, governance))
+                        .switchIfEmpty(Mono.defer(() -> governance.flatMap(current -> apply(command, identity, digest, current))));
+            });
+        }));
+    }
+
+    private Mono<CommandReceipt<ClosureView>> replay(StoredCommandReceipt saved, CloseWorkspace command, String digest,
+                                                     Mono<R2dbcWorkspaceWriteService.LifecycleContext> governance) {
+        if (!saved.requestDigest().equals(digest))
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, command.meta().traceId()));
+        var receipt = saved.receipt();
+        if (!DefaultWorkspaceLifecycleService.CLOSE_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ClosureView view) || !view.scope().equals(command.scope())
+                || !view.operationId().equals(receipt.operationId()) || view.version() != receipt.resultVersion())
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, command.meta().traceId()));
+        return governance.then(store.lockOperation(command.scope(), receipt.operationId())
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND))))
+                .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                        view, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<ClosureView>> apply(CloseWorkspace command, CommandIdentity identity, String digest,
+                                                    R2dbcWorkspaceWriteService.LifecycleContext current) {
+        if (current.defaultSpace()) return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+        var workspace = current.workspace();
+        var scope = workspace.scope();
+        return store.ready().flatMap(installed -> {
+            if (!installed) return Mono.error(error(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+            if (workspace.version() != command.expectedWorkspaceVersion()
+                    || workspace.state() != WorkspaceStateEnum.ACTIVE && workspace.state() != WorkspaceStateEnum.ARCHIVED)
+                return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            return retention.inspect(scope).flatMap(inspections -> {
+                if (inspections.values().stream().flatMap(inspection -> inspection.blockers().stream()).anyMatch(blocker -> !blocker.retryable()))
+                    return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                var now = PlatformTimes.businessNow(clock);
+                var operation = new ClosureOperation(ids.nextId(), scope, identity.actorSubjectId(), command.reason(),
+                        ClosureWorkStateEnum.PENDING, 0, now, now);
+                long epoch = Math.incrementExact(workspace.authEpoch());
+                return writes.transitionWorkspace(workspace, WorkspaceStateEnum.CLOSING, Math.incrementExact(workspace.version()), epoch, command.meta())
+                        .then(database.sql("""
+                                        UPDATE arte_platform_membership_invitation SET state = 2, version = version + 1
+                                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = 0
+                                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).then())
+                        .then(store.insertOperation(operation, command.meta()))
+                        .thenMany(Flux.fromIterable(retention.domains()).concatMap(domain -> store.ensureWork(operation, domain), 1)).then()
+                        .then(effects.append(identity.actorSubjectId(), identity.scope(), CLOSE, operation.id(), epoch, Map.of("state", "CLOSING")))
+                        .then(store.view(operation)).flatMap(view -> writes.save(identity, digest, command.meta(), operation.id(), now,
+                                DefaultWorkspaceLifecycleService.CLOSE_SCHEMA, view, 0));
             });
         });
     }

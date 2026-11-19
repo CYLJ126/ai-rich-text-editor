@@ -1,7 +1,10 @@
 package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Record;
+import com.arte.core.enums.workspace.ClosureWorkStateEnum;
+import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
@@ -11,11 +14,13 @@ import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.pojo.workspace.ClosureWorkItem;
 import io.r2dbc.spi.Row;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * 读取保留型关闭操作和工作项，并校验 JSON 与物理索引的一致性。
@@ -51,6 +56,27 @@ final class R2dbcWorkspaceClosureStore {
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id FOR UPDATE
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", id)
                 .map((row, metadata) -> operation(row)).one();
+    }
+
+    Mono<Void> insertOperation(ClosureOperation operation, CommandMeta meta) {
+        return R2dbcWorkspaceWriteService.writeOne(database.sql("""
+                        INSERT INTO arte_platform_workspace_closure (id, tenant_id, workspace_id, state, version, updated_at, payload)
+                        VALUES (:id, :tenant, :space, :state, :version, :updated, :payload)
+                        """).bind("id", operation.id()).bind("tenant", operation.scope().tenantId())
+                .bind("space", operation.scope().workspaceId()).bind("state", operation.state().getValue())
+                .bind("version", operation.version()).bind("updated", PlatformUtcTimes.encode(operation.updatedAt()))
+                .bind("payload", json.write(operation)), meta);
+    }
+
+    Mono<Void> ensureWork(ClosureOperation operation, String domain) {
+        var item = new ClosureWorkItem(operation.id(), operation.scope(), domain, "retention", Set.of(operation.scope().workspaceId()),
+                ClosureWorkStateEnum.PENDING, 0, null, null, null);
+        return database.sql("""
+                        INSERT INTO arte_platform_workspace_closure_work (operation_id, domain, work_key, version, fencing, lease_until, payload)
+                        VALUES (:id, :domain, :key, 0, 0, NULL, :payload)
+                        """).bind("id", item.operationId()).bind("domain", domain).bind("key", item.workKey())
+                .bind("payload", json.write(new WorkSnapshot(item, List.of()))).then()
+                .onErrorResume(DuplicateKeyException.class, failure -> Mono.empty());
     }
 
     Mono<ClosureView> view(ClosureOperation operation) {

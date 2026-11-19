@@ -3385,11 +3385,8 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var json = new PlatformJson();
-        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
-                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(),
-                clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), new StaticListableBeanFactory(), List.of());
-        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, retention);
+        var service = workspaceClosureService(identity, json, clock, retention);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-closure-read-tenant", RUN + "-closure-read-space");
@@ -3442,16 +3439,13 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var json = new PlatformJson();
-        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
-                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(),
-                clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
         var environment = new MockEnvironment().withProperty("arte.article.writing.enabled", "true");
         var article = org.mockito.Mockito.mock(com.arte.core.spi.workspace.WorkspaceClosureInspector.class);
         org.mockito.Mockito.when(article.domain()).thenReturn("article");
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of(article));
-        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, retention);
+        var service = workspaceClosureService(identity, json, clock, retention);
         var missing = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of());
-        var withoutArticle = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, missing);
+        var withoutArticle = workspaceClosureService(identity, json, clock, missing);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-closure-preview-tenant", RUN + "-closure-preview-space");
@@ -3486,6 +3480,84 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
         }
+    }
+
+    @Test
+    void workspaceClosureSubmissionCommitsInvitationsWorkItemsAndReceiptTogether() {
+        var clock = Clock.systemUTC();
+        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var service = workspaceClosureService(identity, json, clock,
+                new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), new StaticListableBeanFactory(), List.of()));
+        var withoutArticle = workspaceClosureService(identity, json, clock, new R2dbcWorkspaceRetentionChecks(db, json,
+                new MockEnvironment().withProperty("arte.article.writing.enabled", "true"), new StaticListableBeanFactory(), List.of()));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-close-tenant", RUN + "-close-space");
+        String invitation = RUN + "-close-invitation";
+        var command = new com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace(new CommandMeta(RUN + "-close", RUN), scope, 0, "retention");
+        var invitationState = db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
+                .bind("id", invitation).mapValue(Integer.class).one();
+        try {
+            seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                            INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role,
+                                state, expires_at, version) VALUES (:id, :tenant, :workspace, :subject, :subject, 2, 0, '2030-01-01', 0)
+                            """).bind("id", invitation).bind("subject", subject).then()).block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class,
+                    () -> withoutArticle.close(auth, command).block(DEADLINE)).getCode());
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.close(auth, command)
+                    .doOnNext(receipt -> assertEquals(ClosureWorkStateEnum.PENDING, receipt.value().state()))
+                    .then(Mono.error(new IllegalStateException("rollback close")))).block(DEADLINE));
+            assertEquals(0, invitationState.block(DEADLINE));
+            for (String table : List.of("arte_platform_workspace_closure", "arte_platform_command", "arte_platform_audit"))
+                assertEquals(0L, countOrganizationRows(table, "tenant_id", scope.tenantId()), table);
+
+            var applied = service.close(auth, command).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.APPLIED, applied.delivery());
+            assertEquals(ClosureWorkStateEnum.PENDING, applied.value().state());
+            assertEquals(2, invitationState.block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT version FROM arte_platform_membership_invitation WHERE id = :id")
+                    .bind("id", invitation).mapValue(Long.class).one().block(DEADLINE));
+            var space = scopeSql(scope, "SELECT state, version, auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .fetch().one().block(DEADLINE);
+            assertEquals(WorkspaceStateEnum.CLOSING.getValue(), space.get("state"));
+            assertEquals(1L, space.get("version"));
+            assertEquals(5L, space.get("auth_epoch"));
+            assertEquals(applied.value(), service.progress(auth, scope, applied.operationId()).block(DEADLINE));
+            assertEquals(List.of("ai", "resources"), db.sql("""
+                            SELECT domain FROM arte_platform_workspace_closure_work
+                            WHERE operation_id = :id AND work_key = 'retention' AND version = 0 AND fencing = 0 ORDER BY domain
+                            """).bind("id", applied.operationId()).mapValue(String.class).all().collectList().block(DEADLINE));
+            var replay = service.close(auth, command).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(applied.value(), replay.value());
+            var different = new com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace(command.meta(), scope, 0, "changed");
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.close(auth, different).block(DEADLINE)).getCode());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", applied.operationId()));
+            assertEquals(1L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:close'
+                            AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.operationId')) = :id
+                            """).bind("id", applied.operationId()).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            scopeSql(scope, """
+                            DELETE work FROM arte_platform_workspace_closure_work work JOIN arte_platform_workspace_closure op ON op.id = work.operation_id
+                            WHERE op.tenant_id = :tenant AND op.workspace_id = :workspace
+                            """).then().then(scopeSql(scope, """
+                            DELETE FROM arte_platform_workspace_closure WHERE tenant_id = :tenant AND workspace_id = :workspace
+                            """).then()).then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
+    }
+
+    private static R2dbcWorkspaceClosureService workspaceClosureService(R2dbcRbacIdentityService identity, PlatformJson json, Clock clock,
+                                                                        R2dbcWorkspaceRetentionChecks retention) {
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        com.arte.core.spi.platform.PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids,
+                clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        return new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, retention, receipts, outbox, ids);
     }
 
     private static long workspaceLifecycleEvents(Scope scope) {

@@ -977,6 +977,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 executor.call(call.getArgument(0), actor -> lifecycle.capabilities(actor, call.getArgument(1))));
         when(closures.preview(nullable(Authentication.class), any())).thenAnswer(call ->
                 executor.call(call.getArgument(0), actor -> lifecycle.preview(actor, call.getArgument(1))));
+        when(closures.close(nullable(Authentication.class), any())).thenAnswer(call ->
+                executor.call(call.getArgument(0), actor -> lifecycle.close(actor, call.getArgument(1))));
         when(closures.progress(nullable(Authentication.class), any(), any())).thenAnswer(call ->
                 executor.call(call.getArgument(0), actor -> lifecycle.progress(actor, call.getArgument(1), call.getArgument(2))));
         when(closures.list(nullable(Authentication.class), any())).thenAnswer(call ->
@@ -986,7 +988,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 new WorkspaceController(c.getBean(ReactiveWorkspaceOperations.class)),
                 c.getBean(MembershipGovernanceController.class),
                 new com.arte.app.web.controller.platform.WorkspaceLifecycleController(
-                        lifecycle, executor, c.getBean(R2dbcWorkspaceWriteService.class), closures));
+                        c.getBean(R2dbcWorkspaceWriteService.class), closures));
     }
 
     private String memberTarget(ManagementHttpHarness http, Authentication actor, String tenant, String account) {

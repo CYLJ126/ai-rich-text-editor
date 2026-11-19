@@ -1,6 +1,5 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.web.platform.PlatformHttpContext;
@@ -23,7 +22,6 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
-import java.util.function.Function;
 
 /**
  * 生命周期显式操作，可信主体来自会话，写入使用原操作键与版本。
@@ -37,15 +35,10 @@ import java.util.function.Function;
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class WorkspaceLifecycleController {
 
-    private final DefaultWorkspaceLifecycleService service;
-    private final PlatformAuthenticatedExecutor executor;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceClosureService closures;
 
-    public WorkspaceLifecycleController(DefaultWorkspaceLifecycleService service, PlatformAuthenticatedExecutor executor,
-                                        R2dbcWorkspaceWriteService writes, R2dbcWorkspaceClosureService closures) {
-        this.service = service;
-        this.executor = executor;
+    public WorkspaceLifecycleController(R2dbcWorkspaceWriteService writes, R2dbcWorkspaceClosureService closures) {
         this.writes = writes;
         this.closures = closures;
     }
@@ -62,10 +55,6 @@ public class WorkspaceLifecycleController {
     }
 
     public record Page(@Min(1) Long current, @Min(1) @Max(100) Long size) implements StrictPlatformRequest {
-    }
-
-    private <T> Mono<ResultContext<T>> call(Authentication auth, Locale locale, Function<TrustedActor, T> work) {
-        return executor.call(auth, work).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getWorkspaceLifecycleCapabilities")
@@ -97,8 +86,9 @@ public class WorkspaceLifecycleController {
     @PostMapping("/closeWorkspace")
     public Mono<org.springframework.http.ResponseEntity<ResultContext<CommandReceipt<ClosureView>>>> close(Authentication auth, @Valid @RequestBody Change request,
                                                                                                            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.close(actor, new WorkspaceCommands.CloseWorkspace(
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason())))
+        return closures.close(auth, new WorkspaceCommands.CloseWorkspace(new CommandMeta(key, PlatformHttpContext.traceId(http)),
+                        request.scope(), request.expectedWorkspaceVersion(), request.reason()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))
                 .map(value -> org.springframework.http.ResponseEntity.accepted().body(value));
     }
 
