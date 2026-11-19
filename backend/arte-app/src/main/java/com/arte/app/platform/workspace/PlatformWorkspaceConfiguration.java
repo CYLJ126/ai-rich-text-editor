@@ -16,6 +16,7 @@ import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -307,6 +308,7 @@ public class PlatformWorkspaceConfiguration {
      * @param policies 租户及空间政策服务
      * @param browser 公开游标与核心目录浏览之间的适配器
      * @param writes 工作区创建和改名的响应式事务
+     * @param lifecycle 工作区生命周期的响应式回执查询
      * @return 空间公共服务的响应式调用入口
      */
     @Bean
@@ -316,9 +318,9 @@ public class PlatformWorkspaceConfiguration {
                                                             @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
                                                             CommandReceiptQueryService receipts, WorkspacePolicyService policies,
                                                             WorkspaceDirectoryBrowser browser,
-                                                            R2dbcWorkspaceWriteService writes) {
+                                                            R2dbcWorkspaceWriteService writes, ObjectProvider<R2dbcWorkspaceClosureService> lifecycle) {
         return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, preferences, scopes, authorization, guard, receipts, policies, browser,
-                writes);
+                writes, lifecycle.getIfAvailable());
     }
 
     /**

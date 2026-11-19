@@ -3331,6 +3331,8 @@ class R2dbcMySqlIT {
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-archive-tenant", RUN + "-archive-space");
+        var lifecycle = workspaceClosureService(identity, json, clock,
+                new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), new StaticListableBeanFactory(), List.of()));
         var archive = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(
                 new CommandMeta(RUN + "-archive", RUN), scope, 0, "maintenance");
         var restore = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(
@@ -3345,6 +3347,11 @@ class R2dbcMySqlIT {
             assertEquals(WorkspaceRoleEnum.OWNER, applied.value().currentRole());
             assertEquals(1L, applied.resultVersion());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.archive(auth, archive).block(DEADLINE).delivery());
+            var lookup = lifecycle.receipt(auth, applied.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, lookup.delivery());
+            assertEquals(applied.value(), lookup.value());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> lifecycle.receipt(authenticationFor(TARGET), applied.operationId()).block(DEADLINE)).getCode());
             var different = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(archive.meta(), scope, 0, "changed");
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
                     assertThrows(PlatformException.class, () -> service.archive(auth, different).block(DEADLINE)).getCode());
@@ -3373,6 +3380,8 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
                     assertThrows(PlatformException.class, () -> service.archive(auth, archive).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> lifecycle.receipt(auth, applied.operationId()).block(DEADLINE)).getCode());
         } finally {
             db.sql("DELETE FROM arte_platform_workspace_preference WHERE default_tenant_id = :tenant").bind("tenant", scope.tenantId()).then()
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
@@ -3532,6 +3541,10 @@ class R2dbcMySqlIT {
             var replay = service.close(auth, command).block(DEADLINE);
             assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
             assertEquals(applied.value(), replay.value());
+            var lookup = service.receipt(auth, applied.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, lookup.delivery());
+            assertEquals(applied.value(), lookup.value());
+            assertNull(service.receipt(auth, RUN + "-unknown-closure").block(DEADLINE));
             var different = new com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace(command.meta(), scope, 0, "changed");
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
                     () -> service.close(auth, different).block(DEADLINE)).getCode());

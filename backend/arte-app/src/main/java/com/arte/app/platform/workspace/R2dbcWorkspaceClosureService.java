@@ -28,9 +28,11 @@ import com.arte.core.pojo.workspace.ClosurePreview;
 import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -272,6 +274,40 @@ public final class R2dbcWorkspaceClosureService {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> store.ready()
                 .flatMap(installed -> installed ? store.listForGovernor(actor.actor().principal().subjectId(), query)
                         : Mono.just(new PageResult<>(query.current(), query.size(), 0, List.of())))));
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return receipts.findWorkspaceLifecycleReceipt(operationId).<CommandReceipt<?>>flatMap(located -> {
+                var identity = located.identity();
+                if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
+                var scope = new Scope(identity.scope().tenantId(), identity.scope().workspaceId());
+                return access.lock(principal, scope).flatMap(locked -> writes.lifecycleContext(principal, scope, locked))
+                        .filter(R2dbcWorkspaceWriteService.LifecycleContext::governor)
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                        .then(receipts.findCurrent(identity).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND))))
+                        .map(stored -> lifecycleReceipt(located, stored, scope));
+            });
+        })).onErrorMap(failure -> !(failure instanceof PlatformException), failure -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+    }
+
+    private static CommandReceipt<?> lifecycleReceipt(StoredCommandReceipt located, StoredCommandReceipt current, Scope scope) {
+        var receipt = current.receipt();
+        boolean expectedPayload = switch (current.identity().commandType()) {
+            case CLOSE -> DefaultWorkspaceLifecycleService.CLOSE_SCHEMA.equals(current.resultSchema())
+                    && receipt.value() instanceof ClosureView view && view.scope().equals(scope)
+                    && view.operationId().equals(receipt.operationId()) && view.version() == receipt.resultVersion();
+            case "workspace:archive", "workspace:restore" -> "workspace:view:v1".equals(current.resultSchema())
+                    && receipt.value() instanceof WorkspaceView view && view.scope().equals(scope)
+                    && view.version() == receipt.resultVersion();
+            default -> false;
+        };
+        if (!current.equals(located) || receipt.status() != CommandStatusEnum.APPLIED || !expectedPayload)
+            throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        return new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                receipt.value(), receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt());
     }
 
     private <T> Mono<T> currentScope(Authentication authentication, Scope scope,
