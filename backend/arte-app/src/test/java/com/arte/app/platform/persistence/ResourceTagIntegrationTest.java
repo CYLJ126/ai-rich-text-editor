@@ -24,7 +24,7 @@ import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.tag.ResourceTagAdapter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,7 +91,7 @@ class ResourceTagIntegrationTest {
                 "arte.platform.identity.enabled", "true",
                 "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true")));
         context.registerBean("appDataSource", DataSource.class, () -> fixture.source);
-        context.registerBean("platformTransactionRunner", PublicTransactionRunner.class, () -> fixture.tx);
+        context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx);
         context.registerBean("platformAuthorizationService", AuthorizationService.class, fixture.services::authorization);
         context.registerBean("platformWorkspaceClock", Clock.class, () -> fixture.clock);
         context.registerBean(WorkspaceWriteGuard.class, fixture.services::writeGuard);

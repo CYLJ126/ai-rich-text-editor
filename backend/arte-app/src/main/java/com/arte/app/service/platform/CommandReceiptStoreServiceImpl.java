@@ -6,7 +6,7 @@ import com.arte.app.pojo.platform.PlatformCommandDto;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -37,7 +37,7 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
 
     public CommandReceiptStoreServiceImpl(
             @Qualifier("platformCommandMapper") PlatformCommandMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);
         this.json = Objects.requireNonNull(json);

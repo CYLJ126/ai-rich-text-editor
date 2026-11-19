@@ -816,7 +816,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 String operation = membershipResponse(http, "closeWorkspace", "close", alice,
                         Map.of("scope", scope, "expectedWorkspaceVersion", 0)).getStr("operationId");
                 var store = c.getBean(JdbcWorkspaceClosureStore.class);
-                var tx = c.getBean("platformTransactionRunner", com.arte.core.spi.platform.PublicTransactionRunner.class);
+                var tx = c.getBean("platformTransactionRunner", com.arte.core.spi.platform.JdbcTransactionRunner.class);
                 var now = java.time.Instant.parse("2026-11-10T00:00:00Z");
                 var first = tx.required(() -> store.claim(scope, operation, "ai", "retention", 0, "worker-1", now, java.time.Duration.ofSeconds(30)).orElseThrow());
                 assertTrue(tx.required(() -> store.claim(scope, operation, "ai", "retention", first.version(), "worker-2", now.plusSeconds(1), java.time.Duration.ofSeconds(30))).isEmpty());

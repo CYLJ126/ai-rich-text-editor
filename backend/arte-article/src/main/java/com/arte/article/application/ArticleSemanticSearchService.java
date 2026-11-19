@@ -26,7 +26,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,7 +59,7 @@ public final class ArticleSemanticSearchService {
     private final ArticleSemanticStore store;
     private final ArticleJdbcStore articles;
     private final AuthorizationService authorization;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ArticleFeedCursor cursors;
     private final ArticleSearchIndex titles;
     private final ArticleSearchStore search;
@@ -74,13 +74,13 @@ public final class ArticleSemanticSearchService {
     }
 
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                        ArticleJdbcStore articles, AuthorizationService authorization, PublicTransactionRunner tx,
+                                        ArticleJdbcStore articles, AuthorizationService authorization, JdbcTransactionRunner tx,
                                         String cursorKey) {
         this(projection, index, store, articles, authorization, tx, cursorKey, null, null);
     }
 
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                        ArticleJdbcStore articles, AuthorizationService authorization, PublicTransactionRunner tx,
+                                        ArticleJdbcStore articles, AuthorizationService authorization, JdbcTransactionRunner tx,
                                         String cursorKey, ArticleSearchIndex titles, ArticleSearchStore search) {
         this.projection = projection;
         this.index = index;

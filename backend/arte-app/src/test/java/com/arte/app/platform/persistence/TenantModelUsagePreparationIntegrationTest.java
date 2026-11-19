@@ -84,7 +84,7 @@ class TenantModelUsagePreparationIntegrationTest {
                     new com.arte.core.pojo.access.GrantRecipient.Subject(f.bob.principal().subjectId()),
                     Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_READ), null));
             // 当前批次未实现成员治理命令；隔离夹具原子建立唯一目标负责人，仍使用真实授权读取。
-            c.getBean(com.arte.core.spi.platform.PublicTransactionRunner.class).required(() -> {
+            c.getBean(com.arte.core.spi.platform.JdbcTransactionRunner.class).required(() -> {
                 f.f.f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.actor().principal().subjectId());
                 f.f.f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=0,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.bob.principal().subjectId());
                 return null;

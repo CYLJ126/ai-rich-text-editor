@@ -1,7 +1,7 @@
 package com.arte.app.platform.article;
 
 import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -22,7 +22,7 @@ public class ArticlePersistenceConfiguration {
     @Bean("articlePersistenceContext")
     ArticlePersistenceContext articlePersistenceContext(
             @Qualifier("appDataSource") DataSource source,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions) {
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
         return new ArticlePersistenceContext(source, transactions);
     }
 }

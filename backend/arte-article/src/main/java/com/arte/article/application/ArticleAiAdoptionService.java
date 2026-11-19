@@ -22,7 +22,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
@@ -69,13 +69,13 @@ public final class ArticleAiAdoptionService {
     private final ArticleAiContextAdapter sources;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final CommandReceiptStore receipts;
 
     public ArticleAiAdoptionService(ArticleAiService ai, ArticleAiStore store, ArticleWritingService writing, ArticleJdbcStore articles, ArticleDocumentCodec codec,
                                     ArticleAiContextAdapter sources, AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                    PublicTransactionRunner tx, DefaultCommandExecutor commands, CommandReceiptStore receipts) {
+                                    JdbcTransactionRunner tx, DefaultCommandExecutor commands, CommandReceiptStore receipts) {
         this.ai = ai;
         this.store = store;
         this.writing = writing;

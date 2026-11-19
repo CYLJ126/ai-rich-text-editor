@@ -36,7 +36,7 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
     private final PreferenceStore preferences;
     private final ClosureWorkStore store;
     private final TenantInvitationStore invitations;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final CommandReceiptStore receipts;
     private final WorkspaceMutationEffects effects;
@@ -45,7 +45,7 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
     private final Clock clock;
     private final String worker = UUID.randomUUID().toString();
 
-    public DefaultWorkspaceLifecycleService(IdentityProvider identity, PublicTransactionRunner tx, TenantStore tenants,
+    public DefaultWorkspaceLifecycleService(IdentityProvider identity, JdbcTransactionRunner tx, TenantStore tenants,
                                             WorkspaceStore spaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                             PolicyStore policies, PreferenceStore preferences, WorkspaceAccessFactsStore facts, CommandReceiptStore receipts,
                                             PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock, ClosureWorkStore store,

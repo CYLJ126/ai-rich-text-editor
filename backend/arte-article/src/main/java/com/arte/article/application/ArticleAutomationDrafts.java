@@ -14,7 +14,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 
 import java.util.List;
@@ -37,10 +37,10 @@ public final class ArticleAutomationDrafts {
     private final ArticleAiContextAdapter sources;
     private final ArticleJdbcStore articles;
     private final WorkspaceWriteGuard guard;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
 
     public ArticleAutomationDrafts(ArticleWritingService writing, ArticleAiContextAdapter sources, ArticleJdbcStore articles,
-                                   WorkspaceWriteGuard guard, PublicTransactionRunner transactions) {
+                                   WorkspaceWriteGuard guard, JdbcTransactionRunner transactions) {
         this.writing = writing;
         this.sources = sources;
         this.articles = articles;

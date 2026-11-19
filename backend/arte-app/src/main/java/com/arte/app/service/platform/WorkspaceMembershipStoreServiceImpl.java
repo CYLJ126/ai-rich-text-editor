@@ -6,7 +6,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,7 +28,7 @@ public class WorkspaceMembershipStoreServiceImpl extends PlatformStoreSupport<Pl
 
     public WorkspaceMembershipStoreServiceImpl(
             @Qualifier("platformWorkspaceMemberMapper") PlatformWorkspaceMemberMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         super(mapper, tx);
     }
 

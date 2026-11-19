@@ -14,7 +14,7 @@ import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -71,7 +71,7 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     LocalWorkspaceTools localWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces,
                                             PlatformToolManagementAccess platform, RbacIdentityProvider identities, AuthorizationService authorization,
-                                            @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions, TenantStore tenants, WorkspaceStore spaces,
+                                            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore spaces,
                                             TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences,
                                             ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, @Qualifier("newAiClock") Clock clock) {
         return new LocalWorkspaceTools(properties, workspaces, platform, identities, authorization,
@@ -169,7 +169,7 @@ public class PlatformToolExecutionConfiguration {
 
     @Bean
     ToolApprovalAccess toolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
-                                          @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
+                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
                                           TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences,
                                           ToolUsagePolicy tools, NewAiToolApprovalProperties properties,
                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {

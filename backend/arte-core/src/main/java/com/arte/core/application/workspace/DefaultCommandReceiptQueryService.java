@@ -15,7 +15,7 @@ import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.pojo.workspace.WorkspaceViews;
 import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PreferenceStore;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -42,7 +42,7 @@ public final class DefaultCommandReceiptQueryService implements CommandReceiptQu
     private final WorkspaceAccessSupport access;
     private final DefaultAuthorizationService authorization;
     private final WorkspaceGovernanceLocks locks;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final DefaultTenantGovernanceService tenantGovernance;
     private final DefaultMembershipGovernanceService membership;
     private DefaultWorkspaceLifecycleService lifecycle;
@@ -55,7 +55,7 @@ public final class DefaultCommandReceiptQueryService implements CommandReceiptQu
     DefaultCommandReceiptQueryService(CurrentPrincipalResolver principals, CommandReceiptStore receipts,
                                       PreferenceStore preferences, TenantStore tenants, WorkspaceAccessSupport access,
                                       DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
-                                      PublicTransactionRunner transactions, DefaultTenantGovernanceService tenantGovernance,
+                                      JdbcTransactionRunner transactions, DefaultTenantGovernanceService tenantGovernance,
                                       DefaultMembershipGovernanceService membership) {
         this.principals = principals;
         this.receipts = receipts;

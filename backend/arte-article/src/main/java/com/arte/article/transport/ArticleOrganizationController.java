@@ -20,7 +20,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -47,11 +47,11 @@ public class ArticleOrganizationController {
     private final ArticleWritingService writing;
     private final ResourceAccessService acl;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
     public ArticleOrganizationController(ArticleOrganizationService organization, ArticleCollectionService collections,
                                          ArticleSharingService sharing, ArticleWritingService writing, ResourceAccessService acl,
-                                         ArticleActorResolver actors, PublicTransactionRunner tx) {
+                                         ArticleActorResolver actors, JdbcTransactionRunner tx) {
         this.organization = organization;
         this.collections = collections;
         this.sharing = sharing;

@@ -37,6 +37,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -113,15 +115,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     }
 
     @Override
-    public Boolean deactivateUser(UserParam user) {
-        UpdateWrapper<UserDto> wrapper = new UpdateWrapper<>();
-        wrapper.set(UserPo.COL_STATUS, StatusEnum.CLOSED);
-        wrapper.eq(UserPo.COL_USER_NAME, user.getUserName());
-        boolean result = this.update(wrapper);
-        if (result) {
-            userCache.evict(user.getUserName());
-        }
-        return result;
+    public Mono<Void> evictDeactivatedUser(String userName) {
+        // R3 migrates the cache transport. No JDBC or open transaction crosses this boundary.
+        return Mono.<Void>fromRunnable(() -> userCache.evict(userName))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override

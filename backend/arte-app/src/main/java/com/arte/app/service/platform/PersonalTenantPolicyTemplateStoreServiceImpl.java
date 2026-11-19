@@ -4,7 +4,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformPersonalPolicyTemplateMapper;
 import com.arte.core.pojo.workspace.PersonalTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PersonalTenantPolicyTemplateStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -16,11 +16,11 @@ import java.util.Optional;
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PersonalTenantPolicyTemplateStoreServiceImpl implements PersonalTenantPolicyTemplateStore {
     private final PlatformPersonalPolicyTemplateMapper mapper;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final PlatformJson json;
 
     public PersonalTenantPolicyTemplateStoreServiceImpl(PlatformPersonalPolicyTemplateMapper mapper,
-                                                        @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions, PlatformJson json) {
+                                                        @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, PlatformJson json) {
         this.mapper = mapper;
         this.transactions = transactions;
         this.json = json;

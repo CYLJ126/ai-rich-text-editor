@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 public final class PlatformPersistenceExecutor {
 
     private final Scheduler scheduler;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
 
     /**
      * 使用宿主的数据库调度器及同库本地事务执行器构造适配器。
@@ -31,7 +31,7 @@ public final class PlatformPersistenceExecutor {
      * @param scheduler    同步数据库调用使用的调度器，生产环境由宿主配置有界线程及排队容量
      * @param transactions 负责在工作线程中创建或加入本地事务的执行器
      */
-    public PlatformPersistenceExecutor(Scheduler scheduler, PublicTransactionRunner transactions) {
+    public PlatformPersistenceExecutor(Scheduler scheduler, JdbcTransactionRunner transactions) {
         this.scheduler = scheduler;
         this.transactions = transactions;
     }

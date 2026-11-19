@@ -5,7 +5,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.pojo.workspace.ClosureOperation;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.ClosureWorkStore;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector;
 import com.arte.core.spi.workspace.WorkspaceStore;
@@ -107,7 +107,7 @@ public final class ArticleWorkspaceClosureInspector implements WorkspaceClosureI
      */
     public static final class Cleanup {
         private final JdbcTemplate jdbc;
-        private final PublicTransactionRunner tx;
+        private final JdbcTransactionRunner tx;
         private final WorkspaceStore workspaces;
         private final ClosureWorkStore closures;
 

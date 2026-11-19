@@ -25,7 +25,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -71,7 +71,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     private final ArticleOrganizationStore organization;
     private final ArticleAttachmentService attachments;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceStore workspaces;
     private final TenantStore tenants;
     private final WorkspaceWriteGuard guard;
@@ -81,14 +81,14 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
                                   ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
-                                  PublicTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
+                                  JdbcTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
                                   WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities) {
         this(store, articles, organization, attachments, commands, tx, workspaces, tenants, guard, grants, identities, null);
     }
 
     public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
                                   ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
-                                  PublicTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
+                                  JdbcTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
                                   WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities,
                                   ArticleGovernanceService governance) {
         this.store = store;

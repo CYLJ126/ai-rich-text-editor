@@ -100,7 +100,7 @@ public class PlatformWorkspaceConfiguration {
      */
     @Bean
     DefaultWorkspaceServices platformWorkspaceServices(IdentityProvider identity,
-                                                       @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                       @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                        TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                        WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
                                                        CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -132,7 +132,7 @@ public class PlatformWorkspaceConfiguration {
 
     @Bean
     JdbcMembershipInvitationStore membershipInvitationStore(@Qualifier("appDataSource") DataSource source,
-                                                            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx) {
+                                                            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         new JdbcTemplate(source).queryForList("SELECT id,tenant_id,workspace_id,target_subject_id,issued_by,role,state,expires_at,accepted_member_id,version"
                 + " FROM arte_platform_membership_invitation WHERE 1=0");
         return new JdbcMembershipInvitationStore(source, tx);

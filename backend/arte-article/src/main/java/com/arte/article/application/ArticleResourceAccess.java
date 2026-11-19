@@ -16,7 +16,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.VerifiedScope;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.time.Clock;
 import java.util.Optional;
@@ -29,22 +29,22 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 public final class ArticleResourceAccess implements ResourceDescriptorProvider, DomainAccessConditionProvider {
 
     private final ArticleJdbcStore store;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ArticleOrganizationStore organization;
     private final ArticleSharingStore sharing;
     private final Clock clock;
     private final ArticleAttachmentStore attachments;
 
-    public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx) {
+    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx) {
         this(store, tx, null, null, Clock.systemUTC());
     }
 
-    public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx,
+    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx,
                                  ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock) {
         this(store, tx, organization, sharing, clock, null);
     }
 
-    public ArticleResourceAccess(ArticleJdbcStore store, PublicTransactionRunner tx,
+    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx,
                                  ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock,
                                  ArticleAttachmentStore attachments) {
         this.attachments = attachments;

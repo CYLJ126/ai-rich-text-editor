@@ -14,7 +14,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,20 +45,20 @@ public final class ArticleCollaborationService {
     private final ArticleDeliveryStore deliveries;
     private final ArticleOrganizationCommands commands;
     private final ContainerGrantService grants;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final ArticleGovernanceService governance;
 
     public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
                                        ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                        ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                       PublicTransactionRunner transactions) {
+                                       JdbcTransactionRunner transactions) {
         this(store, articles, organization, deliveries, commands, grants, transactions, null);
     }
 
     public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
                                        ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                        ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                       PublicTransactionRunner transactions, ArticleGovernanceService governance) {
+                                       JdbcTransactionRunner transactions, ArticleGovernanceService governance) {
         this.store = store;
         this.articles = articles;
         this.organization = organization;

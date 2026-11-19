@@ -9,7 +9,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,9 +30,9 @@ public class ArticleKnowledgeController {
 
     private final ArticleKnowledgeService knowledge;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
 
-    public ArticleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors, PublicTransactionRunner transactions) {
+    public ArticleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors, JdbcTransactionRunner transactions) {
         this.knowledge = knowledge;
         this.actors = actors;
         this.transactions = transactions;

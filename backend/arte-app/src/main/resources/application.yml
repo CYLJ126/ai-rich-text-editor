@@ -37,6 +37,18 @@ spring:
     multipart:
       max-file-size: @spring.servlet.multipart.max-file-size@
       max-request-size: @spring.servlet.multipart.max-request-size@
+  r2dbc:
+    url: ${ARTE_DB_R2DBC_URL}
+    username: ${ARTE_DB_USERNAME:${spring.datasource.druid.app.username}}
+    password: ${ARTE_DB_PASSWORD:${spring.datasource.druid.app.password}}
+    pool:
+      initial-size: 0
+      min-idle: 0
+      max-size: ${ARTE_DB_R2DBC_MAX_SIZE:4}
+      max-acquire-time: 3s
+      max-create-connection-time: 5s
+      max-idle-time: 10m
+      validation-depth: local
   datasource:
     druid:
       db-type: @spring.datasource.druid.db-type@
@@ -77,6 +89,7 @@ spring:
       # 获取连接超时时间
       max-wait: @spring.datasource.druid.max-wait@
       app:
+        max-active: ${ARTE_DB_JDBC_MAX_SIZE:6}
         url: @spring.datasource.druid.app.url@
         username: @spring.datasource.druid.app.username@
         password: @spring.datasource.druid.app.password@

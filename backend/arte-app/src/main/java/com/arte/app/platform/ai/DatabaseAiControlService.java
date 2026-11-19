@@ -80,7 +80,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private final PlatformAiControlMapper mapper;
     private final PlatformJson json;
     private final RbacIdentityProvider identities;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ObjectProvider<WorkspaceWriteGuard> guards;
     private final ObjectProvider<WorkspaceStore> workspaces;
     private final NewAiProperties infrastructure;
@@ -144,7 +144,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     public DatabaseAiControlService(PlatformAiControlMapper mapper, PlatformJson json, RbacIdentityProvider identities,
-                                    @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
+                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
                                     ObjectProvider<WorkspaceStore> workspaces, NewAiProperties infrastructure,
                                     @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                     PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,

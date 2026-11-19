@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:03 ✾
  */
-public final class JdbcPublicTransactionRunner implements PublicTransactionRunner {
+public final class JdbcPublicTransactionRunner implements JdbcTransactionRunner {
 
     private final DataSource source;
     private final TransactionTemplate template;

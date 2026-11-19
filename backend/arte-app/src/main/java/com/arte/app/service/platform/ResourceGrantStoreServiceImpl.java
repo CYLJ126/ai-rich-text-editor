@@ -13,7 +13,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.access.ResourceGrantStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -38,7 +38,7 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
     private final PlatformJson json;
 
     public ResourceGrantStoreServiceImpl(@Qualifier("platformResourceAclMapper") PlatformResourceAclMapper mapper,
-                                         @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;
     }

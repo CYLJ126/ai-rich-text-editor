@@ -7,7 +7,7 @@ import com.arte.app.pojo.platform.PlatformTenantPolicyDto;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -33,7 +33,7 @@ public class PolicyStoreServiceImpl extends PlatformStoreSupport<PlatformTenantP
 
     public PolicyStoreServiceImpl(
             @Qualifier("platformTenantPolicyMapper") PlatformTenantPolicyMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformWorkspacePolicyMapper") PlatformWorkspacePolicyMapper workspacePolicies,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);

@@ -6,7 +6,7 @@ import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.pojo.platform.PlatformOutboxDto;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.PublicOutboxStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -34,7 +34,7 @@ public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformO
 
     public PublicOutboxStoreServiceImpl(
             @Qualifier("platformOutboxMapper") PlatformOutboxMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);
         this.json = Objects.requireNonNull(json);

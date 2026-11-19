@@ -48,7 +48,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.security.core.Authentication;
@@ -87,7 +87,7 @@ public final class ArticleAiService {
     private final ArticleGovernanceService governance;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ArticleAiExecutionContext contexts;
     private final ConversationService conversations;
     private final ChatService chat;
@@ -292,7 +292,7 @@ public final class ArticleAiService {
     }
 
     public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
-                            AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
+                            AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
@@ -302,7 +302,7 @@ public final class ArticleAiService {
     }
 
     public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
-                            AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
+                            AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,

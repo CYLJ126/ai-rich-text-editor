@@ -31,7 +31,7 @@ import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -70,7 +70,7 @@ public class PlatformActionConfiguration {
     ActionConfigurationService actionConfigurationService(ObjectProvider<ActionPresetDefinition> definitions,
                                                           ObjectProvider<WritingActionRegistration> registrations,
                                                           @Qualifier("appDataSource") DataSource source,
-                                                          @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                           NewAiProperties properties) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
@@ -91,7 +91,7 @@ public class PlatformActionConfiguration {
                                                 AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
                                                 ExecutionStore executions, ExecutionRecordCodec codec, ExecutionResultStore results,
                                                 ContextSnapshotStore snapshots,
-                                                @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                 @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
         var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::action)).toList();

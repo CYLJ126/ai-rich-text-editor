@@ -17,7 +17,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -56,7 +56,7 @@ class ReactiveWorkspaceOperationsTest {
 
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
         return new ReactiveWorkspaceOperations(identities,
-                new PlatformPersistenceExecutor(scheduler, interfaceMock(PublicTransactionRunner.class)), personal,
+                new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class)), personal,
                 interfaceMock(WorkspaceService.class), preferences, interfaceMock(ScopeResolver.class),
                 interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), interfaceMock(com.arte.core.api.workspace.WorkspacePolicyService.class),

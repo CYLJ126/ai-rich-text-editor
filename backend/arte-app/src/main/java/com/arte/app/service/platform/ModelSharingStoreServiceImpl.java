@@ -9,7 +9,7 @@ import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.util.List;
 import java.util.Optional;
@@ -26,7 +26,7 @@ public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformM
     private final PlatformModelSharingMapper mapper;
     private final PlatformJson json;
 
-    public ModelSharingStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper, PublicTransactionRunner tx, PlatformJson json) {
+    public ModelSharingStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper, JdbcTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;

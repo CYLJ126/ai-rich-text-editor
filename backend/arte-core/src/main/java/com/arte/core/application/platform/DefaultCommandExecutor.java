@@ -7,7 +7,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -34,13 +34,13 @@ public final class DefaultCommandExecutor {
     public record Result<T>(T value, long version) {
     }
 
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final CurrentPrincipalResolver principals;
     private final CommandReceiptStore receipts;
     private final PlatformIdGenerator ids;
     private final Clock clock;
 
-    public DefaultCommandExecutor(PublicTransactionRunner transactions, CurrentPrincipalResolver principals,
+    public DefaultCommandExecutor(JdbcTransactionRunner transactions, CurrentPrincipalResolver principals,
                                   CommandReceiptStore receipts, PlatformIdGenerator ids, Clock clock) {
         this.transactions = Objects.requireNonNull(transactions);
         this.principals = Objects.requireNonNull(principals);

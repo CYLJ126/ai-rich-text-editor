@@ -56,7 +56,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
 
     private final PlatformAiControlMapper mapper;
     private final PlatformJson json;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceWriteGuard guards;
     private final WorkspaceStore workspaces;
     private final PolicyStore policies;
@@ -70,7 +70,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     private final WorkspaceMutationEffects effects;
     private final byte[] cursorSecret = new byte[32];
 
-    public WorkspaceAiGovernanceService(PlatformAiControlMapper mapper, PlatformJson json, PublicTransactionRunner tx,
+    public WorkspaceAiGovernanceService(PlatformAiControlMapper mapper, PlatformJson json, JdbcTransactionRunner tx,
                                         WorkspaceWriteGuard guards, WorkspaceStore workspaces, PolicyStore policies, AuthorizationService authorization,
                                         ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
                                         ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,

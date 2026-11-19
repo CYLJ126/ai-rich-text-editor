@@ -29,7 +29,7 @@ public class PlatformTagConfiguration {
 
     @Bean
     ResourceTagService resourceTagService(@Qualifier("appDataSource") DataSource source,
-                                          @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                           @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                           @Qualifier("platformWorkspaceClock") Clock clock,
                                           WorkspaceWriteGuard guard, IdentityProvider identities,

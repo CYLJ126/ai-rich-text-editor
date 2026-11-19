@@ -15,7 +15,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -37,13 +37,13 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
 
     private final RbacIdentityProvider identities;
     private final RbacToolPermissionReader permissions;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final WorkspaceWriteGuard guard;
     private final Scheduler scheduler;
     private final Clock clock;
 
     public PlatformToolInvocationAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions,
-                                        PublicTransactionRunner transactions, WorkspaceWriteGuard guard, Scheduler scheduler, Clock clock) {
+                                        JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, Scheduler scheduler, Clock clock) {
         this.identities = identities;
         this.permissions = permissions;
         this.transactions = transactions;

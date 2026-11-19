@@ -50,7 +50,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -904,7 +904,7 @@ class ResourceAclIntegrationTest {
         if (java.util.stream.Stream.of("arte.platform.identity.enabled", "arte.platform.persistence.enabled",
                 "arte.platform.workspace.enabled").allMatch(key -> context.getEnvironment().getProperty(key, Boolean.class, false))) {
             context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
-            context.registerBean("platformTransactionRunner", PublicTransactionRunner.class, () -> tx);
+            context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> tx);
             context.registerBean("platformWorkspaceClock", Clock.class, () -> clock);
             context.register(com.arte.app.platform.tag.PlatformTagConfiguration.class);
         }

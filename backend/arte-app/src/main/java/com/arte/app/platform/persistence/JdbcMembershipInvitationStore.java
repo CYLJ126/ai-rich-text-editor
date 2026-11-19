@@ -7,7 +7,7 @@ import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.TenantInvitation;
 import com.arte.core.pojo.workspace.WorkspaceInvitation;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.InvitationStore;
 import com.arte.core.spi.workspace.TenantInvitationStore;
 import org.springframework.dao.DuplicateKeyException;
@@ -31,9 +31,9 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
 
     private static final String TABLE = "arte_platform_membership_invitation";
     private final JdbcTemplate jdbc;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
-    public JdbcMembershipInvitationStore(DataSource source, PublicTransactionRunner tx) {
+    public JdbcMembershipInvitationStore(DataSource source, JdbcTransactionRunner tx) {
         this.jdbc = new JdbcTemplate(source);
         this.tx = tx;
     }

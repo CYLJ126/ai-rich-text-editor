@@ -32,7 +32,7 @@ public class PlatformModelDraftConfiguration {
 
     @Bean
     ModelDraftStore modelDraftStore(PlatformModelDraftMapper mapper, PlatformModelResourceMapper resources,
-                                    @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         return new ModelDraftStoreServiceImpl(resources, mapper, tx, json);
     }
 
@@ -62,7 +62,7 @@ public class PlatformModelDraftConfiguration {
 
     @Bean
     ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
-                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<com.arte.ainew.spi.gateway.ModelGateway> gateway, @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<com.arte.ainew.spi.gateway.ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                         IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                         WorkspaceMembershipStore members, PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                         CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {

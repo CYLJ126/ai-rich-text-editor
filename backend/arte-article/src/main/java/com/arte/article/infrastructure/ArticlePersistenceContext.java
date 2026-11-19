@@ -1,6 +1,6 @@
 package com.arte.article.infrastructure;
 
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import javax.sql.DataSource;
 import java.util.Objects;
@@ -15,7 +15,7 @@ import java.util.Objects;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
  */
-public record ArticlePersistenceContext(DataSource dataSource, PublicTransactionRunner transactions) {
+public record ArticlePersistenceContext(DataSource dataSource, JdbcTransactionRunner transactions) {
 
     public ArticlePersistenceContext {
         Objects.requireNonNull(dataSource);

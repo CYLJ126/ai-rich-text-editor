@@ -30,7 +30,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Mono;
 
@@ -55,7 +55,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 public final class PlatformAssistantExecutionAccess implements AssistantContextAccess, AssistantTrialVerifier {
 
     private final JdbcAssistantStore store;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final WorkspaceGovernanceLocks locks;
     private final AuthorizationService authorization;
     private final IdentityProvider identities;
@@ -64,7 +64,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     private final ObjectProvider<MybatisExecutionPersistence> executions;
     private final Clock clock;
 
-    public PlatformAssistantExecutionAccess(JdbcAssistantStore store, PublicTransactionRunner transactions,
+    public PlatformAssistantExecutionAccess(JdbcAssistantStore store, JdbcTransactionRunner transactions,
                                             WorkspaceGovernanceLocks locks, AuthorizationService authorization, IdentityProvider identities,
                                             PlatformPersistenceExecutor executor, ObjectProvider<MybatisPayloadPersistence> payloads,
                                             ObjectProvider<MybatisExecutionPersistence> executions, Clock clock) {

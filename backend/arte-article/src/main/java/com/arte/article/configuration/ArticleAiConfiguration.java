@@ -28,7 +28,7 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -188,7 +188,7 @@ class ArticleAiConfiguration {
                                                       ObjectProvider<com.arte.ainew.api.entry.ChatResultEvidenceService> chatResults,
                                                       ObjectProvider<ChatCommandService> chatCommands,
                                                       @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
-        PublicTransactionRunner tx = persistence.transactions();
+        JdbcTransactionRunner tx = persistence.transactions();
         DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         var adoption = new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts);
         return publicChat && chatCommands.getIfAvailable() != null ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
@@ -225,7 +225,7 @@ class ArticleAiConfiguration {
                                                     WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
                                                     IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
                                                     ObjectProvider<ArticleSearchService> search, ObjectProvider<ArticleCollectionService> collections) {
-        PublicTransactionRunner tx = persistence.transactions();
+        JdbcTransactionRunner tx = persistence.transactions();
         DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         return new ArticleKnowledgeService(articles, sources, writing, codec, authorization, guard, tx, commands, search, collections);
     }

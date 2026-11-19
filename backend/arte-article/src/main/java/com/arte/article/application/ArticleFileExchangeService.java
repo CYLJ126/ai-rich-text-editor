@@ -19,7 +19,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -71,7 +71,7 @@ public final class ArticleFileExchangeService {
     private final ArticleAttachmentService attachments;
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceWriteGuard guard;
     private final IdentityProvider identities;
     private final ArticleOrganizationService organization;
@@ -80,7 +80,7 @@ public final class ArticleFileExchangeService {
 
     public ArticleFileExchangeService(ArticleExportStore exports, ArticleJdbcStore articles, ArticleWritingService writing,
                                       ArticleAttachmentService attachments, ArticleDocumentCodec codec,
-                                      ArticleOrganizationCommands commands, PublicTransactionRunner tx,
+                                      ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
                                       WorkspaceWriteGuard guard, IdentityProvider identities,
                                       ArticleOrganizationService organization, ArticleDeliveryService deliveries,
                                       WorkspaceGovernanceLocks locks) {

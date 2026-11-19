@@ -4,7 +4,7 @@ import com.arte.app.platform.persistence.mapper.PlatformAuditMapper;
 import com.arte.app.pojo.platform.PlatformAuditSinkDto;
 import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -26,11 +26,11 @@ import java.util.Objects;
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class AuditSinkServiceImpl extends ServiceImpl<PlatformAuditMapper, PlatformAuditSinkDto> implements AuditSink {
 
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
     public AuditSinkServiceImpl(
             @Qualifier("platformAuditMapper") PlatformAuditMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         this.baseMapper = Objects.requireNonNull(mapper, "mapper");
         this.tx = Objects.requireNonNull(tx, "tx");
     }

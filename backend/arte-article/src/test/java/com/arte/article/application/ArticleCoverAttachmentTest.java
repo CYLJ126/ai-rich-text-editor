@@ -8,7 +8,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -59,7 +59,7 @@ class ArticleCoverAttachmentTest {
                         .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json");
                 ScriptUtils.executeSqlScript(source.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
             }
-            var transactions = mock(PublicTransactionRunner.class);
+            var transactions = mock(JdbcTransactionRunner.class);
             when(transactions.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var context = new ArticlePersistenceContext(source, transactions);
             var store = new ArticleAttachmentStore(context);

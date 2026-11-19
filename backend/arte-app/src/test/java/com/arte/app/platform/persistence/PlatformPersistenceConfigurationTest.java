@@ -84,7 +84,7 @@ class PlatformPersistenceConfigurationTest {
                                     1,
                                     context.getBeansOfType(
                                                     com.arte.core.spi.platform
-                                                            .PublicTransactionRunner.class)
+                                                            .JdbcTransactionRunner.class)
                                             .size());
                             assertEquals(
                                     0,

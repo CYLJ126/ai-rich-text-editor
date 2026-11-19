@@ -22,7 +22,7 @@ import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -56,11 +56,11 @@ public final class ArticleSharingService {
     private final ContainerGrantService grants;
     private final IdentityProvider identities;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
 
     public ArticleSharingService(ArticleOrganizationStore organization, ArticleSharingStore store, ArticleJdbcStore articles,
                                  AuthorizationService authorization, ContainerGrantService grants,
-                                 IdentityProvider identities, ArticleOrganizationCommands commands, PublicTransactionRunner transactions) {
+                                 IdentityProvider identities, ArticleOrganizationCommands commands, JdbcTransactionRunner transactions) {
         this.organization = organization;
         this.store = store;
         this.articles = articles;

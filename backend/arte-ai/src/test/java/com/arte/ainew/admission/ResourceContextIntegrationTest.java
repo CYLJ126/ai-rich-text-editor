@@ -40,7 +40,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -787,7 +787,7 @@ public class ResourceContextIntegrationTest {
                 List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")), templateEditor());
 
         var jdbcTransaction = new TransactionTemplate(new DataSourceTransactionManager(db));
-        var transactions = new PublicTransactionRunner() {
+        var transactions = new JdbcTransactionRunner() {
             @Override
             public <T> T required(Supplier<T> work) {
                 return jdbcTransaction.execute(status -> work.get());

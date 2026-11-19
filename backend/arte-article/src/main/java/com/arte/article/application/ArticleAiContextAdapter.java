@@ -29,7 +29,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
@@ -56,7 +56,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final IdentityProvider identities;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final Clock clock;
     private Supplier<ArticleCanvasAiStore> canvasMaterials = () -> null;
 
@@ -66,7 +66,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public ArticleAiContextAdapter(ArticleJdbcStore store, AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                   IdentityProvider identities, PublicTransactionRunner tx, Clock clock) {
+                                   IdentityProvider identities, JdbcTransactionRunner tx, Clock clock) {
         this.store = store;
         this.authorization = authorization;
         this.guard = guard;

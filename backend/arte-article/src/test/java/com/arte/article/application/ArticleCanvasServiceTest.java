@@ -61,7 +61,7 @@ class ArticleCanvasServiceTest {
                         .replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1").replace("json_valid(canonical_json)", "canonical_json is json");
                 ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
             }
-            var tx = mock(PublicTransactionRunner.class);
+            var tx = mock(JdbcTransactionRunner.class);
             var template = new TransactionTemplate(new DataSourceTransactionManager(db));
             when(tx.isTransactionActive()).thenReturn(true);
             when(tx.required(any())).thenAnswer(call -> template.execute(status -> call.<Supplier<?>>getArgument(0).get()));

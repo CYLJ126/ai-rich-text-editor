@@ -25,7 +25,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -69,7 +69,7 @@ public final class ArticleGovernanceService {
     private final ArticleOrganizationCommands commands;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final IdentityProvider identities;
     private final WorkspaceMembershipStore members;
     private final ContainerGrantService grants;
@@ -77,7 +77,7 @@ public final class ArticleGovernanceService {
 
     public ArticleGovernanceService(ArticleGovernanceStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                     ArticleDocumentCodec codec, ArticleOrganizationCommands commands, AuthorizationService authorization,
-                                    WorkspaceWriteGuard guard, PublicTransactionRunner tx, IdentityProvider identities,
+                                    WorkspaceWriteGuard guard, JdbcTransactionRunner tx, IdentityProvider identities,
                                     WorkspaceMembershipStore members, ContainerGrantService grants) {
         this.store = store;
         this.articles = articles;

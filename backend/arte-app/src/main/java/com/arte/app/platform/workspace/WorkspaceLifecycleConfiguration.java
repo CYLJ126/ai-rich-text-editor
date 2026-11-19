@@ -33,7 +33,7 @@ public class WorkspaceLifecycleConfiguration {
 
     @Bean
     JdbcWorkspaceClosureStore workspaceClosureStore(@Qualifier("appDataSource") DataSource source,
-                                                    @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         return new JdbcWorkspaceClosureStore(source, tx, json);
     }
 
@@ -61,7 +61,7 @@ public class WorkspaceLifecycleConfiguration {
 
     @Bean
     DefaultWorkspaceLifecycleService workspaceLifecycleService(IdentityProvider identity,
-                                                               @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, TenantStore tenants, WorkspaceStore spaces,
+                                                               @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, TenantStore tenants, WorkspaceStore spaces,
                                                                TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PolicyStore policies, PreferenceStore preferences,
                                                                WorkspaceAccessFactsStore facts, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
                                                                PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock, JdbcWorkspaceClosureStore store,

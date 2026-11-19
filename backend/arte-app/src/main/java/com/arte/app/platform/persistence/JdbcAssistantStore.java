@@ -7,7 +7,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
@@ -31,10 +31,10 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 public final class JdbcAssistantStore implements AssistantStore {
 
     private final JdbcTemplate jdbc;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final PlatformJson json;
 
-    public JdbcAssistantStore(DataSource source, PublicTransactionRunner tx, PlatformJson json) {
+    public JdbcAssistantStore(DataSource source, JdbcTransactionRunner tx, PlatformJson json) {
         this.jdbc = new JdbcTemplate(source);
         this.tx = tx;
         this.json = json;

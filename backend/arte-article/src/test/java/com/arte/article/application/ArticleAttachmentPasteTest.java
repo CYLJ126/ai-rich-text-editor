@@ -68,7 +68,7 @@ class ArticleAttachmentPasteTest {
             var destination = new Scope("tenant", "destination-space");
             var target = new Target(destination, "destination-article");
             var actor = new TrustedActor(new Principal("editor", USER, ACTIVE), Instant.parse("2026-11-16T00:00:00Z"));
-            var tx = mock(PublicTransactionRunner.class);
+            var tx = mock(JdbcTransactionRunner.class);
             var transaction = new TransactionTemplate(new DataSourceTransactionManager(db));
             when(tx.isTransactionActive()).thenReturn(true);
             when(tx.required(any())).thenAnswer(call -> transaction.execute(status -> call.<Supplier<?>>getArgument(0).get()));

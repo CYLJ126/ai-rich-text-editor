@@ -13,7 +13,7 @@ import com.arte.core.pojo.workspace.CleanupAuthorization;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.VerifiedCleanupAuthorization;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -209,7 +209,7 @@ class PlatformContractTest {
     @Test
     void transactionCollaboratorsCanRequireActualCallerTransaction() {
         var mode = new java.util.concurrent.atomic.AtomicReference<Boolean>();
-        var runner = new PublicTransactionRunner() {
+        var runner = new JdbcTransactionRunner() {
             @Override
             public <T> T required(Supplier<T> work) {
                 if (isReadOnly()) throw new IllegalStateException("Write transaction cannot join a read-only snapshot");
@@ -271,7 +271,7 @@ class PlatformContractTest {
 
     @Test
     void transactionAdaptersMustImplementReadSnapshotsAndModeInsteadOfInheritingFallbacks() throws Exception {
-        assertTrue(java.lang.reflect.Modifier.isAbstract(PublicTransactionRunner.class.getMethod("readOnly", Supplier.class).getModifiers()));
-        assertTrue(java.lang.reflect.Modifier.isAbstract(PublicTransactionRunner.class.getMethod("isReadOnly").getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isAbstract(JdbcTransactionRunner.class.getMethod("readOnly", Supplier.class).getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isAbstract(JdbcTransactionRunner.class.getMethod("isReadOnly").getModifiers()));
     }
 }

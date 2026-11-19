@@ -53,7 +53,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
     private final ModelPublicationStore releases;
     private final ModelConnectionTemplates templates;
     private final ReviewedModelPlanSource catalog;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceGovernanceLocks locks;
     private final CurrentPrincipalResolver principals;
     private final AuthorizationService authorization;
@@ -72,7 +72,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
 
     public DefaultModelPublicationService(ModelResourceStore models, ModelDraftStore drafts, ModelPublicationStore releases,
                                           ModelConnectionTemplates templates, ReviewedModelPlanSource catalog,
-                                          PublicTransactionRunner tx, IdentityProvider identity,
+                                          JdbcTransactionRunner tx, IdentityProvider identity,
                                           TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                           PreferenceStore preferences, AuthorizationService authorization, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                           AuditSink audit, PlatformIdGenerator ids, Clock clock, Supplier<ModelGateway> gateway) {

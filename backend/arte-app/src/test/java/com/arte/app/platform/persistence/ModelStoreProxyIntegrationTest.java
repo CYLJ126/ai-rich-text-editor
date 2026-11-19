@@ -5,7 +5,7 @@ import com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
 import com.arte.app.service.platform.ModelPublicationStoreServiceImpl;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -30,10 +30,10 @@ class ModelStoreProxyIntegrationTest {
             context.registerBean(PlatformModelResourceMapper.class, () -> mock(PlatformModelResourceMapper.class));
             context.registerBean(ModelDraftStoreServiceImpl.class, () -> new ModelDraftStoreServiceImpl(
                     context.getBean(PlatformModelResourceMapper.class), mock(PlatformModelDraftMapper.class),
-                    mock(PublicTransactionRunner.class), new PlatformJson()));
+                    mock(JdbcTransactionRunner.class), new PlatformJson()));
             context.registerBean(ModelPublicationStoreServiceImpl.class, () -> new ModelPublicationStoreServiceImpl(
                     context.getBean(PlatformModelResourceMapper.class), mock(PlatformModelPublicationMapper.class),
-                    mock(PublicTransactionRunner.class), new PlatformJson()));
+                    mock(JdbcTransactionRunner.class), new PlatformJson()));
 
             context.refresh();
 

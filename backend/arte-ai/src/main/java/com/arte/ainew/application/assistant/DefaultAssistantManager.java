@@ -36,7 +36,7 @@ public final class DefaultAssistantManager implements AssistantManager {
     public static final String RECEIPT_SCHEMA = "assistant:receipt:v1";
     private static final int SCAN_SIZE = 100;
     private final AssistantStore store;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceGovernanceLocks locks;
     private final AuthorizationService authorization;
     private final ResourceRegistrationService registration;
@@ -45,7 +45,7 @@ public final class DefaultAssistantManager implements AssistantManager {
     private final AssistantTrialVerifier trials;
     private final Clock clock;
 
-    public DefaultAssistantManager(AssistantStore store, PublicTransactionRunner tx, WorkspaceGovernanceLocks locks,
+    public DefaultAssistantManager(AssistantStore store, JdbcTransactionRunner tx, WorkspaceGovernanceLocks locks,
                                    AuthorizationService authorization, ResourceRegistrationService registration,
                                    IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                    AuditSink audit, PlatformIdGenerator ids, Clock clock, AssistantTrialVerifier trials) {

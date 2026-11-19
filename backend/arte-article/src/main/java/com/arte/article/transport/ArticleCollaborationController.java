@@ -13,7 +13,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
@@ -49,11 +49,11 @@ public class ArticleCollaborationController {
     private final ArticleFileExchangeService files;
     private final ArticleRemoteImageService remote;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
     public ArticleCollaborationController(ArticleCollaborationService collaboration, ArticleAttachmentService attachments,
                                           ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImageService remote,
-                                          ArticleActorResolver actors, PublicTransactionRunner tx) {
+                                          ArticleActorResolver actors, JdbcTransactionRunner tx) {
         this.collaboration = collaboration;
         this.attachments = attachments;
         this.deliveries = deliveries;

@@ -32,7 +32,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -214,7 +214,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));
             DatabaseAiTestCatalog.prepare(c, f.actor, scope);
             ExecutionContext current = execution(source, scope, Set.of(AdmissionAuthorization.CONVERSATION), "linked-create");
-            PublicTransactionRunner tx = c.getBean(PublicTransactionRunner.class);
+            JdbcTransactionRunner tx = c.getBean(JdbcTransactionRunner.class);
             assertThrows(IllegalStateException.class, () -> source.requireInCurrentTransaction(current));
             assertThrows(IllegalStateException.class, () -> tx.readOnly(() -> {
                 source.requireInCurrentTransaction(current);

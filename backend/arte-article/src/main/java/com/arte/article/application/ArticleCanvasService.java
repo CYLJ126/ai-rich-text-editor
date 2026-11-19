@@ -15,7 +15,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -48,7 +48,7 @@ public final class ArticleCanvasService {
     private final ArticleWritingService writing;
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final CommandReceiptStore receipts;
     private final boolean enabled;
     private final boolean handwriting;
@@ -56,13 +56,13 @@ public final class ArticleCanvasService {
 
     public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                PublicTransactionRunner tx, CommandReceiptStore receipts, boolean enabled) {
+                                JdbcTransactionRunner tx, CommandReceiptStore receipts, boolean enabled) {
         this(store, articles, writing, codec, commands, tx, receipts, enabled, false, null);
     }
 
     public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                PublicTransactionRunner tx, CommandReceiptStore receipts, boolean enabled,
+                                JdbcTransactionRunner tx, CommandReceiptStore receipts, boolean enabled,
                                 boolean handwriting, ArticleAttachmentService attachments) {
         this.handwriting = handwriting;
         this.attachments = attachments;

@@ -8,7 +8,7 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -34,7 +34,7 @@ public class PlatformModelAclConfiguration {
 
     @Bean
     ModelAclAccess modelAclAccess(ModelAclScopeStore scopes, ModelResourceStore models, IdentityProvider identity,
-                                  @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                  @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                   TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
                                   @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                   ObjectProvider<com.arte.ainew.spi.model.ModelPublicationRuntime> personal) {
@@ -45,7 +45,7 @@ public class PlatformModelAclConfiguration {
     @Bean
     ModelAclMigrationService modelAclMigrationService(ModelAclScopeStore scopes, RbacIdentityProvider identities,
                                                       @Qualifier("appDataSource") DataSource source,
-                                                      @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                       WorkspaceMembershipStore members, PreferenceStore preferences) {

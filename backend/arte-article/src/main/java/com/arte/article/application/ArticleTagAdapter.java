@@ -8,7 +8,7 @@ import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.tag.ResourceTags;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.tag.ResourceTagAdapter;
 
 import java.time.Clock;
@@ -31,11 +31,11 @@ public final class ArticleTagAdapter implements ResourceTagAdapter {
 
     private final ArticleResourceAccess descriptors;
     private final ArticleJdbcStore articles;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final Clock clock;
 
     public ArticleTagAdapter(ArticleResourceAccess descriptors, ArticleJdbcStore articles,
-                             PublicTransactionRunner transactions, Clock clock) {
+                             JdbcTransactionRunner transactions, Clock clock) {
         this.descriptors = descriptors;
         this.articles = articles;
         this.transactions = transactions;

@@ -21,7 +21,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
@@ -52,7 +52,7 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
     private final DefaultModelPublicationService publications;
     private final Function<ExecutionContext, ControlConfiguration> configuration;
     private final IdentityProvider identity;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final Scheduler scheduler;
     private final Clock clock;
 
@@ -60,7 +60,7 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                                               ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                               ModelCredentialCipher cipher, DefaultModelPublicationService publications,
                                               Function<ExecutionContext, ControlConfiguration> configuration, IdentityProvider identity,
-                                              PublicTransactionRunner tx, Scheduler scheduler, Clock clock) {
+                                              JdbcTransactionRunner tx, Scheduler scheduler, Clock clock) {
         this.legacy = legacy;
         this.executions = executions;
         this.releases = releases;

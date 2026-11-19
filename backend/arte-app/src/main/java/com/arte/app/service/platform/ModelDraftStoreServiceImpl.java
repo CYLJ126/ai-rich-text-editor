@@ -11,7 +11,7 @@ import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.util.Optional;
 
@@ -33,7 +33,7 @@ public class ModelDraftStoreServiceImpl extends PlatformStoreSupport<PlatformMod
     private final PlatformModelDraftMapper mapper;
     private final PlatformJson json;
 
-    public ModelDraftStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelDraftMapper mapper, PublicTransactionRunner tx, PlatformJson json) {
+    public ModelDraftStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelDraftMapper mapper, JdbcTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;

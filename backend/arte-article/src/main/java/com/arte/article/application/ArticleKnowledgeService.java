@@ -18,7 +18,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -43,13 +43,13 @@ public final class ArticleKnowledgeService {
     private final ArticleDocumentCodec codec;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final ObjectProvider<ArticleSearchService> search;
     private final ObjectProvider<ArticleCollectionService> collections;
 
     public ArticleKnowledgeService(ArticleJdbcStore articles, ArticleAiContextAdapter sources, ArticleWritingService writing,
-                                   ArticleDocumentCodec codec, AuthorizationService authorization, WorkspaceWriteGuard guard, PublicTransactionRunner tx,
+                                   ArticleDocumentCodec codec, AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                                    DefaultCommandExecutor commands, ObjectProvider<ArticleSearchService> search,
                                    ObjectProvider<ArticleCollectionService> collections) {
         this.articles = articles;

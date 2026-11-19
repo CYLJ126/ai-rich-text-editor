@@ -6,6 +6,9 @@ redis.singleServerConfig.address=redis://127.0.0.1:6379
 redis.singleServerConfig.password=
 # ======================== 应用数据库连接池配置 ========================
 spring.datasource.druid.app.url=your-database-url-here
+# For external Docker deployments, configure the same host, port, and arte database.
+# spring.r2dbc.url=r2dbc:mysql://host:3306/arte?sslMode=VERIFY_IDENTITY&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
+# For local Maven/IDE runs, set ARTE_DB_R2DBC_URL (or SPRING_R2DBC_URL) in the process environment.
 spring.datasource.druid.app.username=your-database-username-here
 spring.datasource.druid.app.password=your-database-password-here
 # ======================== 另一个数据库连接池配置（暂无用处，可扩展多数据源），见 com.arte.app.config.DataSourceConfig ========================

@@ -45,7 +45,7 @@ public final class DefaultWorkspaceServices {
     private final DefaultWorkspaceWriteGuard writeGuard;
     private final DefaultCommandReceiptQueryService receiptQueries;
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -54,7 +54,7 @@ public final class DefaultWorkspaceServices {
                 preferenceStore, receipts, outbox, audit, ids, clock, defaults, batchFacts, List.of());
     }
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -64,7 +64,7 @@ public final class DefaultWorkspaceServices {
                 WorkspaceBrowseBudget.defaults(), System::nanoTime);
     }
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -76,7 +76,7 @@ public final class DefaultWorkspaceServices {
                 null, List.of(), List.of());
     }
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -91,7 +91,7 @@ public final class DefaultWorkspaceServices {
                 budget, nanoTime, grants, descriptors, conditions, (actor, tenantId, current) -> false, actor -> false, () -> null);
     }
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
@@ -105,7 +105,7 @@ public final class DefaultWorkspaceServices {
                 conditions, tenantUpdates, tenantProvisioning, organizationTemplate, null, null);
     }
 
-    public DefaultWorkspaceServices(IdentityProvider identity, PublicTransactionRunner transactions,
+    public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
                                     CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,

@@ -20,7 +20,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -48,7 +48,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
 
     private final RbacIdentityProvider identities;
     private final RbacToolPermissionReader permissions;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final WorkspaceWriteGuard guard;
     private final AuthorizationService authorization;
     private final PlatformAiControlMapper configuration;
@@ -59,7 +59,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     /**
      * 组合现有身份、权限、空间门控及配置读取能力；数据库检查由指定调度器执行。
      */
-    public PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, PublicTransactionRunner transactions, WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration, PlatformJson json, Scheduler scheduler, Clock clock) {
+    public PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration, PlatformJson json, Scheduler scheduler, Clock clock) {
         this.identities = identities;
         this.permissions = permissions;
         this.transactions = transactions;

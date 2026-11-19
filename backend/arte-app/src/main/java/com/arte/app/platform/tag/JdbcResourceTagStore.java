@@ -8,7 +8,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.tag.ResourceTags.State;
 import com.arte.core.pojo.tag.ResourceTags.Tag;
 import com.arte.core.pojo.tag.ResourceTags.Target;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.tag.ResourceTagStore;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,9 +43,9 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
     };
 
     private final JdbcTemplate jdbc;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
-    public JdbcResourceTagStore(DataSource source, PublicTransactionRunner tx) {
+    public JdbcResourceTagStore(DataSource source, JdbcTransactionRunner tx) {
         this.jdbc = new JdbcTemplate(source);
         this.tx = tx;
     }

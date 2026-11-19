@@ -29,7 +29,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
@@ -66,7 +66,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     private final RbacIdentityProvider identities;
     private final AuthorizationService authorization;
     private final WorkspaceGovernanceLocks locks;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final ObjectProvider<ToolApprovalStore> approvals;
     private final ExecutionRecordCodec codec;
     private final Clock clock;
@@ -84,7 +84,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
 
     public LocalWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces, PlatformToolManagementAccess platform,
                                RbacIdentityProvider identities, AuthorizationService authorization, WorkspaceGovernanceLocks locks,
-                               PublicTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, Clock clock) {
+                               JdbcTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, Clock clock) {
         this.properties = properties;
         this.workspaces = workspaces;
         this.platform = platform;

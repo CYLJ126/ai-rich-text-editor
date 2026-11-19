@@ -45,13 +45,13 @@ public final class DatabaseModelUsagePreparationService implements ModelUsagePre
     private final ModelPublicationStore releases;
     private final ModelResourceStore models;
     private final AuthorizationService authorization;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commandExecutor;
     private final WorkspaceMutationEffects effects;
 
     public DatabaseModelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance, DefaultModelPublicationService publications,
                                                 ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
-                                                AuthorizationService authorization, PublicTransactionRunner tx, IdentityProvider identity, CommandReceiptStore receipts,
+                                                AuthorizationService authorization, JdbcTransactionRunner tx, IdentityProvider identity, CommandReceiptStore receipts,
                                                 PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.control = control;
         this.governance = governance;

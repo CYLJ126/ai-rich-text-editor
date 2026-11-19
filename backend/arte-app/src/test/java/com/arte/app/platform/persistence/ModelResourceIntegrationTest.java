@@ -432,7 +432,7 @@ class ModelResourceIntegrationTest {
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, PlatformModelResourceConfiguration.class, PlatformMybatisConfiguration.class, ModelProperties.class)
                 .withPropertyValues("arte.ai-new.enabled=true", "arte.ai-new.release-ref=release-v1", "arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
-                .withBean("platformTransactionRunner", PublicTransactionRunner.class, () -> f.tx)
+                .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)
                 .withBean(com.arte.core.spi.workspace.TenantStore.class, stores::tenants)
                 .withBean(com.arte.core.spi.workspace.WorkspaceStore.class, stores::workspaces)

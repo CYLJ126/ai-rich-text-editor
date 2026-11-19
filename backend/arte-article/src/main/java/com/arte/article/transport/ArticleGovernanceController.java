@@ -9,7 +9,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,9 +29,9 @@ public class ArticleGovernanceController {
 
     private final ArticleGovernanceService governance;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
 
-    public ArticleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors, PublicTransactionRunner transactions) {
+    public ArticleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors, JdbcTransactionRunner transactions) {
         this.governance = governance;
         this.actors = actors;
         this.transactions = transactions;

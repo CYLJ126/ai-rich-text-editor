@@ -21,7 +21,7 @@ import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -51,7 +51,7 @@ import static org.mockito.Mockito.*;
  */
 final class ArticleCanvasAiFlowFixture {
 
-    static void exercise(ArticlePersistenceContext persistence, PublicTransactionRunner tx, ArticleCanvasService canvases,
+    static void exercise(ArticlePersistenceContext persistence, JdbcTransactionRunner tx, ArticleCanvasService canvases,
                          ArticleWritingService writing, ArticleOrganizationCommands commands, TrustedActor actor, Target article,
                          Clock clock, AtomicBoolean permission) {
         ArticleCanvasAiStore store = new ArticleCanvasAiStore(persistence);

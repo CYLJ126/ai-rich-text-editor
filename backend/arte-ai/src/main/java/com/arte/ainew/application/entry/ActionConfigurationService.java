@@ -14,7 +14,7 @@ import com.arte.ainew.spi.auth.ActionConfigurationAccess.Session;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
@@ -36,11 +36,11 @@ public final class ActionConfigurationService {
 
     private final TreeMap<String, ActionPresetDefinition> definitions = new TreeMap<>();
     private final JdbcActionConfigurationStore store;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
 
     public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
-                                      PublicTransactionRunner transactions, Scheduler scheduler) {
+                                      JdbcTransactionRunner transactions, Scheduler scheduler) {
         for (var definition : published) {
             if (definitions.putIfAbsent(definition.definitionRef().id(), definition) != null)
                 throw new IllegalArgumentException("Duplicate configurable action");

@@ -4,7 +4,7 @@ import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
 import com.arte.app.pojo.platform.PlatformTenantDto;
 
 import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,7 +26,7 @@ public class TenantStoreServiceImpl extends PlatformStoreSupport<PlatformTenantM
 
     public TenantStoreServiceImpl(
             @Qualifier("platformTenantMapper") PlatformTenantMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         super(mapper, tx);
     }
 

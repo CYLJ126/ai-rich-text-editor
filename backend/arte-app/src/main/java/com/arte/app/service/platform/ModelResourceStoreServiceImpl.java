@@ -16,7 +16,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -51,7 +51,7 @@ public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<Platform
     }
 
     public ModelResourceStoreServiceImpl(@Qualifier("platformModelResourceMapper") PlatformModelResourceMapper mapper,
-                                         @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;
     }

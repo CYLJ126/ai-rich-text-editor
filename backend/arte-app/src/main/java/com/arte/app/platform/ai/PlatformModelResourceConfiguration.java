@@ -35,7 +35,7 @@ public class PlatformModelResourceConfiguration {
 
     @Bean
     ModelResourceAccessAdapter modelResourceAccessAdapter(ModelResourceStore store,
-                                                          @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                           ObjectProvider<ModelSharingStore> sharing) {
         ModelResourceAccessAdapter adapter = new ModelResourceAccessAdapter(store, transactions);
         adapter.sharing(sharing.getIfAvailable());
@@ -52,7 +52,7 @@ public class PlatformModelResourceConfiguration {
 
     @Bean
     ModelResourceService modelResourceService(ModelResourceStore store, ModelPublicationSource publications,
-                                              @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                               IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                               TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                               PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,

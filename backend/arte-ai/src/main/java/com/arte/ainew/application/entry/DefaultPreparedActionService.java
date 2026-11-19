@@ -43,7 +43,7 @@ import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -88,7 +88,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final ExecutionStore executions;
     private final ExecutionResultStore results;
     private final ContextSnapshotStore snapshots;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
     private final Clock clock;
 
@@ -97,7 +97,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         AiExecutionPolicyProvider policies, NewAiProperties.Limits ceiling, PublishedAiCatalog catalog,
                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
-                                        ExecutionResultStore results, ContextSnapshotStore snapshots, PublicTransactionRunner transactions, Scheduler scheduler, Clock clock) {
+                                        ExecutionResultStore results, ContextSnapshotStore snapshots, JdbcTransactionRunner transactions, Scheduler scheduler, Clock clock) {
         this.definitions = definitions.stream().collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, Function.identity()));
         this.structuredSchemas = definitions.stream().filter(definition -> definition.structuredOutput() != null)
                 .collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, definition -> new ActionOutputSchema(definition.structuredOutput().document())));

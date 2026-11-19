@@ -7,7 +7,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.pojo.workspace.ClosureOperation;
 import com.arte.core.pojo.workspace.ClosureWorkItem;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.ClosureWorkStore;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -36,7 +36,7 @@ public final class JdbcWorkspaceClosureStore implements ClosureWorkStore {
     private static final String WORK = "arte_platform_workspace_closure_work";
     private final JdbcTemplate jdbc;
     private final PlatformJson json;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
     /**
      * 封闭存储信封，不使用默认多态。
@@ -47,7 +47,7 @@ public final class JdbcWorkspaceClosureStore implements ClosureWorkStore {
         }
     }
 
-    public JdbcWorkspaceClosureStore(DataSource source, PublicTransactionRunner tx, PlatformJson json) {
+    public JdbcWorkspaceClosureStore(DataSource source, JdbcTransactionRunner tx, PlatformJson json) {
         this.jdbc = new JdbcTemplate(source);
         this.tx = tx;
         this.json = json;

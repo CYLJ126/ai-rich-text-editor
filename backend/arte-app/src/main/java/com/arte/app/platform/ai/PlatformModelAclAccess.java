@@ -23,7 +23,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -48,7 +48,7 @@ public final class PlatformModelAclAccess implements ModelAclAccess {
     private final ModelAclScopeStore scopes;
     private final ModelResourceStore models;
     private final IdentityProvider identity;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final AuthorizationService authorization;
     private final WorkspaceGovernanceLocks locks;
     private final Scheduler scheduler;
@@ -76,7 +76,7 @@ public final class PlatformModelAclAccess implements ModelAclAccess {
     }
 
     public PlatformModelAclAccess(ModelAclScopeStore scopes, ModelResourceStore models, IdentityProvider identity,
-                                  PublicTransactionRunner tx, AuthorizationService authorization, TenantStore tenants, WorkspaceStore workspaces,
+                                  JdbcTransactionRunner tx, AuthorizationService authorization, TenantStore tenants, WorkspaceStore workspaces,
                                   TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
                                   Scheduler scheduler, Clock clock) {
         this.scopes = scopes;

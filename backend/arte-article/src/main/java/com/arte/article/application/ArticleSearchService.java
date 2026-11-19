@@ -22,7 +22,7 @@ import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.time.Instant;
 import java.util.*;
@@ -51,25 +51,25 @@ public final class ArticleSearchService {
     private final ArticleDeliveryService deliveries;
     private final ArticleSearchStore search;
     private final AuthorizationService authorization;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ArticleSearchIndex index;
     private final ArticleFeedCursor cursors;
     private final ArticleSemanticSearchService semantic;
 
     public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
                                 ArticleSearchIndex index) {
         this(articles, deliveryRows, deliveries, search, authorization, tx, index, null);
     }
 
     public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
                                 ArticleSearchIndex index, String cursorKey) {
         this(articles, deliveryRows, deliveries, search, authorization, tx, index, cursorKey, null);
     }
 
     public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, PublicTransactionRunner tx,
+                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
                                 ArticleSearchIndex index, String cursorKey, ArticleSemanticSearchService semantic) {
         this.cursors = new ArticleFeedCursor(cursorKey);
         this.articles = articles;

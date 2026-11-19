@@ -1,7 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.service.platform.*;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import javax.sql.DataSource;
 
@@ -14,11 +14,11 @@ import javax.sql.DataSource;
 final class PlatformServiceTestFactory {
     private final PlatformMybatisConfiguration config = new PlatformMybatisConfiguration();
     private final PlatformMybatisSession session;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final PlatformJson json;
     private final WorkspaceCursorStore cursors;
 
-    PlatformServiceTestFactory(DataSource source, PublicTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {
+    PlatformServiceTestFactory(DataSource source, JdbcTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {
         this.tx = tx;
         this.json = json;
         this.cursors = cursors;

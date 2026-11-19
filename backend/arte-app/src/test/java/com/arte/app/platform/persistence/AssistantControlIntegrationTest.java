@@ -247,7 +247,7 @@ class AssistantControlIntegrationTest {
                 .withPropertyValues("arte.ai-new.enabled=true", "arte.platform.identity.enabled=true",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> fixture.source)
-                .withBean("platformTransactionRunner", PublicTransactionRunner.class, () -> fixture.tx)
+                .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)
                 .withBean(TenantStore.class, stores::tenants)
                 .withBean(WorkspaceStore.class, stores::workspaces)

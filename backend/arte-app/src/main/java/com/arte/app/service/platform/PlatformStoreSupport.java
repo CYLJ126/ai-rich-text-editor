@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -26,9 +26,9 @@ import java.util.function.Supplier;
  */
 abstract class PlatformStoreSupport<M extends BaseMapper<D>, D> extends ServiceImpl<M, D> {
 
-    protected final PublicTransactionRunner tx;
+    protected final JdbcTransactionRunner tx;
 
-    protected PlatformStoreSupport(M mapper, PublicTransactionRunner tx) {
+    protected PlatformStoreSupport(M mapper, JdbcTransactionRunner tx) {
         this.baseMapper = Objects.requireNonNull(mapper, "mapper");
         this.tx = Objects.requireNonNull(tx, "tx");
     }

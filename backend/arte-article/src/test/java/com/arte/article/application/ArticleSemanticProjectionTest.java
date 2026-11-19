@@ -14,7 +14,7 @@ import com.arte.article.spi.ArticleSemanticIndex.Passage;
 import com.arte.article.spi.ArticleSemanticIndex.SourceRange;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.Workspace;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +50,7 @@ class ArticleSemanticProjectionTest {
         var embedding = mock(ArticleEmbeddingPort.class);
         var index = mock(ArticleSemanticIndex.class);
         var workspaces = mock(WorkspaceStore.class);
-        var tx = mock(PublicTransactionRunner.class);
+        var tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(tx.required(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);

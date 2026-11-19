@@ -39,7 +39,7 @@ public class PlatformModelPublicationConfiguration {
 
     @Bean
     ModelPublicationStore modelPublicationStore(PlatformModelResourceMapper resources, PlatformModelPublicationMapper mapper,
-                                                @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json,
+                                                @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                                 NewAiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {
         if (!properties.enabled() || !"appDataSource".equals(properties.dataSourceBean()) || !management.enabled()) {
@@ -53,7 +53,7 @@ public class PlatformModelPublicationConfiguration {
     @Bean
     DefaultModelPublicationService modelPublicationService(ModelResourceStore models, ModelDraftStore drafts, ModelPublicationStore releases,
                                                            ModelConnectionTemplates templates, ReviewedModelPlanSource plans,
-                                                           @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                            IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                            TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                            PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
@@ -84,7 +84,7 @@ public class PlatformModelPublicationConfiguration {
                                                                       DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime,
                                                                       ModelPublicationStore releases, ModelResourceStore models,
                                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                                      @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                                       IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                                                       AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
@@ -96,7 +96,7 @@ public class PlatformModelPublicationConfiguration {
                                                                           ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                                                           ModelCredentialCipher cipher, DefaultModelPublicationService publications,
                                                                           ObjectProvider<DatabaseAiControlService> control, IdentityProvider identity,
-                                                                          @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                                           @Qualifier("platformWorkspaceClock") Clock clock) {
         return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), executions::getObject,

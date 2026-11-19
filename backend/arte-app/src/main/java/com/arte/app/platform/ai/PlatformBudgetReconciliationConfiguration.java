@@ -6,7 +6,7 @@ import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.spi.access.ResourceGrantStore;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -32,7 +32,7 @@ public class PlatformBudgetReconciliationConfiguration {
 
     @Bean
     PlatformBudgetAccountAccess budgetAccountAccess(@Qualifier("appDataSource") DataSource source, RbacIdentityProvider identities,
-                                                    @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                     TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
                                                     ResourceGrantStore grants, AuditSink audit, @Qualifier("newAiClock") Clock clock,

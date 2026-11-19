@@ -13,7 +13,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.core.StreamReadConstraints;
@@ -39,7 +39,7 @@ public class ArticleWritingController {
 
     private final ArticleWritingService service;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(256).maxNumberLength(128).build())
@@ -49,7 +49,7 @@ public class ArticleWritingController {
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
 
-    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, PublicTransactionRunner tx) {
+    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, JdbcTransactionRunner tx) {
         this.service = service;
         this.actors = actors;
         this.tx = tx;

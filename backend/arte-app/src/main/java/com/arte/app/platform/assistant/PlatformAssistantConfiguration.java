@@ -42,7 +42,7 @@ public class PlatformAssistantConfiguration {
 
     @Bean
     JdbcAssistantStore assistantStore(@Qualifier("appDataSource") DataSource source,
-                                  @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                  @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         return new JdbcAssistantStore(source, tx, json);
     }
 
@@ -52,7 +52,7 @@ public class PlatformAssistantConfiguration {
     }
 
     @Bean
-    AssistantManager assistantManager(AssistantStore store, @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+    AssistantManager assistantManager(AssistantStore store, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                       ResourceRegistrationService registration, IdentityProvider identity,
                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
@@ -66,7 +66,7 @@ public class PlatformAssistantConfiguration {
 
     @Bean
     PlatformAssistantExecutionAccess assistantExecutionAccess(JdbcAssistantStore store,
-                                                              @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                               @Qualifier("platformAuthorizationService") AuthorizationService authorization, IdentityProvider identity,
                                                               TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                               PreferenceStore preferences, PlatformPersistenceExecutor executor, ObjectProvider<MybatisPayloadPersistence> payloads,

@@ -7,7 +7,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -29,7 +29,7 @@ import java.time.Clock;
 public class PlatformToolManagementConfiguration {
     @Bean
     PlatformToolManagementAccess toolManagementAccess(RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource source,
-                                              @Qualifier("platformTransactionRunner") PublicTransactionRunner transactions,
+                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                               WorkspaceWriteGuard guard, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                               PlatformAiControlMapper configuration, PlatformJson json, NewAiProperties properties,
                                               @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,

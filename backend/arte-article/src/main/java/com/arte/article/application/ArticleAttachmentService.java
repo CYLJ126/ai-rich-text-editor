@@ -18,7 +18,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -102,19 +102,19 @@ public final class ArticleAttachmentService implements AutoCloseable {
     private final ArticleOrganizationCommands commands;
     private final ArticleResourceAccess descriptors;
     private final ResourceRegistrationService registration;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final ArticlePrivateObjectStore objectStore;
     private final ArticleDownloadPrefetch downloadPrefetch = new ArticleDownloadPrefetch();
 
     public ArticleAttachmentService(ArticleAttachmentStore store, ArticleJdbcStore articles, ArticleOrganizationCommands commands,
                                     ArticleResourceAccess descriptors, ResourceRegistrationService registration,
-                                    PublicTransactionRunner transactions) {
+                                    JdbcTransactionRunner transactions) {
         this(store, articles, commands, descriptors, registration, transactions, null);
     }
 
     public ArticleAttachmentService(ArticleAttachmentStore store, ArticleJdbcStore articles, ArticleOrganizationCommands commands,
                                     ArticleResourceAccess descriptors, ResourceRegistrationService registration,
-                                    PublicTransactionRunner transactions, ArticlePrivateObjectStore objectStore) {
+                                    JdbcTransactionRunner transactions, ArticlePrivateObjectStore objectStore) {
         this.objectStore = objectStore;
         this.store = store;
         this.articles = articles;

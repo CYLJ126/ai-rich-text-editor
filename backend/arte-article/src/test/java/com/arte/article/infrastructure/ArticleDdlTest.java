@@ -1,6 +1,6 @@
 package com.arte.article.infrastructure;
 
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -105,7 +105,7 @@ class ArticleDdlTest {
         jdbc.update(revision.replace("'{}'", "?"), "space-a", validDocument, "0".repeat(64), """
                 {"title":"中文","metadata":{"cover":"https://example.com/cover.png","summary":"卡片摘要"}}
                 """);
-        var articles = new ArticleJdbcStore(new ArticlePersistenceContext(source, mock(PublicTransactionRunner.class)));
+        var articles = new ArticleJdbcStore(new ArticlePersistenceContext(source, mock(JdbcTransactionRunner.class)));
         var head = articles.head("tenant", "doc-a", false).orElseThrow().view();
         var card = articles.withMetadata(List.of(head)).getFirst();
         assertEquals("https://example.com/cover.png", card.cover());

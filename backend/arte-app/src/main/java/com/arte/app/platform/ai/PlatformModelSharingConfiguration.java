@@ -32,7 +32,7 @@ public class PlatformModelSharingConfiguration {
 
     @Bean
     ModelSharingStore modelSharingStore(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper,
-                                        @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json,
+                                        @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                         NewAiProperties properties, Environment environment) {
         if (!environment.getProperty("arte.ai-new-model-publication.enabled", Boolean.class, false)) {
             throw new IllegalStateException("Tenant models require DATABASE and enabled model publication");
@@ -43,7 +43,7 @@ public class PlatformModelSharingConfiguration {
     @Bean
     DefaultModelSharingService modelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,
                                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                   @Qualifier("platformTransactionRunner") PublicTransactionRunner tx,
+                                                   @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                    IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                    TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                    PreferenceStore preferences, CommandReceiptStore receipts, PublicOutboxStore outbox,

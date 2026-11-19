@@ -10,7 +10,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.VerifiedScope;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.util.Optional;
 
@@ -28,14 +28,14 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 public final class ModelResourceAccessAdapter implements ResourceDescriptorProvider, DomainAccessConditionProvider {
 
     private final ModelResourceStore store;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private ModelSharingStore sharing;
 
     public void sharing(ModelSharingStore sharing) {
         this.sharing = sharing;
     }
 
-    public ModelResourceAccessAdapter(ModelResourceStore store, PublicTransactionRunner transactions) {
+    public ModelResourceAccessAdapter(ModelResourceStore store, JdbcTransactionRunner transactions) {
         this.store = store;
         this.transactions = transactions;
     }

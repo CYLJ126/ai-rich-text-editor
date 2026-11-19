@@ -12,7 +12,7 @@ import com.arte.article.infrastructure.ArticleSemanticStore.Work;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.spi.ArticleSemanticIndex.*;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
@@ -47,7 +47,7 @@ public final class ArticleSemanticProjection {
     private final ArticleSemanticStore store;
     private final ArticleJdbcStore articles;
     private final WorkspaceStore workspaces;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final Clock clock;
     private final Model model;
 
@@ -55,7 +55,7 @@ public final class ArticleSemanticProjection {
     }
 
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                     ArticleJdbcStore articles, WorkspaceStore workspaces, PublicTransactionRunner tx, Clock clock) {
+                                     ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock) {
         this.embedding = embedding;
         this.index = index;
         this.store = store;

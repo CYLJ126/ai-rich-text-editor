@@ -7,7 +7,7 @@ import com.arte.app.platform.persistence.mapper.PlatformModelAclScopeMapper;
 import com.arte.app.pojo.platform.PlatformModelAclScopeDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -28,7 +28,7 @@ public class ModelAclScopeStoreServiceImpl extends PlatformStoreSupport<Platform
     private final PlatformJson json;
 
     public ModelAclScopeStoreServiceImpl(@Qualifier("platformModelAclScopeMapper") PlatformModelAclScopeMapper mapper,
-                                         @Qualifier("platformTransactionRunner") PublicTransactionRunner tx, PlatformJson json) {
+                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;
     }

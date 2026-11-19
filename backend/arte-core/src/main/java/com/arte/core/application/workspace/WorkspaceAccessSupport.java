@@ -9,7 +9,7 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.*;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.*;
 
 import java.time.Clock;
@@ -39,13 +39,13 @@ public final class WorkspaceAccessSupport {
     private final PolicyStore policies;
     private final PreferenceStore preferences;
     private final Clock clock;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final WorkspaceGovernanceLocks locks;
     private final WorkspaceAccessFactsStore batchFacts;
 
     public WorkspaceAccessSupport(CurrentPrincipalResolver principals, TenantStore tenants, WorkspaceStore workspaces,
                                   TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PolicyStore policies,
-                                  PreferenceStore preferences, Clock clock, PublicTransactionRunner transactions,
+                                  PreferenceStore preferences, Clock clock, JdbcTransactionRunner transactions,
                                   WorkspaceAccessFactsStore batchFacts) {
         this.principals = Objects.requireNonNull(principals);
         this.tenants = Objects.requireNonNull(tenants);

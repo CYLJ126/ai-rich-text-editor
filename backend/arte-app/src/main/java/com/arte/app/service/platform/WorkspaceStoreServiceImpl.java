@@ -6,7 +6,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.pojo.workspace.WorkspaceCandidatePage;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -30,7 +30,7 @@ public class WorkspaceStoreServiceImpl extends PlatformStoreSupport<PlatformWork
 
     public WorkspaceStoreServiceImpl(
             @Qualifier("platformWorkspaceMapper") PlatformWorkspaceMapper mapper,
-            @Qualifier("platformTransactionRunner") PublicTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         super(mapper, tx);
     }
 

@@ -14,7 +14,7 @@ import com.arte.app.platform.ai.tool.ToolUsagePolicy;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -35,14 +35,14 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
     private final PlatformToolManagementAccess platform;
     private final RbacIdentityProvider identities;
     private final WorkspaceGovernanceLocks locks;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final ToolUsagePolicy tools;
     private final NewAiToolApprovalProperties properties;
     private final Scheduler scheduler;
     private final Clock clock;
 
     public PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
-                                      WorkspaceGovernanceLocks locks, PublicTransactionRunner transactions, ToolUsagePolicy tools,
+                                      WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
                                       NewAiToolApprovalProperties properties, Scheduler scheduler, Clock clock) {
         this.platform = platform;
         this.identities = identities;

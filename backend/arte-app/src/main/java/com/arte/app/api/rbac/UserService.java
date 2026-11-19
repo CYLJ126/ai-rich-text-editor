@@ -6,6 +6,7 @@ import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
+import reactor.core.publisher.Mono;
 
 import java.util.Collection;
 
@@ -21,7 +22,7 @@ public interface UserService extends IService<UserDto> {
 
     UserDto getUser(UserParam user);
 
-    Boolean deactivateUser(UserParam user);
+    Mono<Void> evictDeactivatedUser(String userName);
 
     UserDto getByName(String name);
 

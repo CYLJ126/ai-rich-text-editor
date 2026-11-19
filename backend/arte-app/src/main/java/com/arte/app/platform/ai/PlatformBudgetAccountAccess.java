@@ -24,7 +24,7 @@ import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.ResourceGrantStore;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -59,7 +59,7 @@ public final class PlatformBudgetAccountAccess implements BudgetReconciliationAc
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
     private final RbacIdentityProvider identities;
     private final RbacToolPermissionReader permissions;
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final WorkspaceGovernanceLocks locks;
     private final ObjectProvider<AuthorizationService> authorization;
     private final ResourceGrantStore grants;
@@ -68,7 +68,7 @@ public final class PlatformBudgetAccountAccess implements BudgetReconciliationAc
     private final Scheduler scheduler;
 
     public PlatformBudgetAccountAccess(DataSource source, RbacIdentityProvider identities, RbacToolPermissionReader permissions,
-                                       PublicTransactionRunner transactions, WorkspaceGovernanceLocks locks, ObjectProvider<AuthorizationService> authorization,
+                                       JdbcTransactionRunner transactions, WorkspaceGovernanceLocks locks, ObjectProvider<AuthorizationService> authorization,
                                        ResourceGrantStore grants, AuditSink audit, Clock clock, Scheduler scheduler) {
         this.jdbc = new JdbcTemplate(source);
         this.identities = identities;

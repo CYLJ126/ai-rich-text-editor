@@ -8,7 +8,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.util.List;
 import java.util.Objects;
@@ -25,18 +25,18 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
  */
 public final class DefaultWorkspaceWriteGuard implements WorkspaceWriteGuard {
 
-    private final PublicTransactionRunner transactions;
+    private final JdbcTransactionRunner transactions;
     private final CurrentPrincipalResolver principals;
     private final WorkspaceGovernanceLocks locks;
     private final AuthorizationService authorization;
     private final boolean resourceAclEnabled;
 
-    public DefaultWorkspaceWriteGuard(PublicTransactionRunner transactions, CurrentPrincipalResolver principals,
+    public DefaultWorkspaceWriteGuard(JdbcTransactionRunner transactions, CurrentPrincipalResolver principals,
                                       WorkspaceGovernanceLocks locks, AuthorizationService authorization) {
         this(transactions, principals, locks, authorization, false);
     }
 
-    public DefaultWorkspaceWriteGuard(PublicTransactionRunner transactions, CurrentPrincipalResolver principals,
+    public DefaultWorkspaceWriteGuard(JdbcTransactionRunner transactions, CurrentPrincipalResolver principals,
                                       WorkspaceGovernanceLocks locks, AuthorizationService authorization, boolean resourceAclEnabled) {
         this.transactions = Objects.requireNonNull(transactions);
         this.principals = Objects.requireNonNull(principals);

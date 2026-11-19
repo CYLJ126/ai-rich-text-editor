@@ -45,7 +45,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final ResourceRegistrationService registration;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final CommandReceiptStore receipts;
     private final PublicOutboxStore outbox;
@@ -61,7 +61,7 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox, audit, ids, clock, null);
@@ -69,7 +69,7 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
@@ -78,7 +78,7 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
@@ -88,7 +88,7 @@ public final class ArticleWritingService implements ArticleCommandService {
 
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, PublicTransactionRunner tx,
+                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
                                  IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleCanvasStore canvases) {

@@ -1150,6 +1150,20 @@ D5/D6 不允许例外。
 出口：5.4 的 SPI 行为与至少一条完整受权事务调用链通过真实 MySQL 的原子性、并发和提交验证；readOnly
 嵌套在申请第二连接前拒绝。其他链不能因局部通过被标记为全响应式。
 
+阶段记录（2026-11-19）
+
+- Spring Boot 原生装配单个 R2DBC MySQL 连接池、DatabaseClient 与 R2dbcTransactionManager。停用用户接口的数据库调用由 R2DBC
+  独立负责，在同一事务内锁定并复核操作者账号的主键、名称、创建时间和状态，再更新目标状态与审计字段。HTTP 成功在提交后返回，既有账号缓存也在提交后失效。
+- 其余独立账号、平台、文章与 AI 数据库调用继续使用过渡 JDBC 事务接口，由 R4 整条迁移。启动时校验两种访问方式指向同一个 MySQL 主机、端口和
+  arte 库。启动环境通过 ARTE_DB_R2DBC_URL 或 spring.r2dbc.url 提供连接，用户名和密码默认沿用同库 JDBC 配置。过渡期两种访问方式须使用同一会话时区。
+- 过渡期每进程的连接池默认上限为 JDBC 6 和 R2DBC 4，保持现有开发配置上限 10。ARTE_DB_JDBC_MAX_SIZE 与 ARTE_DB_R2DBC_MAX_SIZE
+  如需覆盖，合计纳入同一 MySQL 连接预算。R7 用目标混合负载决定发布上限。
+- 停用用户入口从 Spring Security Authentication 显式提取身份，SQL 审计直接绑定操作者，事务状态使用 Spring 响应式事务上下文。DbContextHolder
+  和动态路由已于 R1 删除。MyBatis 审计、RbacAuthorizationReads、同步配置快照与线程池复制身份的剩余 JDBC 调用随 R4 迁移。Servlet 认证过滤器、
+  PermissionCheckService、WebAspect、文章身份接入与 ExecutionContextFactory 的同步安全上下文使用随 R6 迁移。
+- R0 隔离 MySQL 8.4 上的 R2dbcMySqlIT 通过 8 例，验证 JDBC 登录时间戳与响应式复核一致、事务跨线程参与、资源随事务挂起与恢复、
+  拒绝不同工厂的现有事务、只读可重复快照及禁止写入、异常与标记回滚、取消与行锁、实际连接被关闭时无成功信号。另有 14 例包边界与装配回归通过。
+
 ### R3：Redisson 链路改造与问题修复
 
 - 迁移缓存契约及调用方，删除 Future.get/join 和同步命令。

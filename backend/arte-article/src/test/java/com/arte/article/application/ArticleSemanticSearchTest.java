@@ -23,7 +23,7 @@ import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -62,7 +62,7 @@ class ArticleSemanticSearchTest {
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -93,7 +93,7 @@ class ArticleSemanticSearchTest {
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -146,7 +146,7 @@ class ArticleSemanticSearchTest {
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -204,7 +204,7 @@ class ArticleSemanticSearchTest {
         ArticleSemanticIndex chunks = mock(ArticleSemanticIndex.class);
         ArticleSearchIndex metadata = mock(ArticleSearchIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
-        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -227,7 +227,7 @@ class ArticleSemanticSearchTest {
     void metadataOnlySearchUsesCurrentDataAndReadPermissionsWithoutAKeyword() {
         ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        PublicTransactionRunner tx = mock(PublicTransactionRunner.class);
+        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null);
         var filters = new Filters("作者", "folder-1", 0, 100, null, null, null, null, null, null);

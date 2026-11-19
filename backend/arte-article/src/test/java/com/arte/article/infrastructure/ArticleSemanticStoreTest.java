@@ -2,7 +2,7 @@ package com.arte.article.infrastructure;
 
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -27,7 +27,7 @@ class ArticleSemanticStoreTest {
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "");
         try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
             ScriptUtils.executeSqlScript(source.getConnection(), new ByteArrayResource(schema.getBytes(StandardCharsets.UTF_8)));
-            ArticleSemanticStore store = new ArticleSemanticStore(new ArticlePersistenceContext(source, mock(PublicTransactionRunner.class)));
+            ArticleSemanticStore store = new ArticleSemanticStore(new ArticlePersistenceContext(source, mock(JdbcTransactionRunner.class)));
             Target target = new Target(new Scope("tenant", "space"), "doc");
             String model = "a".repeat(64);
             Instant now = Instant.parse("2026-11-13T00:00:00Z");

@@ -29,7 +29,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -75,7 +75,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     private final ArticleWritingService writing;
     private final ArticleAiContextAdapter texts;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final ArticleAiExecutionContext contexts;
     private final PreparedActionService actions;
     private final ExecutionControl control;
@@ -104,7 +104,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
-                                  ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, PublicTransactionRunner tx,
+                                  ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
                                   ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
                                   NewAiProperties properties, Clock clock, boolean enabled) {
         this.records = records;

@@ -92,7 +92,8 @@ services:
       SERVER_SERVLET_CONTEXT_PATH: /arte
       SPRING_APPLICATION_NAME: AIRichTextEditor
       LOGGING_CONFIG: classpath:log4j2.xml
-      SPRING_DATASOURCE_DRUID_APP_URL: ${APP_DB_URL:-jdbc:mysql://mysql:3306/arte?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
+      SPRING_DATASOURCE_DRUID_APP_URL: ${APP_DB_URL:-jdbc:mysql://mysql:3306/arte?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
+      ARTE_DB_R2DBC_URL: ${ARTE_DB_R2DBC_URL:-r2dbc:mysql://mysql:3306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
       SPRING_DATASOURCE_DRUID_APP_USERNAME: ${MYSQL_USER:-arte}
       SPRING_DATASOURCE_DRUID_APP_PASSWORD: ${MYSQL_PASSWORD:-arte_mysql_2026}
       ELASTICSEARCH_URIS: http://elasticsearch:9200

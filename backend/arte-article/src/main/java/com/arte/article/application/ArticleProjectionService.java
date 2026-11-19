@@ -22,7 +22,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -52,19 +52,19 @@ public final class ArticleProjectionService {
     private final ArticleJdbcStore articles;
     private final ArticleDeliveryStore deliveries;
     private final ArticleOrganizationCommands commands;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
     private final WorkspaceStore workspaces;
     private final ArticleSearchIndex index;
     private final ArticleSemanticProjection semantic;
 
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
-                                    ArticleOrganizationCommands commands, PublicTransactionRunner tx, WorkspaceStore workspaces,
+                                    ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
                                     ArticleSearchIndex index) {
         this(store, articles, deliveries, commands, tx, workspaces, index, null);
     }
 
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
-                                    ArticleOrganizationCommands commands, PublicTransactionRunner tx, WorkspaceStore workspaces,
+                                    ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
                                     ArticleSearchIndex index, ArticleSemanticProjection semantic) {
         this.store = store;
         this.articles = articles;

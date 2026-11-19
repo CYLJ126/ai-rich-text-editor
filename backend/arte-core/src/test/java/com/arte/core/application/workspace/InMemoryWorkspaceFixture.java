@@ -97,7 +97,7 @@ final class InMemoryWorkspaceFixture {
         }
     };
 
-    final PublicTransactionRunner transactions = new PublicTransactionRunner() {
+    final JdbcTransactionRunner transactions = new JdbcTransactionRunner() {
         public boolean isTransactionActive() {
             return depth.get() > 0;
         }

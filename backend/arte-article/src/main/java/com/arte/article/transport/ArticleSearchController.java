@@ -11,7 +11,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -31,10 +31,10 @@ public class ArticleSearchController {
     private final ArticleSearchService search;
     private final ArticleProjectionService projection;
     private final ArticleActorResolver actors;
-    private final PublicTransactionRunner tx;
+    private final JdbcTransactionRunner tx;
 
     public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                   ArticleActorResolver actors, PublicTransactionRunner tx) {
+                                   ArticleActorResolver actors, JdbcTransactionRunner tx) {
         this.search = search;
         this.projection = projection;
         this.actors = actors;
