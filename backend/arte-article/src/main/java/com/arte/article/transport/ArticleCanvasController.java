@@ -55,7 +55,7 @@ public class ArticleCanvasController {
 
     @PostMapping("/drafts/save")
     public Mono<ResultContext<?>> saveDraft(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody SaveDraft input) {
-        if ("whiteboard".equals(input.data().canvasType())) {
+        if (service.handwritingEnabled() && ArticleCanvasService.draftUsesAttachments(input.data())) {
             return Mono.just(ResultContext.success(service.saveDraft(actors.currentActor(), meta(key), input)));
         }
         return revisions.saveCanvasDraft(authentication, meta(key), input).map(ResultContext::success);

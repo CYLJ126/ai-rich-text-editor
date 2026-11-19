@@ -262,13 +262,9 @@ public final class ArticleCanvasService {
 
     public CommandReceipt<DraftReceipt> saveDraft(TrustedActor actor, CommandMeta meta, SaveDraft original) {
         requireType(original.data());
-        ArticleCanvasSource.validate(original.data());
-        Source originalData = original.data();
-        String canonical = "whiteboard".equals(originalData.canvasType()) ? ArticleWhiteboardSource.canonical(originalData.source()) : originalData.source();
-        Source data = new Source(originalData.canvasType(), originalData.title(), canonical,
-                ArticleAnchors.digest(canonical.getBytes(StandardCharsets.UTF_8)), originalData.coverPage());
-        SaveDraft input = new SaveDraft(original.scope(), original.articleId(), original.branch(), original.targetNode(),
-                original.editorInstance(), original.canvasDraftId(), original.canvasDraftVersion(), data);
+        SaveDraft input = canonicalDraft(original);
+        Source data = input.data();
+        String canonical = data.source().equals(original.data().source()) ? null : data.source();
         var pages = ArticleCanvasSource.validate(input.data());
         Target target = input.target();
         return commands.execute(actor, target.scope(), meta, SAVE_DRAFT, ArticleCanvas.DRAFT_RESULT, DraftReceipt.class, draftDigestFields(input),
@@ -294,7 +290,7 @@ public final class ArticleCanvasService {
                             checkPosition(ArticleCanvasDocument.parse(branchDraft.document()), input.targetNode(), draft.targetPathDigest());
                         }
                         if (draft.source().equals(input.data())) {
-                            return new Result<>(new DraftReceipt(id, input.canvasDraftVersion(), data.sourceDigest(), now, canonical.equals(originalData.source()) ? null : canonical), input.canvasDraftVersion());
+                            return new Result<>(new DraftReceipt(id, input.canvasDraftVersion(), data.sourceDigest(), now, canonical), input.canvasDraftVersion());
                         }
                         if (!store.updateDraft(id, input.canvasDraftVersion(), input.data(), pages, now)) {
                             throw new ArticleFailure(DRAFT_CONFLICT);
@@ -304,8 +300,26 @@ public final class ArticleCanvasService {
                     if ("whiteboard".equals(data.canvasType()) && attachments != null) {
                         attachments.bindCanvas(actor, target, "CANVAS_DRAFT", id, next, data.source(), target);
                     }
-                    return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now, canonical.equals(originalData.source()) ? null : canonical), next);
+                    return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now, canonical), next);
                 });
+    }
+
+    /** 归一化白板源数据，正文和附件引用继续由业务事务校验。 */
+    public static SaveDraft canonicalDraft(SaveDraft original) {
+        var source = original.data();
+        ArticleCanvasSource.validate(source);
+        if (!"whiteboard".equals(source.canvasType())) return original;
+        String canonical = ArticleWhiteboardSource.canonical(source.source());
+        var data = new Source(source.canvasType(), source.title(), canonical,
+                ArticleAnchors.digest(canonical.getBytes(StandardCharsets.UTF_8)), source.coverPage());
+        return new SaveDraft(original.scope(), original.articleId(), original.branch(), original.targetNode(), original.editorInstance(),
+                original.canvasDraftId(), original.canvasDraftVersion(), data);
+    }
+
+    public static boolean draftUsesAttachments(Source source) {
+        if (!"whiteboard".equals(source.canvasType())) return false;
+        ArticleCanvasSource.validate(source);
+        return !ArticleWhiteboardSource.validate(source.source()).isEmpty();
     }
 
     /** 画布草稿的幂等摘要沿用固定字段和 JSON 编码。 */

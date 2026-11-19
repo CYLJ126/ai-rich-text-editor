@@ -694,7 +694,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
-                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true);
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-create-article-tenant", RUN + "-create-article-space");
@@ -794,7 +794,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
-                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true);
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-checkpoint-tenant", RUN + "-checkpoint-space");
@@ -1031,11 +1031,35 @@ class R2dbcMySqlIT {
             assertEquals(2L, revisions.saveCanvasDraft(auth, changeMeta, change).block(DEADLINE).value().canvasDraftVersion());
             assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> revisions.saveCanvasDraft(auth, new CommandMeta(RUN + "-canvas-stale", RUN), change).block(DEADLINE)).code());
+            String whiteboard = """
+                    { "format": "arte-whiteboard-v1",
+                      "scene": { "type": "excalidraw", "elements": [], "appState": { "viewBackgroundColor": "#ffffff" } },
+                      "assets": [] }
+                    """;
+            var whiteboardSource = new com.arte.article.contract.ArticleCanvas.Source("whiteboard", "白板", whiteboard,
+                    CanonicalJson.sha256(whiteboard), 1);
+            var whiteboardInput = new com.arte.article.contract.ArticleCanvas.SaveDraft(scope, article, branch, position,
+                    "whiteboard-editor", null, 0, whiteboardSource);
+            var whiteboardDraft = revisions.saveCanvasDraft(auth, new CommandMeta(RUN + "-whiteboard-draft", RUN), whiteboardInput).block(DEADLINE).value();
+            assertNotNull(whiteboardDraft.canonicalSource());
+            assertEquals(CanonicalJson.sha256(whiteboardDraft.canonicalSource()), whiteboardDraft.sourceDigest());
+            scopeSql(scope, """
+                    INSERT INTO arte_article_attachment_link (tenant_id, workspace_id, article_id, attachment_id, reference_kind,
+                        reference_id, reference_version, node_id)
+                    VALUES (:tenant, :workspace, :article, :attachment, 'CANVAS_DRAFT', :id, 1, 'old-asset')
+                    """).bind("article", article).bind("attachment", attachment).bind("id", whiteboardDraft.canvasDraftId()).then().block(DEADLINE);
+            var clearAssets = new com.arte.article.contract.ArticleCanvas.SaveDraft(scope, article, branch, position, "whiteboard-editor",
+                    whiteboardDraft.canvasDraftId(), 1, new com.arte.article.contract.ArticleCanvas.Source("whiteboard", "清空素材", whiteboard,
+                            whiteboardSource.sourceDigest(), 1));
+            assertEquals(2L, revisions.saveCanvasDraft(auth, new CommandMeta(RUN + "-whiteboard-clear", RUN), clearAssets)
+                    .block(DEADLINE).value().canvasDraftVersion());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_DRAFT' AND reference_id = :id")
+                    .bind("id", whiteboardDraft.canvasDraftId()).mapValue(Long.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(14L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(16L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(5L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(4L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
