@@ -41,6 +41,7 @@ import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
@@ -52,6 +53,7 @@ import com.arte.core.enums.workspace.JoinOutcomeEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
+import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
 import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
@@ -1387,6 +1389,93 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void memberRoleChangesPreserveGenerationsAndEnforceCurrentGovernance() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var clock = Clock.systemUTC();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock,
+                DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var service = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var targetAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String target = transactions.required(() -> identity.requireCurrentActor(targetAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-role-tenant", RUN + "-role-space");
+        String tenantMember = RUN + "-target-tm";
+        String spaceMember = RUN + "-target-wm";
+        var tenantMeta = new CommandMeta(RUN + "-change-tenant-role", RUN);
+        var spaceMeta = new CommandMeta(RUN + "-change-space-role", RUN);
+        var promote = new TenantCommands.ChangeTenantMemberRole(tenantMeta, scope.tenantId(), tenantMember, 4, 0, TenantRoleEnum.ADMIN);
+        var upgrade = new ChangeMemberRole(spaceMeta, scope, spaceMember, 6, 0, WorkspaceRoleEnum.MEMBER);
+        try {
+            seedRenameWorkspace(scope, subject, json).then(db.sql("""
+                    INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                    VALUES (:id, :tenant, :subject, 2, 0, 2, 4)
+                    """).bind("id", tenantMember).bind("tenant", scope.tenantId()).bind("subject", target).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                                workspace_created_at, role, state, generation, version)
+                            SELECT :id, tenant_id, id, :subject, :digest, created_at, 3, 0, 3, 6 FROM arte_platform_workspace
+                            WHERE tenant_id = :tenant AND id = :workspace
+                            """).bind("id", spaceMember).bind("subject", target).bind("digest", ContentDigests.sha256(target)).then())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.changeTenantRole(auth,
+                    new TenantCommands.ChangeTenantMemberRole(tenantMeta, scope.tenantId(), tenantMember, 4, 0, TenantRoleEnum.GUEST))
+                    .block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> service.changeTenantRole(auth,
+                    new TenantCommands.ChangeTenantMemberRole(tenantMeta, scope.tenantId(), tenantMember, 4, 1, TenantRoleEnum.ADMIN))
+                    .block(DEADLINE)).getCode());
+            var organization = service.changeTenantRole(auth, promote).block(DEADLINE);
+            assertEquals(TenantRoleEnum.ADMIN, organization.value().role());
+            assertEquals(5L, organization.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changeTenantRole(auth, promote).block(DEADLINE).delivery());
+            assertEquals("rollback role update", assertThrows(IllegalStateException.class,
+                    () -> transactions.required(() -> service.changeWorkspaceRole(auth, upgrade)
+                            .then(Mono.error(new IllegalStateException("rollback role update")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var workspace = service.changeWorkspaceRole(auth, upgrade).block(DEADLINE);
+            assertEquals(WorkspaceRoleEnum.MEMBER, workspace.value().role());
+            assertEquals(7L, workspace.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changeWorkspaceRole(auth, upgrade).block(DEADLINE).delivery());
+            assertEquals(2L, db.sql("SELECT generation FROM arte_platform_tenant_member WHERE id = :id")
+                    .bind("id", tenantMember).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(3L, db.sql("SELECT generation FROM arte_platform_workspace_member WHERE id = :id")
+                    .bind("id", spaceMember).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("SELECT auth_epoch FROM arte_platform_tenant WHERE id = :tenant")
+                    .bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(5L, scopeSql(scope, "SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('tenant:member:role','workspace:member:role')
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET role = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
+                    """).bind("subject", subject).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.changeWorkspaceRole(auth,
+                    new ChangeMemberRole(new CommandMeta(RUN + "-role-admin", RUN), scope, spaceMember, 7, 1, WorkspaceRoleEnum.ADMIN))
+                    .block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_platform_workspace_member SET version = 8 WHERE id = :id").bind("id", spaceMember).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.changeWorkspaceRole(auth, upgrade).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject)
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

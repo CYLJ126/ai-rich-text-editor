@@ -11,6 +11,7 @@ import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
@@ -121,6 +122,19 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             when(accepts.acceptWorkspace(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.accept(actor, call.getArgument(1))));
             return accepts;
+        }
+
+        @Bean
+        R2dbcMembershipManagementService membershipManagementFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                                                                     DefaultMembershipGovernanceService members) {
+            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var management = mock(R2dbcMembershipManagementService.class);
+            when(management.changeTenantRole(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.changeMemberRole(actor,
+                            call.<com.arte.core.pojo.workspace.TenantCommands.ChangeTenantMemberRole>getArgument(1))));
+            when(management.changeWorkspaceRole(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.changeRole(actor, call.getArgument(1))));
+            return management;
         }
 
         @Bean

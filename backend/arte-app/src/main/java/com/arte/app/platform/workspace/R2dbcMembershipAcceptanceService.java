@@ -128,7 +128,7 @@ public final class R2dbcMembershipAcceptanceService {
                                             String operation = ids.nextId();
                                             var joined = already ? Mono.just(old) : joinTenant(tenantId, principal.subjectId(), TenantRoleEnum.MEMBER, old, meta);
                                             return joined.flatMap(result -> writes.updateInvitation(row, InvitationStateEnum.ACCEPTED, result.id(), meta)
-                                                    .then(already ? Mono.empty() : bump(tenant, meta))
+                                                    .then(already ? Mono.empty() : writes.bump(tenant, meta))
                                                     .then(finish(identity, digest, meta, operation, accepted, row.id(), TENANT_JOIN,
                                                             new TenantJoinResult(outcome(already), tenantId, tenantView(result)), result.version())));
                                         });
@@ -166,7 +166,7 @@ public final class R2dbcMembershipAcceptanceService {
                                 var oldTenant = locked.tenantMember().orElse(null);
                                 var joinParent = active(oldTenant) ? Mono.<Void>empty()
                                         : joinTenant(scope.tenantId(), principal.subjectId(), TenantRoleEnum.GUEST, oldTenant, meta)
-                                                .then(bump(locked.tenant(), meta));
+                                                .then(writes.bump(locked.tenant(), meta));
                                 return joinParent.then(access.lockWorkspaceMember(scope, principal.subjectId()).singleOptional())
                                         .flatMap(member -> {
                                             var old = member.orElse(null);
@@ -174,7 +174,7 @@ public final class R2dbcMembershipAcceptanceService {
                                             var joined = already ? Mono.just(old) : joinWorkspace(locked.workspace(), principal.subjectId(),
                                                     WorkspaceRoleEnum.fromValue(row.role()), old, meta);
                                             return joined.flatMap(result -> writes.updateInvitation(row, InvitationStateEnum.ACCEPTED, result.id(), meta)
-                                                    .then(already ? Mono.empty() : bump(locked.workspace(), meta))
+                                                    .then(already ? Mono.empty() : writes.bump(locked.workspace(), meta))
                                                     .then(finish(identity, digest, meta, operation, accepted, row.id(), WORKSPACE_JOIN,
                                                             new JoinResult(outcome(already), scope, workspaceView(result)), result.version())));
                                         });
@@ -254,24 +254,6 @@ public final class R2dbcMembershipAcceptanceService {
                 """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", subject).bind("id", next.id())
                 .bind("role", role.getValue()).bind("generation", next.generation()).bind("version", next.version()).bind("expected", old.version());
         return writeOne(update, meta).thenReturn(next);
-    }
-
-    private Mono<Void> bump(Tenant tenant, CommandMeta meta) {
-        return writeOne(database.sql("""
-                UPDATE arte_platform_tenant SET version = :version, auth_epoch = :epoch, updated_at = :time
-                WHERE id = :tenant AND version = :expected
-                """).bind("tenant", tenant.id()).bind("version", Math.incrementExact(tenant.version())).bind("epoch", Math.incrementExact(tenant.authEpoch()))
-                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, tenant.updatedAt()))).bind("expected", tenant.version()), meta);
-    }
-
-    private Mono<Void> bump(Workspace workspace, CommandMeta meta) {
-        var scope = workspace.scope();
-        return writeOne(database.sql("""
-                UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
-                WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
-                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("version", Math.incrementExact(workspace.version()))
-                .bind("epoch", Math.incrementExact(workspace.authEpoch())).bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
-                .bind("expected", workspace.version()), meta);
     }
 
     private <T> Mono<CommandReceipt<T>> finish(CommandIdentity identity, String digest, CommandMeta meta, String operation, Instant accepted,

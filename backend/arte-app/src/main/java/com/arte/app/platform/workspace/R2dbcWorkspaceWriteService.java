@@ -483,6 +483,24 @@ public final class R2dbcWorkspaceWriteService {
                 PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class)), row.get("version", Long.class))).one();
     }
 
+    Mono<Void> bump(Tenant tenant, CommandMeta meta) {
+        return writeOne(database.sql("""
+                UPDATE arte_platform_tenant SET version = :version, auth_epoch = :epoch, updated_at = :time
+                WHERE id = :tenant AND version = :expected
+                """).bind("tenant", tenant.id()).bind("version", Math.incrementExact(tenant.version())).bind("epoch", Math.incrementExact(tenant.authEpoch()))
+                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, tenant.updatedAt()))).bind("expected", tenant.version()), meta);
+    }
+
+    Mono<Void> bump(Workspace workspace, CommandMeta meta) {
+        var scope = workspace.scope();
+        return writeOne(database.sql("""
+                UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
+                WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
+                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("version", Math.incrementExact(workspace.version()))
+                .bind("epoch", Math.incrementExact(workspace.authEpoch())).bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
+                .bind("expected", workspace.version()), meta);
+    }
+
     private static PlatformException missingInvitation() {
         return new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "membership");
     }

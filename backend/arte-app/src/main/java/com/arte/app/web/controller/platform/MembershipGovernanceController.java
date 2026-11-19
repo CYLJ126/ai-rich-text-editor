@@ -4,6 +4,7 @@ import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
@@ -61,12 +62,13 @@ public class MembershipGovernanceController {
     private final TenantInvitationStore tenantInvitations;
     private final R2dbcWorkspaceWriteService workspaceWrites;
     private final R2dbcMembershipAcceptanceService membershipAcceptance;
+    private final R2dbcMembershipManagementService membershipManagement;
 
     public MembershipGovernanceController(DefaultMembershipGovernanceService service, RbacIdentityProvider identities,
                                           PlatformPersistenceExecutor persistence, TenantStore tenants, WorkspaceStore workspaces,
                                           InvitationStore invitations,
                                           TenantInvitationStore tenantInvitations, R2dbcWorkspaceWriteService workspaceWrites,
-                                          R2dbcMembershipAcceptanceService membershipAcceptance) {
+                                          R2dbcMembershipAcceptanceService membershipAcceptance, R2dbcMembershipManagementService membershipManagement) {
         this.service = service;
         this.executor = new PlatformAuthenticatedExecutor(identities, persistence);
         this.identities = identities;
@@ -76,6 +78,7 @@ public class MembershipGovernanceController {
         this.tenantInvitations = tenantInvitations;
         this.workspaceWrites = workspaceWrites;
         this.membershipAcceptance = membershipAcceptance;
+        this.membershipManagement = membershipManagement;
     }
 
     public record Target(@NotBlank @Size(max = 256) String tenantId, Scope scope) implements StrictPlatformRequest {
@@ -364,7 +367,7 @@ public class MembershipGovernanceController {
         TenantCommands.ChangeTenantMemberRole command = new TenantCommands.ChangeTenantMemberRole(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedTenantVersion(), TenantRoleEnum.values()[request.role()]);
-        return call(auth, locale, actor -> service.changeMemberRole(actor, command));
+        return membershipManagement.changeTenantRole(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/changeWorkspaceMemberRole")
@@ -373,7 +376,7 @@ public class MembershipGovernanceController {
         WorkspaceCommands.ChangeMemberRole command = new WorkspaceCommands.ChangeMemberRole(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedWorkspaceVersion(), WorkspaceRoleEnum.values()[request.role()]);
-        return call(auth, locale, actor -> service.changeRole(actor, command));
+        return membershipManagement.changeWorkspaceRole(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/removeTenantMember")
