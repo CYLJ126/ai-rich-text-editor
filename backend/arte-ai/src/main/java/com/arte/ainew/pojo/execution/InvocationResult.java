@@ -17,6 +17,24 @@ import java.util.Objects;
  */
 public sealed interface InvocationResult extends Serializable permits InvocationResult.Generation,
         InvocationResult.Embedding, InvocationResult.Tool, InvocationResult.Media, InvocationResult.RemoteApplication {
+    default String storedType() {
+        return switch (this) {
+            case Generation ignored -> "model-result";
+            case Embedding ignored -> "embedding-result";
+            case Tool ignored -> "tool-result";
+            case Media ignored -> "media-result";
+            case RemoteApplication ignored -> "remote-application-result";
+        };
+    }
+
+    default boolean storedPartial() {
+        return switch (this) {
+            case Generation generation -> !generation.value().complete();
+            case Tool tool -> tool.value().outcome() != ToolResult.Outcome.SUCCEEDED;
+            default -> false;
+        };
+    }
+
     record Generation(ModelResult value) implements InvocationResult {
         public Generation {
             Objects.requireNonNull(value, "value");

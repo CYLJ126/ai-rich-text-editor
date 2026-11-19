@@ -9,7 +9,6 @@ import com.arte.ainew.persistence.mybatis.mapper.SystemMapper;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.pojo.tool.ToolResult;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
@@ -170,7 +169,7 @@ public final class MybatisPayloadPersistence implements ContextSnapshotStore, Ex
             ContractChecks.require(encoded.getBytes(StandardCharsets.UTF_8).length <= invocation.request().options().maxOutputBytes(),
                     "Result exceeds invocation byte limit");
             var digest = CanonicalJson.sha256(encoded);
-            var reference = new ResultRef(id, type(result), 1, digest, partial(result));
+            var reference = new ResultRef(id, result.storedType(), 1, digest, result.storedPartial());
             var existing = payloadMapper.result(id);
             if (existing != null) {
                 integrity(existing);
@@ -253,7 +252,7 @@ public final class MybatisPayloadPersistence implements ContextSnapshotStore, Ex
         if (!reference.equals(reference(reference.resultId(), row)))
             throw new IllegalStateException("Result reference mismatch");
         var value = executionRecordCodec.decode(row.workspaceSnapshot(), InvocationResult.class);
-        if (!type(value).equals(reference.resultType()) || partial(value) != reference.partial())
+        if (!value.storedType().equals(reference.resultType()) || value.storedPartial() != reference.partial())
             throw new IllegalStateException("Result type or completeness mismatch");
         return value;
     }
@@ -262,21 +261,4 @@ public final class MybatisPayloadPersistence implements ContextSnapshotStore, Ex
         return new ResultRef(id, row.resultType(), row.schemaVersion(), row.payloadDigest(), row.partial() == 1);
     }
 
-    private static String type(InvocationResult value) {
-        return switch (value) {
-            case InvocationResult.Generation ignored -> "model-result";
-            case InvocationResult.Embedding ignored -> "embedding-result";
-            case InvocationResult.Tool ignored -> "tool-result";
-            case InvocationResult.Media ignored -> "media-result";
-            case InvocationResult.RemoteApplication ignored -> "remote-application-result";
-        };
-    }
-
-    private static boolean partial(InvocationResult value) {
-        return switch (value) {
-            case InvocationResult.Generation generation -> !generation.value().complete();
-            case InvocationResult.Tool tool -> tool.value().outcome() != ToolResult.Outcome.SUCCEEDED;
-            default -> false;
-        };
-    }
 }

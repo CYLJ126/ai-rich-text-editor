@@ -86,6 +86,7 @@ import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
 import com.arte.app.platform.ai.AiControlData;
@@ -1732,6 +1733,7 @@ class R2dbcMySqlIT {
         var completions = new R2dbcGenerationCompletionStore(db, transactions, codec, budget, attempts, outbox);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var results = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reactiveResults = new R2dbcExecutionResultStore(db, transactions, codec, budget);
         var owner = new ExecutionOwner(RUN + "-complete-tenant", RUN + "-complete-space", RUN + "-complete-user");
         String execution = RUN + "-complete-" + path;
         String executionKey = CanonicalJson.key(execution);
@@ -1788,7 +1790,27 @@ class R2dbcMySqlIT {
                 var model = new ModelResult(execution + "-result", new ModelResult.ModelIdentity("deepseek", "fixture-model", null),
                         List.of(new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("fixture output")), List.of(), null)),
                         success ? ModelResult.FinishReason.STOP : ModelResult.FinishReason.LENGTH, success, null, Usage.unknown(), List.of());
-                ref = results.put(owner, execution, attemptId, "generation-result", new InvocationResult.Generation(model)).block(DEADLINE).value();
+                var value = new InvocationResult.Generation(model);
+                var reactiveWrite = reactiveResults.put(owner, execution, attemptId, "generation-result", value);
+                if (success) {
+                    assertEquals("rollback result bytes", assertThrows(IllegalStateException.class, () -> transactions.required(() -> reactiveWrite
+                            .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                            .then(Mono.error(new IllegalStateException("rollback result bytes")))).block(DEADLINE)).getMessage());
+                    assertNull(reactiveResults.staged(owner, execution, attemptId, "generation-result").block(DEADLINE));
+                    ref = reactiveWrite.block(DEADLINE).value();
+                    assertEquals(StoreOutcome.Code.REPLAYED, results.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).code());
+                    assertEquals(value, results.find(owner, execution, ref).block(DEADLINE));
+                } else {
+                    ref = results.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).value();
+                    assertEquals(StoreOutcome.Code.REPLAYED, reactiveWrite.block(DEADLINE).code());
+                }
+                assertEquals(value, reactiveResults.staged(owner, execution, attemptId, "generation-result").block(DEADLINE).result());
+                assertEquals(Map.of(execution, value), reactiveResults.findAll(owner, Map.of(execution, ref)).block(DEADLINE));
+                var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
+                assertNull(reactiveResults.find(other, execution, ref).block(DEADLINE));
+                assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, reactiveResults.put(owner, execution, attemptId, "generation-result",
+                        new InvocationResult.Generation(new ModelResult(execution + "-changed", model.model(), model.outputs(),
+                                model.finishReason(), model.complete(), null, model.usage(), List.of()))).block(DEADLINE).code());
             }
             var terminal = new ExecutionPayload.Terminal(state, ref, error);
             var completeBefore = before ? new ExecutionCommands.CompleteBeforeAttempt(new ExecutionCommands.Version(owner, execution, invocation.version()),
@@ -1826,6 +1848,8 @@ class R2dbcMySqlIT {
             Flux.fromIterable(List.of("arte_ai_result", "arte_ai_outbox", "arte_ai_event", "arte_ai_operation", "arte_ai_attempt"))
                     .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE invocation_key = :id").bind("id", executionKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", executionKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id")
+                            .bind("id", CanonicalJson.key("result-payload", CanonicalJson.key(ownerKey, execution, attemptId, "generation-result"))).then())
                     .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
@@ -2866,6 +2890,7 @@ class R2dbcMySqlIT {
         var reviews = new StaticListableBeanFactory(Map.of("reviewStorage", reviewStorage)).getBeanProvider(R2dbcToolOutcomeRegistration.class);
         var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, reviews);
         var noResult = new R2dbcExecutionRecoveryStore(db, transactions, budgets, outbox, codec, reviews);
+        var resultStore = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
         var owner = new ExecutionOwner(RUN + "-tool-recovery-tenant", RUN + "-tool-recovery-space", RUN + "-tool-recovery-subject");
         String executionId = RUN + "-stored-tool-execution";
         String attemptId = RUN + "-stored-tool-attempt";
@@ -2904,7 +2929,7 @@ class R2dbcMySqlIT {
                 uncertain ? ToolResult.Outcome.UNKNOWN : ToolResult.Outcome.SUCCEEDED,
                 uncertain ? null : new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.ONE))),
                 List.of(), List.of(), uncertain ? ExecutionError.SideEffect.POSSIBLE : ExecutionError.SideEffect.NONE, error));
-        String result = codec.encode(saved);
+        String result = CanonicalJson.normalize(codec.encode(saved));
         var ref = new ResultRef(resultId, "tool-result", 1, CanonicalJson.sha256(result), uncertain);
         var claim = new OutboxMessage(claimId, executionId, owner, OutboxMessage.Kind.DISPATCH, 0,
                 RUN + "-recovery-worker", 4, now.plusSeconds(600));
@@ -2941,6 +2966,9 @@ class R2dbcMySqlIT {
                             .bind("attempt", CanonicalJson.key(attemptId)).bind("operation", CanonicalJson.key("tool-result"))
                             .bind("partial", uncertain ? 1 : 0).bind("digest", ref.contentDigest()).bind("snapshot", result).then()).block(DEADLINE);
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, noResult.stopExpired(command.invocation()).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, resultStore.put(owner, executionId, attemptId, "new-tool-result", saved).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, resultStore.put(owner, executionId, attemptId, "tool-result", saved).block(DEADLINE).code());
+            assertEquals(saved, resultStore.find(owner, executionId, ref).block(DEADLINE));
             var stale = new OutboxMessage(claimId, executionId, owner, claim.kind(), 0, claim.workerId(), 3, claim.leaseExpiresAt());
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
                     command.invocation(), stale, command.terminal())).block(DEADLINE).code());
@@ -2986,6 +3014,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_tool_outcome_check WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_execution_snapshot WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_result WHERE id_key = :id").bind("id", resultId).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("result-payload", resultId)).then())
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
