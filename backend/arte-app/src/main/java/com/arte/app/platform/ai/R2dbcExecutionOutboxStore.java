@@ -236,7 +236,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .then(executions.releaseConversationOccupancy(completed));
     }
 
-    private static boolean safelyRejected(Attempt attempt) {
+    static boolean safelyRejected(Attempt attempt) {
         return (attempt.state() == Attempt.State.FAILED || attempt.state() == Attempt.State.INTERRUPTED
                 || attempt.state() == Attempt.State.CANCELLED || attempt.state() == Attempt.State.TIMED_OUT)
                 && attempt.error() != null && attempt.error().certainty() == ExecutionError.Certainty.KNOWN

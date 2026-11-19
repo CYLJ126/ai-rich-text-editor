@@ -17,6 +17,7 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
@@ -25,6 +26,7 @@ import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
@@ -44,6 +46,7 @@ import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.generation.ToolCall;
 import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelAccessProof;
@@ -89,6 +92,7 @@ import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl;
 import com.arte.app.platform.ai.R2dbcModelDispatchEligibility;
 import com.arte.app.platform.ai.R2dbcGenerationDispatchAuthorization;
+import com.arte.app.platform.ai.R2dbcGenerationCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
@@ -1714,6 +1718,116 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("context-payload", key)).then())
                     .block(DEADLINE);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"before", "unknown", "partial", "success"})
+    void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
+        var codec = new JacksonExecutionRecordCodec();
+        var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var props = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
+        var completions = new R2dbcGenerationCompletionStore(db, transactions, codec, budget, attempts, outbox);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var results = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-complete-tenant", RUN + "-complete-space", RUN + "-complete-user");
+        String execution = RUN + "-complete-" + path;
+        String executionKey = CanonicalJson.key(execution);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        boolean before = path.equals("before");
+        boolean success = path.equals("success");
+        boolean partial = path.equals("partial");
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                now.plusSeconds(600), null, null, RUN, RUN + "-complete-key");
+        var user = new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("terminal evidence")), List.of(), null);
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                CapabilityDescriptor.Kind.GENERATION, new GenerationRequest(List.of(user), new GenerationOptions(64, null, null, List.of()),
+                List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(actor.deadline(), 2, 4096, 0, 0), actor);
+        String attemptId = execution + "-attempt";
+        String previous = execution + "-old";
+        var conversation = new Conversation(execution + "-conversation", owner, "terminal fixture", 4L, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var turn = new Turn(execution + "-turn", conversation.conversationId(), 1, null, null, user,
+                success ? List.of(previous, execution) : List.of(execution), success ? previous : execution, 2, now, now);
+        String conversationKey = CanonicalJson.key(conversation.conversationId());
+        String turnKey = CanonicalJson.key(turn.turnId());
+        var invocation = new Invocation(request, "a".repeat(64), new Invocation.ConversationLink(conversation.conversationId(), conversation.version(), turn.turnId()),
+                execution + "-input", success ? previous : null, before ? Invocation.State.ACCEPTED : Invocation.State.RUNNING, 1L,
+                before ? null : attemptId, null, null, now, now);
+        var attempt = new Attempt(attemptId, execution, 1, RUN, 1L, now.plusSeconds(600), 0L, Attempt.State.RUNNING,
+                Attempt.Dispatch.MAY_HAVE_EXECUTED, execution + "-remote", null, Usage.unknown(), null, now, now);
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, :count, :count, 0, 0, 0)
+                            """).bind("id", executionKey).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).bind("count", before ? 0 : 1).then()
+                    .then(before ? Mono.empty() : db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :snapshot)
+                            """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", executionKey).bind("snapshot", codec.encode(attempt)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, active_invocation, active_kind, workspace_snapshot)
+                            VALUES (:key, :owner, 4, :active, 'INVOCATION', :snapshot)
+                            """).bind("key", conversationKey).bind("owner", ownerKey).bind("active", executionKey)
+                            .bind("snapshot", codec.encode(conversation)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_turn (id_key, conversation_key, sequence_no, workspace_snapshot)
+                            VALUES (:key, :conversation, 1, :snapshot)
+                            """).bind("key", turnKey).bind("conversation", conversationKey).bind("snapshot", codec.encode(turn)).then())
+                    .block(FIXTURE_DEADLINE);
+            var state = success ? Invocation.State.SUCCEEDED : before || partial ? Invocation.State.FAILED : Invocation.State.UNKNOWN;
+            var error = success ? null : new ExecutionError(partial ? "MODEL_OUTPUT_INCOMPLETE" : before ? "BEFORE_DISPATCH" : "UNKNOWN_EXECUTION",
+                    partial ? ExecutionError.Phase.OUTPUT : ExecutionError.Phase.DISPATCH, false,
+                    partial ? ExecutionError.SideEffect.CONFIRMED : before ? ExecutionError.SideEffect.NONE : ExecutionError.SideEffect.POSSIBLE,
+                    before || partial ? ExecutionError.Certainty.KNOWN : ExecutionError.Certainty.UNKNOWN, RUN);
+            ResultRef ref = null;
+            if (success || partial) {
+                var model = new ModelResult(execution + "-result", new ModelResult.ModelIdentity("deepseek", "fixture-model", null),
+                        List.of(new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("fixture output")), List.of(), null)),
+                        success ? ModelResult.FinishReason.STOP : ModelResult.FinishReason.LENGTH, success, null, Usage.unknown(), List.of());
+                ref = results.put(owner, execution, attemptId, "generation-result", new InvocationResult.Generation(model)).block(DEADLINE).value();
+            }
+            var terminal = new ExecutionPayload.Terminal(state, ref, error);
+            var completeBefore = before ? new ExecutionCommands.CompleteBeforeAttempt(new ExecutionCommands.Version(owner, execution, invocation.version()),
+                    "model-completion", terminal) : null;
+            var complete = before ? null : new ExecutionCommands.Complete(ExecutionCommands.Guard.from(owner, invocation, attempt), "model-completion",
+                    terminal, Usage.unknown(), partial ? "model-result:" + ref.resultId() : null);
+            if (partial) {
+                assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, completions.commitCompletion(new ExecutionCommands.Complete(complete.guard(),
+                        complete.completionKey(), terminal, Usage.unknown(), "model-result:wrong")).block(DEADLINE).code());
+            }
+            var write = before ? completions.commitCompletion(completeBefore) : completions.commitCompletion(complete);
+            assertEquals("terminal rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() -> write
+                    .doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
+                    .then(Mono.error(new IllegalStateException("terminal rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
+            assertEquals(executionKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
+                    .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
+            var completed = write.block(DEADLINE).value();
+            assertEquals(state, completed.state());
+            assertEquals(ref, completed.result());
+            assertEquals(completed, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.REPLAYED, write.block(DEADLINE).code());
+            var oldReplay = before ? legacy.commitCompletion(completeBefore) : legacy.commitCompletion(complete);
+            assertEquals(StoreOutcome.Code.REPLAYED, oldReplay.block(DEADLINE).code());
+            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
+                    .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
+            if (success) {
+                assertEquals(Attempt.Dispatch.CONFIRMED, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
+                assertEquals(execution, legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE).selectedInvocationId());
+            }
+        } finally {
+            Flux.fromIterable(List.of("arte_ai_result", "arte_ai_outbox", "arte_ai_event", "arte_ai_operation", "arte_ai_attempt"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE invocation_key = :id").bind("id", executionKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", executionKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
     }
 

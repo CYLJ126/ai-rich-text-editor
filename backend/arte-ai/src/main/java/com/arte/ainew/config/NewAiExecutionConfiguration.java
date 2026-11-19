@@ -22,6 +22,7 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
+import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import org.redisson.api.RedissonClient;
@@ -70,13 +71,15 @@ public class NewAiExecutionConfiguration {
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
                                     MybatisExecutionPersistence executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
+                                    ExecutionCompletionStore completions,
                                     ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     ContextSnapshotReader snapshots, MybatisPayloadPersistence payloads, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, outbox, snapshots, payloads,
-                budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups).executionAttempts(attempts);
+                budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
+                .executionAttempts(attempts).executionCompletions(completions);
         var store = runs.getIfAvailable();
         return store == null ? dispatcher : dispatcher.toolChats(store);
     }

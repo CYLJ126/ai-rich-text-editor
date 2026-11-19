@@ -68,6 +68,7 @@ public final class GenerationDispatcher {
     private final ExecutionStore executionStore;
     private ExecutionLookupStore lookups;
     private ExecutionAttemptStore attempts;
+    private ExecutionCompletionStore completions;
     private ExecutionRecoveryStore expiredExecutions;
     private final ExecutionEventStore executionEventStore;
     private final ExecutionOutboxStore executionOutboxStore;
@@ -104,6 +105,11 @@ public final class GenerationDispatcher {
         return this;
     }
 
+    public GenerationDispatcher executionCompletions(ExecutionCompletionStore store) {
+        this.completions = Objects.requireNonNull(store);
+        return this;
+    }
+
     /**
      * 生产装配显式提供控制面端口，不创建或探测固定配置兼容门面。
      */
@@ -123,6 +129,7 @@ public final class GenerationDispatcher {
         this.executionStore = executionStore;
         this.lookups = executionStore;
         this.attempts = executionStore;
+        this.completions = executionStore;
         this.expiredExecutions = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionOutboxStore = executionOutboxStore;
@@ -349,8 +356,8 @@ public final class GenerationDispatcher {
                 invocation.request().context().traceId());
         var terminal = new ExecutionPayload.Terminal(state, null, fact);
         var completion = invocation.activeAttemptId() == null
-                ? executionStore.commitCompletion(new ExecutionCommands.CompleteBeforeAttempt(version(invocation), "dispatch-preflight", terminal))
-                : executionStore.stopQueued(version(invocation), terminal);
+                ? completions.commitCompletion(new ExecutionCommands.CompleteBeforeAttempt(version(invocation), "dispatch-preflight", terminal))
+                : completions.stopQueued(version(invocation), terminal);
         return completion.flatMap(GenerationDispatcher::applied)
                 .doOnNext(value -> log.warn("AI preflight rejection committed, invocationId={}, traceId={}, state={}, code={}, phase={}",
                         value.request().context().executionId(), value.request().context().traceId(), value.state(), code, fact.phase())).then();
@@ -766,7 +773,7 @@ public final class GenerationDispatcher {
                     var payload = new ExecutionPayload.Terminal(state, ref, error);
                     var proof = evidence;
                     long terminalStart = System.nanoTime();
-                    return guarded(guard -> executionStore.commitCompletion(new ExecutionCommands.Complete(guard,
+                    return guarded(guard -> completions.commitCompletion(new ExecutionCommands.Complete(guard,
                             CanonicalJson.key(claimed.attemptId(), "generation-completion"), payload, finalUsage, proof)), 3)
                             .doOnNext(value -> {
                                 completed.set(true);

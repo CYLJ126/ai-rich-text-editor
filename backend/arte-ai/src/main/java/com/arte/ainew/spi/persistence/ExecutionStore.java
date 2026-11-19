@@ -18,7 +18,7 @@ import reactor.core.publisher.Mono;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:40 ✾
  **/
-public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupStore, ExecutionAttemptStore {
+public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupStore, ExecutionAttemptStore, ExecutionCompletionStore {
     /**
      * 原子提交幂等记录、Invocation、可选 Turn／会话 CAS、首事件和派发 Outbox；成功才可返回 Accepted。
      */
@@ -72,18 +72,5 @@ public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupS
         return Mono.error(new UnsupportedOperationException("Atomic dispatch authorization is required"));
     }
 
-    /**
-     * 失败 Attempt 和 QUEUED 同事务，禁止不确定、已有输出或已取消的尝试重发。
-     */
-    Mono<StoreOutcome<Invocation>> stopQueued(ExecutionCommands.Version version, ExecutionPayload.Terminal terminal);
-
     Mono<StoreOutcome<Attempt>> updateConditionally(ExecutionCommands.FailAttempt command);
-
-    /**
-     * 不提供 save(finalSnapshot)：普通 Worker 经此边界提交终态、结果引用、事件及 Outbox。
-     * 带证据的人工核对另经 ReconciliationStore 原子提交执行收敛、费用及审计。
-     */
-    Mono<StoreOutcome<Invocation>> commitCompletion(ExecutionCommands.Complete command);
-
-    Mono<StoreOutcome<Invocation>> commitCompletion(ExecutionCommands.CompleteBeforeAttempt command);
 }

@@ -225,7 +225,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<Attempt> guardedAttempt(ExecutionFact fact, Guard guard) {
+    Mono<Attempt> guardedAttempt(ExecutionFact fact, Guard guard) {
         require(fact.invocation().version() == guard.invocation().expectedVersion(), VERSION_CONFLICT);
         return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).map(attempt -> {
             require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);

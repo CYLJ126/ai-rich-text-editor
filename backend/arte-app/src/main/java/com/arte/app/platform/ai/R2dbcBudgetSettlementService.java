@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionOwners;
@@ -11,6 +12,8 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
@@ -259,6 +262,17 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                           AND active_invocation = :execution AND active_kind = 'INVOCATION'
                         """).bind("id", key(invocation.conversation().conversationId()))
                 .bind("execution", key(invocation.request().context().executionId())).then();
+    }
+
+    Mono<Void> releaseUnblockedConversation(Invocation completed) {
+        var link = completed.conversation();
+        if (link == null || completed.request().context().parentExecutionId() != null) return Mono.empty();
+        if (completed.state() != Invocation.State.UNKNOWN) return releaseConversationOccupancy(completed);
+        if (!completed.ordinaryTextRequest()) return Mono.empty();
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE", key(link.conversationId()), Conversation.class)
+                .flatMap(conversation -> snapshot("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id", key(link.turnId()), Turn.class)
+                        .filter(turn -> !ConversationExecutionPolicy.blocksConversation(completed, conversation, turn))
+                        .flatMap(turn -> releaseConversationOccupancy(completed)));
     }
 
     Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {

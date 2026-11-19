@@ -1,10 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
@@ -113,19 +110,6 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
                 .then(R2dbcToolOutcomeRegistration.registerIfUnknownTool(reviews, completed, stopped))
                 .then(executions.appendEvent(owner, fact, attempt.attemptId(), new ExecutionPayload.Terminal(state, null, error),
                         "terminal", Mono.just(now)))
-                .then(releaseConversation(completed)).thenReturn(StoreOutcome.applied(completed));
-    }
-
-    private Mono<Void> releaseConversation(Invocation completed) {
-        var link = completed.conversation();
-        if (link == null || completed.request().context().parentExecutionId() != null) return Mono.empty();
-        if (completed.state() != Invocation.State.UNKNOWN) return executions.releaseConversationOccupancy(completed);
-        if (!completed.ordinaryTextRequest()) return Mono.empty();
-        return database.sql("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE")
-                .bind("id", key(link.conversationId())).mapValue(String.class).one().map(text -> codec.decode(text, Conversation.class))
-                .flatMap(conversation -> database.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id")
-                        .bind("id", key(link.turnId())).mapValue(String.class).one().map(text -> codec.decode(text, Turn.class))
-                        .filter(turn -> !ConversationExecutionPolicy.blocksConversation(completed, conversation, turn))
-                        .flatMap(turn -> executions.releaseConversationOccupancy(completed)));
+                .then(executions.releaseUnblockedConversation(completed)).thenReturn(StoreOutcome.applied(completed));
     }
 }
