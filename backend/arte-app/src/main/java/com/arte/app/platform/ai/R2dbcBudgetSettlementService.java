@@ -245,6 +245,13 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(attempt)));
     }
 
+    Mono<Void> saveInvocation(Invocation invocation, long fence) {
+        return writeOne(database.sql("""
+                        UPDATE arte_ai_invocation SET next_fence = :fence, workspace_snapshot = :snapshot WHERE id_key = :id
+                        """).bind("id", key(invocation.request().context().executionId()))
+                .bind("fence", fence).bind("snapshot", codec.encode(invocation)));
+    }
+
     Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {
         return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id FOR UPDATE", key(budgetRef), BudgetCommands.Account.class)
                 .switchIfEmpty(Mono.error(() -> rejected(missing)))

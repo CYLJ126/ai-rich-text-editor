@@ -18,7 +18,6 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.DispatchLimitStore;
 import com.arte.ainew.spi.persistence.DispatchSchedulingStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
@@ -45,7 +44,6 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 使用 R2DBC 领取和确认执行消息，管理分类调度和固定窗口限流许可。
@@ -60,16 +58,14 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcBudgetSettlementService executions;
-    private final ExecutionRecordCodec codec;
     private final NewAiSchedulingProperties scheduling;
     private final String policyDigest;
 
     public R2dbcExecutionOutboxStore(DatabaseClient database, PublicTransactionRunner transactions,
-                                     R2dbcBudgetSettlementService executions, ExecutionRecordCodec codec, NewAiExecutionProperties properties) {
+                                     R2dbcBudgetSettlementService executions, NewAiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;
-        this.codec = codec;
         this.scheduling = properties.scheduling();
         this.policyDigest = CanonicalJson.key(scheduling.toString());
     }
@@ -239,9 +235,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                         UPDATE arte_ai_conversation SET active_invocation = NULL WHERE id_key = :id
                           AND active_invocation = :invocation AND active_kind = 'INVOCATION'
                         """).bind("id", key(invocation.conversation().conversationId())).bind("invocation", invocationKey).then();
-        return updateAttempt.then(writeOne(database.sql("""
-                        UPDATE arte_ai_invocation SET next_fence = :fence, workspace_snapshot = :snapshot WHERE id_key = :id
-                        """).bind("id", invocationKey).bind("fence", nextFence).bind("snapshot", codec.encode(completed))))
+        return updateAttempt.then(executions.saveInvocation(completed, nextFence))
                 .then(updateQueue(fact.executionId(), true))
                 .then(executions.appendEvent(owner, fact, invocation.activeAttemptId(),
                         new ExecutionPayload.Terminal(Invocation.State.TIMED_OUT, null, error), "terminal", Mono.just(now)))

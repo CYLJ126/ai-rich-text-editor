@@ -64,9 +64,15 @@ public final class ToolDispatcher {
     private final Clock clock;
     private final Duration attemptLease;
     private com.arte.ainew.application.tool.billing.ToolBillingService billing;
+    private ToolRecoveryStore recovery;
 
     public ToolDispatcher paid(com.arte.ainew.application.tool.billing.ToolBillingService service) {
         this.billing = service;
+        return this;
+    }
+
+    public ToolDispatcher recovery(ToolRecoveryStore store) {
+        this.recovery = Objects.requireNonNull(store);
         return this;
     }
 
@@ -82,6 +88,7 @@ public final class ToolDispatcher {
                           ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
                           Scheduler scheduler, Clock clock, Duration attemptLease) {
         this.executions = Objects.requireNonNull(executions);
+        this.recovery = executions instanceof ToolRecoveryStore store ? store : null;
         this.outbox = Objects.requireNonNull(outbox);
         this.preparation = Objects.requireNonNull(preparation);
         this.snapshots = Objects.requireNonNull(snapshots);
@@ -161,7 +168,7 @@ public final class ToolDispatcher {
                                                 || result.output() != null && !new ToolSchemaValidator().compile(output.definition(), output.document(),
                                                 ToolSchemaValidator.Purpose.OUTPUT).validate(result.output(), max).valid())
                                             return Mono.error(new IllegalStateException("Tool recovery result is invalid"));
-                                        if (!(executions instanceof ToolRecoveryStore recovery))
+                                        if (recovery == null)
                                             return Mono.error(new IllegalStateException("Atomic tool recovery is unavailable"));
                                         return committed(recovery.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(version(invocation), message,
                                                 new ExecutionPayload.Terminal(terminalState(result), saved.reference(), result.error())))).flatMap(recovered -> settle(recovered).thenReturn(recovered));

@@ -23,7 +23,10 @@ import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.execution.InvocationResult;
+import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.OutboxMessage;
+import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.ToolCall;
@@ -44,16 +47,19 @@ import com.arte.ainew.pojo.tool.ToolBindingResolution;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.pojo.tool.ToolPrice;
+import com.arte.ainew.pojo.tool.ToolResult;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolAdmissionDigests;
 import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
+import com.arte.ainew.spi.persistence.ToolRecoveryStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
+import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
@@ -1335,7 +1341,7 @@ class R2dbcMySqlIT {
         var properties = newAiExecutionProperties();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
-        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, codec, properties);
+        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var service = new R2dbcToolDispatchPreparation(db, transactions, codec, nativeOutbox, budgets, properties);
         String suffix = RUN + "-prepare-" + scenario;
         var owner = new ExecutionOwner(suffix + "-tenant", suffix + "-space", suffix + "-subject");
@@ -1636,7 +1642,105 @@ class R2dbcMySqlIT {
     private static R2dbcExecutionOutboxStore aiOutbox(NewAiExecutionProperties properties) {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        return new R2dbcExecutionOutboxStore(db, transactions, budgets, codec, properties);
+        return new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
+    }
+
+    @Test
+    void aiStoredToolRecoveryChecksResultIdentityAndFencesExpiredAttempt() {
+        var codec = new JacksonExecutionRecordCodec();
+        var notifier = new LocalExecutionEventNotifier();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, legacy);
+        var owner = new ExecutionOwner(RUN + "-tool-recovery-tenant", RUN + "-tool-recovery-space", RUN + "-tool-recovery-subject");
+        String executionId = RUN + "-stored-tool-execution";
+        String attemptId = RUN + "-stored-tool-attempt";
+        String claimId = CanonicalJson.key(executionId, "DISPATCH", "0");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String invocationKey = CanonicalJson.key(executionId);
+        String resultId = CanonicalJson.key(ownerKey, executionId, attemptId, "tool-result");
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var created = now.minusSeconds(60);
+        var scope = new ExecutionContext(executionId, RUN,
+                new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                        owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                now.plusSeconds(600), null, null, RUN, RUN + "-stored-tool-command");
+        var tool = new ToolInvocation(RUN + "-stored-call", new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of()));
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                CapabilityDescriptor.Kind.TOOL, tool, new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
+        var invocation = new Invocation(request, "a".repeat(64), null, null, null, Invocation.State.RUNNING, 1,
+                attemptId, null, null, created, created);
+        var attempt = new Attempt(attemptId, executionId, 1, RUN + "-previous-worker", 4, now.minusSeconds(1), 1,
+                Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-request", null, Usage.unknown(), null, created, created);
+        var saved = new InvocationResult.Tool(new ToolResult(tool.callId(), ToolResult.Outcome.SUCCEEDED,
+                new StructuredValue.ObjectValue(Map.of("count", new StructuredValue.NumberValue(BigDecimal.ONE))),
+                List.of(), List.of(), ExecutionError.SideEffect.NONE, null));
+        String result = codec.encode(saved);
+        var ref = new ResultRef(resultId, "tool-result", 1, CanonicalJson.sha256(result), false);
+        var claim = new OutboxMessage(claimId, executionId, owner, OutboxMessage.Kind.DISPATCH, 0,
+                RUN + "-recovery-worker", 4, now.plusSeconds(600));
+        var command = new ToolRecoveryStore.CompleteStored(new ExecutionCommands.Version(owner, executionId, 1), claim,
+                new ExecutionPayload.Terminal(Invocation.State.SUCCEEDED, ref, null));
+        var wakeups = new AtomicInteger();
+        var registration = notifier.wakeups().skip(1).subscribe(ignored -> wakeups.incrementAndGet());
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 1, 4, 0, 0, 0)
+                            """).bind("id", invocationKey).bind("owner", ownerKey).bind("data", codec.encode(invocation)).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :snapshot)
+                            """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", invocationKey)
+                            .bind("snapshot", codec.encode(attempt)).then())
+                    .then(seedAiOutboxNotification(owner, executionId, claimId, OutboxMessage.Kind.DISPATCH))
+                    .then(db.sql("UPDATE arte_ai_outbox SET token = 4, worker_id = :worker, lease_until = :lease WHERE message_key = :id")
+                            .bind("worker", claim.workerId()).bind("lease", claim.leaseExpiresAt().toEpochMilli()).bind("id", claimId).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key, result_type,
+                                schema_version, partial, payload_digest, workspace_snapshot)
+                            VALUES (:id, :owner, :invocation, :attempt, :operation, 'tool-result', 1, 0, :digest, :snapshot)
+                            """).bind("id", resultId).bind("owner", ownerKey).bind("invocation", invocationKey)
+                            .bind("attempt", CanonicalJson.key(attemptId)).bind("operation", CanonicalJson.key("tool-result"))
+                            .bind("digest", ref.contentDigest()).bind("snapshot", result).then()).block(DEADLINE);
+            var stale = new OutboxMessage(claimId, executionId, owner, claim.kind(), 0, claim.workerId(), 3, claim.leaseExpiresAt());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
+                    command.invocation(), stale, command.terminal())).block(DEADLINE).code());
+            var invalid = new ResultRef(resultId, ref.resultType(), 1, "e".repeat(64), false);
+            assertEquals(StoreOutcome.Code.INVALID_STATE, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
+                    command.invocation(), claim, new ExecutionPayload.Terminal(Invocation.State.SUCCEEDED, invalid, null))).block(DEADLINE).code());
+            var rolledBack = assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.completeStoredToolResult(command)
+                    .doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
+                    .then(Mono.error(new IllegalStateException("rollback stored tool recovery")))).block(DEADLINE));
+            assertEquals("rollback stored tool recovery", rolledBack.getMessage());
+            assertEquals(invocation, legacy.find(owner, executionId).block(DEADLINE));
+            assertEquals(attempt, legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
+            assertEquals(0, wakeups.get());
+            var outcome = service.completeStoredToolResult(command).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, outcome.code());
+            assertEquals(ref, outcome.value().result());
+            assertEquals(outcome.value(), legacy.find(owner, executionId).block(DEADLINE));
+            var recovered = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
+            assertEquals(5, recovered.fencingToken());
+            assertEquals(claim.workerId(), recovered.workerId());
+            assertEquals(Attempt.Dispatch.CONFIRMED, recovered.dispatch());
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.completeStoredToolResult(command).block(DEADLINE).code());
+            assertEquals(1L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            assertEquals(1, wakeups.get());
+        } finally {
+            registration.dispose();
+            db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_result WHERE id_key = :id").bind("id", resultId).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then()).block(DEADLINE);
+        }
     }
 
     @Test
