@@ -229,8 +229,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         var request = invocation.request();
         var context = request.context();
         var refs = snapshot.sources().stream().map(SourceRef::resource).toList();
-        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && claim == null
-                && invocation.conversation() == null && context.parentExecutionId() == null) {
+        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && claim == null && context.parentExecutionId() == null) {
             return reactiveAdmission.accept(command, snapshot, () -> permit.requireInReactiveTransaction(request)
                     .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context)));
         }

@@ -1464,6 +1464,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 普通独立模型受理复用 R2DBC 模型资格、预算和资料授权的当前读。输入快照、调用、幂等回执、首条状态事件、事件及派发 Outbox 在同一事务提交。
   已启用分类调度时，同一事务计入全局、类别、工作区与主体队列配额。仅已提交的新受理唤醒派发。2 项 `arte_verify` 用例覆盖原子回滚、
   事务内授权、JDBC 回执互读、幂等重放及冲突。35 项受理、资料及装配回归通过。
+- 普通模型聊天受理将会话占用、轮次、候选、用户消息统计及已登记聊天命令一并纳入 R2DBC 写事务。继续校验会话版本、轮次序号和替换来源，
+  并保留老入口的聊天命令门禁及默认设置约束。7 项 `arte_verify` 用例覆盖独立与会话受理、命令回滚和确认、候选替换及模型终态。
+  64 项受理、会话、聊天命令和装配回归通过。
 
 #### R4 门禁复验
 
@@ -1480,7 +1483,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 保留 JDBC 池与事务桥的直接依赖如下。
 
-- 会话及 Turn 受理、聊天命令、准备后提交的文章 AI 动作、助手试用、工具 Run 的模型子调用和取消控制仍由
+- 会话创建和部分读取、聊天命令登记及管理、准备后提交的文章 AI 动作、助手试用、工具 Run 的模型子调用和取消控制仍由
   `NewAiAdmissionConfiguration`、`NewAiExecutionConfiguration` 等装配 JDBC 或 MyBatis。工具受理、审批决定、核对工作项执行及处置仍有 JDBC 路径。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、

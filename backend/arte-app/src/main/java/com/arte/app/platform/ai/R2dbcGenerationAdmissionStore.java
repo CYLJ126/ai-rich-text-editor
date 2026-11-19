@@ -17,6 +17,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
@@ -50,10 +51,12 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     private final R2dbcBudgetSettlementService execution;
     private final R2dbcExecutionOutboxStore outbox;
     private final LocalDispatchNotifier dispatch;
+    private final R2dbcConversationAdmission conversations;
 
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcContextSnapshotStore snapshots, R2dbcBudgetSettlementService execution,
-                                         R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch) {
+                                         R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch,
+                                         @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
@@ -61,6 +64,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         this.execution = execution;
         this.outbox = outbox;
         this.dispatch = dispatch;
+        this.conversations = new R2dbcConversationAdmission(database, codec, execution, outbox, commandGateEnabled);
     }
 
     @Override
@@ -81,7 +85,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         String idempotency = key(context.idempotencyKey());
         return transactions.required(() -> Mono.defer(() -> {
             require(request.kind() == CapabilityDescriptor.Kind.GENERATION && request.input() instanceof GenerationRequest
-                    && context.parentExecutionId() == null && candidate.conversation() == null && candidate.replacesInvocationId() == null,
+                    && context.parentExecutionId() == null && (candidate.conversation() != null || candidate.replacesInvocationId() == null),
                     INVALID_STATE);
             require(snapshot != null && snapshot.snapshotId().equals(candidate.contextSnapshotId())
                     && snapshot.modelBinding().equals(request.binding()) && snapshot.preparedAction() == null
@@ -104,24 +108,26 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                 .then(outbox.lockKey(key("invocation-id", context.executionId())))
                 .then(database.sql("SELECT id_key FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE").bind("id", id).mapValue(String.class).one().hasElement())
                 .doOnNext(exists -> require(!exists, IDEMPOTENCY_CONFLICT))
-                .then(snapshots.putInCurrentTransaction(owner, snapshot))
-                .doOnNext(saved -> require(saved.successful(), saved.code())).then(execution.databaseTime()).flatMap(now -> {
-                    require(candidate.request().options().deadline().isAfter(now) && snapshot.expiresAt().isAfter(now), INVALID_STATE);
-                    var invocation = new Invocation(candidate.request(), candidate.requestDigest(), null, candidate.contextSnapshotId(), null,
-                            Invocation.State.ACCEPTED, 0, null, null, null, now, now);
-                    return writeOne(database.sql("""
-                                    INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
-                                        next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :value, 0, 0, 0, 0, 0)
-                                    """).bind("id", id).bind("owner", ownerKey(owner)).bind("value", codec.encode(invocation)))
-                            .then(writeOne(database.sql("""
-                                    INSERT INTO arte_ai_acceptance (scope_key, idempotency_key, request_digest, invocation_key)
-                                    VALUES (:scope, :key, :digest, :invocation)
-                                    """).bind("scope", scope).bind("key", idempotency).bind("digest", invocation.requestDigest()).bind("invocation", id)))
-                            .then(execution.appendEvent(owner, new ExecutionFact(invocation, 0, 0, 0, 0), null,
-                                    new ExecutionPayload.Status(Invocation.State.ACCEPTED), "status", Mono.just(now)))
-                            .then(outbox.insertGenerationDispatch(invocation, command.dispatchPlan()))
-                            .then(notifyDispatch()).thenReturn(StoreOutcome.applied(invocation));
-                });
+                .then(candidate.conversation() == null ? execution.databaseTime() : conversations.claim(command, owner))
+                .flatMap(acceptedAt -> snapshots.putInCurrentTransaction(owner, snapshot)
+                        .doOnNext(saved -> require(saved.successful(), saved.code()))
+                        .then(execution.databaseTime()).flatMap(now -> {
+                            require(candidate.request().options().deadline().isAfter(now) && snapshot.expiresAt().isAfter(now), INVALID_STATE);
+                            var invocation = new Invocation(candidate.request(), candidate.requestDigest(), candidate.conversation(), candidate.contextSnapshotId(),
+                                    candidate.replacesInvocationId(), Invocation.State.ACCEPTED, 0, null, null, null, acceptedAt, acceptedAt);
+                            return writeOne(database.sql("""
+                                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :value, 0, 0, 0, 0, 0)
+                                            """).bind("id", id).bind("owner", ownerKey(owner)).bind("value", codec.encode(invocation)))
+                                    .then(writeOne(database.sql("""
+                                            INSERT INTO arte_ai_acceptance (scope_key, idempotency_key, request_digest, invocation_key)
+                                            VALUES (:scope, :key, :digest, :invocation)
+                                            """).bind("scope", scope).bind("key", idempotency).bind("digest", invocation.requestDigest()).bind("invocation", id)))
+                                    .then(execution.appendEvent(owner, new ExecutionFact(invocation, 0, 0, 0, 0), null,
+                                            new ExecutionPayload.Status(Invocation.State.ACCEPTED), "status", Mono.just(now)))
+                                    .then(outbox.insertGenerationDispatch(invocation, command.dispatchPlan()))
+                                    .then(notifyDispatch()).thenReturn(StoreOutcome.applied(invocation));
+                        }));
     }
 
     private Mono<Invocation> accepted(ExecutionOwner owner, String capability, String idempotency, boolean current) {
