@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
@@ -12,8 +12,16 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolApproval;
+import com.arte.ainew.pojo.tool.ToolChatBudget;
+import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
+import com.arte.ainew.pojo.tool.ToolChatCommands;
+import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
+import com.arte.ainew.pojo.tool.ToolChatStep;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -27,6 +35,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
@@ -35,7 +44,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 在同一响应式事务内准备独立工具的执行尝试、报价预留和派发标记。
+ * 在同一响应式事务内准备工具的执行尝试、调用账户与父 Run 报价预留以及派发标记。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 18:21 ✾
@@ -52,35 +61,23 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
     private final R2dbcExecutionOutboxStore outbox;
     private final R2dbcBudgetSettlementService budgets;
     private final NewAiExecutionProperties properties;
-    private final MybatisExecutionPersistence legacy;
 
     public R2dbcToolDispatchPreparation(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                         R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets,
-                                        NewAiExecutionProperties properties, MybatisExecutionPersistence legacy) {
+                                        NewAiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.outbox = outbox;
         this.budgets = budgets;
         this.properties = properties;
-        this.legacy = legacy;
     }
 
     @Override
     public Mono<StoreOutcome<PreparedDispatch>> prepareDispatch(Command command) {
         var expected = command.invocation();
         return transactions.required(() -> budgets.lockInvocation(expected.owner(), expected.invocationId())
-                        .flatMap(fact -> {
-                            if (fact.invocation().request().kind() != CapabilityDescriptor.Kind.TOOL
-                                    || fact.invocation().request().context().parentExecutionId() != null) {
-                                return Mono.empty();
-                            }
-                            return prepare(command, fact);
-                        }))
-                // Run 子调用暂沿用原跨账本事务。退出只读分支并释放锁后才进入原适配器。
-                .switchIfEmpty(transactions.isTransactionActive().flatMap(active -> active
-                        ? Mono.error(new IllegalStateException("JDBC dispatch preparation cannot join an R2DBC transaction"))
-                        : legacy.prepareDispatch(command)))
+                        .flatMap(fact -> prepare(command, fact)))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class,
                         failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
@@ -88,18 +85,25 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
     private Mono<StoreOutcome<PreparedDispatch>> prepare(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
         var invocation = fact.invocation();
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
+        require(invocation.request().kind() == CapabilityDescriptor.Kind.TOOL, INVALID_STATE);
+        return validateClaim(command).then(Mono.defer(() -> lockRun(command, invocation)))
+                .flatMap(balances -> prepare(command, fact, balances));
+    }
+
+    private Mono<StoreOutcome<PreparedDispatch>> prepare(Command command, R2dbcBudgetSettlementService.ExecutionFact fact,
+                                                        List<ToolChatBudget> runBalances) {
+        var invocation = fact.invocation();
         var billing = command.billingPlan();
         boolean free = billing instanceof Free;
         String budgetRef = invocation.request().context().budgetRef();
-        return validateClaim(command)
-                .then(Mono.defer(() -> {
+        return Mono.defer(() -> {
                     if (free) {
                         require(budgetRef == null, INVALID_STATE);
                         return Mono.empty();
                     }
                     require(budgetRef != null, NOT_FOUND);
                     return requirePaidQuote(command, fact);
-                }))
+                })
                 .then(Mono.defer(() -> verifyStart(command, fact)))
                 .flatMap(at -> createAttempt(command, fact, at))
                 .flatMap(running -> {
@@ -112,7 +116,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                             .flatMap(account -> budgets.databaseTime().flatMap(now -> {
                                 require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
                                 require(invocation.request().options().deadline().isAfter(now), INVALID_STATE);
-                                return budgets.reserveLocked(reserve, running.fact(), attempt, account);
+                                return budgets.reserveLocked(reserve, running.fact(), attempt, account, runBalances);
                             }))
                             .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure ->
                                     failure.code == INSUFFICIENT_BUDGET ? Mono.empty() : Mono.error(failure))
@@ -126,6 +130,78 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                                 return StoreOutcome.applied(new PreparedDispatch(running.fact().invocation(), attempt, false));
                             })));
                 });
+    }
+
+    private Mono<List<ToolChatBudget>> lockRun(Command command, Invocation invocation) {
+        var child = invocation.request().context();
+        String parent = child.parentExecutionId();
+        if (parent == null) return Mono.just(List.of());
+        String runKey = key(parent);
+        return database.sql("""
+                        SELECT run_key, owner_key, submission_digest, input_digest, input_snapshot, state_digest, state_snapshot,
+                            version, deadline FROM arte_ai_tool_chat_run WHERE run_key = :key FOR UPDATE
+                        """).bind("key", runKey).map((row, metadata) -> {
+                    var run = budgets.decode(row.get("state_snapshot", String.class), row.get("state_digest", String.class), ToolChatRun.class);
+                    var snapshot = budgets.decode(row.get("input_snapshot", String.class), row.get("input_digest", String.class), ToolChatRunSnapshot.class);
+                    require(runKey.equals(row.get("run_key", String.class)) && ownerKey(run.owner()).equals(row.get("owner_key", String.class))
+                            && ToolChatRunDigests.submission(snapshot).equals(row.get("submission_digest", String.class))
+                            && run.runId().equals(parent) && run.version() == row.get("version", Long.class)
+                            && snapshot.context().executionId().equals(parent) && run.owner().equals(ExecutionOwners.from(child))
+                            && run.owner().equals(ExecutionOwners.from(snapshot.context())), OWNER_MISMATCH);
+                    require(snapshot.budgetPlan() != null && snapshot.context().deadline().toEpochMilli() == row.get("deadline", Long.class)
+                            && !run.state().terminal() && run.state() != ToolChatRun.State.PENDING_RECONCILIATION
+                            && child.traceId().equals(snapshot.context().traceId()) && Objects.equals(child.releaseRef(), snapshot.context().releaseRef())
+                            && !child.deadline().isAfter(snapshot.context().deadline())
+                            && snapshot.context().authorization().scopes().containsAll(child.authorization().scopes())
+                            && run.checkpoint().children().contains(child.executionId()), INVALID_STATE);
+                    return new ParentRun(run, snapshot);
+                }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .flatMap(parentRun -> database.sql("""
+                                SELECT command_key FROM arte_ai_tool_chat_run_command WHERE run_key = :run AND command_key = :cancel
+                                """).bind("run", runKey).bind("cancel", ToolChatCommands.CANCEL_MARKER).mapValue(String.class)
+                        .one().hasElement().flatMap(cancelled -> budgets.databaseTime().flatMap(now -> {
+                            require(!cancelled && parentRun.snapshot().context().deadline().isAfter(now), INVALID_STATE);
+                            return verifyRunStep(command, invocation, parentRun);
+                        })).then(budgets.lockRunBudget(parent))
+                        .doOnNext(balances -> {
+                            require(balances.stream().map(ToolChatBudget::limit).toList().equals(parentRun.snapshot().budgetPlan().limits()), INVALID_STATE);
+                            require(balances.stream().noneMatch(ToolChatBudget::blocked), INVALID_STATE);
+                        }));
+    }
+
+    private Mono<Void> verifyRunStep(Command command, Invocation invocation, ParentRun parent) {
+        var input = invocation.request();
+        var root = parent.run();
+        String executionId = input.context().executionId();
+        return database.sql("SELECT child_key, run_key, payload_digest, snapshot FROM arte_ai_tool_chat_run_step WHERE child_key = :key")
+                .bind("key", key(executionId)).map((row, metadata) -> {
+                    require(key(root.runId()).equals(row.get("run_key", String.class))
+                            && key(executionId).equals(row.get("child_key", String.class)), INVALID_STATE);
+                    return budgets.decode(row.get("snapshot", String.class), row.get("payload_digest", String.class), ToolChatStep.class);
+                }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                .doOnNext(step -> {
+                    require(step.runId().equals(root.runId()) && step.childExecutionId().equals(executionId)
+                            && step.roundIndex() == root.checkpoint().roundIndex()
+                            && (root.checkpoint().phase() == ToolChatRun.Phase.WAITING_TOOLS || root.checkpoint().phase() == ToolChatRun.Phase.WAITING_APPROVAL)
+                            && step.input() instanceof ToolChatStep.Tool && input.input() instanceof ToolInvocation, INVALID_STATE);
+                    ToolChatBudgetPlan.Selection selection;
+                    try {
+                        selection = parent.snapshot().budgetPlan().selection(input.binding());
+                    } catch (IllegalArgumentException missing) {
+                        throw rejected(INVALID_STATE);
+                    }
+                    require(selection.capability().equals(input.capability()) && selection.kind() == input.kind()
+                            && selection.mode() == command.billingPlan().mode()
+                            && Objects.equals(selection.budgetRef(), input.context().budgetRef()), INVALID_STATE);
+                    if (command.billingPlan() instanceof Charge charge) {
+                        require(selection.toolPrice() != null && selection.rate().equals(charge.rate())
+                                && selection.toolPrice().perCall().equals(charge.amount()), INVALID_STATE);
+                    }
+                    var call = ((ToolChatStep.Tool) step.input()).call();
+                    var actual = (ToolInvocation) input.input();
+                    require(call.callId().equals(actual.callId()) && call.tool().equals(actual.tool())
+                            && call.arguments().equals(actual.arguments()), INVALID_STATE);
+                }).then();
     }
 
     private Mono<Void> requirePaidQuote(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
@@ -301,5 +377,14 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
      * @since 2026/11/19 18:21 ✾
      */
     private record StartedAttempt(R2dbcBudgetSettlementService.ExecutionFact fact, Attempt attempt) {
+    }
+
+    /**
+     * 在子调用派发事务内锁定的父 Run 状态与原始执行计划。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 18:40 ✾
+     */
+    private record ParentRun(ToolChatRun run, ToolChatRunSnapshot snapshot) {
     }
 }

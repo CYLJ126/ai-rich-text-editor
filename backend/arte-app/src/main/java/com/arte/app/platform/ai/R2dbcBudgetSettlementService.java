@@ -119,24 +119,32 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                     && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED
                     && (attempt.state() == Attempt.State.CREATED || attempt.state() == Attempt.State.RUNNING)
                     && fact.invocation().request().options().deadline().isAfter(now), INVALID_STATE);
-            return reserveLocked(command, fact, attempt, account).map(StoreOutcome::applied);
+            return reserveLocked(command, fact, attempt, account, List.of()).map(StoreOutcome::applied);
         });
     }
 
-    Mono<BudgetReservation> reserveLocked(BudgetCommands.Reserve command, ExecutionFact fact, Attempt attempt, BudgetCommands.Account account) {
+    Mono<BudgetReservation> reserveLocked(BudgetCommands.Reserve command, ExecutionFact fact, Attempt attempt,
+                                          BudgetCommands.Account account, List<ToolChatBudget> runBudgets) {
         require(account.limit().currency().equals(command.amount().currency()), CURRENCY_MISMATCH);
         require(account.rateVersion().equals(command.rateVersion()), RATE_MISMATCH);
+        ToolChatBudget balance = null;
+        if (!runBudgets.isEmpty()) {
+            balance = runBudgets.stream().filter(value -> value.limit().currency().equals(command.amount().currency()))
+                    .findFirst().orElseThrow(() -> rejected(CURRENCY_MISMATCH));
+            require(balance.available().compareTo(command.amount().amount()) >= 0, INSUFFICIENT_BUDGET);
+        }
         require(account.available().compareTo(command.amount().amount()) >= 0, INSUFFICIENT_BUDGET);
+        var runBalance = balance;
         return database.sql("""
                         INSERT INTO arte_ai_lock (lock_key) VALUES (:key)
                         ON DUPLICATE KEY UPDATE lock_key = lock_key
                         """).bind("key", key("reservation-id", command.reservationId())).then()
                 .then(databaseTime())
-                .flatMap(reservedAt -> writeReservation(command, fact, account, attempt, reservedAt));
+                .flatMap(reservedAt -> writeReservation(command, fact, account, attempt, runBalance, reservedAt));
     }
 
     private Mono<BudgetReservation> writeReservation(BudgetCommands.Reserve command, ExecutionFact fact,
-                                                      BudgetCommands.Account account, Attempt attempt, Instant reservedAt) {
+                                                      BudgetCommands.Account account, Attempt attempt, ToolChatBudget balance, Instant reservedAt) {
         var reservation = new BudgetReservation(command.reservationId(), account.budgetRef(), fact.executionId(), attempt.attemptId(),
                 command.amount(), command.rateVersion(), BudgetReservation.State.RESERVED, 0, reservedAt, reservedAt.plus(command.retention()));
         var updatedAccount = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(),
@@ -151,6 +159,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                         """).bind("id", key(reservation.reservationId())).bind("account", key(account.budgetRef()))
                 .bind("invocation", key(fact.executionId())).bind("attempt", key(attempt.attemptId())).bind("snapshot", codec.encode(reservation)))
                 .onErrorMap(DuplicateKeyException.class, failure -> rejected(IDEMPOTENCY_CONFLICT))
+                .then(Mono.defer(() -> balance == null ? Mono.empty() : reserveRunBalance(balance, fact, attempt, reservation)))
                 .then(saveAccount(updatedAccount))
                 .then(writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
                         .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(updatedAttempt))))
@@ -334,7 +343,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         return writeOne(command.evidenceRef() == null ? insert.bindNull("reference", String.class) : insert.bind("reference", command.evidenceRef()));
     }
 
-    private Mono<List<ToolChatBudget>> lockRunBudget(String runId) {
+    Mono<List<ToolChatBudget>> lockRunBudget(String runId) {
         if (runId == null) return Mono.just(List.of());
         return database.sql("SELECT run_key, currency, version, digest, snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :id ORDER BY currency FOR UPDATE")
                 .bind("id", key(runId)).map((row, metadata) -> {
@@ -346,6 +355,24 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                     }
                     return budget;
                 }).all().collectList().doOnNext(rows -> require(!rows.isEmpty(), INVALID_STATE));
+    }
+
+    private Mono<Void> reserveRunBalance(ToolChatBudget balance, ExecutionFact fact, Attempt attempt, BudgetReservation reservation) {
+        var allocation = new ToolChatBudgetAllocation(balance.runId(), reservation.invocationId(), attempt.attemptId(),
+                attempt.attemptNumber(), fact.paidTool() ? "TOOL" : "MODEL", reservation.budgetRef(), reservation.rateVersion(),
+                reservation.reservationId(), reservation.reserved(), BudgetReservation.State.RESERVED, null, 0);
+        String encoded = codec.encode(allocation);
+        var held = new Money(balance.held().amount().add(reservation.reserved().amount()), balance.held().currency());
+        var updated = new ToolChatBudget(balance.runId(), balance.limit(), balance.charged(), held, balance.blocked(),
+                Math.incrementExact(balance.version()));
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_tool_chat_budget_allocation (run_key, invocation_key, attempt_key, attempt_number,
+                            charge_kind, reservation_key, digest, snapshot)
+                        VALUES (:run, :invocation, :attempt, :number, :kind, :reservation, :digest, :snapshot)
+                        """).bind("run", key(balance.runId())).bind("invocation", key(fact.executionId())).bind("attempt", key(attempt.attemptId()))
+                .bind("number", attempt.attemptNumber()).bind("kind", allocation.chargeKind()).bind("reservation", key(reservation.reservationId()))
+                .bind("digest", CanonicalJson.sha256(encoded)).bind("snapshot", encoded))
+                .then(saveRunBalance(balance, updated));
     }
 
     private Mono<Void> settleRunBudget(List<ToolChatBudget> balances, BudgetReservation previous, BudgetSettlement settlement, BudgetReservation result) {
@@ -389,12 +416,16 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         boolean blocked = balance.blocked() || charge.amount().compareTo(quote.amount()) > 0
                 || charged.amount().add(held.amount()).compareTo(balance.limit().amount()) > 0;
         var updated = new ToolChatBudget(balance.runId(), balance.limit(), charged, held, blocked, Math.incrementExact(balance.version()));
+        return saveRunBalance(balance, updated);
+    }
+
+    private Mono<Void> saveRunBalance(ToolChatBudget balance, ToolChatBudget updated) {
         String encoded = codec.encode(updated);
         return writeOne(database.sql("""
                         UPDATE arte_ai_tool_chat_budget SET version = :version, digest = :digest, snapshot = :snapshot
                         WHERE run_key = :run AND currency = :currency AND version = :expected
                         """).bind("version", updated.version()).bind("digest", CanonicalJson.sha256(encoded)).bind("snapshot", encoded)
-                .bind("run", key(balance.runId())).bind("currency", currency.getCurrencyCode()).bind("expected", balance.version()));
+                .bind("run", key(balance.runId())).bind("currency", balance.limit().currency().getCurrencyCode()).bind("expected", balance.version()));
     }
 
     Mono<Instant> databaseTime() {
@@ -443,7 +474,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
         return database.sql(sql).bind("id", id).mapValue(String.class).one().map(value -> codec.decode(value, type));
     }
 
-    private <T> T decode(String bytes, String digest, Class<T> type) {
+    <T> T decode(String bytes, String digest, Class<T> type) {
         if (!CanonicalJson.sha256(bytes).equals(digest)) throw new IllegalStateException("Run budget checksum mismatch");
         return codec.decode(bytes, type);
     }

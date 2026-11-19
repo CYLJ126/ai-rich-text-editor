@@ -1229,11 +1229,13 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   预留、耐久事件和 Outbox，在提交后唤醒发布器。145 个定向回归通过。首轮实库夹具混用了应用进程和 MySQL 时钟，改用数据库时钟后
   `arte_verify` 的预留、结算和快照三例均通过，覆盖高精度金额、同键并发只扣留一次、回滚不唤醒和 JDBC 账本互读。
 - 独立工具的派发准备使用 R2DBC，在提交派发标记前复核 Outbox 租约和冻结报价。同一事务创建 Attempt、保存运行事件及必要的账户预留。
-  免费工具不使用预算账户，余额不足只提交未发送的 Attempt。65 项工具派发、调度及装配定向回归通过。模型和 Run 子调用的派发准备
-  仍依赖原配置授权及父 Run 预算门控。
+  免费工具不使用预算账户，余额不足只提交未发送的 Attempt。65 项工具派发、调度及装配定向回归通过。
   首次合并实库复验中，免费和余额不足夹具耗尽 30 秒截止时间，既有预留和结算回归遇到 MySQL 10 秒锁等待上限。
   派发夹具使用数据库时钟和验收专用工具契约单独复验，`arte_verify` 三例均通过，覆盖免费、收费、余额不足、旧租约拒绝、外层回滚、
   回滚时无事件唤醒，以及 JDBC 读取同一派发标记和账本。
+- Run 子工具的派发准备使用 R2DBC，锁定父 Run 并校验取消回执、当前检查点、冻结步骤和计费计划。在同一事务按币种预留 Run 和账户余额，
+  保存分配、Attempt、运行事件和派发标记。30 项定向回归和 2 项 `arte_verify` 用例通过，覆盖父 Run 取消后拒绝、CNY 预留不改动 USD、
+  Run 触顶时账户仍有余额但不派发，以及外层回滚。模型派发仍依赖原事务内配置和资源授权门控。
 - 工具 Run 计费旧套件有三项待复验。将 `ToolBillingIntegrationTest` 在工具派发修改前的 `8bc0b29b` 独立重跑，复现跨币种 Run、
   独立账户与 Run 限额、并发 Run 限额三项失败，对应用例为 `differentCurrenciesRemainSeparateInRunAndAccountLedgers`、
   `paidRunChargesSeparateAccountAndSharesCurrencyLimit`、`simultaneousRunChargesCannotOverdrawSharedRunLimit`。
@@ -1331,7 +1333,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类入队与终态释放、模型和 Run 子调用的派发准备、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队与终态释放、模型派发准备、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
