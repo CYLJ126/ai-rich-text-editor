@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
@@ -30,6 +31,7 @@ import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ToolCall;
 import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.config.NewAiSchedulingProperties;
@@ -56,8 +58,10 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
+import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
@@ -104,6 +108,7 @@ import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.JoinOutcomeEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember;
@@ -166,6 +171,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.redisson.Redisson;
 import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.config.Config;
@@ -206,6 +212,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Currency;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1190,15 +1197,24 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void aiReconciliationReadsOwnPendingSnapshotAndCommittedLegacyReceipt() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aiReconciliationCommitsBudgetAndAuditOnlyWithCurrentAccountPermission(boolean generation) {
         var codec = new JacksonExecutionRecordCodec();
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy);
+        var clock = Clock.systemUTC();
+        var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock);
+        var components = new StaticListableBeanFactory(Map.of("budgetReviewAuthorization", authorization));
+        var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
+        var current = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
+        var reviewer = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var owner = new ExecutionOwner(RUN + "-reconcile-tenant", RUN + "-reconcile-space", RUN + "-reconcile-subject");
         var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-reconcile-outsider");
         var principal = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        var workspace = new Scope(owner.tenantId(), owner.workspaceId());
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
         String execution = RUN + "-reconcile-invocation";
         String invocationKey = CanonicalJson.key(execution);
@@ -1217,18 +1233,51 @@ class R2dbcMySqlIT {
         var earliest = now.minusSeconds(15);
         var scope = new ExecutionContext(execution, RUN, new ExecutionAuthorization(principal, owner.tenantId(), owner.workspaceId(),
                 Set.of("ai:invoke", "ai:budget:admin"), RUN), now.plusSeconds(600), null, budgetRef, RUN, RUN + "-reconcile-command");
-        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
-                CapabilityDescriptor.Kind.TOOL, new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
-                new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
-        var unknown = new ExecutionError("TOOL_UNKNOWN", ExecutionError.Phase.DISPATCH, false, ExecutionError.SideEffect.POSSIBLE,
+        var capability = new DefinitionRef("capability", RUN, "1");
+        var binding = new DefinitionRef("binding", RUN, "1");
+        var options = new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0);
+        var request = generation
+                ? new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION,
+                new GenerationRequest(List.of(new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("Recover invoice")),
+                        List.of(), null)), new GenerationOptions(64, null, null, List.of()), List.of(), new GenerationRequest.TextOutput()), options, scope)
+                : new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())), options, scope);
+        var unknown = new ExecutionError(generation ? "GENERATION_RESULT_UNKNOWN" : "TOOL_UNKNOWN", ExecutionError.Phase.DISPATCH, false, ExecutionError.SideEffect.POSSIBLE,
                 ExecutionError.Certainty.UNKNOWN, RUN);
-        var invocation = new Invocation(request, "a".repeat(64), null, null, null, Invocation.State.UNKNOWN, 2, attemptId,
+        var invocation = new Invocation(request, "a".repeat(64), null, generation ? RUN + "-input-snapshot" : null, null, Invocation.State.UNKNOWN, 2, attemptId,
                 null, unknown, start, now.minusSeconds(20));
         var attempt = new Attempt(attemptId, execution, 1, RUN, 4, now.minusSeconds(25), 4, Attempt.State.UNKNOWN,
                 Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", reservationId, Usage.unknown(), unknown, start, invocation.updatedAt());
         var reservation = new BudgetReservation(reservationId, budgetRef, execution, attemptId, quote, rate,
                 BudgetReservation.State.PENDING_RECONCILIATION, 1, start, start.plusSeconds(120));
         var account = new BudgetCommands.Account(budgetRef, owner, quote, quote, zero, rate, 1);
+        var ref = BudgetAccountQueryService.accountRef(account);
+        var reviewScope = new ExecutionContext(RUN + "-review", RUN, new ExecutionAuthorization(reviewer, workspace.tenantId(), workspace.workspaceId(),
+                Set.of("ai:read", "ai:budget:admin"), RUN), clock.instant().plusSeconds(600), null, null, RUN, RUN + "-review-key");
+        var permit = new BudgetReconciliationAccess.Permit() {
+            public BudgetCommands.Account account() { return account; }
+            public ResourceRef accountRef() { return ref; }
+            public boolean allowsConfirmation() { return true; }
+            public Optional<ExecutionContext> actorContext() { return Optional.of(reviewScope); }
+            public void lockScopeInCurrentTransaction() { throw new AssertionError("Expected R2DBC account scope lock"); }
+            public String requireInCurrentTransaction() { throw new AssertionError("Expected R2DBC account permission"); }
+            public void auditInCurrentTransaction(Reconciliation.Receipt receipt) { throw new AssertionError("Expected R2DBC audit"); }
+        };
+        var json = new PlatformJson();
+        String resourceKey = PlatformJson.resourceKey(ref);
+        var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, workspace.tenantId(), workspace.workspaceId()),
+                ResourceVisibilityEnum.EXPLICIT, 0);
+        var grant = new ResourceGrant(RUN + "-ai-reconcile-grant", ref,
+                new GrantTarget.Subject(reviewer.subjectId(), new CommandScope(workspace.tenantId(), workspace.workspaceId()), 0),
+                com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE, GrantStateEnum.ACTIVE, null,
+                GrantSourceEnum.MANAGEMENT, RUN, reviewer.subjectId(), now, 0);
+        var directPermission = db.sql("""
+                SELECT COUNT(*) FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
+                """).bind("actor", ACTOR).mapValue(Long.class).one().block(DEADLINE);
+        Mono<Void> seedPermission = directPermission == 0 ? db.sql("""
+                        INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
+                        VALUES (:actor, 'user_to_operation', 'ai:budget:admin', CURRENT_TIMESTAMP)
+                        """).bind("actor", ACTOR).then() : Mono.empty();
         try {
             db.sql("""
                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
@@ -1256,7 +1305,19 @@ class R2dbcMySqlIT {
                                             result_snapshot, evidence_kind) VALUES (:id, :key, :digest, :snapshot, :result, 'UNKNOWN_COST')
                                         """).bind("id", reservationKey).bind("key", CanonicalJson.key(hold.settlementKey()))
                                 .bind("digest", CanonicalJson.sha256(snapshot)).bind("snapshot", snapshot).bind("result", codec.encode(reservation)).then();
-                    })).then().block(DEADLINE);
+                    })).then(seedRenameWorkspace(workspace, reviewer.subjectId(), json))
+                    .then(scopeSql(workspace, "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
+                            .bind("state", WorkspaceStateEnum.CLOSING.getValue()).then())
+                    .then(scopeSql(workspace, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :resource, :payload, 0)
+                            """).bind("key", resourceKey).bind("type", ref.type().value()).bind("resource", ref.resourceId()).bind("payload", json.write(acl)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then())
+                    .then(seedPermission).block(DEADLINE);
             var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
             assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
             assertEquals(1L, page.total());
@@ -1268,14 +1329,35 @@ class R2dbcMySqlIT {
             assertThrows(IllegalArgumentException.class, () -> store.pendingReconciliations(owner, budgetRef, Long.MAX_VALUE, 100));
 
             String receiptKey = RUN + "-manual-bill";
-            var confirm = new Reconciliation.Confirm(owner, principal, RUN, receiptKey, budgetRef, execution, invocation.version(),
+            var confirm = new Reconciliation.Confirm(owner, reviewer, RUN, receiptKey, budgetRef, execution, invocation.version(),
                     reservationId, reservation.version(), quote, RUN + "-invoice", "Verified invoice", true);
             assertNull(store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
-            var settled = legacy.confirmReconciliation(confirm).block(DEADLINE);
+            assertEquals(page, store.pendingReconciliations(permit, 1, 1).block(DEADLINE));
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> store.confirmReconciliation(confirm, permit)
+                    .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                    .then(Mono.error(new IllegalStateException("rollback account review")))).block(DEADLINE));
+            assertEquals("rollback account review", rollback.getMessage());
+            assertEquals(account, legacy.account(owner, budgetRef).block(DEADLINE));
+            assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(0, countOrganizationRows("arte_platform_audit", "operation_id", execution));
+            var settled = store.confirmReconciliation(confirm, permit).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, settled.code());
+            assertEquals(reviewer, settled.value().reviewer());
+            assertEquals(owner, settled.value().targetOwner());
+            assertEquals(generation ? Invocation.State.FAILED : Invocation.State.UNKNOWN, settled.value().state());
+            assertEquals(generation ? 5L : 4L, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).fencingToken());
+            assertEquals(generation ? 2L : 1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(1, countOrganizationRows("arte_platform_audit", "operation_id", execution));
+            assertEquals(settled.value(), legacy.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
             assertEquals(settled.value(), store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
+            assertEquals(settled.value(), store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.REPLAYED, store.confirmReconciliation(confirm, permit).block(DEADLINE).code());
             assertNull(store.reconciliationReceipt(outsider, execution, receiptKey).block(DEADLINE));
             assertEquals(0L, store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE).total());
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then().block(DEADLINE);
+            assertThrows(AccessDeniedException.class, () -> store.confirmReconciliation(confirm, permit).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
+            assertEquals(1, countOrganizationRows("arte_platform_audit", "operation_id", execution));
         } finally {
             db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then()
                     .then(db.sql("DELETE FROM arte_ai_settlement WHERE reservation_key = :id").bind("id", reservationKey).then())
@@ -1285,7 +1367,19 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_price_guard WHERE rate_key = :key").bind("key", CanonicalJson.key(rate.toString())).then())
-                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()).block(DEADLINE);
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then())
+                    .then(db.sql("DELETE FROM arte_platform_audit WHERE operation_id = :id").bind("id", execution).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", resourceKey).then())
+                    .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace_policy WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace").then())
+                    .then(db.sql("DELETE FROM arte_platform_tenant_policy WHERE tenant_id = :id").bind("id", workspace.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_tenant_member WHERE tenant_id = :id").bind("id", workspace.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :id").bind("id", workspace.tenantId()).then())
+                    .then(directPermission == 0 ? db.sql("""
+                            DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
+                            """).bind("actor", ACTOR).then() : Mono.empty()).block(DEADLINE);
         }
     }
 

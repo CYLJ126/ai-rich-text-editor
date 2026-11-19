@@ -2,6 +2,7 @@ package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -35,7 +36,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -68,6 +68,7 @@ public final class R2dbcTenantGovernanceService {
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcCurrentOperations operations;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
@@ -93,6 +94,7 @@ public final class R2dbcTenantGovernanceService {
         this.identities = identities;
         this.receipts = receipts;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.operations = new R2dbcCurrentOperations(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.json = json;
         this.ids = ids;
@@ -186,7 +188,7 @@ public final class R2dbcTenantGovernanceService {
         if (DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot) != AccessReasonEnum.ALLOWED) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "authorization-check"));
         }
-        return permitted(accountName, PlatformWorkspaceConfiguration.UPDATE_TENANT_PERMISSION)
+        return operations.permitted(accountName, PlatformWorkspaceConfiguration.UPDATE_TENANT_PERMISSION)
                 .onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
                     var denied = new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "authorization-check");
                     denied.initCause(failure);
@@ -306,46 +308,7 @@ public final class R2dbcTenantGovernanceService {
     }
 
     private Mono<Boolean> permittedToCreate(String accountName) {
-        return enabled ? permitted(accountName, CREATE_PERMISSION) : Mono.just(false);
-    }
-
-    private Mono<Boolean> permitted(String accountName, String permission) {
-        return relations(accountName, "user_to_operation").flatMap(direct ->
-                relations(accountName, "user_to_role").flatMap(roles -> {
-                    if (roles.isEmpty()) return Mono.just(direct.contains(permission));
-                    return database.sql("""
-                                    SELECT role_code, status FROM arte_rbac_role
-                                    WHERE role_code IN (:roles) ORDER BY role_code FOR UPDATE
-                                    """)
-                            .bind("roles", roles)
-                            .map((row, metadata) -> Map.entry(row.get("role_code", String.class), row.get("status", String.class)))
-                            .all().filter(role -> "1".equals(role.getValue())).map(Map.Entry::getKey).collectList()
-                            .flatMap(activeRoles -> activeRoles.isEmpty() ? Mono.just(direct.contains(permission))
-                                    : inherited(activeRoles).map(inherited -> direct.contains(permission)
-                                            || inherited.contains(permission)));
-                }));
-    }
-
-    private Mono<List<String>> relations(String account, String kind) {
-        return database.sql("""
-                        SELECT target FROM arte_rbac_relation
-                        WHERE source = :account AND binding_type = :kind ORDER BY target LIMIT 257 FOR UPDATE
-                        """)
-                .bind("account", account).bind("kind", kind).mapValue(String.class).all().collectList()
-                .doOnNext(values -> {
-                    if (values.size() > 256) throw new AccessDeniedException("RBAC relation capacity exceeded");
-                });
-    }
-
-    private Mono<List<String>> inherited(List<String> activeRoles) {
-        return database.sql("""
-                        SELECT target FROM arte_rbac_relation
-                        WHERE binding_type = 'role_to_operation' AND source IN (:roles)
-                        ORDER BY source, target LIMIT 1025 FOR UPDATE
-                        """)
-                .bind("roles", activeRoles).mapValue(String.class).all().collectList().doOnNext(values -> {
-                    if (values.size() > 1024) throw new AccessDeniedException("RBAC operation capacity exceeded");
-                });
+        return enabled ? operations.permitted(accountName, CREATE_PERMISSION) : Mono.just(false);
     }
 
     private static Mono<Void> insertOne(DatabaseClient.GenericExecuteSpec insert) {

@@ -1,5 +1,6 @@
 package com.arte.app.platform.identity;
 
+import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -12,6 +13,7 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -124,10 +126,22 @@ public final class R2dbcRbacIdentityService {
     }
 
     private Mono<Principal> lockRelated(String subject) {
+        return lockRelated(subject, null);
+    }
+
+    public Mono<Principal> requireCurrentExecutionPrincipal(ExecutionPrincipal expected) {
+        return transactions.requireWritable().then(Mono.defer(() -> expected.kind() == ExecutionPrincipal.Kind.USER
+                        ? lockRelated(expected.subjectId(), expected.subjectName()) : Mono.empty()))
+                .filter(principal -> expected.sameIdentityAs(principal) && principal.status() == PrincipalStatusEnum.ACTIVE)
+                .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution principal is no longer active")));
+    }
+
+    private Mono<Principal> lockRelated(String subject, String accountName) {
         return database.sql("""
                         SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
                         """).bind("subject", subject).bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
                 .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), true))
+                .filter(account -> accountName == null || accountName.equals(account.name()))
                 .flatMap(account -> accountBinding(account.id(), true).map(binding -> {
                     rules.validateBinding(binding, account);
                     if (!subject.equals(binding.identity().subjectId())) {

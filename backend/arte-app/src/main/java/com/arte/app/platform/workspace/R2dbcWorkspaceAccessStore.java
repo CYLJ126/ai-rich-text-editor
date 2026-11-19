@@ -59,6 +59,10 @@ public final class R2dbcWorkspaceAccessStore {
                         ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
     }
 
+    public Mono<WorkspaceSnapshot> currentReconciliationSnapshot(Principal principal, Scope scope) {
+        return lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked, true));
+    }
+
     Mono<LockedWorkspace> lock(Principal principal, Scope scope) {
         String subject = principal.subjectId();
         return transactions.requireWritable()
@@ -70,11 +74,15 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     Mono<WorkspaceSnapshot> snapshot(Principal principal, Scope scope, LockedWorkspace facts) {
+        return snapshot(principal, scope, facts, false);
+    }
+
+    private Mono<WorkspaceSnapshot> snapshot(Principal principal, Scope scope, LockedWorkspace facts, boolean allowClosing) {
         return tenantSnapshot(principal, scope.tenantId(), facts.tenant(), facts.tenantMember()).flatMap(tenant -> {
             var member = facts.member().orElseThrow(R2dbcWorkspaceAccessStore::missing);
             return workspacePolicy(scope).singleOptional()
                     .map(policy -> WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant, scope, facts.workspace(), member,
-                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false, clock));
+                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), allowClosing, clock));
         }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceAccessStore::unavailable);
     }
 

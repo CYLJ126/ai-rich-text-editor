@@ -222,6 +222,11 @@ public final class PlatformBudgetAccountAccess implements BudgetReconciliationAc
                         }
 
                         @Override
+                        public Optional<ExecutionContext> actorContext() {
+                            return Optional.of(context);
+                        }
+
+                        @Override
                         public void lockScopeInCurrentTransaction() {
                             transactions.requireWritable();
                             locks.scopes(context.authorization().principal().subjectId(), List.of(scope(context)));

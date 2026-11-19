@@ -6,6 +6,8 @@ import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.core.pojo.access.ResourceRef;
 import reactor.core.publisher.Mono;
 
+import java.util.Optional;
+
 /**
  * 具体预算账户的公共授权边界
  * <p>
@@ -63,6 +65,13 @@ public interface BudgetReconciliationAccess {
          * 读取许可不得用于提交，即使同一目标仍可读取。
          */
         boolean allowsConfirmation();
+
+        /**
+         * 供响应式宿主在账本事务内重新核验原始核对者。
+         */
+        default Optional<ExecutionContext> actorContext() {
+            return Optional.empty();
+        }
 
         /**
          * 在业务行锁之前先取得主体／租户／空间门控，不锁预算账本行。

@@ -1258,7 +1258,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   原账本读取兼容及排队超时回归。工具结果为 UNKNOWN 时，原终态与待核对工作项仍随同一 JDBC 事务提交。
 - 本人账户的待核对分页和历史回执使用 R2DBC 只读快照。按结构化状态筛选，保留原分页次序和最早待核对时间。29 项定向回归及
   `arte_verify` 的核对查询用例通过，覆盖分页总数、跨归属拒绝、最早待核对时间和 JDBC 确认后读取同一回执。
-  确认提交及代办查询仍依赖同库账户授权与审计事务。
+- 人工账单确认、代办查询及代办回执在实际 R2DBC 事务内锁定并复核账号、两级成员、账户 ACL 和提交权限。首次确认原子保存费用、
+  预留、执行终态、Attempt 令牌、事件、回执与独立审计。29 项定向回归和 3 项 `arte_verify` 用例通过，覆盖关闭中空间、工具与模型
+  账单、旧权限拒绝重放、外层回滚及租户权限回归。既有账户许可的入口预检仍通过公共授权适配器，仓储最终校验在同一 R2DBC 事务。
 - `RegenerationReconciliationIntegrationTest` 的四项既有 HTTP 测试返回 403（期望 200）。在本人核对查询修改前的 `f981dfc6`
   独立复跑时复现，分别为 `httpVerifiesAmountsEvidenceAuthorizationAndDurableReceipt`、
   `managedHttpEndpointsRequireAccountPermissionAndValidateExactBillFields`、
@@ -1345,7 +1347,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类入队、模型派发准备、派发后终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队、模型派发准备、派发后终态与 UNKNOWN 恢复、预算账户入口预检仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
