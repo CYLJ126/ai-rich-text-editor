@@ -20,7 +20,7 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
@@ -48,7 +48,7 @@ public final class TextContextService implements ContextService {
 
     private final AdmissionAuthorization admissionAuthorization;
     private final BindingManager bindingManager;
-    private final ContextSnapshotStore contextSnapshotStore;
+    private final ContextSnapshotReader contextSnapshotStore;
     private final AiExecutionPolicy ceiling;
     private final Clock clock;
     private final AiExecutionPolicyProvider policies;
@@ -64,7 +64,7 @@ public final class TextContextService implements ContextService {
     /**
      * 生产装配使用显式政策端口，来源选择由装配层负责。
      */
-    public TextContextService(AdmissionAuthorization admissionAuthorization, BindingManager bindingManager, ContextSnapshotStore contextSnapshotStore,
+    public TextContextService(AdmissionAuthorization admissionAuthorization, BindingManager bindingManager, ContextSnapshotReader contextSnapshotStore,
                               NewAiProperties.Limits limits, Clock clock, ChatHistoryLoader chatHistoryLoader, AiExecutionPolicyProvider policies) {
         this.admissionAuthorization = admissionAuthorization;
         this.bindingManager = bindingManager;
@@ -312,7 +312,7 @@ public final class TextContextService implements ContextService {
     @Override
     public Mono<ContextSnapshot> find(String snapshotId, ExecutionContext context) {
         return admissionAuthorization.require(context, AdmissionAuthorization.READ)
-                .flatMap(currentContext -> contextSnapshotStore.find(ExecutionOwners.from(currentContext), snapshotId)
+                .flatMap(currentContext -> contextSnapshotStore.findSnapshot(ExecutionOwners.from(currentContext), snapshotId)
                         .flatMap(snapshot -> admissionAuthorization.resourceContexts().authorize(snapshot.sources(), Purpose.REPLAY, currentContext)
                                 .thenReturn(snapshot)))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)));

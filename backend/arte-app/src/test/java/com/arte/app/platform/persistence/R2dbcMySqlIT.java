@@ -93,6 +93,7 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
 import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
@@ -1783,9 +1784,10 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void modelDispatchReadsLegacyContextWithExactOwnerAndDigest() {
+    void modelContextSnapshotUsesCallerTransactionAndPreservesOwnerAndDigest() {
         var codec = new JacksonExecutionRecordCodec();
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var writer = new R2dbcContextSnapshotStore(db, transactions, codec);
         var payloads = new com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-dispatch-context-tenant", RUN + "-dispatch-context-space", RUN + "-dispatch-context-user");
         Instant now = Instant.now();
@@ -1794,13 +1796,29 @@ class R2dbcMySqlIT {
                 List.of(), new ContextBudget(8192, 4096, 1024, 1024), 10, true, "fixture", List.of(), "0".repeat(64), now, now.plusSeconds(600));
         String key = CanonicalJson.key(CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), snapshot.snapshotId());
         try {
-            assertEquals(StoreOutcome.Code.APPLIED, payloads.put(owner, snapshot).block(DEADLINE).code());
+            var write = writer.putInCurrentTransaction(owner, snapshot);
+            assertThrows(IllegalStateException.class, () -> write.block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> write).block(DEADLINE));
+            assertEquals("rollback input snapshot", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    write.doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
+                            .then(reads.findSnapshot(owner, snapshot.snapshotId()).doOnNext(found -> assertEquals(snapshot, found))
+                                    .switchIfEmpty(Mono.error(new AssertionError("Snapshot must be visible in its caller transaction"))))
+                            .then(Mono.error(new IllegalStateException("rollback input snapshot")))).block(DEADLINE)).getMessage());
+            assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.APPLIED, transactions.required(() -> write).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, payloads.put(owner, snapshot).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, transactions.required(() -> write).block(DEADLINE).code());
+            var changed = new ContextSnapshot(snapshot.snapshotId(), null, snapshot.modelBinding(), snapshot.messages(), List.of(),
+                    snapshot.budget(), 11, true, snapshot.tokenizerVersion(), List.of(), snapshot.contentDigest(), now, snapshot.expiresAt());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
+                    transactions.required(() -> writer.putInCurrentTransaction(owner, changed)).block(DEADLINE).code());
             assertEquals(payloads.find(owner, snapshot.snapshotId()).block(DEADLINE), reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertNull(reads.findSnapshot(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), snapshot.snapshotId()).block(DEADLINE));
             assertNull(reads.findSnapshot(owner, RUN + "-missing").block(DEADLINE));
             db.sql("UPDATE arte_ai_context_snapshot SET payload_digest = :digest WHERE id_key = :id")
                     .bind("id", key).bind("digest", "1".repeat(64)).then().block(DEADLINE);
             assertThrows(IllegalStateException.class, () -> reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> write).block(DEADLINE));
         } finally {
             db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("context-payload", key)).then())

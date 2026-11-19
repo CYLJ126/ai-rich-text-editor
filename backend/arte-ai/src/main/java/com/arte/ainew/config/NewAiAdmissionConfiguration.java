@@ -32,6 +32,8 @@ import com.arte.ainew.pojo.control.PublishedAiDefinitions;
 import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
@@ -363,14 +365,15 @@ public class NewAiAdmissionConfiguration {
      * assemble 只构造快照，由协调器受理时持久化；find 从字节存储读取并检查当前权限及归属。
      */
     @Bean("newAiContextService")
-    TextContextService contextService(AdmissionAuthorization authorization, BindingManager bindings, MybatisPayloadPersistence store,
+    TextContextService contextService(AdmissionAuthorization authorization, BindingManager bindings,
+                                  ContextSnapshotReader snapshots, ExecutionResultStore results,
                                   NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                   ConversationService conversations, MybatisExecutionPersistence executions,
                                       ObjectProvider<ToolChatRunStore> runs, AiExecutionPolicyProvider policies,
                                       ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
                                       com.arte.ainew.api.entry.ChatResultEvidenceService chatResults) {
-        return new TextContextService(authorization, bindings, store, properties.limits(), clock,
-                new ChatHistoryLoader(conversations, authorization, executions, store, store, runs.getIfAvailable()), policies)
+        return new TextContextService(authorization, bindings, snapshots, properties.limits(), clock,
+                new ChatHistoryLoader(conversations, authorization, executions, snapshots, results, runs.getIfAvailable()), policies)
                 .assistants(assistants.getIfAvailable()).chatResults(chatResults);
     }
 

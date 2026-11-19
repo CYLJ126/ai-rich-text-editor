@@ -23,7 +23,7 @@ import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
@@ -93,18 +93,18 @@ public final class ChatHistoryLoader {
     private final ConversationService conversationService;
     private final AdmissionAuthorization admissionAuthorization;
     private final ExecutionStore executionStore;
-    private final ContextSnapshotStore contextSnapshotStore;
+    private final ContextSnapshotReader contextSnapshotStore;
     private final ExecutionResultStore executionResultStore;
 
     private final ToolChatRunStore runs;
 
     public ChatHistoryLoader(ConversationService conversationService, AdmissionAuthorization admissionAuthorization,
-                             ExecutionStore executionStore, ContextSnapshotStore contextSnapshotStore, ExecutionResultStore executionResultStore) {
+                             ExecutionStore executionStore, ContextSnapshotReader contextSnapshotStore, ExecutionResultStore executionResultStore) {
         this(conversationService, admissionAuthorization, executionStore, contextSnapshotStore, executionResultStore, null);
     }
 
     public ChatHistoryLoader(ConversationService conversationService, AdmissionAuthorization admissionAuthorization,
-                             ExecutionStore executionStore, ContextSnapshotStore contextSnapshotStore, ExecutionResultStore executionResultStore,
+                             ExecutionStore executionStore, ContextSnapshotReader contextSnapshotStore, ExecutionResultStore executionResultStore,
                              ToolChatRunStore runs) {
         this.runs = runs;
         this.conversationService = conversationService;
@@ -171,7 +171,7 @@ public final class ChatHistoryLoader {
                     }
                     // 使用原受理快照固定历史；缺失快照属于存储异常，不能改读最新历史来替代。
                     // 去掉快照最后一条原用户输入，仅返回历史；本轮输入由 TextContextService 重新追加。
-                    return contextSnapshotStore.find(owner, originalInvocation.contextSnapshotId())
+                    return contextSnapshotStore.findSnapshot(owner, originalInvocation.contextSnapshotId())
                             .switchIfEmpty(Mono.error(new IllegalStateException("Accepted executionContext bytes are missing")))
                             .flatMap(contextSnapshot -> {
                                 log.debug("AI history restored from accepted snapshot, invocationId={}, originalInvocationId={}, traceId={}, conversationId={}, snapshotId={}",
@@ -296,7 +296,7 @@ public final class ChatHistoryLoader {
                     var answer = executionResultStore.find(owner, id, invocation.result())
                             .switchIfEmpty(Mono.error(new IllegalStateException("Committed history result bytes are missing")))
                             .flatMap(result -> answer(turn, result));
-                    return answer.flatMap(found -> contextSnapshotStore.find(owner, invocation.contextSnapshotId())
+                    return answer.flatMap(found -> contextSnapshotStore.findSnapshot(owner, invocation.contextSnapshotId())
                             .map(snapshot -> {
                                 TextInputs.requireActualSnapshot(invocation, snapshot);
                                 var proof = snapshot.lineage();
