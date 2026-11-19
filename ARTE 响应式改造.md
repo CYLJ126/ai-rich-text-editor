@@ -1213,6 +1213,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 创建组织租户和创建资格查询使用 R2DBC。账户、稳定主体关联和权限在事务中锁定复核，新租户、负责人、初始策略、审计、Outbox
   和命令回执原子提交。回执保留既有摘要和 JSON 结构。定向 verify 通过 158 例，`arte_verify` 验证并发同键只写一次、同键异参拒绝、
   撤权后重放拒绝、回执主键冲突全部回滚，以及既有 JDBC 身份查询能读取同一个稳定主体。开启工作区后的正式 Spring Boot 装配探针返回 HTTP 2xx。
+- AI 执行状态批量读取在同一 R2DBC 只读快照内查询 Invocation、Attempt 和 Reservation；状态查询和发布模型凭据解析使用该读取端口。
+  `arte_verify` 验证了与现有快照解码一致、最多 20 个 ID、归属隔离、待核对的预算状态，以及预留关联不匹配时拒绝读取。
+  定向 verify 通过 135 例，包含执行组装、HTTP/SSE、隔离 Redis 和真实 MySQL。执行与预算的写入仍待迁移。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis

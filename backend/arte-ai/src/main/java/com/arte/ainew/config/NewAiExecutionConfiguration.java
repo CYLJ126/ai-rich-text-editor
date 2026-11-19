@@ -100,8 +100,13 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiExecutionEventService")
-    ExecutionEventService events(AdmissionAuthorization authorization, MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, LocalExecutionEventNotifier notifier, @Qualifier("newAiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText, org.springframework.beans.factory.ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility) {
-        return new DefaultExecutionEventService(authorization, executions, executions, payloads, notifier, clock, budgetStatus, liveText, visibility.getIfAvailable());
+    ExecutionEventService events(AdmissionAuthorization authorization, MybatisExecutionPersistence executions,
+                                 MybatisPayloadPersistence payloads, LocalExecutionEventNotifier notifier,
+                                 @Qualifier("newAiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText,
+                                 org.springframework.beans.factory.ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility,
+                                 com.arte.ainew.spi.persistence.ExecutionReadStore reads) {
+        return new DefaultExecutionEventService(authorization, executions, executions, payloads, notifier, clock,
+                budgetStatus, liveText, visibility.getIfAvailable(), reads);
     }
 
     @Bean(name = "newAiWorkerScheduler", destroyMethod = "dispose")

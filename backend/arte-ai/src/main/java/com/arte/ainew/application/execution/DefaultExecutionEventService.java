@@ -15,6 +15,7 @@ import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
+import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
@@ -81,6 +82,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     private final LiveTextNotifier liveTextNotifier;
 
     private final ConversationContentVisibility contentVisibility;
+    private final ExecutionReadStore executionReadStore;
 
     /**
      * 实时订阅每次重放的最大事件数；满页连续读取下一页，与通知次数或 SSE 帧大小无关。
@@ -124,7 +126,17 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                                         ExecutionResultStore executionResultStore, LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock,
                                         InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveTextNotifier,
                                         com.arte.ainew.spi.conversation.ConversationContentVisibility contentVisibility) {
+        this(authorization, executionStore, executionEventStore, executionResultStore, localExecutionEventNotifier, clock,
+                budgetStatus, liveTextNotifier, contentVisibility,
+                executionStore instanceof ExecutionReadStore batch ? batch : null);
+    }
+
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore, ExecutionEventStore executionEventStore,
+                                        ExecutionResultStore executionResultStore, LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock,
+                                        InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveTextNotifier,
+                                        ConversationContentVisibility contentVisibility, ExecutionReadStore executionReadStore) {
         this.contentVisibility = contentVisibility;
+        this.executionReadStore = executionReadStore;
         this.liveTextNotifier = liveTextNotifier;
         this.budgetStatus = budgetStatus;
         this.localExecutionEventNotifier = localExecutionEventNotifier;
@@ -147,18 +159,18 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         var distinct = ids.stream().distinct().toList();
         return authorization.require(context, AdmissionAuthorization.READ).flatMap(current -> {
             var owner = ExecutionOwners.from(current);
-            Mono<List<com.arte.ainew.spi.persistence.ExecutionReadStore.Snapshot>> snapshots;
-            if (executionStore instanceof com.arte.ainew.spi.persistence.ExecutionReadStore batch)
-                snapshots = batch.snapshots(owner, distinct);
+            Mono<List<ExecutionReadStore.Snapshot>> snapshots;
+            if (executionReadStore != null)
+                snapshots = executionReadStore.snapshots(owner, distinct);
             else
                 snapshots = Flux.fromIterable(distinct).concatMap(id -> executionStore.find(owner, id).flatMap(invocation ->
                         (budgetStatus == null ? Mono.just(InvocationBudgetState.NOT_RESERVED) : budgetStatus.resolve(invocation))
-                                .map(state -> new com.arte.ainew.spi.persistence.ExecutionReadStore.Snapshot(invocation, state)))).collectList();
+                                .map(state -> new ExecutionReadStore.Snapshot(invocation, state)))).collectList();
             return snapshots.flatMap(values -> {
                 var all = new HashMap<String, Invocation>();
                 values.forEach(value -> all.put(value.invocation().request().context().executionId(), value.invocation()));
                 return readable(owner, all, current).flatMap(allowed -> {
-                    var byId = new HashMap<String, com.arte.ainew.spi.persistence.ExecutionReadStore.Snapshot>();
+                    var byId = new HashMap<String, ExecutionReadStore.Snapshot>();
                     var references = new HashMap<String, com.arte.ainew.pojo.execution.ResultRef>();
                     values.stream().filter(value -> allowed.contains(value.invocation().request().context().executionId())).forEach(value -> {
                         var id = value.invocation().request().context().executionId();

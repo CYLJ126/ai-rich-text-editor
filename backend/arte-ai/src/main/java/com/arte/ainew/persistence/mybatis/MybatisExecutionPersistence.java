@@ -867,21 +867,9 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
                     reservations.put(reservation.reservationId(), reservation);
                 });
                 return invocations.stream().map(invocation -> {
-                    if (!ExecutionOwners.from(invocation.request().context()).equals(owner) || !invocationIds.contains(id(invocation)))
-                        throw new IllegalStateException("Invocation ownership mismatch");
-                    var state = InvocationBudgetState.NOT_RESERVED;
-                    if (invocation.activeAttemptId() != null) {
-                        var attempt = attempts.get(invocation.activeAttemptId());
-                        if (attempt == null || !attempt.invocationId().equals(id(invocation)))
-                            throw new IllegalStateException("Committed attempt is missing or mismatched");
-                        if (attempt.budgetReservationId() != null) {
-                            var reservation = reservations.get(attempt.budgetReservationId());
-                            if (reservation == null || !reservation.invocationId().equals(id(invocation)) || !reservation.attemptId().equals(attempt.attemptId()))
-                                throw new IllegalStateException("Committed reservation is missing or mismatched");
-                            state = InvocationBudgetState.valueOf(reservation.state().name());
-                        }
-                    }
-                    return new ExecutionReadStore.Snapshot(invocation, state);
+                    var attempt = attempts.get(invocation.activeAttemptId());
+                    var reservation = attempt == null ? null : reservations.get(attempt.budgetReservationId());
+                    return ExecutionReadStore.Snapshot.restore(owner, invocationIds, invocation, attempt, reservation);
                 }).toList();
             });
         }).subscribeOn(scheduler);

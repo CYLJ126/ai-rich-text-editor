@@ -1,5 +1,22 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.ainew.common.execution.ExecutionAuthorization;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionOptions;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationBudgetState;
+import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.execution.Usage;
+import com.arte.ainew.pojo.tool.ToolInvocation;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
@@ -35,7 +52,10 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
@@ -82,11 +102,13 @@ import reactor.core.scheduler.Schedulers;
 
 import javax.sql.DataSource;
 import java.net.URI;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Currency;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -371,6 +393,75 @@ class R2dbcMySqlIT {
     private static PublicEvent deliveryEvent(String id) {
         return new PublicEvent(id, new CommandScope(null, null), "test:delivery", 1, 0,
                 Instant.parse("2026-11-19T00:00:00Z"), Map.of());
+    }
+
+    @Test
+    void executionAndBudgetSnapshotsMatchExistingDataAndRejectMismatchedOwnership() {
+        var codec = new JacksonExecutionRecordCodec();
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var owner = new ExecutionOwner(RUN + "-tenant", RUN + "-workspace", RUN + "-subject");
+        String executionId = RUN + "-invocation";
+        String attemptId = RUN + "-attempt";
+        String reservationId = RUN + "-reservation";
+        String invocationKey = CanonicalJson.key(executionId);
+        String attemptKey = CanonicalJson.key(attemptId);
+        String reservationKey = CanonicalJson.key(reservationId);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var now = Instant.now();
+        var executionContext = new ExecutionContext(executionId, RUN,
+                new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                        owner.tenantId(), owner.workspaceId(), Set.of("ai:read"), RUN),
+                now.plusSeconds(30), null, RUN + "-budget", RUN, RUN + "-operation");
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"),
+                new DefinitionRef("binding", RUN, "1"), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"),
+                        new StructuredValue.ObjectValue(Map.of())),
+                new ExecutionOptions(executionContext.deadline(), 1, 4096, 0, 0), executionContext);
+        var invocation = new Invocation(request, "1".repeat(64), null, null, null,
+                Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
+        var attempt = new Attempt(attemptId, executionId, 1, RUN, 1, now.plusSeconds(30), 1,
+                Attempt.State.RUNNING, Attempt.Dispatch.NOT_STARTED, null, reservationId, Usage.unknown(), null, now, now);
+        var reservation = new BudgetReservation(reservationId, executionContext.budgetRef(), executionId, attemptId,
+                new Money(new BigDecimal("1.25"), Currency.getInstance("CNY")), new DefinitionRef("rate", RUN, "1"),
+                BudgetReservation.State.PENDING_RECONCILIATION, 1, now, now.plusSeconds(30));
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 1, 1, 0, 0, 0)
+                            """).bind("id", invocationKey).bind("owner", ownerKey).bind("data", codec.encode(invocation)).then()
+                    .then(db.sql("""
+                                    INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                                    VALUES (:id, :invocation, 1, 'EXECUTE', :data)
+                                    """).bind("id", attemptKey).bind("invocation", invocationKey)
+                            .bind("data", codec.encode(attempt)).then())
+                    .then(db.sql("""
+                                    INSERT INTO arte_ai_reservation (id_key, account_key, invocation_key, attempt_key, workspace_snapshot)
+                                    VALUES (:id, :account, :invocation, :attempt, :data)
+                                    """).bind("id", reservationKey).bind("account", CanonicalJson.key(executionContext.budgetRef()))
+                            .bind("invocation", invocationKey).bind("attempt", attemptKey).bind("data", codec.encode(reservation)).then())
+                    .block(DEADLINE);
+            List<String> batch = List.of(executionId, RUN + "-missing", executionId);
+            var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+            var actual = reads.snapshots(owner, batch).block(DEADLINE);
+            assertNotNull(actual);
+            assertEquals(legacy.snapshots(owner, batch).block(DEADLINE), actual);
+            assertEquals(1, actual.size());
+            assertEquals(InvocationBudgetState.PENDING_RECONCILIATION, actual.getFirst().budgetState());
+            assertEquals(List.of(), reads.snapshots(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-stranger"),
+                    batch).block(DEADLINE));
+            assertThrows(IllegalArgumentException.class, () -> reads.snapshots(owner, java.util.Collections.nCopies(21, executionId)));
+
+            var mismatched = new BudgetReservation(reservationId, reservation.budgetRef(), RUN + "-other", attemptId,
+                    reservation.reserved(), reservation.rateVersion(), reservation.state(), reservation.version(), now, now.plusSeconds(30));
+            db.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                    .bind("snapshot", codec.encode(mismatched)).bind("id", reservationKey).then().block(DEADLINE);
+            assertThrows(IllegalStateException.class, () -> reads.snapshots(owner, batch).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", reservationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE id_key = :id").bind("id", attemptKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .block(DEADLINE);
+        }
     }
 
     @Test
