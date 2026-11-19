@@ -3309,6 +3309,78 @@ class R2dbcMySqlIT {
                 .then(purgeEvents());
     }
 
+    @Test
+    void workspaceArchiveAndRestoreValidateGovernanceAndCommitStateEpochAndReceiptTogether() {
+        var clock = Clock.systemUTC();
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var service = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
+                () -> UUID.randomUUID().toString(), clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-archive-tenant", RUN + "-archive-space");
+        var archive = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(
+                new CommandMeta(RUN + "-archive", RUN), scope, 0, "maintenance");
+        var restore = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(
+                new CommandMeta(RUN + "-restore", RUN), scope, 1, "");
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            // 租户负责人即使没有工作区成员关系，仍可治理该空间。
+            scopeSql(scope, "DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            var applied = service.archive(auth, archive).block(DEADLINE);
+            assertEquals(WorkspaceStateEnum.ARCHIVED, applied.value().state());
+            assertEquals(WorkspaceRoleEnum.OWNER, applied.value().currentRole());
+            assertEquals(1L, applied.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.archive(auth, archive).block(DEADLINE).delivery());
+            var different = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(archive.meta(), scope, 0, "changed");
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.archive(auth, different).block(DEADLINE)).getCode());
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.unarchive(auth, restore)
+                    .doOnNext(value -> assertEquals(WorkspaceStateEnum.ACTIVE, value.value().state()))
+                    .then(Mono.error(new IllegalStateException("rollback restore")))).block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(1L, workspaceLifecycleEvents(scope));
+            assertEquals(2L, service.unarchive(auth, restore).block(DEADLINE).resultVersion());
+            assertEquals(6L, scopeSql(scope, "SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(2L, workspaceLifecycleEvents(scope));
+
+            db.sql("UPDATE arte_platform_tenant SET type = 0, personal_subject_id = :actor WHERE id = :tenant")
+                    .bind("actor", subject).bind("tenant", scope.tenantId()).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
+                            VALUES (:actor, :tenant, :workspace, '{"scopes":[]}', 0)
+                            """).bind("actor", subject).then()).block(DEADLINE);
+            var protect = new com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState(new CommandMeta(RUN + "-default", RUN), scope, 2, "");
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED,
+                    assertThrows(PlatformException.class, () -> service.archive(auth, protect).block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
+                    assertThrows(PlatformException.class, () -> service.archive(auth, archive).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_workspace_preference WHERE default_tenant_id = :tenant").bind("tenant", scope.tenantId()).then()
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
+    }
+
+    private static long workspaceLifecycleEvents(Scope scope) {
+        return db.sql("""
+                        SELECT COUNT(*) FROM arte_platform_outbox
+                        WHERE event_type IN ('workspace:archive', 'workspace:restore')
+                          AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                          AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.workspaceId')) = :workspace
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                .mapValue(Long.class).one().block(DEADLINE);
+    }
+
     private static Mono<Void> purgeWorkspaceTenantRows(String tenant) {
         return Flux.fromIterable(List.of("arte_platform_membership_invitation", "arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
                         "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_audit", "arte_platform_command"))

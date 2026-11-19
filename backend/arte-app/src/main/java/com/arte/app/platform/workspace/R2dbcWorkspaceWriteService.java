@@ -35,6 +35,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.pojo.workspace.Tenant;
 import com.arte.core.pojo.workspace.TenantMembership;
@@ -42,12 +43,14 @@ import com.arte.core.pojo.workspace.TenantCommands.DeclineTenantInvitation;
 import com.arte.core.pojo.workspace.TenantCommands.InviteTenantMember;
 import com.arte.core.pojo.workspace.TenantCommands.RevokeTenantInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState;
 import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceIdentity;
 import com.arte.core.pojo.workspace.WorkspaceViews.InvitationView;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantInvitationView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -636,8 +639,94 @@ public final class R2dbcWorkspaceWriteService {
         }));
     }
 
+    public Mono<CommandReceipt<WorkspaceView>> archive(Authentication authentication, ChangeWorkspaceState command) {
+        return changeState(authentication, command, WorkspaceStateEnum.ACTIVE, WorkspaceStateEnum.ARCHIVED, "workspace:archive");
+    }
+
+    public Mono<CommandReceipt<WorkspaceView>> unarchive(Authentication authentication, ChangeWorkspaceState command) {
+        return changeState(authentication, command, WorkspaceStateEnum.ARCHIVED, WorkspaceStateEnum.ACTIVE, "workspace:restore");
+    }
+
+    private Mono<CommandReceipt<WorkspaceView>> changeState(Authentication authentication, ChangeWorkspaceState command,
+                                                           WorkspaceStateEnum from, WorkspaceStateEnum to, String type) {
+        Scope scope = command.scope();
+        CommandMeta meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(command.expectedWorkspaceVersion()), command.reason()));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), type, meta.operationKey());
+            return access.lock(principal, scope).flatMap(locked -> {
+                var governance = Mono.defer(() -> lifecycleContext(principal, scope, locked))
+                        .filter(LifecycleContext::governor)
+                        .switchIfEmpty(Mono.error(() -> lifecycleError(PlatformErrorCodeEnum.ACCESS_DENIED)));
+                return receipts.findCurrent(identity)
+                        .flatMap(stored -> replay(stored, meta, digest, identity.scope(), ignored -> governance))
+                        .switchIfEmpty(Mono.defer(() -> governance.flatMap(context -> {
+                            if (context.defaultSpace()) return Mono.error(lifecycleError(PlatformErrorCodeEnum.POLICY_DENIED));
+                            var workspace = context.workspace();
+                            if (workspace.version() != command.expectedWorkspaceVersion() || workspace.state() != from)
+                                return Mono.error(lifecycleError(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                            String operation = ids.nextId();
+                            Instant accepted = PlatformTimes.businessNow(clock);
+                            var view = context.view();
+                            var changed = new WorkspaceView(scope, view.name(), view.description(), to, view.currentRole(),
+                                    Math.incrementExact(workspace.version()), view.identity());
+                            long epoch = Math.incrementExact(workspace.authEpoch());
+                            return transitionWorkspace(workspace, to, changed.version(), epoch, meta)
+                                    .then(effects.append(identity.actorSubjectId(), identity.scope(), type, operation, epoch, Map.of("state", to.name())))
+                                    .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SCHEMA, changed, changed.version())));
+                        })));
+            });
+        }));
+    }
+
+    Mono<LifecycleContext> lifecycleContext(Principal principal, Scope scope, R2dbcWorkspaceAccessStore.LockedWorkspace locked) {
+        return access.tenantSnapshot(principal, scope.tenantId(), locked.tenant(), locked.tenantMember()).flatMap(tenant -> {
+            var workspace = locked.workspace();
+            var membership = locked.member().filter(member -> member.state() == MembershipStateEnum.ACTIVE);
+            boolean governor = tenant.member().role() == TenantRoleEnum.OWNER
+                    || membership.filter(member -> member.role() == WorkspaceRoleEnum.OWNER).isPresent();
+            if (!governor && (membership.isEmpty() || workspace.state() == WorkspaceStateEnum.CLOSING || workspace.state() == WorkspaceStateEnum.DELETED))
+                return Mono.error(lifecycleError(PlatformErrorCodeEnum.NOT_FOUND));
+            String personal = tenant.tenant().personalSubjectId();
+            // 默认范围在个人空间初始化时固定，避免在父范围之后锁定可变偏好。
+            Mono<Boolean> defaultSpace = personal == null ? Mono.just(false) : database.sql("""
+                            SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
+                            """).bind("subject", personal)
+                    .map((row, metadata) -> scope.equals(new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))))
+                    .one().switchIfEmpty(Mono.error(() -> lifecycleError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+            var identity = new WorkspaceIdentity(tenant.tenant().name(), tenant.tenant().type(),
+                    principal.subjectId().equals(personal), principal.subjectId().equals(workspace.createdBy()));
+            var view = new WorkspaceView(scope, workspace.name(), workspace.description(), workspace.state(),
+                    membership.map(WorkspaceMembership::role).orElse(WorkspaceRoleEnum.OWNER), workspace.version(), identity);
+            return defaultSpace.map(isDefault -> new LifecycleContext(workspace, view, governor, isDefault));
+        });
+    }
+
+    Mono<Void> transitionWorkspace(Workspace workspace, WorkspaceStateEnum state, long version, long epoch, CommandMeta meta) {
+        return writeOne(database.sql("""
+                        UPDATE arte_platform_workspace SET state = :state, version = :version, auth_epoch = :epoch, updated_at = :time
+                        WHERE tenant_id = :tenant AND id = :space AND version = :expected
+                        """).bind("state", state.getValue()).bind("version", version).bind("epoch", epoch)
+                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
+                .bind("tenant", workspace.scope().tenantId()).bind("space", workspace.scope().workspaceId()).bind("expected", workspace.version()), meta);
+    }
+
+    private static PlatformException lifecycleError(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "workspace-lifecycle");
+    }
+
+    /**
+     * 当前事务中锁定的生命周期操作资格与原工作区视图。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 19:56 ✾
+     */
+    record LifecycleContext(Workspace workspace, WorkspaceView view, boolean governor, boolean defaultSpace) {
+    }
+
     private Mono<CommandReceipt<WorkspaceView>> replay(StoredCommandReceipt stored, CommandMeta meta, String digest,
-                                                       CommandScope expected, Function<Scope, Mono<WorkspaceSnapshot>> readCurrent) {
+                                                       CommandScope expected, Function<Scope, ? extends Mono<?>> readCurrent) {
         if (!stored.requestDigest().equals(digest)) {
             return Mono.error(error(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta));
         }

@@ -1,6 +1,7 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
@@ -37,10 +38,12 @@ public class WorkspaceLifecycleController {
 
     private final DefaultWorkspaceLifecycleService service;
     private final PlatformAuthenticatedExecutor executor;
+    private final R2dbcWorkspaceWriteService writes;
 
-    public WorkspaceLifecycleController(DefaultWorkspaceLifecycleService service, PlatformAuthenticatedExecutor executor) {
+    public WorkspaceLifecycleController(DefaultWorkspaceLifecycleService service, PlatformAuthenticatedExecutor executor, R2dbcWorkspaceWriteService writes) {
         this.service = service;
         this.executor = executor;
+        this.writes = writes;
     }
 
     public record Target(@NotNull Scope scope) implements StrictPlatformRequest {
@@ -69,15 +72,17 @@ public class WorkspaceLifecycleController {
     @PostMapping("/archiveWorkspace")
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.WorkspaceView>>> archive(Authentication auth, @Valid @RequestBody Change request,
                                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.archive(actor, new WorkspaceCommands.ChangeWorkspaceState(
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason())));
+        return writes.archive(auth, new WorkspaceCommands.ChangeWorkspaceState(
+                        new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/unarchiveWorkspace")
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.WorkspaceView>>> unarchive(Authentication auth, @Valid @RequestBody Change request,
                                                                                        @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.unarchive(actor, new WorkspaceCommands.ChangeWorkspaceState(
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason())));
+        return writes.unarchive(auth, new WorkspaceCommands.ChangeWorkspaceState(
+                        new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/previewWorkspaceClosure")

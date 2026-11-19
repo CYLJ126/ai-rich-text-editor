@@ -92,7 +92,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
 
         @Bean
         R2dbcWorkspaceWriteService workspaceWriteFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
-                                                           WorkspaceService workspaces, DefaultMembershipGovernanceService members) {
+                                                           WorkspaceService workspaces, DefaultMembershipGovernanceService members,
+                                                           org.springframework.beans.factory.ObjectProvider<com.arte.core.application.workspace.DefaultWorkspaceLifecycleService> lifecycle) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces);
             when(writes.leave(nullable(Authentication.class), any())).thenAnswer(call ->
@@ -109,6 +110,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     authenticated.call(call.getArgument(0), actor -> members.inviteTenantMember(actor, call.getArgument(1))));
             when(writes.inviteMember(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.invite(actor, call.getArgument(1))));
+            when(writes.archive(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> lifecycle.getObject().archive(actor, call.getArgument(1))));
+            when(writes.unarchive(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> lifecycle.getObject().unarchive(actor, call.getArgument(1))));
             return writes;
         }
 
@@ -970,7 +975,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 c.getBean(MembershipGovernanceController.class),
                 new com.arte.app.web.controller.platform.WorkspaceLifecycleController(
                         c.getBean(com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.class),
-                        c.getBean(com.arte.app.platform.identity.PlatformAuthenticatedExecutor.class)));
+                        c.getBean(com.arte.app.platform.identity.PlatformAuthenticatedExecutor.class),
+                        c.getBean(R2dbcWorkspaceWriteService.class)));
     }
 
     private String memberTarget(ManagementHttpHarness http, Authentication actor, String tenant, String account) {
