@@ -43,4 +43,6 @@ public interface ArticleRevisionCommands {
                                                  long expectedDraftRevision, long expectedArticleVersion);
 
     Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> saveCanvasDraft(Authentication authentication, CommandMeta meta, ArticleCanvas.SaveDraft input);
+
+    Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> commitCanvas(Authentication authentication, CommandMeta meta, ArticleCanvas.Commit input);
 }

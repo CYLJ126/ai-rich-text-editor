@@ -151,6 +151,10 @@ public final class ArticleCanvasDocument {
                 && blocks.get(0).path("content").isEmpty();
     }
 
+    public static DocumentInput patch(DocumentInput document, Position target, String nodeId, VersionView version) {
+        return patch(parse(document), target, nodeId, version);
+    }
+
     static DocumentInput patch(JsonNode root, Position target, String nodeId, VersionView version) {
         var node = JSON.createObjectNode().put("type", "canvasBlock");
         node.putObject("attrs").put("nodeId", nodeId).put("canvasType", version.canvasType()).put("title", version.title())

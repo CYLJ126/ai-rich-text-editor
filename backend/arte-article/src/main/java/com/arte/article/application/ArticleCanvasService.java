@@ -348,7 +348,7 @@ public final class ArticleCanvasService {
         requireEnabled();
         Target target = input.target();
         return commands.execute(actor, target.scope(), meta, COMMIT, ArticleCanvas.COMMIT_RESULT, CommitReceipt.class,
-                List.of(JSON.writeValueAsString(input)), editGates(target),
+                commitDigestFields(input), editGates(target),
                 receipt -> readBranch(actor, target, input.branch()), operation -> {
                     readBranch(actor, target, input.branch());
                     var draft = ownDraft(actor, target, input.branch(), input.canvasDraftId(), true);
@@ -364,6 +364,10 @@ public final class ArticleCanvasService {
                     }
                     return new Result<>(receipt, receipt.draftRevision() == null ? receipt.articleVersion() : receipt.draftRevision());
                 });
+    }
+
+    public static List<String> commitDigestFields(Commit input) {
+        return List.of(JSON.writeValueAsString(input));
     }
 
     public CommandReceipt<CommitReceipt> copy(TrustedActor actor, CommandMeta meta, Copy input) {

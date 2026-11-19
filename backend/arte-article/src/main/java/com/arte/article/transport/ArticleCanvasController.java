@@ -71,8 +71,8 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/commit")
-    public ResultContext<?> commit(@RequestHeader("Idempotency-Key") String key, @RequestBody Commit input) {
-        return ResultContext.success(service.commit(actors.currentActor(), meta(key), input));
+    public Mono<ResultContext<?>> commit(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Commit input) {
+        return revisions.commitCanvas(authentication, meta(key), input).map(ResultContext::success);
     }
 
     @PostMapping("/copy")
