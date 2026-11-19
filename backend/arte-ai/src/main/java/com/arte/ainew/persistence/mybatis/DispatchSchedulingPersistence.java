@@ -1,5 +1,6 @@
 package com.arte.ainew.persistence.mybatis;
 
+import com.arte.ainew.application.execution.DispatchClaimOrder;
 import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiSchedulingProperties;
@@ -228,66 +229,29 @@ final class DispatchSchedulingPersistence {
         var ready = mapper.ready(type.name(), now, policy.maxQueued() + policy.generationConcurrency() + policy.shortConcurrency() + policy.longConcurrency() + 256);
         // 空队列仍核验调度池和清单，只省去不会参与本轮仲裁的许可与游标读取。
         if (ready.isEmpty()) return List.of();
-        var activeBySpace = new HashMap<String, Integer>();
-        var activeByProvider = new HashMap<String, Integer>();
-        int activeClass = 0;
-        for (var permit : mapper.permits(now)) {
-            if (permit.workClass().equals(type.name())) activeClass++;
-            activeBySpace.merge(permit.spaceKey(), 1, Integer::sum);
-            activeByProvider.merge(permit.providerKey(), 1, Integer::sum);
-        }
-        var groups = new TreeMap<String, List<SchedulingMapper.Queued>>();
-        for (var row : ready) {
-            if (row.spaceKey().isEmpty() || row.providerKey().isEmpty())
-                throw new DispatchSchedulingException(PLAN_REQUIRED);
-            groups.computeIfAbsent(row.spaceKey(), ignored -> new ArrayList<>()).add(row);
-        }
+        var active = mapper.permits(now).stream().map(permit ->
+                new DispatchClaimOrder.Permit(permit.workClass(), permit.spaceKey(), permit.providerKey())).toList();
+        var candidates = ready.stream().map(row -> new DispatchClaimOrder.Candidate(row.messageKey(), row.invocationId(),
+                new ExecutionOwner(row.ownerTenant(), row.ownerWorkspace(), row.ownerSubject()), row.spaceKey(), row.providerKey(), row.finished() == 1)).toList();
         var last = mapper.cursor(type.name());
-        var order = new ArrayList<String>();
-        groups.keySet().stream().filter(k -> last == null || k.compareTo(last) > 0).forEach(order::add);
-        groups.keySet().stream().filter(k -> last != null && k.compareTo(last) <= 0).forEach(order::add);
+        var order = new DispatchClaimOrder(policy, type, candidates, active, last);
         var result = new ArrayList<OutboxMessage>();
-        String nextCursor = null;
-        boolean progress = true;
-        while (progress && result.size() < limit) {
-            progress = false;
-            for (var space : order) {
-                if (result.size() == limit) break;
-                var candidates = groups.get(space);
-                for (var row : List.copyOf(candidates)) {
-                    boolean cleanup = row.finished() == 1;
-                    if (!cleanup && (activeClass >= policy.cluster(type)
-                            || activeBySpace.getOrDefault(space, 0) >= policy.workspaceConcurrency()
-                            || activeByProvider.getOrDefault(row.providerKey(), 0) >= policy.providerConcurrency()))
-                        continue;
-                    // 只有调度锁持有者修改领取；其他消费者必须使用分类端口，旧 claim 在启用后拒绝派发领取。
-                    var locked = outbox.lockMessage(row.messageKey());
-                    if (locked.isEmpty() || locked.getFirst().delivered() != 0 || locked.getFirst().leaseUntil() > now) {
-                        candidates.remove(row);
-                        continue;
-                    }
-                    long token = Math.addExact(locked.getFirst().token(), 1);
-                    mapper.release(row.messageKey(), locked.getFirst().token());
-                    outbox.claimMessage(workerId, token, expiry, row.messageKey());
-                    if (!cleanup) {
-                        mapper.permit(row.messageKey(), token, type.name(), space, row.providerKey(), expiry);
-                        activeClass++;
-                        activeBySpace.merge(space, 1, Integer::sum);
-                        activeByProvider.merge(row.providerKey(), 1, Integer::sum);
-                    }
-                    result.add(new OutboxMessage(row.messageKey(), row.invocationId(), new ExecutionOwner(row.ownerTenant(), row.ownerWorkspace(), row.ownerSubject()),
-                            OutboxMessage.Kind.DISPATCH, 0, workerId, token, java.time.Instant.ofEpochMilli(expiry), type));
-                    candidates.remove(row);
-                    nextCursor = space;
-                    progress = true;
-                    break; // 每轮每空间最多一条，游标跨实例持久化。
-                }
-            }
+        while (result.size() < limit) {
+            var row = order.next();
+            if (row == null) break;
+            var locked = outbox.lockMessage(row.messageKey());
+            if (locked.isEmpty() || locked.getFirst().delivered() != 0 || locked.getFirst().leaseUntil() > now) continue;
+            long token = Math.addExact(locked.getFirst().token(), 1);
+            mapper.release(row.messageKey(), locked.getFirst().token());
+            outbox.claimMessage(workerId, token, expiry, row.messageKey());
+            if (!row.finished()) mapper.permit(row.messageKey(), token, type.name(), row.spaceKey(), row.providerKey(), expiry);
+            result.add(new OutboxMessage(row.messageKey(), row.executionId(), row.owner(), OutboxMessage.Kind.DISPATCH,
+                    0, workerId, token, java.time.Instant.ofEpochMilli(expiry), type));
+            order.claimed(row);
         }
-        // 仍持有原调度锁；一次提交本批最后位置，失败时领取、许可和游标一起回滚。
-        if (nextCursor != null) {
-            if (last == null) mapper.createCursor(type.name(), nextCursor);
-            else mapper.saveCursor(type.name(), nextCursor);
+        if (order.lastClaimedSpace() != null) {
+            if (last == null) mapper.createCursor(type.name(), order.lastClaimedSpace());
+            else mapper.saveCursor(type.name(), order.lastClaimedSpace());
         }
         return List.copyOf(result);
     }

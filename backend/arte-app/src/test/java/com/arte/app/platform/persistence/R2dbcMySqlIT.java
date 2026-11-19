@@ -18,6 +18,8 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationRequest;
 import com.arte.ainew.pojo.execution.OutboxMessage;
+import com.arte.ainew.application.execution.DispatchSchedulingException;
+import com.arte.ainew.config.NewAiSchedulingProperties;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolInvocation;
@@ -1260,6 +1262,94 @@ class R2dbcMySqlIT {
 
     private static NewAiExecutionProperties newAiExecutionProperties() {
         return new NewAiExecutionProperties(true, false, 0, null, null, null, null);
+    }
+
+    @Test
+    void aiClassifiedDispatchSharesCapacityCursorAndFencingAcrossAdapters() {
+        String manifest = "a".repeat(64);
+        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+                2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, manifest);
+        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic(),
+                () -> {}, () -> {}, policy, true);
+        var nativeStore = new R2dbcExecutionOutboxStore(db, transactions, legacy, properties);
+        var kind = OutboxMessage.WorkClass.GENERATION;
+        var spaces = java.util.stream.IntStream.range(0, 3).mapToObj(index -> new ExecutionOwner(RUN + "-classified",
+                        RUN + "-classified-" + index, RUN + "-classifier"))
+                .sorted(java.util.Comparator.comparing(owner -> CanonicalJson.key(owner.tenantId(), owner.workspaceId()))).toList();
+        String first = RUN + "-classified-first";
+        String sameSpace = RUN + "-classified-space-cap";
+        String sameProvider = RUN + "-classified-provider-cap";
+        String second = RUN + "-classified-second";
+        String finished = RUN + "-classified-cleanup";
+        var lease = Duration.ofMinutes(4);
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_dispatch_pool").mapValue(Long.class).one().block(DEADLINE));
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_dispatch_cursor WHERE work_class = 'GENERATION'").mapValue(Long.class).one().block(DEADLINE));
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND delivered = 0 AND work_class = 'GENERATION'")
+                .mapValue(Long.class).one().block(DEADLINE), "Use isolated classified-dispatch fixtures");
+        try {
+            seedClassifiedDispatch(spaces.get(0), first, "shared", 1, false)
+                    .then(seedClassifiedDispatch(spaces.get(0), sameSpace, "unused", 2, false))
+                    .then(seedClassifiedDispatch(spaces.get(1), sameProvider, "shared", 3, false))
+                    .then(seedClassifiedDispatch(spaces.get(1), second, "different", 4, false))
+                    .then(seedClassifiedDispatch(spaces.get(2), finished, "shared", 5, true)).block(FIXTURE_DEADLINE);
+            var denied = assertThrows(DispatchSchedulingException.class, () -> nativeStore.claimClass(
+                    OutboxMessage.WorkClass.TOOL_SHORT, "worker", lease, 1, "b".repeat(64)).block(DEADLINE));
+            assertEquals(DispatchSchedulingException.Reason.NODE_NOT_READY, denied.reason());
+            assertThrows(IllegalStateException.class, () -> nativeStore.claim(OutboxMessage.Kind.DISPATCH, "worker", lease, 1).block(DEADLINE));
+            assertEquals("classified rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    nativeStore.claimClass(kind, "worker", lease, 4, null).then(Mono.error(new IllegalStateException("classified rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_outbox WHERE owner_tenant = :owner AND token <> 0")
+                    .bind("owner", spaces.getFirst().tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_dispatch_cursor WHERE work_class = 'GENERATION'").mapValue(Long.class).one().block(DEADLINE));
+
+            var batch = nativeStore.claimClass(kind, "worker", lease, 4, null).block(DEADLINE);
+            assertEquals(List.of(first, second, finished), batch.stream().map(OutboxMessage::executionId).toList());
+            var running = batch.getFirst();
+            var cleanup = batch.getLast();
+            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(running).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeStore.acknowledge(cleanup).block(DEADLINE).code());
+            var wrongClass = new OutboxMessage(running.messageId(), running.executionId(), running.owner(), running.kind(), running.eventSequence(),
+                    running.workerId(), running.fencingToken(), running.leaseExpiresAt(), OutboxMessage.WorkClass.TOOL_LONG);
+            assertEquals(StoreOutcome.Code.LEASE_LOST, nativeStore.validateClaim(wrongClass).block(DEADLINE).code());
+            var renewed = nativeStore.renewClaim(running, lease.plusSeconds(30)).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, renewed.code());
+            assertTrue(renewed.value().leaseExpiresAt().isAfter(running.leaseExpiresAt()));
+            assertEquals(renewed.value().leaseExpiresAt().toEpochMilli(), db.sql("SELECT lease_until FROM arte_ai_scheduling_permit WHERE message_key = :key")
+                    .bind("key", running.messageId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(StoreOutcome.Code.APPLIED, nativeStore.defer(running, Duration.ZERO).block(DEADLINE).code());
+            var reclaimed = legacy.claimClass(kind, "legacy-worker", lease, 1, null).block(DEADLINE).getFirst();
+            assertEquals(first, reclaimed.executionId());
+            assertEquals(running.fencingToken() + 1, reclaimed.fencingToken());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, nativeStore.validateClaim(running).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, nativeStore.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, nativeStore.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_scheduling_permit WHERE message_key = :key")
+                    .bind("key", reclaimed.messageId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(CanonicalJson.key(spaces.getFirst().tenantId(), spaces.getFirst().workspaceId()),
+                    db.sql("SELECT last_space FROM arte_ai_dispatch_cursor WHERE work_class = 'GENERATION'")
+                            .mapValue(String.class).one().block(DEADLINE));
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_ai_scheduling_permit WHERE message_key IN
+                        (SELECT message_key FROM arte_ai_outbox WHERE owner_tenant = :owner)
+                    """).bind("owner", spaces.getFirst().tenantId()).then()
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE owner_tenant = :owner").bind("owner", spaces.getFirst().tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_ai_dispatch_cursor WHERE work_class = 'GENERATION'").then())
+                    .then(db.sql("DELETE FROM arte_ai_dispatch_pool WHERE pool_key = 'default' AND policy_digest = :digest")
+                            .bind("digest", CanonicalJson.key(policy.toString())).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static Mono<Void> seedClassifiedDispatch(ExecutionOwner owner, String execution, String provider, long queuedAt, boolean finished) {
+        var kind = OutboxMessage.Kind.DISPATCH;
+        String key = CanonicalJson.key(execution, kind.name(), "0");
+        return seedAiOutboxNotification(owner, execution, key, kind).then(db.sql("""
+                UPDATE arte_ai_outbox SET work_class = 'GENERATION', provider_key = :provider, space_key = :space, queued_at = :queued, finished = :finished
+                WHERE message_key = :key
+                """).bind("provider", CanonicalJson.key(provider)).bind("space", CanonicalJson.key(owner.tenantId(), owner.workspaceId()))
+                .bind("queued", queuedAt).bind("finished", finished ? 1 : 0).bind("key", key).then());
     }
 
     @Test

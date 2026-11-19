@@ -1232,7 +1232,11 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 普通 AI 派发的 `DISPATCH` Outbox 领取、核验、续租、延后、确认及限流许可使用 R2DBC。使用同库锁键、数据库时钟和 fencing token，
   许可及固定窗口写入同一事务，续租同步许可截止时间。AI 装配、HTTP/SSE 和 Worker 定向回归通过 59 例。首次合并复验中，覆盖多次许可
   操作的完整回滚测试触发原 15 秒测试等待上限。将该用例的测试等待设为 45 秒后，普通派发和事件 Outbox 两例均在 `arte_verify` 独立通过，
-  覆盖跨适配器领取与确认、重复申请、并发限流、续租、回滚及旧 token 拒绝。分类派发和执行状态写入按其各自事务边界迁移。
+  覆盖跨适配器领取与确认、重复申请、并发限流、续租、回滚及旧 token 拒绝。
+- 分类派发 Worker 通过 R2DBC 领取和核验租约，沿用配置指纹、数据库时钟、类别及空间／供应商容量、空间轮转和 fencing token。
+  Outbox 租约、分类许可和轮转游标原子写入，核验、续租、延后和确认同时约束 Outbox 与许可。80 个定向回归和 3 个
+  `arte_verify` 用例通过，覆盖与既有 JDBC Worker 相互接续、回滚、旧 token 拒绝及已终态消息的清理。入队占位及释放随业务状态
+  事务迁移，排队超时的 Invocation、Attempt 和事件写入随终态链迁移。
 - 匿名文章阅读会话签发使用一个 R2DBC 事务。事务锁定分享记录，核验密钥、当前策略和内容代次，提交后响应 Cookie。定向 verify
   通过 25 例，`arte_verify` 验证单篇、目录和集合的签发，目录／集合成员失效、限制文章、撤销、到期和任一层策略缺失均拒绝，
   以及只保存令牌摘要并沿用凭据代次。工作区、文章协作和 AI 同时开启的 Spring Boot 装配探针返回 HTTP 2xx。
@@ -1251,8 +1255,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   恢复历史正文、失权拒绝及外层回滚。草稿提交和其他组合写入仍待迁移。
 - 文章创建入口使用 R2DBC，在同一事务写入文章、首个正式修订、初始 ACL、目录位置、自动共享任务、投影、审计、Outbox 及回执。
   定向回归通过 61 例，另有 2 个独立库夹具用例跳过。`arte_verify` 独立复验通过目录确认、初始授权、共享任务、外层回滚和撤权后拒绝重放。
-  首轮创建夹具缺少正文块标识，补齐后通过。两个实库进程重叠时正文回归在插入 `arte_platform_command` 遇到 MySQL 1213，
-  并发用例仍需随 R4 出口复核。
+  首轮创建夹具缺少正文块标识，补齐后通过。两个实库进程重叠时正文回归在插入 `arte_platform_command` 遇到 MySQL 1213。
+  同一验证进程串行复跑创建和正文两例均通过，并发重叠场景仍需随 R4 出口复核。
 - `POST /workspace/renameWorkspace` 的业务写事务切换到 R2DBC。事务按现有顺序锁定账户、身份、租户、空间与成员，复用策略和角色校验，
   用版本条件更新后原子保存审计、Outbox 和命令回执。`arte_verify` 验证了并发同键应用一次、同键异参和旧版本拒绝、降权后仅允许重放、
   撤销成员后隐藏回执、归档拒写、回执主键冲突全部回滚。定向 verify 通过 196 例，其中 `R2dbcMySqlIT` 20 例。
@@ -1315,7 +1319,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类调度、派发准备与预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队与释放、派发准备与预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。

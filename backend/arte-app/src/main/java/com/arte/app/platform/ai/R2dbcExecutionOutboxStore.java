@@ -1,13 +1,19 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.application.execution.DispatchClaimOrder;
+import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiExecutionProperties.DispatchLimits;
+import com.arte.ainew.config.NewAiSchedulingProperties;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.execution.OutboxMessage;
+import com.arte.ainew.pojo.execution.OutboxMessage.WorkClass;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.DispatchLimitStore;
+import com.arte.ainew.spi.persistence.DispatchSchedulingStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -22,10 +28,12 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.LongFunction;
+import java.util.function.BiFunction;
 
+import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.NODE_NOT_READY;
 import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
@@ -33,7 +41,7 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 
 /**
- * 使用 R2DBC 领取和确认事件通知及普通派发消息，并管理普通派发的限流许可。
+ * 使用 R2DBC 领取和确认执行消息，管理分类调度和固定窗口限流许可。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:59 ✾
@@ -41,27 +49,29 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore {
+public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore, DispatchSchedulingStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final MybatisExecutionPersistence dispatch;
-    private final boolean classifiedDispatch;
+    private final NewAiSchedulingProperties scheduling;
+    private final String policyDigest;
 
     public R2dbcExecutionOutboxStore(DatabaseClient database, PublicTransactionRunner transactions,
                                      MybatisExecutionPersistence dispatch, NewAiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.dispatch = dispatch;
-        this.classifiedDispatch = properties.scheduling().enabled();
+        this.scheduling = properties.scheduling();
+        this.policyDigest = CanonicalJson.key(scheduling.toString());
     }
 
     @Override
     public Mono<List<OutboxMessage>> claim(OutboxMessage.Kind kind, String workerId, Duration lease, int limit) {
         Objects.requireNonNull(kind, "kind");
-        if (usesClassifiedDispatch(kind)) return dispatch.claim(kind, workerId, lease, limit);
         ContractChecks.id(workerId, "workerId");
         validLease(lease);
         ContractChecks.range(limit, "limit", 1, 256);
+        if (usesClassifiedDispatch(kind)) return Mono.error(new IllegalStateException("Classified dispatch requires claimClass"));
         return transactions.required(() -> lockKey(ContentDigests.key("outbox", kind.name()))
                 .then(databaseTime()).flatMap(now -> {
                     long expiry = Math.addExact(now, lease.toMillis());
@@ -81,18 +91,105 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     }
 
     @Override
+    public Mono<List<OutboxMessage>> claimClass(WorkClass type, String workerId, Duration lease, int limit, String nodeManifest) {
+        Objects.requireNonNull(type);
+        ContractChecks.id(workerId, "workerId");
+        validLease(lease);
+        ContractChecks.range(limit, "limit", 1, 32);
+        if (!scheduling.enabled()) return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
+        if (type == WorkClass.OUTCOME_CHECK) return Mono.just(List.of());
+        if ((type == WorkClass.TOOL_SHORT || type == WorkClass.TOOL_LONG)
+                && (scheduling.toolManifest() == null || !scheduling.toolManifest().equals(nodeManifest))) {
+            return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
+        }
+        return transactions.required(() -> lockKey(CanonicalJson.key("dispatch-scheduling", "v1")).then(requirePool()).then(databaseTime())
+                .flatMap(now -> ready(type, now).flatMap(candidates -> {
+                    if (candidates.isEmpty()) return Mono.just(List.of());
+                    return database.sql("""
+                            SELECT work_class, space_key, provider_key FROM arte_ai_scheduling_permit WHERE lease_until > :now
+                            """).bind("now", now).map((row, metadata) -> new DispatchClaimOrder.Permit(row.get("work_class", String.class),
+                            row.get("space_key", String.class), row.get("provider_key", String.class))).all().collectList()
+                            .flatMap(active -> database.sql("SELECT last_space FROM arte_ai_dispatch_cursor WHERE work_class = :type")
+                                    .bind("type", type.name()).mapValue(String.class).one().singleOptional().flatMap(cursor -> {
+                                        var order = new DispatchClaimOrder(scheduling, type, candidates, active, cursor.orElse(null));
+                                        long expiry = Math.addExact(now, lease.toMillis());
+                                        return claimOrdered(order, type, workerId, now, expiry, limit);
+                                    }));
+                })));
+    }
+
+    private Mono<Void> requirePool() {
+        String manifest = Objects.requireNonNullElse(scheduling.toolManifest(), "");
+        return database.sql("SELECT policy_digest, manifest_digest FROM arte_ai_dispatch_pool WHERE pool_key = 'default' FOR UPDATE")
+                .map((row, metadata) -> policyDigest.equals(row.get("policy_digest", String.class))
+                        && manifest.equals(row.get("manifest_digest", String.class))).one()
+                .switchIfEmpty(Mono.defer(() -> database.sql("""
+                        INSERT INTO arte_ai_dispatch_pool (pool_key, policy_digest, manifest_digest) VALUES ('default', :policy, :manifest)
+                        """).bind("policy", policyDigest).bind("manifest", manifest).then().thenReturn(true)))
+                .flatMap(matches -> matches ? Mono.empty() : Mono.error(new DispatchSchedulingException(NODE_NOT_READY)));
+    }
+
+    private Mono<List<DispatchClaimOrder.Candidate>> ready(WorkClass type, long now) {
+        int limit = scheduling.maxQueued() + scheduling.generationConcurrency() + scheduling.shortConcurrency() + scheduling.longConcurrency() + 256;
+        return database.sql("""
+                SELECT message_key, invocation_id, owner_tenant, owner_workspace, owner_subject, space_key, provider_key, finished
+                FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND work_class = :type AND delivered = 0 AND lease_until <= :now
+                ORDER BY queued_at, message_key LIMIT :limit
+                """).bind("type", type.name()).bind("now", now).bind("limit", limit).map((row, metadata) ->
+                new DispatchClaimOrder.Candidate(row.get("message_key", String.class), row.get("invocation_id", String.class),
+                        owner(row), row.get("space_key", String.class), row.get("provider_key", String.class), row.get("finished", Integer.class) == 1))
+                .all().collectList();
+    }
+
+    private Mono<List<OutboxMessage>> claimOrdered(DispatchClaimOrder order, WorkClass type, String workerId, long now, long expiry, int limit) {
+        var claimed = new ArrayList<OutboxMessage>();
+        return Mono.defer(() -> {
+            var next = order.next();
+            if (next == null) return Mono.just(false);
+            return claimClassified(next, type, workerId, now, expiry).doOnNext(message -> {
+                claimed.add(message);
+                order.claimed(next);
+            }).thenReturn(true);
+        }).repeat().takeUntil(attempted -> !attempted || claimed.size() == limit).then(Mono.defer(() -> {
+            if (order.lastClaimedSpace() == null) return Mono.just(List.of());
+            return database.sql("""
+                    INSERT INTO arte_ai_dispatch_cursor (work_class, last_space) VALUES (:type, :space)
+                    ON DUPLICATE KEY UPDATE last_space = :space
+                    """).bind("type", type.name()).bind("space", order.lastClaimedSpace()).then().thenReturn(List.copyOf(claimed));
+        }));
+    }
+
+    private Mono<OutboxMessage> claimClassified(DispatchClaimOrder.Candidate next, WorkClass type, String workerId, long now, long expiry) {
+        return lockClaim(next.messageKey()).filter(row -> !row.delivered() && row.expiresAt() <= now).flatMap(row -> {
+            long token = Math.incrementExact(row.token());
+            var message = new OutboxMessage(next.messageKey(), next.executionId(), next.owner(), DISPATCH, 0, workerId, token,
+                    Instant.ofEpochMilli(expiry), type);
+            var permit = next.finished() ? Mono.<Void>empty() : database.sql("""
+                    INSERT INTO arte_ai_scheduling_permit (message_key, token, work_class, space_key, provider_key, lease_until)
+                    VALUES (:key, :token, :type, :space, :provider, :expiry)
+                    """).bind("key", message.messageId()).bind("token", token).bind("type", type.name()).bind("space", next.spaceKey())
+                    .bind("provider", next.providerKey()).bind("expiry", expiry).then();
+            return releaseClassified(message.messageId(), row.token()).then(saveClaim(message, workerId, expiry)).then(permit).thenReturn(message);
+        });
+    }
+
+    @Override
+    public Mono<Integer> expireQueued(int limit) {
+        ContractChecks.range(limit, "limit", 1, 256);
+        return scheduling.enabled() ? dispatch.expireQueued(limit) : Mono.just(0);
+    }
+
+    @Override
     public Mono<StoreOutcome<OutboxMessage>> validateClaim(OutboxMessage message) {
         Objects.requireNonNull(message, "message");
-        if (usesClassifiedDispatch(message.kind())) return dispatch.validateClaim(message);
-        return withClaim(message, false, now -> Mono.just(StoreOutcome.applied(message)));
+        return withClaim(message, false, (claim, now) -> Mono.just(StoreOutcome.applied(message)));
     }
 
     @Override
     public Mono<StoreOutcome<OutboxMessage>> renewClaim(OutboxMessage message, Duration lease) {
         Objects.requireNonNull(message, "message");
-        if (usesClassifiedDispatch(message.kind())) return dispatch.renewClaim(message, lease);
         validLease(lease);
-        return withClaim(message, false, now -> {
+        return withClaim(message, false, (claim, now) -> {
             long expiry = Math.addExact(now, lease.toMillis());
             var renewed = new OutboxMessage(message.messageId(), message.executionId(), message.owner(), message.kind(),
                     message.eventSequence(), message.workerId(), message.fencingToken(), Instant.ofEpochMilli(expiry), message.workClass());
@@ -102,32 +199,32 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                         UPDATE arte_ai_dispatch_permit SET lease_until = :expiry WHERE message_key = :key AND token = :token
                         """).bind("expiry", expiry).bind("key", message.messageId()).bind("token", message.fencingToken()).then());
             }
-            return saved.thenReturn(StoreOutcome.applied(renewed));
+            Mono<Void> write = saved;
+            return renewClassified(message, claim, expiry).flatMap(renewedPermit -> renewedPermit
+                    ? write.thenReturn(StoreOutcome.applied(renewed)) : Mono.just(StoreOutcome.rejected(LEASE_LOST)));
         });
     }
 
     @Override
     public Mono<StoreOutcome<OutboxMessage>> defer(OutboxMessage message, Duration delay) {
         Objects.requireNonNull(message, "message");
-        if (usesClassifiedDispatch(message.kind())) return dispatch.defer(message, delay);
         Objects.requireNonNull(delay, "delay");
         ContractChecks.require(!delay.isNegative() && delay.compareTo(Duration.ofHours(1)) <= 0, "Invalid dispatch delay");
-        return withClaim(message, false, now -> saveClaim(message, null, Math.addExact(now, delay.toMillis()))
+        return withClaim(message, false, (claim, now) -> saveClaim(message, null, Math.addExact(now, delay.toMillis()))
+                .then(releaseClassified(message))
                 .thenReturn(StoreOutcome.applied(message)));
     }
 
     @Override
     public Mono<StoreOutcome<OutboxMessage>> acknowledge(OutboxMessage message) {
         Objects.requireNonNull(message, "message");
-        if (usesClassifiedDispatch(message.kind())) return dispatch.acknowledge(message);
-        return withClaim(message, true, now -> database.sql("UPDATE arte_ai_outbox SET delivered = 1 WHERE message_key = :key")
-                .bind("key", message.messageId()).then().thenReturn(StoreOutcome.applied(message)));
+        return withClaim(message, true, (claim, now) -> database.sql("UPDATE arte_ai_outbox SET delivered = 1 WHERE message_key = :key")
+                .bind("key", message.messageId()).then().then(releaseClassified(message)).thenReturn(StoreOutcome.applied(message)));
     }
 
     @Override
     public Mono<Decision> acquireDispatchPermit(OutboxMessage message, String modelKey, DispatchLimits limits) {
         if (message.kind() != DISPATCH) return Mono.error(AdmissionException.fromStoreRejection(INVALID_STATE));
-        if (classifiedDispatch) return dispatch.acquireDispatchPermit(message, modelKey, limits);
         String tenant = ContentDigests.key(message.owner().tenantId());
         String user = ContentDigests.key(message.owner().tenantId(), message.owner().subjectId());
         String model = ContentDigests.key(modelKey);
@@ -137,12 +234,14 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 new Dimension("user", user, limits.userConcurrency(), limits.userRequests()),
                 new Dimension("model", model, limits.modelConcurrency(), limits.modelRequests()));
         return transactions.required(() -> lockKey(ContentDigests.key("dispatch-limits", "global"))
-                .then(lockClaim(message)).switchIfEmpty(Mono.error(() -> AdmissionException.fromStoreRejection(NOT_FOUND)))
+                .then(lockClaim(message.messageId())).switchIfEmpty(Mono.error(() -> AdmissionException.fromStoreRejection(NOT_FOUND)))
                 .flatMap(claim -> databaseTime().flatMap(now -> {
                     if (!claim.matches(message) || claim.delivered() || claim.expiresAt() <= now) {
                         return Mono.error(AdmissionException.fromStoreRejection(LEASE_LOST));
                     }
-                    return database.sql("DELETE FROM arte_ai_dispatch_permit WHERE lease_until <= :now").bind("now", now).then()
+                    return validClassified(message, claim, now).filter(Boolean::booleanValue)
+                            .switchIfEmpty(Mono.error(() -> AdmissionException.fromStoreRejection(LEASE_LOST)))
+                            .then(database.sql("DELETE FROM arte_ai_dispatch_permit WHERE lease_until <= :now").bind("now", now).then())
                             .then(database.sql("SELECT token FROM arte_ai_dispatch_permit WHERE message_key = :key")
                                     .bind("key", message.messageId()).mapValue(Long.class).one())
                             .flatMap(token -> token == message.fencingToken() ? Mono.just(new Decision(true, Duration.ZERO))
@@ -155,7 +254,6 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
 
     @Override
     public Mono<Void> releaseDispatchPermit(OutboxMessage message) {
-        if (usesClassifiedDispatch(message.kind())) return dispatch.releaseDispatchPermit(message);
         return transactions.required(() -> database.sql("DELETE FROM arte_ai_dispatch_permit WHERE message_key = :key AND token = :token")
                 .bind("key", message.messageId()).bind("token", message.fencingToken()).then());
     }
@@ -195,7 +293,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     }
 
     private boolean usesClassifiedDispatch(OutboxMessage.Kind kind) {
-        return kind == DISPATCH && classifiedDispatch;
+        return kind == DISPATCH && scheduling.enabled();
     }
 
     private Mono<Void> lockKey(String key) {
@@ -204,27 +302,58 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     }
 
     private Mono<StoreOutcome<OutboxMessage>> withClaim(OutboxMessage message, boolean replayAcknowledged,
-                                                       LongFunction<Mono<StoreOutcome<OutboxMessage>>> work) {
-        return transactions.required(() -> lockClaim(message)
+                                                       BiFunction<Claim, Long, Mono<StoreOutcome<OutboxMessage>>> work) {
+        return transactions.required(() -> lockClaim(message.messageId())
                 .<StoreOutcome<OutboxMessage>>flatMap(claim -> {
                     if (!claim.matches(message)) return Mono.just(StoreOutcome.rejected(LEASE_LOST));
                     if (claim.delivered()) {
                         return Mono.just(replayAcknowledged ? StoreOutcome.replayed(message) : StoreOutcome.rejected(LEASE_LOST));
                     }
-                    return databaseTime().flatMap(now -> claim.expiresAt() > now
-                            ? work.apply(now) : Mono.just(StoreOutcome.rejected(LEASE_LOST)));
+                    return databaseTime().flatMap(now -> claim.expiresAt() <= now ? Mono.just(StoreOutcome.rejected(LEASE_LOST))
+                            : validClassified(message, claim, now).flatMap(valid -> valid
+                                    ? work.apply(claim, now) : Mono.just(StoreOutcome.rejected(LEASE_LOST))));
                 }).defaultIfEmpty(StoreOutcome.rejected(NOT_FOUND)));
     }
 
-    private Mono<Claim> lockClaim(OutboxMessage message) {
+    private Mono<Claim> lockClaim(String id) {
         return database.sql("""
                         SELECT invocation_key, owner_tenant, owner_workspace, owner_subject, kind, sequence_no,
-                               worker_id, token, lease_until, delivered
+                               worker_id, token, lease_until, delivered, work_class, finished
                         FROM arte_ai_outbox WHERE message_key = :key FOR UPDATE
-                        """).bind("key", message.messageId())
+                        """).bind("key", id)
                 .map((row, metadata) -> new Claim(row.get("invocation_key", String.class), owner(row),
                         row.get("kind", String.class), row.get("sequence_no", Long.class), row.get("worker_id", String.class),
-                        row.get("token", Long.class), row.get("lease_until", Long.class), row.get("delivered", Integer.class) == 1)).one();
+                        row.get("token", Long.class), row.get("lease_until", Long.class), row.get("delivered", Integer.class) == 1,
+                        row.get("work_class", String.class), row.get("finished", Integer.class) == 1)).one();
+    }
+
+    private Mono<Boolean> validClassified(OutboxMessage message, Claim claim, long now) {
+        if (!usesClassifiedDispatch(message.kind())) return Mono.just(true);
+        if (!message.workClass().name().equals(claim.workClass())) return Mono.just(false);
+        if (claim.finished()) return Mono.just(true);
+        return database.sql("""
+                SELECT message_key, token, work_class, lease_until FROM arte_ai_scheduling_permit WHERE message_key = :key
+                """).bind("key", message.messageId()).map((row, metadata) -> message.messageId().equals(row.get("message_key", String.class))
+                && message.fencingToken() == row.get("token", Long.class)
+                && claim.workClass().equals(row.get("work_class", String.class)) && row.get("lease_until", Long.class) > now)
+                .one().defaultIfEmpty(false);
+    }
+
+    private Mono<Boolean> renewClassified(OutboxMessage message, Claim claim, long expiry) {
+        if (!usesClassifiedDispatch(message.kind())) return Mono.just(true);
+        return database.sql("""
+                UPDATE arte_ai_scheduling_permit SET lease_until = :expiry WHERE message_key = :key AND token = :token
+                """).bind("key", message.messageId()).bind("token", message.fencingToken()).bind("expiry", expiry)
+                .fetch().rowsUpdated().map(rows -> rows == 1 || claim.finished());
+    }
+
+    private Mono<Void> releaseClassified(OutboxMessage message) {
+        return usesClassifiedDispatch(message.kind()) ? releaseClassified(message.messageId(), message.fencingToken()) : Mono.empty();
+    }
+
+    private Mono<Void> releaseClassified(String messageKey, long token) {
+        return database.sql("DELETE FROM arte_ai_scheduling_permit WHERE message_key = :key AND token = :token")
+                .bind("key", messageKey).bind("token", token).then();
     }
 
     private Mono<Void> saveClaim(OutboxMessage message, String worker, long expiry) {
@@ -251,7 +380,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
      * @since 2026/11/19 15:59 ✾
      */
     private record Claim(String invocationKey, ExecutionOwner owner, String kind, long sequence, String worker, long token,
-                         long expiresAt, boolean delivered) {
+                         long expiresAt, boolean delivered, String workClass, boolean finished) {
         boolean matches(OutboxMessage message) {
             return message.workerId().equals(worker) && message.fencingToken() == token
                     && ContentDigests.key(message.executionId()).equals(invocationKey) && message.owner().equals(owner)

@@ -149,7 +149,7 @@ public class NewAiExecutionConfiguration {
                                     NewAiExecutionProperties properties, @Qualifier("newAiWorkerScheduler") Scheduler scheduler,
                                     LocalDispatchNotifier notifier,
                                     ObjectProvider<StaticToolDiscovery> discovery) {
-        return new InvocationDispatchWorker(properties.scheduling().enabled() ? executions : outbox,
+        return new InvocationDispatchWorker(outbox,
                 executions, coordinator, properties, scheduler, notifier, properties.scheduling(), () -> {
             var source = discovery.getIfAvailable();
             if (source == null) return null;
