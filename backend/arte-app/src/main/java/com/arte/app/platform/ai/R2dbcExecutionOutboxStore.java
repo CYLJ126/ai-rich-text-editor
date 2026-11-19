@@ -243,6 +243,14 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 && attempt.error().sideEffect() == ExecutionError.SideEffect.NONE;
     }
 
+    Mono<Void> requeue(String executionId) {
+        if (!scheduling.enabled()) return Mono.empty();
+        return database.sql("""
+                        UPDATE arte_ai_outbox SET queue_pending = 1
+                        WHERE invocation_key = :id AND kind = 'DISPATCH' AND finished = 0
+                        """).bind("id", key(executionId)).then();
+    }
+
     Mono<Void> updateQueue(String executionId, boolean finished) {
         if (!scheduling.enabled()) return Mono.empty();
         return database.sql("""

@@ -1339,8 +1339,9 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void modelAttemptCreationBindsVersionFencingAndRetryEvidence() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void modelAttemptCreationBindsVersionFencingAndRetryEvidence(boolean expired) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var props = newAiExecutionProperties();
@@ -1400,33 +1401,53 @@ class R2dbcMySqlIT {
             assertEquals(started.fencingToken(), renewed.fencingToken());
             assertTrue(renewed.leaseExpiresAt().isAfter(started.leaseExpiresAt()));
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.renewLease(guard, Duration.ofMinutes(2)).block(DEADLINE).code());
-            var queued = new Invocation(request, accepted.requestDigest(), null, accepted.contextSnapshotId(), null,
-                    Invocation.State.QUEUED, 3, attemptId, null, null, accepted.acceptedAt(), started.updatedAt());
             var possible = new ExecutionError("MODEL_RETRY_UNSAFE", ExecutionError.Phase.DISPATCH, true,
                     ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.KNOWN, RUN);
-            var rejected = new Attempt(attemptId, id, 1, RUN, 1, started.leaseExpiresAt(), 2, Attempt.State.FAILED,
-                    Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(), possible, started.createdAt(), started.updatedAt());
-            db.sql("UPDATE arte_ai_invocation SET workspace_snapshot = :value WHERE id_key = :id")
-                    .bind("value", codec.encode(queued)).bind("id", key).then()
-                    .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
-                            .bind("value", codec.encode(rejected)).bind("id", CanonicalJson.key(attemptId)).then()).block(DEADLINE);
-            var retry = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 3), retryId, RUN, Duration.ofMinutes(1));
-            assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, service.createAttempt(retry).block(DEADLINE).code());
+            var renewedGuard = ExecutionCommands.Guard.from(owner, running, renewed);
+            assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, service.queueRetry(
+                    new ExecutionCommands.FailAttempt(renewedGuard, Attempt.State.FAILED, possible, Usage.unknown()), Duration.ZERO).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, service.queueExpiredRetry(renewedGuard.invocation(), Duration.ZERO).block(DEADLINE).code());
             var safe = new ExecutionError("MODEL_RETRY_SAFE", ExecutionError.Phase.DISPATCH, true,
                     ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, RUN);
-            var retryable = new Attempt(attemptId, id, 1, RUN, 1, started.leaseExpiresAt(), 3, Attempt.State.FAILED,
-                    Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(), safe, started.createdAt(), started.updatedAt());
+            var backoff = Duration.ofMillis(500);
+            Mono<StoreOutcome<Invocation>> requeue;
+            if (expired) {
+                var elapsed = new Attempt(attemptId, id, 1, RUN, renewed.fencingToken(), renewed.createdAt().plusMillis(1),
+                        renewed.version(), renewed.state(), renewed.dispatch(), null, null, Usage.unknown(), null, renewed.createdAt(), renewed.updatedAt());
+                db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
+                        .bind("value", codec.encode(elapsed)).bind("id", CanonicalJson.key(attemptId)).then().block(DEADLINE);
+                requeue = service.queueExpiredRetry(renewedGuard.invocation(), backoff);
+            } else {
+                requeue = service.queueRetry(new ExecutionCommands.FailAttempt(renewedGuard, Attempt.State.FAILED, safe, Usage.unknown()), backoff);
+            }
+            assertEquals("model retry rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    requeue.doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                            .then(Mono.error(new IllegalStateException("model retry rollback")))).block(DEADLINE)).getMessage());
+            assertNull(service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
+            var queued = requeue.block(DEADLINE).value();
+            assertEquals(Invocation.State.QUEUED, queued.state());
+            assertEquals(legacy.retryNotBefore(owner, id, attemptId).block(DEADLINE), service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
+            assertEquals(queued.updatedAt().plus(backoff), service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
+            var retryable = legacy.findAttempt(owner, id, attemptId).block(DEADLINE);
+            var unsafePrevious = new Attempt(attemptId, id, 1, RUN, retryable.fencingToken(), retryable.leaseExpiresAt(),
+                    retryable.version(), Attempt.State.FAILED, Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(),
+                    possible, retryable.createdAt(), retryable.updatedAt());
+            db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
+                    .bind("value", codec.encode(unsafePrevious)).bind("id", CanonicalJson.key(attemptId)).then().block(DEADLINE);
+            var retry = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, queued.version()), retryId, RUN, Duration.ofMinutes(1));
+            assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, service.createAttempt(retry).block(DEADLINE).code());
             db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
                     .bind("value", codec.encode(retryable)).bind("id", CanonicalJson.key(attemptId)).then().block(DEADLINE);
             var retried = service.createAttempt(retry).block(DEADLINE).value();
             assertEquals(2, retried.attemptNumber());
-            assertEquals(2L, retried.fencingToken());
+            assertEquals(expired ? 3L : 2L, retried.fencingToken());
             assertEquals(Attempt.Dispatch.NOT_STARTED, retried.dispatch());
-            assertEquals(3L, countOrganizationRows("arte_ai_event", "invocation_key", key));
-            assertEquals(3L, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
+            assertEquals(4L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            assertEquals(4L, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", key).then())
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", key).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", key).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:keys)")

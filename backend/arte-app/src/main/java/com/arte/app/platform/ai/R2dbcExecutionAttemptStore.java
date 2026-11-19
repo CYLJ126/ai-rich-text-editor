@@ -2,19 +2,24 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.common.execution.ExecutionError;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
+import com.arte.ainew.pojo.execution.ExecutionCommands.FailAttempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Version;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.RetrySchedule;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -76,12 +81,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
         var target = guard.invocation();
         return transactions.required(() -> budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
                     var invocation = fact.invocation();
-                    require(invocation.version() == target.expectedVersion(), VERSION_CONFLICT);
-                    return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(attempt -> {
-                        require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
-                        require(guard.attemptId().equals(attempt.attemptId()) && attempt.attemptId().equals(invocation.activeAttemptId()), LEASE_LOST);
-                        require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
-                        require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
+                    return guardedAttempt(fact, guard).flatMap(attempt -> {
                         return budgets.databaseTime().flatMap(now -> {
                             require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
                             require(!invocation.state().terminal() || invocation.state() == Invocation.State.UNKNOWN, INVALID_STATE);
@@ -102,15 +102,130 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
                     require(!current.state().terminal(), INVALID_STATE);
                     if (current.state() == Invocation.State.QUEUED) return Mono.just(StoreOutcome.replayed(current));
                     require(current.activeAttemptId() == null, INVALID_STATE);
-                    return budgets.databaseTime().flatMap(now -> {
-                        var queued = new Invocation(current.request(), current.requestDigest(), current.conversation(), current.contextSnapshotId(),
-                                current.replacesInvocationId(), Invocation.State.QUEUED, Math.incrementExact(current.version()),
-                                null, null, null, current.acceptedAt(), now);
-                        return budgets.saveInvocation(queued, fact.nextFence())
-                                .then(budgets.appendEvent(target.owner(), fact, null, new ExecutionPayload.Status(Invocation.State.QUEUED),
-                                        "status", Mono.just(now))).thenReturn(StoreOutcome.applied(queued));
-                    });
+                    return budgets.databaseTime().flatMap(now -> saveQueued(fact, target.owner(), fact.nextFence(), now)).map(StoreOutcome::applied);
                 })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<Instant> retryNotBefore(ExecutionOwner owner, String invocationId, String attemptId) {
+        return database.sql("""
+                        SELECT i.workspace_snapshot AS invocation, o.result_snapshot AS schedule
+                        FROM arte_ai_invocation i JOIN arte_ai_operation o ON o.invocation_key = i.id_key
+                        WHERE i.id_key = :id AND i.owner_key = :owner AND o.operation_key = :operation
+                        """).bind("id", key(invocationId)).bind("owner", key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                .bind("operation", key("retry-schedule", attemptId)).map((row, metadata) -> {
+                    var invocation = codec.decode(row.get("invocation", String.class), Invocation.class);
+                    var schedule = codec.decode(row.get("schedule", String.class), RetrySchedule.class);
+                    if (!owner.equals(ExecutionOwners.from(invocation.request().context())) || !schedule.attemptId().equals(attemptId)
+                            || !invocation.request().context().executionId().equals(invocationId))
+                        throw new IllegalStateException("Invalid retry schedule identity");
+                    return schedule.notBefore();
+                }).one();
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> queueRetry(FailAttempt command, Duration backoff) {
+        validateBackoff(backoff);
+        var guard = command.guard();
+        var target = guard.invocation();
+        return transactions.required(() -> budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact ->
+                        guardedAttempt(fact, guard).flatMap(attempt -> budgets.databaseTime().flatMap(now -> {
+                            require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                            require(!fact.invocation().state().terminal() && running(attempt), INVALID_STATE);
+                            return database.sql("SELECT purpose FROM arte_ai_attempt WHERE id_key = :attempt")
+                                    .bind("attempt", key(attempt.attemptId())).mapValue(String.class).one()
+                                    .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(purpose -> {
+                                        require("EXECUTE".equals(purpose), INVALID_STATE);
+                                        var error = command.error();
+                                        require(error.retryable() && error.certainty() == ExecutionError.Certainty.KNOWN
+                                                && error.sideEffect() == ExecutionError.SideEffect.NONE, RECONCILIATION_REQUIRED);
+                                        require(fact.writtenBytes() == 0, RECONCILIATION_REQUIRED);
+                                        return retryAllowed(fact, attempt, now).then(Mono.defer(() -> saveRetry(fact, target.owner(),
+                                                failedAttempt(attempt, command.state(), command.usage(), error, attempt.fencingToken(), now),
+                                                fact.nextFence(), backoff, now)));
+                                    });
+                        }))))
+                .map(StoreOutcome::applied)
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> queueExpiredRetry(Version target, Duration backoff) {
+        validateBackoff(backoff);
+        return transactions.required(() -> budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
+                    var invocation = fact.invocation();
+                    require(invocation.version() == target.expectedVersion(), VERSION_CONFLICT);
+                    require(!invocation.state().terminal() && invocation.activeAttemptId() != null, INVALID_STATE);
+                    return budgets.lockAttempt(invocation.activeAttemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                            .flatMap(attempt -> budgets.databaseTime().flatMap(now -> {
+                                require(attempt.invocationId().equals(fact.executionId()) && attempt.attemptId().equals(invocation.activeAttemptId()), NOT_FOUND);
+                                require(!attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                                require(attempt.dispatch() == Attempt.Dispatch.NOT_STARTED && running(attempt), RECONCILIATION_REQUIRED);
+                                var error = new ExecutionError("WORKER_LEASE_EXPIRED", ExecutionError.Phase.DISPATCH, true,
+                                        ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, invocation.request().context().traceId());
+                                long fence = Math.incrementExact(fact.nextFence());
+                                return retryAllowed(fact, attempt, now).then(Mono.defer(() -> saveRetry(fact, target.owner(),
+                                        failedAttempt(attempt, Attempt.State.INTERRUPTED, attempt.usage(), error, fence, now), fence, backoff, now)));
+                            }));
+                })).map(StoreOutcome::applied)
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Attempt> guardedAttempt(ExecutionFact fact, Guard guard) {
+        require(fact.invocation().version() == guard.invocation().expectedVersion(), VERSION_CONFLICT);
+        return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).map(attempt -> {
+            require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
+            require(guard.attemptId().equals(attempt.attemptId()) && attempt.attemptId().equals(fact.invocation().activeAttemptId()), LEASE_LOST);
+            require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
+            require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
+            return attempt;
+        });
+    }
+
+    private Mono<Void> retryAllowed(ExecutionFact fact, Attempt attempt, Instant now) {
+        var options = fact.invocation().request().options();
+        require(attempt.attemptNumber() < options.maxAttempts() && options.deadline().isAfter(now), INVALID_STATE);
+        return cancelled(fact).doOnNext(cancelled -> require(!cancelled, INVALID_STATE)).then();
+    }
+
+    private Mono<Boolean> cancelled(ExecutionFact fact) {
+        return database.sql("SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel")
+                .bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement();
+    }
+
+    private Mono<Invocation> saveQueued(ExecutionFact fact, ExecutionOwner owner, long fence, Instant now) {
+        var current = fact.invocation();
+        var queued = new Invocation(current.request(), current.requestDigest(), current.conversation(), current.contextSnapshotId(),
+                current.replacesInvocationId(), Invocation.State.QUEUED, Math.incrementExact(current.version()),
+                current.activeAttemptId(), null, null, current.acceptedAt(), now);
+        return budgets.saveInvocation(queued, fence)
+                .then(budgets.appendEvent(owner, fact, current.activeAttemptId(), new ExecutionPayload.Status(Invocation.State.QUEUED),
+                        "status", Mono.just(now))).thenReturn(queued);
+    }
+
+    private Mono<Invocation> saveRetry(ExecutionFact fact, ExecutionOwner owner, Attempt attempt, long fence, Duration backoff, Instant now) {
+        String schedule = codec.encode(new RetrySchedule(attempt.attemptId(), now.plus(backoff)));
+        return budgets.saveAttempt(attempt).then(saveQueued(fact, owner, fence, now)).flatMap(queued -> outbox.requeue(fact.executionId())
+                .then(writeOne(database.sql("""
+                        INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count, result_snapshot)
+                        VALUES (:id, :operation, :digest, :sequence, 0, :schedule)
+                        """).bind("id", key(fact.executionId())).bind("operation", key("retry-schedule", attempt.attemptId()))
+                        .bind("digest", key(schedule)).bind("sequence", Math.incrementExact(fact.nextSequence())).bind("schedule", schedule)))
+                .thenReturn(queued));
+    }
+
+    private static Attempt failedAttempt(Attempt attempt, Attempt.State state, Usage usage, ExecutionError error, long fence, Instant now) {
+        return new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(), fence,
+                attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()), state, attempt.dispatch(), attempt.remoteRequestId(),
+                attempt.budgetReservationId(), usage, error, attempt.createdAt(), now);
+    }
+
+    private static boolean running(Attempt attempt) {
+        return attempt.state() == Attempt.State.CREATED || attempt.state() == Attempt.State.RUNNING;
+    }
+
+    private static void validateBackoff(Duration backoff) {
+        ContractChecks.require(backoff != null && !backoff.isNegative() && backoff.compareTo(Duration.ofMinutes(1)) <= 0, "Invalid retry backoff");
     }
 
     private Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {
@@ -118,11 +233,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
         require(invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION && invocation.request().context().parentExecutionId() == null
                 && !invocation.state().terminal() && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
-        return requireQueueDeadline(fact)
-                .then(database.sql("""
-                        SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel
-                        """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY)
-                        .mapValue(String.class).one().hasElement())
+        return requireQueueDeadline(fact).then(cancelled(fact))
                 .flatMap(cancelled -> {
                     require(!cancelled, INVALID_STATE);
                     return verifyPrevious(fact).then(budgets.databaseTime());

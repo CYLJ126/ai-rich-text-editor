@@ -178,7 +178,7 @@ public final class GenerationDispatcher {
                                                 if (attempt.attemptNumber() >= newAiExecutionProperties.retry().maxAttempts()) {
                                                     return rejectBeforeAttempt(invocation, new AdmissionException(ResultCodeEnum.AI_EXECUTION_LIMIT_EXCEEDED));
                                                 }
-                                                return executionStore.retryNotBefore(message.owner(), message.invocationId(), attempt.attemptId())
+                                                return attempts.retryNotBefore(message.owner(), message.invocationId(), attempt.attemptId())
                                                         .defaultIfEmpty(attempt.updatedAt().plus(newAiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())))
                                                         .flatMap(due -> clock.instant().isBefore(due)
                                                                 ? deferred(invocation, Duration.between(clock.instant(), due))
@@ -188,7 +188,7 @@ public final class GenerationDispatcher {
                                         if (attempt.dispatch() == Attempt.Dispatch.NOT_STARTED
                                                 && attempt.attemptNumber() < Math.min(invocation.request().options().maxAttempts(), newAiExecutionProperties.retry().maxAttempts())
                                                 && clock.instant().isBefore(invocation.request().options().deadline())) {
-                                            return executionStore.queueExpiredRetry(version(invocation), newAiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())).flatMap(outcome -> {
+                                            return attempts.queueExpiredRetry(version(invocation), newAiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())).flatMap(outcome -> {
                                                 if (outcome.successful())
                                                     return settle(outcome.value()).then(deferred(outcome.value(),
                                                             newAiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())));
@@ -695,7 +695,7 @@ public final class GenerationDispatcher {
                         && !prepared.runtime().cancellation().isCancelled()
                         && clock.instant().plus(newAiExecutionProperties.retry().delay(claimed.attemptId(), claimed.attemptNumber()))
                         .isBefore(prepared.request().options().deadline())) {
-                    return guarded(guard -> executionStore.queueRetry(new ExecutionCommands.FailAttempt(guard,
+                    return guarded(guard -> attempts.queueRetry(new ExecutionCommands.FailAttempt(guard,
                                     Attempt.State.FAILED, failure.error(), finalUsage),
                             newAiExecutionProperties.retry().delay(claimed.attemptId(), claimed.attemptNumber())), 3)
                             .doOnNext(ignored -> completed.set(true))
