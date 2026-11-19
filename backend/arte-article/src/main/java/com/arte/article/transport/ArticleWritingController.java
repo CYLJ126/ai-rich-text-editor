@@ -13,8 +13,6 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -28,7 +26,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.*;
-import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
@@ -42,7 +39,6 @@ public class ArticleWritingController {
 
     private final ArticleWritingService service;
     private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner tx;
     private final ArticleRevisionCommands revisions;
     private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -53,11 +49,9 @@ public class ArticleWritingController {
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
 
-    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, JdbcTransactionRunner tx,
-                                    ArticleRevisionCommands revisions) {
+    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
         this.service = service;
         this.actors = actors;
-        this.tx = tx;
         this.revisions = revisions;
     }
 
@@ -212,21 +206,17 @@ public class ArticleWritingController {
 
     /** 将私有草稿提交为正式正文。 */
     @PostMapping("/drafts/commit")
-    public ResultContext<?> commit(@RequestHeader("Idempotency-Key") String key, @RequestBody FinishDraftInput body) {
+    public Mono<ResultContext<?>> commit(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                         @RequestBody FinishDraftInput body) {
         CommandMeta command = meta(key);
-        return mutate(actor -> service.commitDraft(actor, command, body.target(), body.draftId(),
-                required(body.expectedDraftRevision()), required(body.expectedArticleVersion())));
+        return revisions.commitDraft(authentication, command, body.target(), body.draftId(),
+                required(body.expectedDraftRevision()), required(body.expectedArticleVersion())).map(ResultContext::success);
     }
 
     /** 按原操作键核对写作回执。 */
     @PostMapping("/operations/receipt")
     public ResultContext<?> receipt(@RequestBody ReceiptInput body) {
         return ResultContext.success(service.receipt(actors.currentActor(), body.scope(), body.type(), body.operationKey()));
-    }
-
-    private ResultContext<?> mutate(Function<TrustedActor, ?> work) {
-        // Session and stable subject are revalidated inside the actual command transaction.
-        return ResultContext.success(tx.required(() -> work.apply(actors.currentActorInTransaction())));
     }
 
     private <T> T read(String raw, Class<T> type) {

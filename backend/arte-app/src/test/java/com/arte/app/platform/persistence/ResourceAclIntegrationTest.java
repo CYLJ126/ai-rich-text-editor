@@ -2096,7 +2096,7 @@ class ResourceAclIntegrationTest {
                         org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(call -> reactor.core.publisher.Mono.just(tx.required(() ->
                         writing.create(actors.currentActorInTransaction(), call.getArgument(1)))));
-        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, tx, revisions))
+        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, revisions))
                 .setControllerAdvice(new ArticleWritingErrors()).build();
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
         String scopeJson = json.writeValueAsString(scope);

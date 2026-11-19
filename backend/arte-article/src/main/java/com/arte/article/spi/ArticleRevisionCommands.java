@@ -37,4 +37,7 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<DraftReceipt>> syncDraft(Authentication authentication, SyncDraft command);
 
     Mono<CommandReceipt<DraftReceipt>> discardDraft(Authentication authentication, CommandMeta meta, Target target, String draftId, long expected);
+
+    Mono<CommandReceipt<SaveReceipt>> commitDraft(Authentication authentication, CommandMeta meta, Target target, String draftId,
+                                                 long expectedDraftRevision, long expectedArticleVersion);
 }

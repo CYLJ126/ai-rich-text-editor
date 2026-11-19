@@ -115,7 +115,7 @@ class ArticleWritingConfiguration {
 
     @Bean
     ArticleWritingController articleWritingController(ArticleWritingService service, ArticleActorResolver actors,
-                                                      ArticlePersistenceContext context, ArticleRevisionCommands revisions) {
-        return new ArticleWritingController(service, actors, context.transactions(), revisions);
+                                                      ArticleRevisionCommands revisions) {
+        return new ArticleWritingController(service, actors, revisions);
     }
 }

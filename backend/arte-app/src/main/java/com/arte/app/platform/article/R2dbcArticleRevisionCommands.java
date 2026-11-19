@@ -174,7 +174,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(projections.search(target, 1, now))
                 .then(Mono.defer(() -> registerCreated(target, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
                 .then(folders.added(target, input.folderId(), subject, rules))
-                .then(bindings.bind(principal, snapshot, target, content, metadata, 1, 0))
+                .then(bindings.bind(principal, snapshot, target, content, metadata, 1, 0, null))
                 .then(emitRevision(target, subject, "article:create", operation, 1, 1, now, meta))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
                         new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
@@ -328,6 +328,47 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 }));
     }
 
+    @Override
+    public Mono<CommandReceipt<SaveReceipt>> commitDraft(Authentication authentication, CommandMeta meta, Target target, String draftId,
+                                                        long expectedDraftRevision, long expectedArticleVersion) {
+        ArticleContracts.resourceId(draftId);
+        ArticleContracts.version(expectedDraftRevision);
+        ArticleContracts.version(expectedArticleVersion);
+        var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+        String digest = DefaultCommandExecutor.digest(List.of(target.articleId(), draftId, Long.toString(expectedDraftRevision),
+                Long.toString(expectedArticleVersion)));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, "article:draft:commit", meta.operationKey());
+            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(saved -> replaySave(saved, digest, meta, target)
+                            .flatMap(receipt -> ownDraft(target, draftId, principal.subjectId()).thenReturn(receipt)))
+                    .switchIfEmpty(Mono.defer(() -> applyDraft(identity, digest, meta, principal, snapshot, target, draftId,
+                            expectedDraftRevision, expectedArticleVersion))));
+        }));
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> applyDraft(CommandIdentity identity, String digest, CommandMeta meta,
+                                                         Principal principal, WorkspaceSnapshot snapshot, Target target, String draftId,
+                                                         long expectedDraftRevision, long expectedArticleVersion) {
+        return ownDraft(target, draftId, principal.subjectId()).flatMap(draft -> {
+            var source = draft.draft();
+            if (source.baseArticleVersion() != expectedArticleVersion) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            return head(target).flatMap(head -> {
+                if (head.version() != expectedArticleVersion) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                if (source.draftRevision() != expectedDraftRevision || !"EDITING".equals(source.state()))
+                    return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+                nextDraftRevision(expectedDraftRevision);
+                return revision(target, head.revision()).flatMap(previous -> {
+                    var candidate = new RevisionChange(head.title(), previous.snapshot().metadata(), codec.validate(draft.document()),
+                            "DRAFT_COMMIT", source.baseRevision());
+                    return applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate, source)
+                            .flatMap(receipt -> finishDraft(target, principal.subjectId(), draftId, expectedDraftRevision, "COMMITTED").thenReturn(receipt));
+                });
+            });
+        });
+    }
+
     private Mono<CommandReceipt<DraftReceipt>> writeDraft(Authentication authentication, CommandMeta meta, Target target, String type,
                                                           List<String> fields, BiFunction<Principal, WorkspaceSnapshot, Mono<DraftReceipt>> change) {
         var digestFields = new ArrayList<String>();
@@ -419,18 +460,18 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .switchIfEmpty(Mono.defer(() -> head(target).flatMap(head -> {
                         if (head.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                         return revision(target, head.revision()).flatMap(previous -> change.apply(head, previous).flatMap(candidate ->
-                                applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate)));
+                                applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate, null)));
                     }))));
         }));
     }
 
     private Mono<CommandReceipt<SaveReceipt>> applyRevision(CommandIdentity identity, String digest, CommandMeta meta, Principal principal,
                                                             WorkspaceSnapshot snapshot, Target target, Head head, Revision previous,
-                                                            RevisionChange candidate) {
+                                                            RevisionChange candidate, DraftReceipt sourceDraft) {
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
         String contentDigest = candidate.content().digest();
-        if (candidate.sourceRevision() == null && previous.content().digest().equals(contentDigest) && head.title().equals(candidate.title())
+        if (!"RESTORE".equals(candidate.origin()) && previous.content().digest().equals(contentDigest) && head.title().equals(candidate.title())
                 && previous.snapshot().metadata().equals(candidate.metadata())) {
             return save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
                     new SaveReceipt(target.articleId(), head.version(), head.revision(), contentDigest, true), head.version());
@@ -445,11 +486,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' AND version = :expected
                 """).bind("revision", revision).bind("title", candidate.title()).bind("subject", principal.subjectId())
                 .bind("now", now).bind("expected", head.version());
-        long inherited = candidate.sourceRevision() == null ? head.revision() : candidate.sourceRevision();
+        long inherited = "RESTORE".equals(candidate.origin()) && candidate.sourceRevision() != null ? candidate.sourceRevision() : head.revision();
         return update.fetch().rowsUpdated().filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
                 .then(insertRevision(target, candidate, revision, principal.subjectId(), now, meta))
                 .then(projections.search(target, version, now))
-                .then(bindings.bind(principal, snapshot, target, candidate.content(), candidate.metadata(), revision, inherited))
+                .then(bindings.bind(principal, snapshot, target, candidate.content(), candidate.metadata(), revision, inherited, sourceDraft))
                 .then(emitRevision(target, principal.subjectId(), "article:save", operation, version, revision, now, meta))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
                         new SaveReceipt(target.articleId(), version, revision, contentDigest, false), version)));

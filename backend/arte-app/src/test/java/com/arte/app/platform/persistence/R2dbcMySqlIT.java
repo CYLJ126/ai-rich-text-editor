@@ -968,6 +968,8 @@ class R2dbcMySqlIT {
             assertEquals(0L, draft.draftRevision());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited)
                     .block(DEADLINE).delivery());
+            var publishable = revisions.createDraft(auth, new CommandMeta(RUN + "-create-publishable-draft", RUN), target,
+                    "editor", 4, 4, edited).block(DEADLINE).value();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", attach.id()).then().block(DEADLINE);
             var draftBody = new ArticleContracts.DocumentInput(edited.schemaVersion(), edited.canonicalJson().replace("更新正文", "草稿正文"));
             var sync = new ArticleContracts.SyncDraft(new CommandMeta(RUN + "-sync-private-draft", RUN), scope, article,
@@ -984,13 +986,30 @@ class R2dbcMySqlIT {
             assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'DRAFT' AND reference_id = :id")
                     .bind("id", draft.draftId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(4L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
+            var commitMeta = new CommandMeta(RUN + "-commit-draft", RUN);
+            assertEquals("publish rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.commitDraft(auth, commitMeta, target, publishable.draftId(), 0, 4)
+                            .then(Mono.error(new IllegalStateException("publish rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(4L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
+            var committed = revisions.commitDraft(auth, commitMeta, target, publishable.draftId(), 0, 4).block(DEADLINE);
+            assertEquals(5L, committed.value().revisionNo());
+            assertEquals(codec.validate(edited).digest(), committed.value().contentDigest());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.commitDraft(auth, commitMeta, target, publishable.draftId(), 0, 4)
+                    .block(DEADLINE).delivery());
+            var unchanged = revisions.createDraft(auth, new CommandMeta(RUN + "-create-unchanged-draft", RUN), target,
+                    "editor", 5, 5, edited).block(DEADLINE).value();
+            assertTrue(revisions.commitDraft(auth, new CommandMeta(RUN + "-commit-unchanged-draft", RUN), target, unchanged.draftId(), 0, 5)
+                    .block(DEADLINE).value().noChange());
+            assertEquals(5L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
+            assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_draft WHERE id IN (:ids) AND state = 'COMMITTED' AND draft_revision = 1")
+                    .bind("ids", List.of(publishable.draftId(), unchanged.draftId())).mapValue(Long.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(8L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
-            assertEquals(4L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
-            assertEquals(3L, db.sql("""
+            assertEquals(12L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(5L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(4L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("type", ArticleRevisionCommitted.EVENT_TYPE).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));

@@ -5,6 +5,7 @@ import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Metadata;
+import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
@@ -42,8 +43,9 @@ final class R2dbcArticleRevisionBindings {
     }
 
     Mono<Void> bind(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
-                    Metadata metadata, long revision, long inheritedRevision) {
-        return bindContent(principal, snapshot, target, content, null, revision, inheritedRevision, null, null)
+                    Metadata metadata, long revision, long inheritedRevision, DraftReceipt sourceDraft) {
+        return bindContent(principal, snapshot, target, content, null, revision, inheritedRevision,
+                        sourceDraft == null ? null : sourceDraft.draftId(), sourceDraft == null ? null : sourceDraft.draftRevision())
                 .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, inheritedRevision)));
     }
 
