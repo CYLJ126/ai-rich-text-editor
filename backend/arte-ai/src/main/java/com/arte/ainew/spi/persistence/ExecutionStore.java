@@ -73,8 +73,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupS
         return Mono.error(new UnsupportedOperationException("Atomic dispatch authorization is required"));
     }
 
-    Mono<StoreOutcome<Invocation>> queue(ExecutionCommands.Version version);
-
     /**
      * 失败 Attempt 和 QUEUED 同事务，禁止不确定、已有输出或已取消的尝试重发。
      */

@@ -1362,18 +1362,24 @@ class R2dbcMySqlIT {
                 List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(executionContext.deadline(), 2, 4096, 0, 0), executionContext);
         var accepted = new Invocation(request, "1".repeat(64), null, RUN + "-model-context", null,
                 Invocation.State.ACCEPTED, 0, null, null, null, now, now);
-        var create = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 0), attemptId, RUN, Duration.ofMinutes(1));
+        var initial = new ExecutionCommands.Version(owner, id, 0);
+        var create = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 1), attemptId, RUN, Duration.ofMinutes(1));
         try {
             db.sql("""
                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                                 next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 0, 0, 0, 0, 0)
                             """).bind("id", key).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
                     .bind("data", codec.encode(accepted)).then().block(DEADLINE);
+            assertEquals("model queue rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.queue(initial).then(Mono.error(new IllegalStateException("model queue rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            assertEquals(Invocation.State.QUEUED, service.queue(initial).block(DEADLINE).value().state());
+            assertEquals(StoreOutcome.Code.REPLAYED, service.queue(create.invocation()).block(DEADLINE).code());
             assertEquals("model attempt rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.createAttempt(create).doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                             .then(Mono.error(new IllegalStateException("model attempt rollback")))).block(DEADLINE)).getMessage());
             assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", key));
-            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", key));
             var started = service.createAttempt(create).block(DEADLINE).value();
             assertEquals(Attempt.Dispatch.NOT_STARTED, started.dispatch());
             assertEquals(1L, started.fencingToken());
@@ -1381,6 +1387,7 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.createAttempt(create).block(DEADLINE).code());
             var running = legacy.find(owner, id).block(DEADLINE);
             var guard = ExecutionCommands.Guard.from(owner, running, started);
+            assertEquals(StoreOutcome.Code.INVALID_STATE, service.queue(guard.invocation()).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.renewLease(new ExecutionCommands.Guard(guard.invocation(),
                     guard.attemptId(), guard.expectedAttemptVersion(), guard.workerId(), guard.fencingToken() + 1), Duration.ofMinutes(2))
                     .block(DEADLINE).code());
@@ -1394,7 +1401,7 @@ class R2dbcMySqlIT {
             assertTrue(renewed.leaseExpiresAt().isAfter(started.leaseExpiresAt()));
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.renewLease(guard, Duration.ofMinutes(2)).block(DEADLINE).code());
             var queued = new Invocation(request, accepted.requestDigest(), null, accepted.contextSnapshotId(), null,
-                    Invocation.State.QUEUED, 2, attemptId, null, null, accepted.acceptedAt(), started.updatedAt());
+                    Invocation.State.QUEUED, 3, attemptId, null, null, accepted.acceptedAt(), started.updatedAt());
             var possible = new ExecutionError("MODEL_RETRY_UNSAFE", ExecutionError.Phase.DISPATCH, true,
                     ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.KNOWN, RUN);
             var rejected = new Attempt(attemptId, id, 1, RUN, 1, started.leaseExpiresAt(), 2, Attempt.State.FAILED,
@@ -1403,7 +1410,7 @@ class R2dbcMySqlIT {
                     .bind("value", codec.encode(queued)).bind("id", key).then()
                     .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
                             .bind("value", codec.encode(rejected)).bind("id", CanonicalJson.key(attemptId)).then()).block(DEADLINE);
-            var retry = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 2), retryId, RUN, Duration.ofMinutes(1));
+            var retry = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 3), retryId, RUN, Duration.ofMinutes(1));
             assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, service.createAttempt(retry).block(DEADLINE).code());
             var safe = new ExecutionError("MODEL_RETRY_SAFE", ExecutionError.Phase.DISPATCH, true,
                     ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, RUN);
@@ -1415,8 +1422,8 @@ class R2dbcMySqlIT {
             assertEquals(2, retried.attemptNumber());
             assertEquals(2L, retried.fencingToken());
             assertEquals(Attempt.Dispatch.NOT_STARTED, retried.dispatch());
-            assertEquals(2L, countOrganizationRows("arte_ai_event", "invocation_key", key));
-            assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
+            assertEquals(3L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            assertEquals(3L, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", key).then())

@@ -329,7 +329,7 @@ public final class GenerationDispatcher {
         String modelKey = CanonicalJson.key(prepared.binding().connection().id(), prepared.binding().remoteOperation());
         return Mono.usingWhen(Mono.just(message), ignored -> limits.acquireDispatchPermit(message, modelKey,
                         newAiExecutionProperties.dispatchLimits()).flatMap(decision -> decision.granted() ? Mono.defer(work)
-                        : executionStore.queue(version(invocation)).flatMap(GenerationDispatcher::applied)
+                        : attempts.queue(version(invocation)).flatMap(GenerationDispatcher::applied)
                         .flatMap(queued -> deferred(queued, decision.retryAfter()))),
                 limits::releaseDispatchPermit, (ignored, error) -> limits.releaseDispatchPermit(message), limits::releaseDispatchPermit);
     }

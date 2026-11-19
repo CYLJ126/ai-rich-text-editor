@@ -7,6 +7,7 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
+import com.arte.ainew.pojo.execution.ExecutionCommands.Version;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -89,6 +90,25 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
                                     attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), attempt.error(), attempt.createdAt(), now);
                             return budgets.saveAttempt(renewed).thenReturn(StoreOutcome.applied(renewed));
                         });
+                    });
+                })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> queue(Version target) {
+        return transactions.required(() -> budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
+                    var current = fact.invocation();
+                    require(current.version() == target.expectedVersion(), VERSION_CONFLICT);
+                    require(!current.state().terminal(), INVALID_STATE);
+                    if (current.state() == Invocation.State.QUEUED) return Mono.just(StoreOutcome.replayed(current));
+                    require(current.activeAttemptId() == null, INVALID_STATE);
+                    return budgets.databaseTime().flatMap(now -> {
+                        var queued = new Invocation(current.request(), current.requestDigest(), current.conversation(), current.contextSnapshotId(),
+                                current.replacesInvocationId(), Invocation.State.QUEUED, Math.incrementExact(current.version()),
+                                null, null, null, current.acceptedAt(), now);
+                        return budgets.saveInvocation(queued, fact.nextFence())
+                                .then(budgets.appendEvent(target.owner(), fact, null, new ExecutionPayload.Status(Invocation.State.QUEUED),
+                                        "status", Mono.just(now))).thenReturn(StoreOutcome.applied(queued));
                     });
                 })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }

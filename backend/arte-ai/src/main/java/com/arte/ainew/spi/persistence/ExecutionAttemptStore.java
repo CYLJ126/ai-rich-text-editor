@@ -2,6 +2,7 @@ package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
+import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import reactor.core.publisher.Mono;
 
@@ -17,4 +18,6 @@ public interface ExecutionAttemptStore {
     Mono<StoreOutcome<Attempt>> createAttempt(ExecutionCommands.CreateAttempt command);
 
     Mono<StoreOutcome<Attempt>> renewLease(ExecutionCommands.Guard guard, Duration lease);
+
+    Mono<StoreOutcome<Invocation>> queue(ExecutionCommands.Version invocation);
 }
