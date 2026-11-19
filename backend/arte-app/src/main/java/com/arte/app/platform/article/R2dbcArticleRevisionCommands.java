@@ -12,9 +12,12 @@ import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
+import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
+import com.arte.article.contract.ArticleWriting.Draft;
+import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -48,6 +51,7 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -66,9 +70,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
@@ -260,6 +266,140 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return revise(authentication, meta, target, "article:revision:restore", expected, List.of(Long.toString(expected), Long.toString(sourceRevision)),
                 (head, previous) -> (head.revision() == sourceRevision ? Mono.just(previous) : revision(target, sourceRevision))
                         .map(source -> new RevisionChange(source.snapshot().title(), source.snapshot().metadata(), source.content(), "RESTORE", sourceRevision)));
+    }
+
+    @Override
+    public Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
+                                                         long baseVersion, long baseRevision, DocumentInput document) {
+        PlatformChecks.id(editorInstance, "editorInstance");
+        ArticleContracts.version(baseVersion);
+        ArticleContracts.version(baseRevision);
+        var content = codec.validate(document);
+        return writeDraft(authentication, meta, target, "article:draft:create",
+                List.of(editorInstance, Long.toString(baseVersion), Long.toString(baseRevision), content.digest()),
+                (principal, snapshot) -> head(target).flatMap(head -> {
+                    if (head.version() != baseVersion || head.revision() != baseRevision) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    String id = ids.nextId();
+                    Instant now = PlatformTimes.businessNow(clock);
+                    return written(scoped(target, """
+                                    INSERT INTO arte_article_draft
+                                    (id, tenant_id, workspace_id, article_id, subject_id, editor_instance, base_revision, base_article_version,
+                                     draft_revision, document_schema, digest_version, canonical_json, digest, state, created_at, updated_at)
+                                    VALUES (:id, :tenant, :space, :article, :subject, :editor, :revision, :version,
+                                             0, :schema, :digestVersion, :json, :digest, 'EDITING', :now, :now)
+                                    """).bind("id", id).bind("subject", principal.subjectId()).bind("editor", editorInstance)
+                            .bind("revision", baseRevision).bind("version", baseVersion).bind("schema", content.schemaVersion())
+                            .bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION).bind("json", content.json())
+                            .bind("digest", content.digest()).bind("now", now), meta)
+                            .then(bindings.bindDraft(principal, snapshot, target, content, id, 0, baseRevision, null))
+                            .thenReturn(new DraftReceipt(target.articleId(), id, 0, baseVersion, baseRevision, "EDITING"));
+                }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<DraftReceipt>> syncDraft(Authentication authentication, SyncDraft command) {
+        var target = new Target(command.scope(), command.articleId());
+        var content = codec.validate(command.document());
+        long expected = command.expectedDraftRevision();
+        return writeDraft(authentication, command.meta(), target, "article:draft:save",
+                List.of(command.draftId(), command.editorInstance(), Long.toString(expected),
+                        Long.toString(command.baseArticleVersion()), Long.toString(command.baseRevision()), content.digest()),
+                (principal, snapshot) -> ownDraft(target, command.draftId(), principal.subjectId()).flatMap(draft -> {
+                    var previous = draft.draft();
+                    if (previous.baseArticleVersion() != command.baseArticleVersion() || previous.baseRevision() != command.baseRevision())
+                        return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+                    long next = nextDraftRevision(expected);
+                    return saveDraft(target, principal.subjectId(), previous.draftId(), command.editorInstance(), expected, content)
+                            .then(bindings.bindDraft(principal, snapshot, target, content, previous.draftId(), next, previous.baseRevision(), expected))
+                            .thenReturn(new DraftReceipt(target.articleId(), previous.draftId(), next, previous.baseArticleVersion(), previous.baseRevision(), "EDITING"));
+                }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<DraftReceipt>> discardDraft(Authentication authentication, CommandMeta meta, Target target, String draftId, long expected) {
+        ArticleContracts.resourceId(draftId);
+        ArticleContracts.version(expected);
+        return writeDraft(authentication, meta, target, "article:draft:discard", List.of(draftId, Long.toString(expected)),
+                (principal, snapshot) -> ownDraft(target, draftId, principal.subjectId()).flatMap(draft -> {
+                    var previous = draft.draft();
+                    long next = nextDraftRevision(expected);
+                    return finishDraft(target, principal.subjectId(), draftId, expected, "DISCARDED")
+                            .thenReturn(new DraftReceipt(target.articleId(), draftId, next, previous.baseArticleVersion(), previous.baseRevision(), "DISCARDED"));
+                }));
+    }
+
+    private Mono<CommandReceipt<DraftReceipt>> writeDraft(Authentication authentication, CommandMeta meta, Target target, String type,
+                                                          List<String> fields, BiFunction<Principal, WorkspaceSnapshot, Mono<DraftReceipt>> change) {
+        var digestFields = new ArrayList<String>();
+        digestFields.add(target.articleId());
+        digestFields.addAll(fields);
+        String digest = DefaultCommandExecutor.digest(digestFields);
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+            var identity = new CommandIdentity(principal.subjectId(), scope, type, meta.operationKey());
+            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayDraft(stored, digest, meta, target, principal.subjectId()))
+                    .switchIfEmpty(Mono.defer(() -> {
+                        String operation = ids.nextId();
+                        Instant accepted = PlatformTimes.businessNow(clock);
+                        return change.apply(principal, snapshot).flatMap(receipt ->
+                                save(identity, digest, meta, operation, accepted, DRAFT_RESULT_SCHEMA, receipt, receipt.draftRevision()));
+                    })));
+        }));
+    }
+
+    private Mono<CommandReceipt<DraftReceipt>> replayDraft(StoredCommandReceipt stored, String digest, CommandMeta meta, Target target, String subject) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!DRAFT_RESULT_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof DraftReceipt value) || !target.articleId().equals(value.articleId())
+                || value.draftRevision() != receipt.resultVersion())
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        return ownDraft(target, value.draftId(), subject).then(replayed(stored, value));
+    }
+
+    private Mono<Draft> ownDraft(Target target, String draftId, String subject) {
+        ArticleContracts.resourceId(draftId);
+        return scoped(target, """
+                        SELECT draft_revision, base_article_version, base_revision, state, editor_instance, document_schema, canonical_json
+                        FROM arte_article_draft
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject FOR UPDATE
+                        """).bind("id", draftId).bind("subject", subject)
+                .map((row, metadata) -> new Draft(new DraftReceipt(target.articleId(), draftId, row.get("draft_revision", Long.class),
+                        row.get("base_article_version", Long.class), row.get("base_revision", Long.class), row.get("state", String.class)),
+                        row.get("editor_instance", String.class), new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class))))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Void> saveDraft(Target target, String subject, String draft, String editor, long expected, Document content) {
+        return changeDraft(scoped(target, """
+                        UPDATE arte_article_draft SET canonical_json = :json, digest = :digest, document_schema = :schema,
+                            draft_revision = draft_revision + 1, updated_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
+                          AND editor_instance = :editor AND draft_revision = :expected AND state = 'EDITING'
+                        """).bind("id", draft).bind("subject", subject).bind("editor", editor).bind("expected", expected)
+                .bind("json", content.json()).bind("digest", content.digest()).bind("schema", content.schemaVersion())
+                .bind("now", PlatformTimes.businessNow(clock)));
+    }
+
+    private Mono<Void> finishDraft(Target target, String subject, String draft, long expected, String state) {
+        return changeDraft(scoped(target, """
+                        UPDATE arte_article_draft SET state = :state, draft_revision = draft_revision + 1, updated_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
+                          AND draft_revision = :expected AND state = 'EDITING'
+                        """).bind("id", draft).bind("subject", subject).bind("expected", expected).bind("state", state)
+                .bind("now", PlatformTimes.businessNow(clock)));
+    }
+
+    private static Mono<Void> changeDraft(DatabaseClient.GenericExecuteSpec update) {
+        return update.fetch().rowsUpdated().filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT))).then();
+    }
+
+    private static long nextDraftRevision(long expected) {
+        long next = Math.incrementExact(expected);
+        ArticleContracts.version(next);
+        return next;
     }
 
     private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,

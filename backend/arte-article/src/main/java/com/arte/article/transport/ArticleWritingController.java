@@ -169,12 +169,13 @@ public class ArticleWritingController {
 
     /** 基于当前正式修订创建私有草稿。 */
     @PostMapping("/drafts/create")
-    public ResultContext<?> createDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
+    public Mono<ResultContext<?>> createDraft(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody String raw) {
         CreateDraftInput body = read(raw, CreateDraftInput.class);
         CommandMeta command = meta(key);
         DocumentInput document = document(body.document());
-        return mutate(actor -> service.createDraft(actor, command, body.target(), body.editorInstance(),
-                required(body.baseArticleVersion()), required(body.baseRevision()), document));
+        return revisions.createDraft(authentication, command, body.target(), body.editorInstance(),
+                required(body.baseArticleVersion()), required(body.baseRevision()), document).map(ResultContext::success);
     }
 
     /** 读取本人指定的私有草稿。 */
@@ -191,20 +192,22 @@ public class ArticleWritingController {
 
     /** 按草稿版本同步私有正文。 */
     @PostMapping("/drafts/save")
-    public ResultContext<?> saveDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
+    public Mono<ResultContext<?>> saveDraft(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                             @RequestBody String raw) {
         SaveDraftInput body = read(raw, SaveDraftInput.class);
         SyncDraft command = new SyncDraft(meta(key), body.target().scope(), body.target().articleId(), body.draftId(),
                 body.editorInstance(), required(body.expectedDraftRevision()), required(body.baseArticleVersion()),
                 required(body.baseRevision()), document(body.document()));
-        return mutate(actor -> service.syncDraft(actor, command));
+        return revisions.syncDraft(authentication, command).map(ResultContext::success);
     }
 
     /** 放弃指定的私有草稿。 */
     @PostMapping("/drafts/discard")
-    public ResultContext<?> discard(@RequestHeader("Idempotency-Key") String key, @RequestBody FinishDraftInput body) {
+    public Mono<ResultContext<?>> discard(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                            @RequestBody FinishDraftInput body) {
         CommandMeta command = meta(key);
-        return mutate(actor -> service.discardDraft(actor, command, body.target(), body.draftId(),
-                required(body.expectedDraftRevision())));
+        return revisions.discardDraft(authentication, command, body.target(), body.draftId(),
+                required(body.expectedDraftRevision())).map(ResultContext::success);
     }
 
     /** 将私有草稿提交为正式正文。 */

@@ -43,6 +43,17 @@ final class R2dbcArticleRevisionBindings {
 
     Mono<Void> bind(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
                     Metadata metadata, long revision, long inheritedRevision) {
+        return bindContent(principal, snapshot, target, content, null, revision, inheritedRevision, null, null)
+                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, inheritedRevision)));
+    }
+
+    Mono<Void> bindDraft(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
+                         String draft, long version, long inheritedRevision, Long previousDraftVersion) {
+        return bindContent(principal, snapshot, target, content, draft, version, inheritedRevision, draft, previousDraftVersion);
+    }
+
+    private Mono<Void> bindContent(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
+                                   String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
         return Mono.defer(() -> {
             Mono<Void> attachments = !attachmentsEnabled ? Mono.empty() : Flux.fromIterable(ArticleAttachmentService.locatedReferences(content.json()))
                     .sort(Comparator.comparing(item -> item.reference().attachmentId()))
@@ -53,11 +64,14 @@ final class R2dbcArticleRevisionBindings {
                         if (!ArticleAttachmentService.compatible(item.reference().nodeType(), stored.mediaType())) {
                             return Mono.error(ArticleFailure.invalidDocument(item.path(), "此处引用的附件类型与内容块不匹配，请重新插入附件。"));
                         }
-                        return linkAttachment(principal, snapshot, target, stored.descriptor(), "REVISION", item.reference().nodeId(), revision, inheritedRevision);
+                        var descriptor = stored.descriptor();
+                        return linkAttachment(principal, snapshot, target, descriptor, draft == null ? "REVISION" : "DRAFT",
+                                draft == null ? target.articleId() : draft, item.reference().nodeId(), version,
+                                inheritedRevision, inheritedDraft, previousDraftVersion);
                     })).then();
             return attachments.thenMany(Flux.defer(() -> Flux.fromIterable(ArticleCanvasDocument.bindings(content)))
-                            .concatMap(ref -> bindCanvas(target, ref, revision, inheritedRevision)))
-                    .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, inheritedRevision)));
+                            .concatMap(ref -> bindCanvas(target, ref, draft == null ? "" : draft, version,
+                                    inheritedRevision, inheritedDraft, previousDraftVersion))).then();
         });
     }
 
@@ -68,7 +82,8 @@ final class R2dbcArticleRevisionBindings {
             if (!"READY".equals(stored.descriptor().domainState()) || !ArticleAttachmentService.compatible("image", stored.mediaType())) {
                 return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
             }
-            return linkAttachment(principal, snapshot, target, stored.descriptor(), "COVER", "cover", revision, inheritedRevision);
+            return linkAttachment(principal, snapshot, target, stored.descriptor(), "COVER", target.articleId(),
+                    "cover", revision, inheritedRevision, null, null);
         });
     }
 
@@ -84,24 +99,38 @@ final class R2dbcArticleRevisionBindings {
     }
 
     private Mono<Void> linkAttachment(Principal principal, WorkspaceSnapshot snapshot, Target target, ResourceDescriptor attachment,
-                                      String kind, String node, long revision, long inheritedRevision) {
+                                      String kind, String reference, String node, long revision, long inheritedRevision,
+                                      String inheritedDraft, Long previousDraftVersion) {
         String id = attachment.resource().resourceId();
-        var inherited = inheritedRevision <= 0 ? Mono.just(false) : scoped(target, """
-                SELECT attachment_id FROM arte_article_attachment_link
-                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND reference_kind = :kind
-                  AND reference_id = :article AND reference_version = :revision AND attachment_id = :id LIMIT 1 FOR UPDATE
-                """).bind("kind", kind).bind("revision", inheritedRevision).bind("id", id).mapValue(String.class).one().hasElement();
-        return inherited.flatMap(allowed -> allowed ? Mono.empty() : access.requireAttachment(principal, target, snapshot, attachment))
+        var formalKind = "COVER".equals(kind) ? "COVER" : "REVISION";
+        var inherited = inheritedRevision <= 0 ? Mono.just(false)
+                : attachmentLinked(target, id, formalKind, target.articleId(), inheritedRevision);
+        return inherited.flatMap(allowed -> allowed || previousDraftVersion == null ? Mono.just(allowed)
+                        : attachmentLinked(target, id, "DRAFT", inheritedDraft, previousDraftVersion))
+                .flatMap(allowed -> allowed ? Mono.empty() : access.requireAttachment(principal, target, snapshot, attachment))
                 .then(scoped(target, """
                         INSERT INTO arte_article_attachment_link
                             (tenant_id, workspace_id, article_id, attachment_id, reference_kind, reference_id, reference_version, node_id)
-                        VALUES (:tenant, :space, :article, :id, :kind, :article, :revision, :node)
-                        """).bind("id", id).bind("kind", kind).bind("revision", revision).bind("node", node).then());
+                        VALUES (:tenant, :space, :article, :id, :kind, :reference, :revision, :node)
+                        """).bind("id", id).bind("kind", kind).bind("reference", reference)
+                        .bind("revision", revision).bind("node", node).then());
     }
 
-    private Mono<Void> bindCanvas(Target target, ArticleCanvasDocument.Reference ref, long revision, long inheritedRevision) {
-        return canvasLinked(target, ref, revision).flatMap(reserved -> {
-            var permitted = reserved ? Mono.just(true) : inheritedRevision <= 0 ? Mono.just(false) : canvasLinked(target, ref, inheritedRevision);
+    private Mono<Boolean> attachmentLinked(Target target, String id, String kind, String reference, long version) {
+        return scoped(target, """
+                SELECT attachment_id FROM arte_article_attachment_link
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND reference_kind = :kind
+                  AND reference_id = :reference AND reference_version = :revision AND attachment_id = :id LIMIT 1 FOR UPDATE
+                """).bind("kind", kind).bind("reference", reference).bind("revision", version).bind("id", id)
+                .mapValue(String.class).one().hasElement();
+    }
+
+    private Mono<Void> bindCanvas(Target target, ArticleCanvasDocument.Reference ref, String branch, long revision,
+                                  long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
+        return canvasLinked(target, ref, branch, revision).flatMap(reserved -> {
+            var inherited = reserved || inheritedRevision <= 0 ? Mono.just(reserved) : canvasLinked(target, ref, "", inheritedRevision);
+            var permitted = inherited.flatMap(allowed -> allowed || previousDraftVersion == null ? Mono.just(allowed)
+                    : canvasLinked(target, ref, inheritedDraft, previousDraftVersion));
             return permitted.filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> new ArticleFailure(CANVAS_CONFLICT)))
                     .then(scoped(target, """
                             SELECT version.canvas_id, canvas.canvas_type FROM arte_article_canvas_version version
@@ -116,18 +145,19 @@ final class R2dbcArticleRevisionBindings {
                         if (reserved) return Mono.empty();
                         return scoped(target, """
                                 INSERT INTO arte_article_canvas_link (tenant_id, workspace_id, article_id, branch_id, branch_revision, node_id, canvas_version_id)
-                                VALUES (:tenant, :space, :article, '', :revision, :node, :version)
-                                """).bind("revision", revision).bind("node", ref.nodeId()).bind("version", ref.version()).then();
+                                VALUES (:tenant, :space, :article, :branch, :revision, :node, :version)
+                                """).bind("branch", branch).bind("revision", revision).bind("node", ref.nodeId()).bind("version", ref.version()).then();
                     });
         });
     }
 
-    private Mono<Boolean> canvasLinked(Target target, ArticleCanvasDocument.Reference ref, long revision) {
+    private Mono<Boolean> canvasLinked(Target target, ArticleCanvasDocument.Reference ref, String branch, long revision) {
         return scoped(target, """
                 SELECT canvas_version_id FROM arte_article_canvas_link
-                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND branch_id = ''
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND branch_id = :branch
                   AND branch_revision = :revision AND node_id = :node AND canvas_version_id = :version
-                """).bind("revision", revision).bind("node", ref.nodeId()).bind("version", ref.version()).mapValue(String.class).one().hasElement();
+                """).bind("branch", branch).bind("revision", revision).bind("node", ref.nodeId())
+                .bind("version", ref.version()).mapValue(String.class).one().hasElement();
     }
 
     private DatabaseClient.GenericExecuteSpec scoped(Target target, String sql) {

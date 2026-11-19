@@ -1,9 +1,12 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleContracts.Create;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
+import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
+import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -12,7 +15,7 @@ import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 /**
- * 在响应式事务中对正式文章修订执行写命令。
+ * 在响应式事务中写入正式文章修订和私有草稿。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 17:46 ✾
@@ -27,4 +30,11 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> updateMetadata(Authentication authentication, CommandMeta meta, Target target, long expected, String title, Metadata metadata);
 
     Mono<CommandReceipt<SaveReceipt>> restore(Authentication authentication, CommandMeta meta, Target target, long expected, long sourceRevision);
+
+    Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
+                                                  long baseVersion, long baseRevision, DocumentInput document);
+
+    Mono<CommandReceipt<DraftReceipt>> syncDraft(Authentication authentication, SyncDraft command);
+
+    Mono<CommandReceipt<DraftReceipt>> discardDraft(Authentication authentication, CommandMeta meta, Target target, String draftId, long expected);
 }

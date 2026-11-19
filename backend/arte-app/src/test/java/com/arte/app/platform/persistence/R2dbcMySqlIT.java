@@ -963,11 +963,32 @@ class R2dbcMySqlIT {
                     .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(4L, db.sql("SELECT revision_no FROM arte_article_delivery_candidate WHERE delivery_id = :id AND mode_epoch = 3")
                     .bind("id", delivery).mapValue(Long.class).one().block(DEADLINE));
+            var draftMeta = new CommandMeta(RUN + "-create-private-draft", RUN);
+            var draft = revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited).block(DEADLINE).value();
+            assertEquals(0L, draft.draftRevision());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited)
+                    .block(DEADLINE).delivery());
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", attach.id()).then().block(DEADLINE);
+            var draftBody = new ArticleContracts.DocumentInput(edited.schemaVersion(), edited.canonicalJson().replace("更新正文", "草稿正文"));
+            var sync = new ArticleContracts.SyncDraft(new CommandMeta(RUN + "-sync-private-draft", RUN), scope, article,
+                    draft.draftId(), "editor", 0, 4, 4, draftBody);
+            assertEquals("draft rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.syncDraft(auth, sync).then(Mono.error(new IllegalStateException("draft rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, revisions.syncDraft(auth, sync).block(DEADLINE).value().draftRevision());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> revisions.discardDraft(auth, new CommandMeta(RUN + "-stale-draft", RUN), target, draft.draftId(), 0).block(DEADLINE)).code());
+            assertEquals("DISCARDED", revisions.discardDraft(auth, new CommandMeta(RUN + "-discard-private-draft", RUN),
+                    target, draft.draftId(), 1).block(DEADLINE).value().state());
+            assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_canvas_link WHERE branch_id = :id")
+                    .bind("id", draft.draftId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'DRAFT' AND reference_id = :id")
+                    .bind("id", draft.draftId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(4L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(5L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(8L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(4L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(3L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
@@ -983,7 +1004,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_article_share_rule_grant", "arte_article_share_rule", "arte_article_revision_checkpoint",
                             "arte_article_notice", "arte_article_search_work", "arte_article_semantic_work", "arte_article_delivery",
                             "arte_article_attachment_link", "arte_article_attachment", "arte_article_canvas",
-                            "arte_article_folder_membership", "arte_article_location", "arte_article_revision", "arte_article_document", "arte_article_folder"))
+                            "arte_article_folder_membership", "arte_article_location", "arte_article_draft", "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
