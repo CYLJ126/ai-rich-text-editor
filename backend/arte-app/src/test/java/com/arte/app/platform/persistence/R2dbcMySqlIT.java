@@ -4,6 +4,7 @@ import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.assistant.DefaultAssistantManager;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
@@ -29,11 +30,14 @@ import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.pojo.assistant.Assistants.Content;
+import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.entry.ChatCommands;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
@@ -132,6 +136,7 @@ import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.app.platform.article.R2dbcArticleSourceAuthorization;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
+import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts;
@@ -2035,6 +2040,83 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void assistantTrialFreezesDraftSnapshotAndIdempotencyInTheSameTransaction() {
+        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
+                List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
+        var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
+        var scope = new Scope(RUN + "-trial-tenant", RUN + "-trial-space");
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
+        var json = new PlatformJson();
+        var codec = new JacksonExecutionRecordCodec();
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var store = new R2dbcAssistantTrialStore(db, transactions, identities, json, Clock.systemUTC(),
+                new R2dbcContextSnapshotStore(db, transactions, codec), reads, reads);
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var context = new ExecutionContext(RUN + "-trial-execution", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
+                Set.of("ai:invoke"), RUN), now.plusSeconds(120), null, null, RUN, RUN + "-trial-command");
+        String assistant = java.util.UUID.randomUUID().toString();
+        String trial = java.util.UUID.randomUUID().toString();
+        var content = new Content("Trial fixture", "Exercises frozen inputs", "Apply the instruction", "Provide text", List.of("Example"));
+        var source = new AssistantSource(assistant, null, trial, 1, DefaultAssistantManager.contentDigest(content), content.displayName(), context.deadline());
+        var messages = List.of(new ChatMessage("system", ChatMessage.Role.SYSTEM,
+                        List.of(new ChatMessage.Text(content.systemInstruction() + "\n\n预期输出\n" + content.expectedOutput())), List.of(), null),
+                new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("Trial question")), List.of(), null));
+        var snapshot = new ContextSnapshot(RUN + "-trial-context", null, new DefinitionRef("binding", RUN, "1"), messages, List.of(),
+                new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER,
+                List.of(), TextInputs.contentDigest(messages), now, now.plusSeconds(120), source);
+        String key = CanonicalJson.key("assistant-trial-v1", owner.tenantId(), owner.workspaceId(), owner.subjectId(), context.idempotencyKey());
+        String digest = "1".repeat(64);
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT, assistant);
+        String resourceKey = PlatformJson.resourceKey(ref);
+        var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
+                ResourceVisibilityEnum.EXPLICIT, 0);
+        var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT, com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE);
+        Mono<?> prepare = ReflectionTestUtils.invokeMethod(store, "prepare", context, assistant, 1L, key, digest);
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedRenameWorkspace(scope, principal.subjectId(), json)
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_assistant_resource (assistant_id, tenant_id, workspace_id, chat_profile_id, state,
+                                    version, created_by, created_at, updated_by, updated_at)
+                                VALUES (:id, :tenant, :workspace, :profile, 0, 0, :subject, UTC_TIMESTAMP(6), :subject, UTC_TIMESTAMP(6))
+                                """).bind("id", assistant).bind("profile", java.util.UUID.randomUUID().toString()).bind("subject", owner.subjectId()).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_assistant_draft (assistant_id, draft_revision, display_name, description, system_instruction,
+                                    expected_output, example_prompts, updated_by, updated_at)
+                                VALUES (:id, 1, :name, :description, :instruction, :output, :prompts, :subject, UTC_TIMESTAMP(6))
+                                """).bind("id", assistant).bind("name", content.displayName()).bind("description", content.description())
+                                .bind("instruction", content.systemInstruction()).bind("output", content.expectedOutput())
+                                .bind("prompts", json.write(content.examplePrompts())).bind("subject", owner.subjectId()).then())
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                VALUES (:key, :tenant, :workspace, 'assistant', :id, :payload, 0)
+                                """).bind("key", resourceKey).bind("id", assistant).bind("payload", json.write(acl)).then())
+                        .thenMany(Flux.fromIterable(permits).concatMap(action -> {
+                            var grant = new ResourceGrant(java.util.UUID.randomUUID().toString(), ref,
+                                    new GrantTarget.Subject(owner.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
+                                    action, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, owner.subjectId(), now, 0);
+                            return db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                                    .bind("payload", json.write(grant)).then();
+                        })).then(prepare).switchIfEmpty(Mono.error(new AssertionError("Draft was not prepared")))
+                        .flatMap(prepared -> {
+                            Draft draft = ReflectionTestUtils.invokeMethod(prepared, "draft");
+                            assertEquals(content, draft.content());
+                            Mono<?> freeze = ReflectionTestUtils.invokeMethod(store, "freeze", context, draft, snapshot, key, digest);
+                            return freeze.switchIfEmpty(Mono.error(new AssertionError("Trial was not frozen")))
+                                    .flatMap(frozen -> prepare.doOnNext(retry -> assertEquals(frozen, ReflectionTestUtils.invokeMethod(retry, "existing"))))
+                                    .then(reads.findSnapshot(owner, snapshot.snapshotId()).doOnNext(saved -> assertEquals(snapshot, saved)));
+                        }).switchIfEmpty(Mono.error(new AssertionError("Frozen trial snapshot was not stored")))
+                        .then(Mono.error(new IllegalStateException("rollback trial fixture")))).block(FIXTURE_DEADLINE));
+        assertEquals("rollback trial fixture", rollback.getMessage());
+        assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+        assertEquals(0L, countOrganizationRows("arte_ai_assistant_trial", "trial_id", trial));
     }
 
     @Test

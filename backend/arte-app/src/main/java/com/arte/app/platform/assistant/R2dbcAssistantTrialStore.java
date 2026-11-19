@@ -1,0 +1,176 @@
+package com.arte.app.platform.assistant;
+
+import com.arte.ainew.application.assistant.DefaultAssistantManager;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.pojo.assistant.Assistants.Content;
+import com.arte.ainew.pojo.assistant.Assistants.Draft;
+import com.arte.ainew.pojo.assistant.Assistants.State;
+import com.arte.ainew.pojo.assistant.Assistants.Trial;
+import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.ResourceDescriptor;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
+import static com.arte.core.enums.ResultCodeEnum.*;
+
+/**
+ * 同库响应式冻结助手试用草稿、输入与幂等凭证，支持受理前中断后的原键恢复。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/20 00:37 ✾
+ */
+@Component
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-assistant.enabled"}, havingValue = "true")
+public final class R2dbcAssistantTrialStore {
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcResourceAcl acl;
+    private final R2dbcContextSnapshotStore writer;
+    private final ContextSnapshotReader snapshots;
+    private final ExecutionLookupStore executions;
+    private final PlatformJson json;
+
+    public R2dbcAssistantTrialStore(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                   PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock, R2dbcContextSnapshotStore writer,
+                                   ContextSnapshotReader snapshots, ExecutionLookupStore executions) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.acl = new R2dbcResourceAcl(database, json, clock);
+        this.writer = writer;
+        this.snapshots = snapshots;
+        this.executions = executions;
+        this.json = json;
+    }
+
+    Mono<AssistantTrialService.Preparation> prepare(ExecutionContext context, String assistant, long revision, String key, String digest) {
+        var owner = ExecutionOwners.from(context);
+        return transactions.required(() -> workspace(context).flatMap(workspace -> existing(owner, key, digest)
+                .map(frozen -> new AssistantTrialService.Preparation(null, frozen))
+                .switchIfEmpty(Mono.defer(() -> draft(workspace, assistant, revision)
+                        .map(draft -> new AssistantTrialService.Preparation(draft, null))))));
+    }
+
+    Mono<AssistantTrialService.Frozen> freeze(ExecutionContext context, Draft prepared, ContextSnapshot snapshot, String key, String digest) {
+        var owner = ExecutionOwners.from(context);
+        return transactions.required(() -> workspace(context).flatMap(workspace -> existing(owner, key, digest)
+                .switchIfEmpty(Mono.defer(() -> draft(workspace, prepared.assistantId(), prepared.revision()).flatMap(current -> {
+                    if (!current.content().equals(prepared.content())) throw new AdmissionException(AI_VERSION_CONFLICT);
+                    var source = snapshot.assistant();
+                    if (source == null || source.trialId() == null) throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
+                    var trial = new Trial(source.trialId(), prepared.assistantId(), prepared.revision(), owner.subjectId(),
+                            source.contentDigest(), snapshot.snapshotId(), context.executionId());
+                    if (!PlatformAssistantExecutionAccess.matches(trial, snapshot)
+                            || !DefaultAssistantManager.contentDigest(current.content()).equals(source.contentDigest())
+                            || !PlatformAssistantExecutionAccess.hasInstruction(snapshot, PlatformAssistantExecutionAccess.instruction(current.content()))) {
+                        throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
+                    }
+                    return writer.putInCurrentTransaction(owner, snapshot).flatMap(saved -> {
+                        if (!saved.successful()) return Mono.error(AdmissionException.fromStoreRejection(saved.code()));
+                        return insert(trial, key, digest, snapshot)
+                                .thenReturn(new AssistantTrialService.Frozen(trial, saved.value(), null));
+                    });
+                })))));
+    }
+
+    private Mono<WorkspaceSnapshot> workspace(ExecutionContext context) {
+        Scope scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
+        return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
+                .flatMap(principal -> workspaces.currentSnapshot(principal, scope))
+                .onErrorMap(failure -> failure instanceof PlatformException || failure instanceof AccessDeniedException,
+                        ignored -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+    }
+
+    private Mono<Draft> draft(WorkspaceSnapshot workspace, String assistant, long revision) {
+        var scope = workspace.workspace().scope();
+        return database.sql("""
+                        SELECT state, version, created_by FROM arte_ai_assistant_resource
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND assistant_id = :id FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", assistant)
+                .map((row, metadata) -> new ResourceDescriptor(new ResourceRef(scope.tenantId(), ASSISTANT, assistant),
+                        new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
+                        State.fromCode(row.get("state", Integer.class)).name(), row.get("version", Long.class), row.get("created_by", String.class)))
+                .one().flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_EDIT, ASSISTANT_USE)))
+                .onErrorMap(PlatformException.class, ignored -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))
+                .filter(Boolean::booleanValue).flatMap(ignored -> database.sql("""
+                        SELECT draft_revision, display_name, description, system_instruction, expected_output, example_prompts, updated_by, updated_at
+                        FROM arte_ai_assistant_draft WHERE assistant_id = :id FOR UPDATE
+                        """).bind("id", assistant).map((row, metadata) -> {
+                    if (row.get("draft_revision", Long.class) != revision) throw new AdmissionException(AI_VERSION_CONFLICT);
+                    var content = new Content(row.get("display_name", String.class), row.get("description", String.class),
+                            row.get("system_instruction", String.class), row.get("expected_output", String.class),
+                            List.of(json.read(row.get("example_prompts", String.class), String[].class)));
+                    DefaultAssistantManager.requireComplete(content);
+                    return new Draft(assistant, revision, content, row.get("updated_by", String.class),
+                            row.get("updated_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));
+                }).one()).switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
+    }
+
+    private Mono<AssistantTrialService.Frozen> existing(ExecutionOwner owner, String key, String digest) {
+        return database.sql("""
+                        SELECT trial_id, assistant_id, draft_revision, actor_id, content_digest, context_snapshot_id, invocation_id, request_digest
+                        FROM arte_ai_assistant_trial WHERE idempotency_digest = :key FOR UPDATE
+                        """).bind("key", key).map((row, metadata) -> {
+                    if (!digest.equals(row.get("request_digest", String.class))) throw new AdmissionException(AI_IDEMPOTENCY_CONFLICT);
+                    return new Trial(row.get("trial_id", String.class), row.get("assistant_id", String.class), row.get("draft_revision", Long.class),
+                            row.get("actor_id", String.class), row.get("content_digest", String.class), row.get("context_snapshot_id", String.class),
+                            row.get("invocation_id", String.class));
+                }).one().flatMap(trial -> snapshots.findSnapshot(owner, trial.snapshotId())
+                        .filter(snapshot -> trial.actorId().equals(owner.subjectId()) && PlatformAssistantExecutionAccess.matches(trial, snapshot))
+                        .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT)))
+                        .flatMap(snapshot -> executions.find(owner, trial.invocationId()).map(invocation -> {
+                            if (invocation.conversation() != null || !trial.snapshotId().equals(invocation.contextSnapshotId())) {
+                                throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
+                            }
+                            return new AssistantTrialService.Frozen(trial, snapshot, new AcceptedExecution(trial.invocationId(),
+                                    AcceptedExecution.Kind.INVOCATION, invocation.acceptedAt()));
+                        }).defaultIfEmpty(new AssistantTrialService.Frozen(trial, snapshot, null))));
+    }
+
+    private Mono<Void> insert(Trial trial, String key, String digest, ContextSnapshot snapshot) {
+        return database.sql("""
+                        INSERT INTO arte_ai_assistant_trial (trial_id, assistant_id, draft_revision, actor_id, idempotency_digest,
+                            request_digest, content_digest, context_snapshot_id, invocation_id, created_at)
+                        VALUES (:id, :assistant, :revision, :actor, :key, :digest, :content, :snapshot, :invocation, :time)
+                        """).bind("id", trial.id()).bind("assistant", trial.assistantId()).bind("revision", trial.draftRevision())
+                .bind("actor", trial.actorId()).bind("key", key).bind("digest", digest).bind("content", trial.contentDigest())
+                .bind("snapshot", trial.snapshotId()).bind("invocation", trial.invocationId())
+                .bind("time", LocalDateTime.ofInstant(snapshot.createdAt(), ZoneOffset.UTC)).fetch().rowsUpdated()
+                .doOnNext(rows -> {
+                    if (rows != 1) throw new IllegalStateException("Assistant trial insert did not write a row");
+                }).then();
+    }
+}

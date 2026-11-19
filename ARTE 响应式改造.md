@@ -1477,6 +1477,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   活动工具 Run 投影仍待组合实库覆盖。
 - 普通聊天历史、重新生成预检、幂等回执和结果证据读取接入 R2DBC 的调用、快照及结果查询。继承工具结果仍逐项复核当前读取权限。
   工具 Run 自身查询及文章采纳时同事务核对结果的 JDBC 路径仍待迁移。
+- 助手试用的草稿核验、快照冻结、试用记录和原键恢复迁至 R2DBC。冻结事务内再次核对成员与助手编辑、使用授权，以及草稿修订和实际系统消息。
+  冻结后沿用固定执行编号走模型受理。2 项 `arte_verify` 用例覆盖冻结及回滚、原键恢复、模型资格复核，18 项受理与装配回归通过。
+  `AssistantExecutionIntegrationTest` 的 H2 夹具因缺少 `R2dbcTenantGovernanceService` 无法启动，未取得发布后试用的全链路结果。
 
 #### R4 门禁复验
 
@@ -1494,7 +1497,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 保留 JDBC 池与事务桥的直接依赖如下。
 
 - 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作、
-  助手试用与工具 Run 的受理、子调用和控制仍由
+  工具 Run 的受理、子调用和控制仍由
   `NewAiAdmissionConfiguration` 等装配 JDBC 或 MyBatis。工具受理、审批决定、核对工作项执行及处置仍有 JDBC 路径。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、

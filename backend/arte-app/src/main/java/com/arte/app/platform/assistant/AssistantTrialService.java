@@ -67,10 +67,10 @@ public final class AssistantTrialService {
                                      String trialId, Long draftRevision) {
     }
 
-    private record Frozen(Trial trial, ContextSnapshot snapshot, AcceptedExecution receipt) {
+    record Frozen(Trial trial, ContextSnapshot snapshot, AcceptedExecution receipt) {
     }
 
-    private record Preparation(Draft draft, Frozen existing) {
+    record Preparation(Draft draft, Frozen existing) {
     }
 
     private final JdbcAssistantStore store;
@@ -84,6 +84,7 @@ public final class AssistantTrialService {
     private final AdmissionAuthorization admissionAuthorization;
     private final NewAiProperties properties;
     private final NewAiExecutionProperties execution;
+    private R2dbcAssistantTrialStore reactive;
 
     public AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
                                  PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
@@ -101,6 +102,11 @@ public final class AssistantTrialService {
         this.admissionAuthorization = admissionAuthorization;
         this.properties = properties;
         this.execution = execution;
+    }
+
+    AssistantTrialService reactive(R2dbcAssistantTrialStore store) {
+        this.reactive = store;
+        return this;
     }
 
     public Mono<ExecutionAssistant> executionAssistant(String invocationId, ExecutionContext context) {
@@ -123,11 +129,12 @@ public final class AssistantTrialService {
         ExecutionOwner owner = ExecutionOwners.from(context);
         String key = CanonicalJson.key("assistant-trial-v1", owner.tenantId(), owner.workspaceId(), owner.subjectId(), context.idempotencyKey());
         String digest = CanonicalJson.digest(CanonicalJson.fields("request", request, "budget", context.budgetRef()));
-        return executor.inTransaction(() -> {
+        var prepare = reactive == null ? executor.inTransaction(() -> {
                     access.lockActor(context);
                     return existing(context, key, digest).map(value -> new Preparation(null, value))
                             .orElseGet(() -> new Preparation(access.draftForTrial(context, request.assistantId(), request.draftRevision()), null));
-                }).flatMap(prepared -> prepared.existing() == null
+                }) : reactive.prepare(context, request.assistantId(), request.draftRevision(), key, digest);
+        return prepare.flatMap(prepared -> prepared.existing() == null
                         ? freeze(request, context, prepared.draft(), key, digest) : Mono.just(prepared.existing()))
                 .flatMap(frozen -> admit(request, context, key, frozen));
     }
@@ -147,7 +154,7 @@ public final class AssistantTrialService {
                     ContextRequest selection = new ContextRequest(List.of(message), null, List.of(), List.of(), null,
                             new ContextBudget(binding.contextWindowTokens(), request.maxInputTokens(), output, 0));
                     return contexts.assembleTrial(selection, binding, context, prompt);
-                }).flatMap(snapshot -> executor.inTransaction(() -> {
+                }).flatMap(snapshot -> reactive != null ? reactive.freeze(context, draft, snapshot, key, digest) : executor.inTransaction(() -> {
                     access.lockActor(context);
                     Optional<Frozen> prior = existing(context, key, digest);
                     if (prior.isPresent()) {

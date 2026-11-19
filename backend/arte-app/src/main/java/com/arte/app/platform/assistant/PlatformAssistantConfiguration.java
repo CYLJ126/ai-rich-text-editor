@@ -81,8 +81,8 @@ public class PlatformAssistantConfiguration {
                                                 PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
                                                 TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                                 AdmissionAuthorization admissionAuthorization,
-                                                NewAiProperties properties, NewAiExecutionProperties execution) {
+                                                NewAiProperties properties, NewAiExecutionProperties execution, ObjectProvider<R2dbcAssistantTrialStore> reactive) {
         return new AssistantTrialService(store, access, executor, payloads, executions, contexts, bindings,
-                coordinator, admissionAuthorization, properties, execution);
+                coordinator, admissionAuthorization, properties, execution).reactive(reactive.getIfAvailable());
     }
 }
