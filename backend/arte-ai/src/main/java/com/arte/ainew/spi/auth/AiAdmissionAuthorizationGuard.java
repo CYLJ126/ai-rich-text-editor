@@ -2,6 +2,7 @@ package com.arte.ainew.spi.auth;
 
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.InvocationRequest;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
@@ -64,11 +65,29 @@ public interface AiAdmissionAuthorizationGuard {
 
     Mono<Permit> authorize(Check check);
 
+    /**
+     * 宿主在派发标记的实际响应式事务内重查模型、预算和关联资格。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 22:15 ✾
+     */
+    interface ReactiveDispatchAuthorization {
+        Mono<Void> require(Check check, AiEntitlement expected);
+    }
+
     interface Permit {
         /**
          * 在实际写入的同一物理事务中重新检查；实际请求必须与原许可绑定，不是可跨请求重放的发送令牌。
          */
         void requireInCurrentTransaction(InvocationRequest<?> actual);
+
+        default boolean supportsReactiveDispatch() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction(InvocationRequest<?> actual) {
+            return Mono.error(new UnsupportedOperationException("Reactive dispatch authorization is required"));
+        }
 
         /**
          * 本次外发复核得到的连接，普通写入许可不能伪造或复用为发送许可。

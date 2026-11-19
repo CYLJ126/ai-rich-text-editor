@@ -284,7 +284,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
                 && trial.contentDigest().equals(source.contentDigest());
     }
 
-    private static boolean hasInstruction(ContextSnapshot snapshot, String text) {
+    static boolean hasInstruction(ContextSnapshot snapshot, String text) {
         return snapshot.messages().getFirst().role() == ChatMessage.Role.SYSTEM
                 && snapshot.messages().getFirst().content().equals(List.of(new ChatMessage.Text(text)));
     }

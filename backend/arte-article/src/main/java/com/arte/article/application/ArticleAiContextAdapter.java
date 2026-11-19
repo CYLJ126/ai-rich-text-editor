@@ -197,7 +197,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<Void> authorize(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
-        if (dispatchSources != null && purpose == Purpose.DISPATCH) {
+        if (dispatchSources != null && (purpose == Purpose.DISPATCH || purpose == Purpose.EXTERNAL_SEND)) {
             return dispatchSources.check(refs, purpose, context);
         }
         if (purpose == Purpose.EXTERNAL_SEND) {

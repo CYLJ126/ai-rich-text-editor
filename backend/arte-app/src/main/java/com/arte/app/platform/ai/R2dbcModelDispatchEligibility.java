@@ -16,14 +16,10 @@ import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.ResultCodeEnum;
-import com.arte.core.enums.access.AccessReasonEnum;
-import com.arte.core.enums.access.GrantSourceEnum;
-import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -46,7 +42,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 
@@ -60,13 +55,12 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-model-publication.enabled"}, havingValue = "true")
 public final class R2dbcModelDispatchEligibility {
     private static final int MAX_PUBLICATIONS = 256;
-    private static final int MAX_GRANTS = 10000;
 
     private final DatabaseClient database;
     private final R2dbcModelDispatchControl control;
     private final R2dbcWorkspaceAccessStore workspaces;
     private final PlatformJson json;
-    private final Clock clock;
+    private final R2dbcResourceAcl acl;
     private final boolean sharingEnabled;
     private final ObjectProvider<ModelGateway> gateways;
 
@@ -78,7 +72,7 @@ public final class R2dbcModelDispatchEligibility {
         this.control = control;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.json = json;
-        this.clock = clock;
+        this.acl = new R2dbcResourceAcl(database, json, clock);
         this.sharingEnabled = sharingEnabled;
         this.gateways = gateways;
     }
@@ -224,7 +218,9 @@ public final class R2dbcModelDispatchEligibility {
                 || gateway == null || !gateway.supportsTextChat(publication.binding(), publication.connection())) {
             return Mono.error(rejected());
         }
-        return requireGrant(model, control).then(requireCredential(model, release, control, sharing))
+        return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))
+                .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(rejected()))
+                .then(requireCredential(model, release, control, sharing))
                 .then(egress()).filter(policy -> HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), template.endpoint()))
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
     }
@@ -246,38 +242,6 @@ public final class R2dbcModelDispatchEligibility {
                             || sharing != null && model.ownership().workspaceId() == null && sharing.credentialVersion() == credential.version()
                             && Objects.equals(sharing.consumers().get(subject), control.workspace().tenant().member().generation());
                 }).switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).then();
-    }
-
-    private Mono<Void> requireGrant(ModelResource model, LockedControl control) {
-        var snapshot = control.workspace();
-        if (ResourceAclSupport.policy(MODEL_USE, snapshot, false) != AccessReasonEnum.ALLOWED) return Mono.error(rejected());
-        var ref = model.resource();
-        String key = resourceKey(ref);
-        return database.sql("""
-                SELECT resource_key, tenant_id, workspace_id, resource_id, resource_type, acl_version, payload
-                FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                """).bind("key", key).map((row, metadata) -> {
-            var acl = json.read(row.get("payload", String.class), ResourceAccess.class);
-            if (!ref.equals(acl.resource()) || !model.ownership().equals(acl.ownership()) || !key.equals(row.get("resource_key", String.class))
-                    || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))
-                    || !ref.type().value().equals(row.get("resource_type", String.class))
-                    || !Objects.equals(acl.ownership().workspaceId(), row.get("workspace_id", String.class))
-                    || acl.aclVersion() != row.get("acl_version", Long.class)) throw unavailable();
-            return acl;
-        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).flatMap(acl -> database.sql("""
-                SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
-                WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
-                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> {
-            var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
-            if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
-                    || !grant.id().equals(row.get("id", String.class)) || grant.version() != row.get("version", Long.class)
-                    || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))) throw unavailable();
-            return grant;
-        }).all().collectList().flatMap(grants -> {
-            if (grants.size() > MAX_GRANTS) return Mono.error(unavailable());
-            return grants.stream().anyMatch(grant -> MODEL_USE.equals(grant.action()) && grant.source() != GrantSourceEnum.COLLECTION
-                    && ResourceAclSupport.matches(grant, acl, snapshot, clock.instant())) ? Mono.empty() : Mono.error(rejected());
-        }));
     }
 
     private Mono<AiControlData.EgressPolicyView> egress() {

@@ -1,0 +1,123 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.model.DefaultModelPublicationService;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard;
+import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ainew.infrastructure.control.ExecutionPolicies;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ainew.pojo.control.AiEntitlement;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.model.ModelPublication;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Boundary;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Check;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.ReactiveDispatchAuthorization;
+import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
+import com.arte.app.platform.ai.R2dbcModelDispatchEligibility.LockedModel;
+import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
+import com.arte.core.enums.ResultCodeEnum;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.net.URI;
+import java.time.Clock;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+/**
+ * 模型派发标记的当前资格门控，复核执行范围、精确模型、预算规则、助手与确认费用。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 22:15 ✾
+ */
+@Component
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-model-publication.enabled"}, havingValue = "true")
+public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispatchAuthorization {
+    private final R2dbcModelDispatchControl controls;
+    private final R2dbcModelDispatchEligibility models;
+    private final AdmissionAuthorization authorization;
+    private final NewAiProperties properties;
+    private final Clock clock;
+    private final ObjectProvider<R2dbcAssistantDispatchAccess> assistants;
+
+    public R2dbcGenerationDispatchAuthorization(R2dbcModelDispatchControl controls, R2dbcModelDispatchEligibility models,
+                                               AdmissionAuthorization authorization, NewAiProperties properties,
+                                               @Qualifier("newAiClock") Clock clock, ObjectProvider<R2dbcAssistantDispatchAccess> assistants) {
+        this.controls = controls;
+        this.models = models;
+        this.authorization = authorization;
+        this.properties = properties;
+        this.clock = clock;
+        this.assistants = assistants;
+    }
+
+    @Override
+    public Mono<Void> require(Check check, AiEntitlement expected) {
+        return Mono.defer(() -> {
+            var request = check.request();
+            var context = request.context();
+            if (check.boundary() != Boundary.DISPATCH || check.snapshot() == null || expected.source() != AiEntitlement.Source.DATABASE
+                    || expected.modelAccess() == null || !expected.executionOwner().equals(ExecutionOwners.from(context))
+                    || !check.binding().equals(expected.binding()) || !context.releaseRef().equals(expected.releaseRef())
+                    || !properties.releaseRef().equals(context.releaseRef())) return Mono.error(unavailable());
+            return controls.lock(context).flatMap(control -> models.requireUse(control, check.binding(), expected.connection())
+                    .flatMap(model -> {
+                        requireModel(expected, model);
+                        return requireAssistant(check, control).then(Mono.fromRunnable(() -> {
+                            var configuration = configuration(context, control, model.selectedPublications());
+                            authorization.requireConfigurationScope(configuration, context, AdmissionAuthorization.INVOKE);
+                            ControlDefinitionChecks.validate(configuration);
+                            control.requireBudget(context, check.binding().rate(), configuration.rates());
+                            var spend = request.options().spendLimit();
+                            if (spend != null && (spend.egressRevision() != model.egress().version()
+                                    || !HttpEgressPolicy.allows(model.egress().origins().stream().map(URI::create).toList(), expected.connection().endpoint()))) {
+                                throw unavailable();
+                            }
+                            var limits = ExecutionPolicies.from(configuration.limits()).intersect(ExecutionPolicies.from(properties.limits()));
+                            ConfigurationAiAdmissionAuthorizationGuard.requireDispatchPolicy(check, expected, configuration, limits, clock);
+                        }));
+                    }));
+        });
+    }
+
+    private Mono<Void> requireAssistant(Check check, LockedControl control) {
+        if (check.snapshot().assistant() == null) return Mono.empty();
+        var access = assistants.getIfAvailable();
+        return access == null ? Mono.error(unavailable()) : access.require(control.workspace(), check.request().context(), check.snapshot());
+    }
+
+    private void requireModel(AiEntitlement expected, LockedModel model) {
+        var access = expected.modelAccess();
+        if (!access.resource().equals(model.resource().resource()) || !access.ownership().equals(model.resource().ownership())
+                || access.definitionSource() != model.publication().source()
+                || !Objects.equals(access.maxOutputTokens(), model.release().maxOutputTokens())) throw unavailable();
+    }
+
+    private ControlConfiguration configuration(ExecutionContext context, LockedControl control, List<ModelPublication> publications) {
+        var catalog = control.catalog().properties(properties, List.of(), control.definitions());
+        var otherBindings = catalog.bindings().stream().filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList();
+        var base = new ControlConfiguration(catalog.enabled(), catalog.releaseRef(), catalog.limits(), List.of(), catalog.capabilities(),
+                otherBindings, catalog.connections(), catalog.rates(), catalog.budgets());
+        var merged = DefaultModelPublicationService.mergeDefinitions(base, publications);
+        var bindingIds = merged.bindings().stream().map(binding -> binding.definition().id()).collect(Collectors.toUnmodifiableSet());
+        var scope = control.settings().scope();
+        var principal = context.authorization().principal();
+        var grant = new ControlConfiguration.Grant(principal.subjectName(), principal.subjectId(), principal.kind(), scope.tenantId(),
+                scope.workspaceId(), "workspace-ai:" + control.settings().version(), true, context.authorization().scopes(), bindingIds, control.activeBudgetRefs());
+        return new ControlConfiguration(merged.enabled(), merged.releaseRef(), merged.limits(), List.of(grant), merged.capabilities(),
+                merged.bindings(), merged.connections(), merged.rates(), merged.budgets());
+    }
+
+    private static AdmissionException unavailable() {
+        return new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+    }
+}

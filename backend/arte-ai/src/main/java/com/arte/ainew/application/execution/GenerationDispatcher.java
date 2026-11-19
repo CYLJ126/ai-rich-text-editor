@@ -519,11 +519,20 @@ public final class GenerationDispatcher {
                     newAiExecutionProperties.reservationRetention())), 3)
                     .doOnNext(ignored -> timing.mark("BUDGET_RESERVED"))
                     .then(executionOutboxStore.validateClaim(message).flatMap(GenerationDispatcher::applied))
-                    .then(guarded(guard -> executionStore.markDispatch(new ExecutionCommands.Dispatch(guard,
-                            CanonicalJson.key(claimed.attemptId(), "remote-request")), () -> requireDispatch(prepared)), 3))
+                    .then(guarded(this::markDispatch, 3))
                     .doOnNext(ignored -> timing.mark("DISPATCH_MARKED"))
                     .flatMap(attempt -> consume(new GatewayCall<>(prepared.request(), prepared.binding(), attempt, prepared.runtime())))
                     .flatMap(this::finish);
+        }
+
+        private Mono<StoreOutcome<Attempt>> markDispatch(ExecutionCommands.Guard guard) {
+            var command = new ExecutionCommands.Dispatch(guard, CanonicalJson.key(claimed.attemptId(), "remote-request"));
+            if (attempts instanceof ExecutionAttemptStore.ReactiveDispatch reactive && prepared.permit().supportsReactiveDispatch()) {
+                return reactive.markGenerationDispatch(command, () -> prepared.permit().requireInReactiveTransaction(prepared.request())
+                        .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(prepared.snapshot().sources().stream()
+                                .map(source -> source.resource()).toList(), Purpose.DISPATCH, prepared.request().context())));
+            }
+            return executionStore.markDispatch(command, () -> requireDispatch(prepared));
         }
 
         <T> Mono<T> guarded(Function<ExecutionCommands.Guard, Mono<StoreOutcome<T>>> operation, int retries) {

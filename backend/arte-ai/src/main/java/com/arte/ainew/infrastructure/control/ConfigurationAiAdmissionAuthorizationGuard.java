@@ -49,6 +49,12 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
     private com.arte.ainew.spi.assistant.AssistantContextAccess assistants;
     private HttpEgressPolicy egress;
     private Scheduler egressScheduler;
+    private ReactiveDispatchAuthorization reactiveDispatch;
+
+    public ConfigurationAiAdmissionAuthorizationGuard reactiveDispatch(ReactiveDispatchAuthorization authorization) {
+        this.reactiveDispatch = authorization;
+        return this;
+    }
 
     public ConfigurationAiAdmissionAuthorizationGuard egress(HttpEgressPolicy egress, Scheduler scheduler) {
         this.egress = egress;
@@ -120,6 +126,22 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                                 return (Permit) new Permit() {
                                     public void requireInCurrentTransaction(InvocationRequest<?> actual) {
                                         require(check, entitlement, actual);
+                                    }
+
+                                    @Override
+                                    public boolean supportsReactiveDispatch() {
+                                        return check.boundary() == Boundary.DISPATCH && reactiveDispatch != null;
+                                    }
+
+                                    @Override
+                                    public Mono<Void> requireInReactiveTransaction(InvocationRequest<?> actual) {
+                                        return Mono.defer(() -> {
+                                            if (!check.request().equals(actual)) {
+                                                return Mono.error(new AccessDeniedException("Admission permit request mismatch"));
+                                            }
+                                            return supportsReactiveDispatch() ? reactiveDispatch.require(check, entitlement)
+                                                    : Permit.super.requireInReactiveTransaction(actual);
+                                        });
                                     }
 
                                     public ConnectionDefinition connection() {
@@ -204,6 +226,14 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                 || revision != egress.revision()) {
             throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
         }
+    }
+
+    public static void requireDispatchPolicy(Check check, AiEntitlement entitlement, ControlConfiguration configuration,
+                                             AiExecutionPolicy policy, Clock clock) {
+        requireConfirmedSpend(configuration, entitlement, check.request(), check);
+        requireOutputLimit(entitlement, check.request());
+        requireConfirmedPolicy(check.request(), policy);
+        ExecutionPolicyChecks.require(check, policy, clock);
     }
 
     private static void requireConfirmedPolicy(InvocationRequest<?> request, AiExecutionPolicy policy) {

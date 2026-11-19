@@ -9,6 +9,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.Supplier;
 
 /**
  * 为独立执行创建和续租带 fencing 的尝试，管理租约不表示已经对外发送。
@@ -28,4 +29,14 @@ public interface ExecutionAttemptStore {
     Mono<StoreOutcome<Invocation>> queueExpiredRetry(ExecutionCommands.Version invocation, Duration backoff);
 
     Mono<Instant> retryNotBefore(ExecutionOwner owner, String invocationId, String attemptId);
+
+    /**
+     * 执行尝试存储提供的响应式派发门控，授权与标记共享同一物理事务。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 22:15 ✾
+     */
+    interface ReactiveDispatch {
+        Mono<StoreOutcome<Attempt>> markGenerationDispatch(ExecutionCommands.Dispatch command, Supplier<Mono<Void>> authorization);
+    }
 }

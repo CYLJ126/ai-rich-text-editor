@@ -331,10 +331,11 @@ public class NewAiAdmissionConfiguration {
                                                  AiControlConfigurationSource source, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                  @Qualifier("newAiClock") Clock clock,
                                                  ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
-                                                 @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
+                                                 @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
+                                                 ObjectProvider<AiAdmissionAuthorizationGuard.ReactiveDispatchAuthorization> reactiveDispatch) {
         return new ConfigurationAiAdmissionAuthorizationGuard(controlReader(source, scheduler), authorization,
                 entitlements, budgets, policies, properties.limits(), clock).assistants(assistants.getIfAvailable())
-                .egress(egress.getIfAvailable(), scheduler);
+                .egress(egress.getIfAvailable(), scheduler).reactiveDispatch(reactiveDispatch.getIfAvailable());
     }
 
     private ControlConfigurationReader controlReader(AiControlConfigurationSource source, Scheduler scheduler) {

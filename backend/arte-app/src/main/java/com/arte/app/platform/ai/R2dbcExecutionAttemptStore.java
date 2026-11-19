@@ -50,7 +50,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
+public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, ExecutionAttemptStore.ReactiveDispatch {
     private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
 
     private final DatabaseClient database;
@@ -81,6 +81,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
     /**
      * 当前资格先于执行状态加锁。只有标记写入的事务提交后，调用方才可开始外发。
      */
+    @Override
     public Mono<StoreOutcome<Attempt>> markGenerationDispatch(Dispatch command, Supplier<Mono<Void>> authorization) {
         Objects.requireNonNull(authorization, "authorization");
         var guard = command.guard();

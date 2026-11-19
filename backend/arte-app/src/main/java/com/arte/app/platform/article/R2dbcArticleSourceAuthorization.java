@@ -67,7 +67,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
 
     @Override
     public Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
-        return transactions.required(() -> checkLocked(refs, purpose, context, false));
+        return transactions.required(() -> checkLocked(refs, purpose, context, purpose == Purpose.EXTERNAL_SEND));
     }
 
     @Override

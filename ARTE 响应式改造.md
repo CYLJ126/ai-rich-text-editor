@@ -1428,14 +1428,17 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   租户共享模型消费者代次、助手固定版本和真实供应商仍待组合验收。
   `PersonalModelPublicationIntegrationTest` 的旧 H2 装配缺少 `R2dbcTenantGovernanceService`，三项端到端任务在准备上下文时失败，
   另有一项跳过。优先用 `arte_verify` 执行当前读及合并派发用例，H2 夹具另行补齐。
+- 独立模型工作器接上 R2DBC 派发门控。模型发布与凭据、使用 ACL、预算定义及费率规则、助手固定版本或试用、固定来源和
+  `MAY_HAVE_EXECUTED` 标记共用同一事务。外发前独立重查资料，文章资料复核也走 R2DBC。62 项 AI 与文章回归、4 项
+  `arte_verify` 验收通过，验证模型、预算和标记能共同提交及回滚，并分别复验文章撤权和预留保护。以模型发布、助手和文章资料全部打开的
+  启动包装配复验，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。实际外部模型、助手试用及共享模型的完整实库链路仍待 5.8.1 组合验收。
 - 工作区生命周期、文章及模型迁移后的启动包已在 `arte_verify` 和隔离 Redis 上装配复验，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。
   探针关闭 AI Worker、MCP 和向量任务，使用临时 SM4 密钥。启动日志同时观测到 Druid 初始化和 R2DBC 池获取连接，D6 仍待达到。
   AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，仍含 MyBatis 3.5.19、Druid 1.2.28 以及 MySQL JDBC 驱动 8.0.33。
-  `DataSourceConfig` 仍装配 `appDataSource` 和 `JdbcTransactionManager`。D5/D6 门禁仍未通过。模型派发标记依赖
-  `DatabaseAiControlService.configurationInCurrentTransaction`、`PlatformModelAclAccess.checkCurrent` 及当前资料和预算授权事实，
-  必须在派发写入所在的同一物理事务内完成复核。常规终态和剩余业务事务切换后，再清理物理池与事务桥，并对无 JDBC 的业务产物重跑 5.8.1。
+  `DataSourceConfig` 仍装配 `appDataSource` 和 `JdbcTransactionManager`。D5/D6 门禁仍未通过。常规终态和剩余业务事务切换后，
+  再清理物理池与事务桥，并对无 JDBC 的业务产物重跑 5.8.1。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
   此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。

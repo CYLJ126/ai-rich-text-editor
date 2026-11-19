@@ -31,6 +31,7 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static com.arte.ainew.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
 import static com.arte.ainew.application.auth.AdmissionAuthorization.CONVERSATION;
@@ -165,14 +166,25 @@ public final class R2dbcModelDispatchControl {
                          AiControlData.BudgetRules rules, AiControlData.Catalog catalog, List<ControlConfiguration.Budget> definitions) {
 
         BudgetDefinition requireBudget(ExecutionContext context, DefinitionRef expectedRate) {
-            var budget = definitions.stream().filter(definition -> definition.budgetRef().equals(context.budgetRef())
-                            && rules.rules().stream().anyMatch(rule -> rule.rate().equals(definition.rate()) && rule.limit().amount().signum() > 0))
+            return requireBudget(context, expectedRate, catalog.rates());
+        }
+
+        BudgetDefinition requireBudget(ExecutionContext context, DefinitionRef expectedRate, List<ControlConfiguration.Rate> rates) {
+            var activeRefs = activeBudgetRefs();
+            var budget = definitions.stream().filter(definition -> definition.budgetRef().equals(context.budgetRef()) && activeRefs.contains(definition.budgetRef()))
                     .findFirst().orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE));
             if (!budget.rate().equals(expectedRate) || !budget.owner().equals(ExecutionOwners.from(context))
-                    || catalog.rates().stream().noneMatch(rate -> rate.definition().equals(expectedRate) && rate.currency().equals(budget.limit().currency()))) {
+                    || rates.stream().noneMatch(rate -> rate.definition().equals(expectedRate) && rate.currency().equals(budget.limit().currency()))) {
                 throw new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH);
             }
             return new BudgetDefinition(budget.budgetRef(), budget.owner(), budget.limit(), budget.rate());
+        }
+
+        Set<String> activeBudgetRefs() {
+            var activeRates = rules.rules().stream().filter(rule -> rule.limit().amount().signum() > 0)
+                    .map(AiControlData.BudgetPreset::rate).collect(Collectors.toSet());
+            return definitions.stream().filter(definition -> activeRates.contains(definition.rate()))
+                    .map(ControlConfiguration.Budget::budgetRef).collect(Collectors.toUnmodifiableSet());
         }
     }
 }
