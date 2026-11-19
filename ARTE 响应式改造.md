@@ -1449,21 +1449,35 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   验收应用再次返回 HTTP 200。未外呼真实供应商。
 - AI 派发路由、运行状态、预算状态和事件回放的执行读取改用 R2DBC。输出结果与输入快照以各自读取端口装配，继承工具结果的会话回放仍会读取
   原输入快照并复核工具使用资格。2 项 `arte_verify` 用例通过，覆盖旧快照互读、归属与摘要，以及工具撤权后立即拒绝回放。52 项 AI HTTP、装配及工作器回归通过。
-- 工作区生命周期、文章及模型迁移后的启动包已在 `arte_verify` 和隔离 Redis 上装配复验，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。
-  探针关闭 AI Worker、MCP 和向量任务，使用临时 SM4 密钥。启动日志同时观测到 Druid 初始化和 R2DBC 池获取连接，D6 仍待达到。
-  AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
-  D5/D6 及 R4 出口待验收。
-- 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，仍含 MyBatis 3.5.19、Druid 1.2.28 以及 MySQL JDBC 驱动 8.0.33。
-  `DataSourceConfig` 仍装配 `appDataSource` 和 `JdbcTransactionManager`。D5/D6 门禁仍未通过。常规终态和剩余业务事务切换后，
-  再清理物理池与事务桥，并对无 JDBC 的业务产物重跑 5.8.1。
-- 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
+- 在早期合并复跑的 7 个 AI 派发场景中，隔离 MySQL 8.4 曾等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待。
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
   此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。
 - 分离上述夹具后，合并回归通过 189 例。随后 `R2dbcMySqlIT` 的 `@BeforeAll` 首次访问 `arte_verify` 时，
   在连接池的 3 秒取连接期限内未取得连接，合并运行未执行该类的业务断言。保持同一配置单独复跑仍在初始化时取连接超时。
   工作区改名子步骤的合并回归沿用 3 秒取连接配置，已完成该类的 20 例实库复验。
-- 本轮七个子步骤合并后，`R2dbcMySqlIT` 在 `arte_verify` 通过全部 27 例，另有 13 项包边界、文章依赖和 AI 装配用例通过，
+- 早期七个子步骤合并后，`R2dbcMySqlIT` 在 `arte_verify` 通过全部 27 例，另有 13 项包边界、文章依赖和 AI 装配用例通过，
   其中 Redis HTTP 节点装配用例使用隔离 Redis 单独复跑。D5、D6 和 5.8.1 的完整矩阵随剩余事务链迁移继续验收。
+
+#### R4 门禁复验
+
+2026-11-19 在 `arte_verify` 配合隔离 Redis 复跑 `R2dbcMySqlIT`，69 项全部通过，无跳过。包边界与 AI HTTP、资料、
+工作器、工具派发、审批及会话回归共 134 项全部通过。该组合验收保留新旧存储互读用例，仍需以清除 JDBC 后的产物完成 R4 出口验收。
+本次构建启用模型发布、助手与文章 AI 资料后启动成功，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。
+
+| 门禁 | 结果 | 实际证据与剩余项 |
+| --- | --- | --- |
+| D5 | 未通过 | 启动包 `BOOT-INF/lib` 仍含 MyBatis 3.5.19、Druid 1.2.28、MySQL JDBC 8.0.33 及 Spring JDBC 7.0.10。模型与工具常规运行已走响应式端口，下面的业务仍绑定 JDBC。 |
+| D6 | 未通过 | `DataSourceConfig` 仍装配 Druid `appDataSource` 和 `JdbcTransactionManager`。同一次启动日志记录 Druid 初始化和 R2DBC 池获取 MySQL 连接。`R2dbcTransactionConfiguration` 仍从 JDBC URL 校验双栈同库。 |
+| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标。真实供应商、助手试用、租户共享模型消费者代次、审批到工具 Run 的全链路、停止与完成的完整竞态仍待组合验证。 |
+| R4 出口 | 未通过 | D5、D6 和完整 5.8.1 尚未通过，R5 尚未开始。 |
+
+保留 JDBC 池与事务桥的直接依赖如下。
+
+- AI 受理、输入快照原子写入、会话及 Turn、控制指令仍由 `NewAiAdmissionConfiguration` 和 `NewAiExecutionConfiguration` 装配 MyBatis。
+  工具受理、审批决定、工具 Run、核对工作项执行及处置仍有 JDBC 路径。
+- `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
+- `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
+  目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。
 
 ### R5：ES 9 响应式检索和投影
 
