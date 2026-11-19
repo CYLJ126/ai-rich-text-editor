@@ -97,14 +97,30 @@ public final class R2dbcExecutionResultStore implements ExecutionResultStore {
                     ? executions.databaseTime().doOnNext(now -> require(invocation.state() == Invocation.State.RUNNING
                             && attemptId.equals(invocation.activeAttemptId()) && attempt.leaseExpiresAt().isAfter(now), LEASE_LOST)).then()
                     : Mono.empty();
-            return lease.then(writeOne(database.sql("""
-                            INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key, result_type,
-                                schema_version, partial, payload_digest, workspace_snapshot)
-                            VALUES (:id, :owner, :invocation, :attempt, :resultKey, :type, 1, :partial, :digest, :snapshot)
-                            """).bind("id", id).bind("owner", ownerKey).bind("invocation", invocationKey).bind("attempt", attemptKey)
-                            .bind("resultKey", key(resultKey)).bind("type", reference.resultType()).bind("partial", reference.partial() ? 1 : 0)
-                            .bind("digest", reference.contentDigest()).bind("snapshot", payload))).thenReturn(StoreOutcome.applied(reference));
+            return lease.then(insertPayload(ownerKey, invocationKey, attemptKey, resultKey, reference, payload))
+                    .thenReturn(StoreOutcome.applied(reference));
         }));
+    }
+
+    Mono<ResultRef> putToolOutcome(ExecutionOwner owner, Invocation invocation, Attempt attempt, String resultKey,
+                                   InvocationResult.Tool result, String payload) {
+        String executionId = invocation.request().context().executionId(), ownerKey = ownerKey(owner);
+        require(invocation.state() == Invocation.State.UNKNOWN && attempt.state() == Attempt.State.UNKNOWN
+                && attempt.invocationId().equals(executionId) && attempt.attemptId().equals(invocation.activeAttemptId()), INVALID_STATE);
+        var reference = new ResultRef(resultId(ownerKey, executionId, attempt.attemptId(), resultKey), result.storedType(), 1,
+                CanonicalJson.sha256(payload), result.storedPartial());
+        return transactions.requireWritable().then(insertPayload(ownerKey, key(executionId), key(attempt.attemptId()), resultKey, reference, payload))
+                .thenReturn(reference);
+    }
+
+    private Mono<Void> insertPayload(String ownerKey, String invocationKey, String attemptKey, String resultKey, ResultRef reference, String payload) {
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key, result_type,
+                            schema_version, partial, payload_digest, workspace_snapshot)
+                        VALUES (:id, :owner, :invocation, :attempt, :resultKey, :type, 1, :partial, :digest, :snapshot)
+                        """).bind("id", reference.resultId()).bind("owner", ownerKey).bind("invocation", invocationKey).bind("attempt", attemptKey)
+                .bind("resultKey", key(resultKey)).bind("type", reference.resultType()).bind("partial", reference.partial() ? 1 : 0)
+                .bind("digest", reference.contentDigest()).bind("snapshot", payload));
     }
 
     @Override

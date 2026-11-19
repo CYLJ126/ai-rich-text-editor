@@ -6,6 +6,7 @@ import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ainew.spi.persistence.ToolOutcomeStore;
 import com.arte.ainew.spi.persistence.ToolOutcomeRecoveryStore;
 import com.arte.ainew.spi.persistence.ToolOutcomeClaimStore;
+import com.arte.ainew.spi.persistence.ToolOutcomeEvidenceStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import reactor.core.Disposable;
@@ -31,6 +32,7 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
     private final ToolOutcomeStore store;
     private final ToolOutcomeRecoveryStore recovery;
     private final ToolOutcomeClaimStore claims;
+    private final ToolOutcomeEvidenceStore evidence;
     private final ToolOutcomeQueryRegistry registry;
     private final NewAiToolOutcomeProperties properties;
     private final Scheduler io;
@@ -51,9 +53,16 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
 
     public ToolOutcomeWorker(ToolOutcomeStore store, ToolOutcomeRecoveryStore recovery, ToolOutcomeClaimStore claims,
                              ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties, Scheduler io, Clock clock, boolean automatic) {
+        this(store, recovery, claims, store, registry, properties, io, clock, automatic);
+    }
+
+    public ToolOutcomeWorker(ToolOutcomeStore store, ToolOutcomeRecoveryStore recovery, ToolOutcomeClaimStore claims,
+                             ToolOutcomeEvidenceStore evidence, ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties,
+                             Scheduler io, Clock clock, boolean automatic) {
         this.store = store;
         this.recovery = recovery;
         this.claims = claims;
+        this.evidence = evidence;
         this.registry = registry;
         this.properties = properties;
         this.io = io;
@@ -78,19 +87,19 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
         var remaining = Duration.between(clock.instant(), deadline);
         Mono<ToolOutcomeEvidence> query;
         var adapter = registry.find(claim.snapshot());
-        if (adapter.isEmpty()) return store.finish(claim, unknown, "OUTCOME_QUERY_UNSUPPORTED", true).thenReturn(1);
+        if (adapter.isEmpty()) return evidence.finish(claim, unknown, "OUTCOME_QUERY_UNSUPPORTED", true).thenReturn(1);
         if (remaining.isNegative() || remaining.isZero())
-            return store.finish(claim, unknown, "OUTCOME_QUERY_INTERRUPTED", false).thenReturn(1);
+            return evidence.finish(claim, unknown, "OUTCOME_QUERY_INTERRUPTED", false).thenReturn(1);
         query = Mono.defer(() -> adapter.orElseThrow().query(claim)).switchIfEmpty(Mono.error(new IllegalStateException("Empty outcome query")))
                 .timeout(remaining).onErrorResume(error -> {
                     log.warn("AI_TOOL_OUTCOME query failed invocationId={} checkId={} type={}", claim.work().invocationId(), claim.checkId(), error.getClass().getSimpleName());
                     return error instanceof IllegalArgumentException ? Mono.error(error) : Mono.just(unknown);
                 });
-        return query.flatMap(evidence -> store.finish(claim, evidence, evidence.decision().name(), false))
+        return query.flatMap(result -> evidence.finish(claim, result, result.decision().name(), false))
                 .onErrorResume(error -> {
                     log.warn("AI_TOOL_OUTCOME commit failed invocationId={} checkId={} type={}", claim.work().invocationId(), claim.checkId(), error.getClass().getSimpleName());
                     if (error instanceof org.springframework.dao.DataAccessException) return Mono.just(false);
-                    return store.finish(claim, unknown, "OUTCOME_EVIDENCE_REVIEW", true).onErrorResume(failure -> Mono.just(false));
+                    return evidence.finish(claim, unknown, "OUTCOME_EVIDENCE_REVIEW", true).onErrorResume(failure -> Mono.just(false));
                 }).map(done -> done ? 1 : 0);
     }
 

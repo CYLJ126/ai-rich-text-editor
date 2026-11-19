@@ -8,6 +8,8 @@ import com.arte.ainew.pojo.tool.ToolResult;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
 import com.arte.ainew.spi.persistence.ToolOutcomeStore;
+import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.pojo.platform.CommandIdentity;
@@ -35,11 +37,16 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
     private final LocalWorkspaceTools contract;
     private final CommandReceiptStore receipts;
     private final ObjectProvider<ToolOutcomeStore> outcomes;
+    private final ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes;
+    private final ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts;
 
-    public LocalWorkspaceOutcomeQuery(LocalWorkspaceTools contract, CommandReceiptStore receipts, ObjectProvider<ToolOutcomeStore> outcomes) {
+    public LocalWorkspaceOutcomeQuery(LocalWorkspaceTools contract, CommandReceiptStore receipts, ObjectProvider<ToolOutcomeStore> outcomes,
+                                      ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes, ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts) {
         this.contract = contract;
         this.receipts = receipts;
         this.outcomes = outcomes;
+        this.reactiveOutcomes = reactiveOutcomes;
+        this.reactiveReceipts = reactiveReceipts;
     }
 
     public DefinitionRef tool() {
@@ -57,10 +64,12 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
 
     public Mono<ToolOutcomeEvidence> query(ToolOutcomeCheck.Claim claim) {
         return Mono.defer(() -> {
-            var store = outcomes.getIfAvailable();
-            if (store == null) return Mono.error(new IllegalStateException("Current outcome authority required"));
             if (!supports(claim.snapshot()) || !operationKey(claim.snapshot()).equals(claim.work().operationKey()))
                 return Mono.error(new IllegalArgumentException("Unreviewed cleanup contract"));
+            var reactive = reactiveOutcomes.getIfAvailable();
+            if (reactive != null) return reactive.query(claim, () -> readEvidenceInReactiveTransaction(claim));
+            var store = outcomes.getIfAvailable();
+            if (store == null) return Mono.error(new IllegalStateException("Current outcome authority required"));
             return store.query(claim, () -> read(claim));
         });
     }
@@ -73,9 +82,23 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
         return read(claim);
     }
 
+    @Override
+    public Mono<ToolOutcomeEvidence> readEvidenceInReactiveTransaction(ToolOutcomeCheck.Claim claim) {
+        return Mono.defer(() -> {
+            if (!supports(claim.snapshot()) || !operationKey(claim.snapshot()).equals(claim.work().operationKey()))
+                return Mono.error(new IllegalArgumentException("Unreviewed domain evidence contract"));
+            var store = reactiveReceipts.getIfAvailable();
+            if (store == null) return Mono.error(new IllegalStateException("Current domain receipts unavailable"));
+            var identity = identity(claim);
+            return store.findCurrent(identity).onErrorMap(IllegalStateException.class,
+                            corrupt -> new IllegalArgumentException("Invalid original command receipt", corrupt))
+                    .map(saved -> evidence(claim, identity, saved))
+                    .switchIfEmpty(Mono.fromSupplier(() -> ToolOutcomeEvidence.unknown(claim)));
+        });
+    }
+
     private ToolOutcomeEvidence read(ToolOutcomeCheck.Claim claim) {
-        var owner = claim.owner();
-        var identity = new CommandIdentity(owner.subjectId(), new CommandScope(owner.tenantId(), owner.workspaceId()), "workspace:rename", claim.work().operationKey());
+        var identity = identity(claim);
         java.util.Optional<StoredCommandReceipt> found;
         try {
             found = receipts.findCurrent(identity);
@@ -84,7 +107,16 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
             throw new IllegalArgumentException("Invalid original command receipt", corrupt);
         }
         if (found.isEmpty()) return ToolOutcomeEvidence.unknown(claim); // 查无回执不证明未执行，不能补调 rename。
-        var saved = found.orElseThrow();
+        return evidence(claim, identity, found.orElseThrow());
+    }
+
+    private static CommandIdentity identity(ToolOutcomeCheck.Claim claim) {
+        var owner = claim.owner();
+        return new CommandIdentity(owner.subjectId(), new CommandScope(owner.tenantId(), owner.workspaceId()), "workspace:rename", claim.work().operationKey());
+    }
+
+    private static ToolOutcomeEvidence evidence(ToolOutcomeCheck.Claim claim, CommandIdentity identity, StoredCommandReceipt saved) {
+        var owner = claim.owner();
         var args = claim.snapshot().input().arguments().fields();
         String version = text(args, "expectedVersion"), name = text(args, "name"), description = text(args, "description");
         if (!saved.identity().equals(identity) || !saved.resultSchema().equals("workspace:view:v1")

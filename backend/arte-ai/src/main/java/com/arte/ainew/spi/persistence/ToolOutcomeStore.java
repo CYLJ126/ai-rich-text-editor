@@ -13,7 +13,7 @@ import reactor.core.publisher.Mono;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 10:48 ✾
  */
-public interface ToolOutcomeStore extends ToolOutcomeRecoveryStore, ToolOutcomeClaimStore {
+public interface ToolOutcomeStore extends ToolOutcomeRecoveryStore, ToolOutcomeClaimStore, ToolOutcomeEvidenceStore {
 
     /**
      * 有界检查需要人工关注的任务，记录去重后的提醒状态并发出运维提示。
@@ -22,15 +22,6 @@ public interface ToolOutcomeStore extends ToolOutcomeRecoveryStore, ToolOutcomeC
     default Mono<Integer> alertReviews() {
         return Mono.just(0);
     }
-
-    /**
-     * 重新校验领取凭据、租约和原操作身份，在同一事务中保存证据及结果，或安排后续核对／转人工。
-     *
-     * @param reason      记录核对进度的原因码，不包含业务原文或敏感数据
-     * @param needsReview 是否直接转人工处理；此时保留原调用的 UNKNOWN 状态
-     * @return 本次核对处理是否已保存，不表示原工具业务执行成功
-     */
-    Mono<Boolean> finish(ToolOutcomeCheck.Claim claim, ToolOutcomeEvidence evidence, String reason, boolean needsReview);
 
     /**
      * 在当前事务内校验原调用仍为 UNKNOWN，且任务版本、原 Attempt、租约、容量许可和查询时限均有效。

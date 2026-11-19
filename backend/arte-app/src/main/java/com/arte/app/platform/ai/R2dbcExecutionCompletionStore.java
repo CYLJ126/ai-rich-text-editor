@@ -71,29 +71,46 @@ public final class R2dbcExecutionCompletionStore implements ExecutionCompletionS
 
     @Override
     public Mono<StoreOutcome<Invocation>> commitCompletion(Complete command) {
+        return commitCompletion(command, false);
+    }
+
+    Mono<StoreOutcome<Invocation>> commitToolOutcome(Complete command) {
+        return transactions.requireWritable().then(Mono.defer(() -> commitCompletion(command, true)));
+    }
+
+    private Mono<StoreOutcome<Invocation>> commitCompletion(Complete command, boolean reconcile) {
         String operation = key("completion", command.completionKey());
         String digest = key(command.guard().attemptId(), command.terminal().toString(), command.usage().toString(),
                 Objects.toString(command.evidenceRef(), ""));
         return complete(command.guard().invocation(), fact -> replay(fact, operation, digest).switchIfEmpty(Mono.defer(() ->
-                attempts.guardedAttempt(fact, command.guard()).flatMap(attempt -> complete(fact, attempt, command, operation, digest)))));
+                attempts.guardedAttempt(fact, command.guard()).flatMap(attempt -> complete(fact, attempt, command, operation, digest, reconcile)))));
     }
 
-    private Mono<StoreOutcome<Invocation>> complete(ExecutionFact fact, Attempt attempt, Complete command, String operation, String digest) {
+    private Mono<StoreOutcome<Invocation>> complete(ExecutionFact fact, Attempt attempt, Complete command, String operation, String digest,
+                                                     boolean reconcile) {
         var invocation = fact.invocation();
         var terminal = command.terminal();
         return database.sql("SELECT purpose FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE")
                 .bind("id", key(attempt.attemptId())).mapValue(String.class).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
                 .flatMap(purpose -> executions.databaseTime().flatMap(now -> {
                     require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
-                    require(invocation.state() != Invocation.State.UNKNOWN, RECONCILIATION_REQUIRED);
-                    require("EXECUTE".equals(purpose) && invocation.state().canTransitionTo(terminal.state()), INVALID_STATE);
+                    if (reconcile) {
+                        require("RECONCILE".equals(purpose) && invocation.state() == Invocation.State.UNKNOWN
+                                && invocation.request().kind() == CapabilityDescriptor.Kind.TOOL
+                                && attempt.state() == Attempt.State.UNKNOWN && terminal.result() != null
+                                && command.evidenceRef() != null && command.evidenceRef().startsWith("tool-outcome-evidence:"), INVALID_STATE);
+                    } else {
+                        require(invocation.state() != Invocation.State.UNKNOWN, RECONCILIATION_REQUIRED);
+                        require("EXECUTE".equals(purpose), INVALID_STATE);
+                    }
+                    require(invocation.state().canTransitionTo(terminal.state()), INVALID_STATE);
                     var dispatched = attempt.dispatch() != Attempt.Dispatch.NOT_STARTED;
-                    require(terminal.state() != Invocation.State.SUCCEEDED || dispatched && attempt.state() == Attempt.State.RUNNING, INVALID_STATE);
+                    require(terminal.state() != Invocation.State.SUCCEEDED || dispatched && (reconcile || attempt.state() == Attempt.State.RUNNING), INVALID_STATE);
                     require(terminal.state() != Invocation.State.UNKNOWN || dispatched, INVALID_STATE);
                     var owner = command.guard().invocation().owner();
                     var tool = invocation.request().kind() == CapabilityDescriptor.Kind.TOOL
                             ? results.requireToolResult(owner, invocation, attempt, terminal) : Mono.<Void>empty();
-                    return verifyResult(command, fact, attempt).then(tool).then(Mono.defer(() -> {
+                    return (reconcile ? Mono.<Void>empty() : verifyResult(command, fact, attempt)).then(tool).then(Mono.defer(() -> {
                         var completed = completed(invocation, terminal, attempt.attemptId(), now);
                         var finalAttempt = terminalAttempt(attempt, command, now);
                         return executions.saveAttempt(finalAttempt).then(persist(owner, fact, completed, terminal, now, finalAttempt))

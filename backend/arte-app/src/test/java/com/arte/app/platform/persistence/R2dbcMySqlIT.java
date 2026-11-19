@@ -149,6 +149,7 @@ import com.arte.app.platform.ai.R2dbcToolApprovalDecisionStore;
 import com.arte.ainew.pojo.tool.ToolApprovalCommand;
 import com.arte.app.platform.ai.PlatformPaidToolAccess;
 import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
+import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
 import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
@@ -4180,6 +4181,12 @@ class R2dbcMySqlIT {
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var registration = new R2dbcToolOutcomeRegistration(db, new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties), registry);
         var claims = new R2dbcToolOutcomeClaimStore(db, transactions, budgets, outbox, registration, registry, properties);
+        var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
+        var completion = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets,
+                new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, properties), outbox, results,
+                new StaticListableBeanFactory(Map.of("registration", registration)).getBeanProvider(R2dbcToolOutcomeRegistration.class));
+        var evidenceStore = new R2dbcToolOutcomeEvidenceStore(db, transactions, budgets, claims, registration, results, completion,
+                codec, Schedulers.boundedElastic());
         var originalJob = claims.find(owner, execution).block(DEADLINE);
         var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-outcome-outsider");
         assertNull(claims.find(outsider, execution).block(DEADLINE));
@@ -4217,17 +4224,46 @@ class R2dbcMySqlIT {
                                     .then(db.sql("UPDATE arte_ai_scheduling_permit SET lease_until = 0 WHERE message_key = :id").bind("id", permitKey).then())
                                     .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
                                             .bind("id", CanonicalJson.key(original.attemptId())).bind("snapshot", codec.encode(expired)).then())
-                                    .then(claims.claim("r2dbc-outcome-recovery", 1)).doOnNext(found -> {
+                                    .then(claims.claim("r2dbc-outcome-recovery", 1)).flatMap(found -> {
                                         assertEquals(1, found.size());
                                         var second = found.getFirst();
                                         assertEquals(first.checkId(), second.checkId());
                                         assertEquals(first.work().queryDeadline(), second.work().queryDeadline());
                                         assertEquals(first.work().fence() + 1, second.work().fence());
                                         assertEquals(first.attempt().fencingToken() + 1, second.attempt().fencingToken());
+                                        return verifyToolOutcomeEvidence(codec, claims, evidenceStore, second, original.fencingToken() == 4);
                                     });
                         }).then(Mono.error(new IllegalStateException("rollback outcome claim")))).block(FIXTURE_DEADLINE)).getMessage());
         assertEquals(originalJob, claims.find(owner, execution).block(DEADLINE));
         assertEquals(0L, countOrganizationRows("arte_ai_scheduling_permit", "message_key", permitKey));
+        assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_evidence", "invocation_key", id));
+        assertEquals(1L, countOrganizationRows("arte_ai_result", "invocation_key", id));
+    }
+
+    private Mono<Void> verifyToolOutcomeEvidence(JacksonExecutionRecordCodec codec, R2dbcToolOutcomeClaimStore claims,
+                                                 R2dbcToolOutcomeEvidenceStore store, ToolOutcomeCheck.Claim claim, boolean confirmed) {
+        var job = claim.work();
+        var value = new ToolResult(claim.snapshot().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.ONE))),
+                List.of(), List.of(), ExecutionError.SideEffect.NONE, null);
+        var expected = confirmed ? new ToolOutcomeEvidence(claim.owner(), job.invocationId(), job.attemptId(), job.operationKey(),
+                ToolOutcomeEvidence.Decision.CONFIRMED_SUCCEEDED, "fixture-evidence", "e".repeat(64), value) : ToolOutcomeEvidence.unknown(claim);
+        return store.query(claim, () -> transactions.requireWritable().thenReturn(expected))
+                .doOnNext(found -> assertEquals(expected, found))
+                .flatMap(found -> store.finish(claim, found, found.decision().name(), false))
+                .doOnNext(finished -> assertTrue(finished))
+                .then(claims.find(claim.owner(), job.invocationId()).single().doOnNext(updated -> {
+                    assertEquals(confirmed ? ToolOutcomeCheck.State.RESOLVED : ToolOutcomeCheck.State.CHECKING, updated.state());
+                    assertEquals("", updated.workerId());
+                    assertEquals(0, updated.leaseUntil());
+                }))
+                .then(new R2dbcExecutionReadStore(db, transactions, codec).find(claim.owner(), job.invocationId()).single().doOnNext(invocation ->
+                        assertEquals(confirmed ? Invocation.State.SUCCEEDED : Invocation.State.UNKNOWN, invocation.state())))
+                .then(db.sql("SELECT COUNT(*) FROM arte_ai_tool_outcome_evidence WHERE invocation_key = :id")
+                        .bind("id", job.invocationKey()).mapValue(Long.class).one().single().doOnNext(count -> assertEquals(confirmed ? 1L : 0L, count)))
+                .then(db.sql("SELECT COUNT(*) FROM arte_ai_scheduling_permit WHERE message_key = :id")
+                        .bind("id", CanonicalJson.key("tool-outcome-permit", job.invocationId())).mapValue(Long.class).one().single()
+                        .doOnNext(count -> assertEquals(0L, count))).then();
     }
 
     @Test

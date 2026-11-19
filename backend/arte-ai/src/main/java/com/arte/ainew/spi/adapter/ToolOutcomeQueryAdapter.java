@@ -42,6 +42,11 @@ public interface ToolOutcomeQueryAdapter {
         throw new UnsupportedOperationException("Manual domain evidence verification is not installed");
     }
 
+    /** 在调用方响应式事务中读取原操作证据。 */
+    default Mono<ToolOutcomeEvidence> readEvidenceInReactiveTransaction(ToolOutcomeCheck.Claim claim) {
+        return Mono.error(new UnsupportedOperationException("Reactive domain evidence verification is not installed"));
+    }
+
     /**
      * 根据后台已领取的核对任务异步查询原操作结果，查询时须通过存储端口校验当前租约和查询时限。
      * 无法证明结果时返回 STILL_UNKNOWN 证据，不得补发原操作或将缺失回执推断为执行失败。

@@ -10,6 +10,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.WorkspaceService;
@@ -85,8 +86,10 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     LocalWorkspaceOutcomeQuery localWorkspaceOutcomeQuery(LocalWorkspaceTools contract,
                                                           com.arte.core.spi.platform.CommandReceiptStore receipts,
-                                                          ObjectProvider<com.arte.ainew.spi.persistence.ToolOutcomeStore> outcomes) {
-        return new LocalWorkspaceOutcomeQuery(contract, receipts, outcomes);
+                                                          ObjectProvider<com.arte.ainew.spi.persistence.ToolOutcomeStore> outcomes,
+                                                          ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes,
+                                                          ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts) {
+        return new LocalWorkspaceOutcomeQuery(contract, receipts, outcomes, reactiveOutcomes, reactiveReceipts);
     }
 
     @Bean
