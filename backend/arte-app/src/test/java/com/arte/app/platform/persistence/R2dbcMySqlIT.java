@@ -102,6 +102,7 @@ import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -112,6 +113,11 @@ import com.arte.core.enums.workspace.JoinOutcomeEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
+import com.arte.core.enums.workspace.ClosureWorkStateEnum;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.workspace.ClosureBlocker;
+import com.arte.core.pojo.workspace.ClosureOperation;
+import com.arte.core.pojo.workspace.ClosureWorkItem;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember;
@@ -3367,6 +3373,62 @@ class R2dbcMySqlIT {
                     assertThrows(PlatformException.class, () -> service.archive(auth, archive).block(DEADLINE)).getCode());
         } finally {
             db.sql("DELETE FROM arte_platform_workspace_preference WHERE default_tenant_id = :tenant").bind("tenant", scope.tenantId()).then()
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void workspaceClosureReadsPersistedWorkAndAppliesCurrentScopeAndPagination() {
+        var clock = Clock.systemUTC();
+        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(),
+                clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-closure-read-tenant", RUN + "-closure-read-space");
+        String id = RUN + "-closure-read-operation";
+        var now = com.arte.core.application.platform.PlatformTimes.businessNow(clock);
+        var operation = new ClosureOperation(id, scope, subject, "retention", ClosureWorkStateEnum.WAITING_EVIDENCE, 1, now, now);
+        var blocker = new ClosureBlocker("ai", "retention", "BUDGET_HELD", true);
+        var item = new ClosureWorkItem(id, scope, "ai", "retention", Set.of(scope.workspaceId()), ClosureWorkStateEnum.WAITING_EVIDENCE,
+                2, null, null, null);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var allowed = service.capabilities(auth, scope).block(DEADLINE);
+            assertTrue(allowed.archive());
+            assertTrue(allowed.close());
+            assertFalse(allowed.restore());
+            scopeSql(scope, "UPDATE arte_platform_workspace SET state = 2 WHERE tenant_id = :tenant AND id = :workspace").then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace_closure (id, tenant_id, workspace_id, state, version, updated_at, payload)
+                            VALUES (:id, :tenant, :workspace, :state, :version, UTC_TIMESTAMP(6), :payload)
+                            """).bind("id", id).bind("state", operation.state().getValue()).bind("version", operation.version())
+                            .bind("payload", json.write(operation)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_workspace_closure_work (operation_id, domain, work_key, version, fencing, lease_until, payload)
+                            VALUES (:id, 'ai', 'retention', :version, 1, NULL, :payload)
+                            """).bind("id", id).bind("version", item.version())
+                            .bind("payload", json.write(new JdbcWorkspaceClosureStore.Work(item, List.of(blocker)))).then()).block(DEADLINE);
+            assertFalse(service.capabilities(auth, scope).block(DEADLINE).close());
+            var progress = service.progress(auth, scope, id).block(DEADLINE);
+            assertEquals(ClosureWorkStateEnum.WAITING_EVIDENCE, progress.state());
+            assertEquals(List.of(blocker), progress.blockers());
+            var page = service.list(auth, new PageQuery(1, 1)).block(DEADLINE);
+            assertEquals(1L, page.total());
+            assertEquals("old name", page.records().getFirst().workspaceName());
+            assertEquals(progress, page.records().getFirst().closure());
+            assertTrue(service.list(auth, new PageQuery(2, 1)).block(DEADLINE).records().isEmpty());
+            var other = authenticationFor(TARGET);
+            assertEquals(0L, service.list(other, new PageQuery(1, 1)).block(DEADLINE).total());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.progress(other, scope, id).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_workspace_closure_work WHERE operation_id = :id").bind("id", id).then()
+                    .then(db.sql("DELETE FROM arte_platform_workspace_closure WHERE id = :id").bind("id", id).then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
         }
     }

@@ -10,6 +10,7 @@ import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
@@ -969,14 +970,21 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     }
 
     private ManagementHttpHarness membershipHttp(AssertableApplicationContext c) {
+        var lifecycle = c.getBean(com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.class);
+        var executor = c.getBean(com.arte.app.platform.identity.PlatformAuthenticatedExecutor.class);
+        var closures = mock(R2dbcWorkspaceClosureService.class);
+        when(closures.capabilities(nullable(Authentication.class), any())).thenAnswer(call ->
+                executor.call(call.getArgument(0), actor -> lifecycle.capabilities(actor, call.getArgument(1))));
+        when(closures.progress(nullable(Authentication.class), any(), any())).thenAnswer(call ->
+                executor.call(call.getArgument(0), actor -> lifecycle.progress(actor, call.getArgument(1), call.getArgument(2))));
+        when(closures.list(nullable(Authentication.class), any())).thenAnswer(call ->
+                executor.call(call.getArgument(0), actor -> lifecycle.list(actor, call.getArgument(1))));
         return new ManagementHttpHarness(
                 new TenantDirectoryController(c.getBean(com.arte.app.platform.workspace.ReactiveTenantQueries.class)),
                 new WorkspaceController(c.getBean(ReactiveWorkspaceOperations.class)),
                 c.getBean(MembershipGovernanceController.class),
                 new com.arte.app.web.controller.platform.WorkspaceLifecycleController(
-                        c.getBean(com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.class),
-                        c.getBean(com.arte.app.platform.identity.PlatformAuthenticatedExecutor.class),
-                        c.getBean(R2dbcWorkspaceWriteService.class)));
+                        lifecycle, executor, c.getBean(R2dbcWorkspaceWriteService.class), closures));
     }
 
     private String memberTarget(ManagementHttpHarness http, Authentication actor, String tenant, String account) {
