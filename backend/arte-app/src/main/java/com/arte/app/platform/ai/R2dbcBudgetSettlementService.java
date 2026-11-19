@@ -259,6 +259,11 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .switchIfEmpty(Mono.error(() -> rejected(OWNER_MISMATCH)));
     }
 
+    Mono<BudgetCommands.Account> reviewAccount(String budgetRef) {
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id", key(budgetRef), BudgetCommands.Account.class)
+                .filter(account -> account.budgetRef().equals(budgetRef));
+    }
+
     private Mono<Void> lockPriceGuard(ExecutionFact fact, BudgetReservation pointer) {
         if (!fact.paidTool()) return Mono.empty();
         return database.sql("""

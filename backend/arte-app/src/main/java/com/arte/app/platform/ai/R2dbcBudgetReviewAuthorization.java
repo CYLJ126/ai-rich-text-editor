@@ -3,6 +3,7 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
@@ -16,6 +17,8 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
@@ -23,14 +26,18 @@ import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -46,26 +53,54 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOU
  * @since 2026/11/19 18:58 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.workspace.enabled"}, havingValue = "true")
-public final class R2dbcBudgetReviewAuthorization {
+@Primary
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliationAccess {
     private static final int MAX_GRANTS = 10_000;
     private final DatabaseClient database;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcBudgetSettlementService budgets;
     private final R2dbcWorkspaceAccessStore workspace;
     private final R2dbcCurrentOperations operations;
+    private final PublicTransactionRunner transactions;
+    private final ObjectProvider<PlatformBudgetAccountAccess> legacy;
     private final PlatformJson json;
     private final Clock clock;
 
     public R2dbcBudgetReviewAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock) {
+                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock,
+                                          ObjectProvider<PlatformBudgetAccountAccess> legacy) {
         this.database = database;
         this.identities = identities;
         this.budgets = budgets;
         this.json = new PlatformJson();
         this.workspace = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.operations = new R2dbcCurrentOperations(database);
+        this.transactions = transactions;
+        this.legacy = legacy;
         this.clock = clock;
+    }
+
+    @Override
+    public Mono<Permit> authorize(ResourceRef ref, ExecutionContext actor, boolean submitting) {
+        return Mono.defer(() -> {
+            Duration remaining = Duration.between(clock.instant(), actor.deadline());
+            if (!remaining.isPositive() || !BUDGET_ACCOUNT.equals(ref.type()) || !ref.tenantId().equals(actor.authorization().tenantId()))
+                return Mono.error(denied());
+            return transactions.required(() -> budgets.reviewAccount(ref.resourceId())
+                            .switchIfEmpty(Mono.error(R2dbcBudgetReviewAuthorization::denied))
+                            .flatMap(account -> {
+                                Permit permit = new ReviewPermit(account, ref, submitting, actor);
+                                return lockScope(permit, actor).flatMap(scope -> requireCurrent(permit, actor, scope, submitting))
+                                        .thenReturn(permit);
+                            })).timeout(remaining).onErrorMap(PlatformException.class, failure ->
+                            failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE ? failure : denied());
+        });
+    }
+
+    @Override
+    public Mono<Handling> handling(BudgetCommands.Account account, ExecutionContext actor, boolean budgetAdmin) {
+        return Mono.defer(() -> legacy.getObject().handling(account, actor, budgetAdmin));
     }
 
     Mono<WorkspaceSnapshot> lockScope(BudgetReconciliationAccess.Permit permit, ExecutionContext actor) {
@@ -152,5 +187,38 @@ public final class R2dbcBudgetReviewAuthorization {
 
     private static AccessDeniedException denied() {
         return new AccessDeniedException("Budget account access denied");
+    }
+
+    /**
+     * 固定原始身份及账户，供实际读取或确认事务重新核验。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 19:04 ✾
+     */
+    private record ReviewPermit(BudgetCommands.Account account, ResourceRef accountRef, boolean allowsConfirmation,
+                                ExecutionContext actor) implements Permit {
+        @Override
+        public Optional<ExecutionContext> actorContext() {
+            return Optional.of(actor);
+        }
+
+        @Override
+        public void lockScopeInCurrentTransaction() {
+            throw invalidTransaction();
+        }
+
+        @Override
+        public String requireInCurrentTransaction() {
+            throw invalidTransaction();
+        }
+
+        @Override
+        public void auditInCurrentTransaction(Reconciliation.Receipt receipt) {
+            throw invalidTransaction();
+        }
+
+        private static IllegalStateException invalidTransaction() {
+            return new IllegalStateException("Budget account permit requires the R2DBC transaction");
+        }
     }
 }

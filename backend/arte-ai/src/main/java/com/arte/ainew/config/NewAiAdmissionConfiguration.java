@@ -260,7 +260,9 @@ public class NewAiAdmissionConfiguration {
      * 授权预算账户查询门面；注册 Bean 不读账本、不初始化账户。
      */
     @Bean("newAiBudgetAccountQueryService")
-    BudgetAccountQueryService budgetQueryService(BudgetDefinitionProvider definitions, AdmissionAuthorization authorization, MybatisExecutionPersistence store, ObjectProvider<com.arte.ainew.spi.auth.BudgetReconciliationAccess> access) {
+    BudgetAccountQueryService budgetQueryService(BudgetDefinitionProvider definitions, AdmissionAuthorization authorization,
+                                                 com.arte.ainew.api.execution.BudgetService store,
+                                                 ObjectProvider<com.arte.ainew.spi.auth.BudgetReconciliationAccess> access) {
         BudgetAccountQueryService service = new BudgetAccountQueryService(definitions, authorization, store);
         service.accountAccess(access.getIfAvailable());
         return service;

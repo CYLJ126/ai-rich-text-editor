@@ -58,10 +58,10 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
-import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
+import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
@@ -212,7 +212,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Currency;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1206,8 +1205,10 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
         var identity = new R2dbcRbacIdentityService(db, transactions, rules);
-        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock);
-        var components = new StaticListableBeanFactory(Map.of("budgetReviewAuthorization", authorization));
+        var components = new StaticListableBeanFactory();
+        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock,
+                components.getBeanProvider(PlatformBudgetAccountAccess.class));
+        components.addBean("budgetReviewAuthorization", authorization);
         var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
         var current = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var reviewer = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
@@ -1254,15 +1255,6 @@ class R2dbcMySqlIT {
         var ref = BudgetAccountQueryService.accountRef(account);
         var reviewScope = new ExecutionContext(RUN + "-review", RUN, new ExecutionAuthorization(reviewer, workspace.tenantId(), workspace.workspaceId(),
                 Set.of("ai:read", "ai:budget:admin"), RUN), clock.instant().plusSeconds(600), null, null, RUN, RUN + "-review-key");
-        var permit = new BudgetReconciliationAccess.Permit() {
-            public BudgetCommands.Account account() { return account; }
-            public ResourceRef accountRef() { return ref; }
-            public boolean allowsConfirmation() { return true; }
-            public Optional<ExecutionContext> actorContext() { return Optional.of(reviewScope); }
-            public void lockScopeInCurrentTransaction() { throw new AssertionError("Expected R2DBC account scope lock"); }
-            public String requireInCurrentTransaction() { throw new AssertionError("Expected R2DBC account permission"); }
-            public void auditInCurrentTransaction(Reconciliation.Receipt receipt) { throw new AssertionError("Expected R2DBC audit"); }
-        };
         var json = new PlatformJson();
         String resourceKey = PlatformJson.resourceKey(ref);
         var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, workspace.tenantId(), workspace.workspaceId()),
@@ -1332,7 +1324,12 @@ class R2dbcMySqlIT {
             var confirm = new Reconciliation.Confirm(owner, reviewer, RUN, receiptKey, budgetRef, execution, invocation.version(),
                     reservationId, reservation.version(), quote, RUN + "-invoice", "Verified invoice", true);
             assertNull(store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
-            assertEquals(page, store.pendingReconciliations(permit, 1, 1).block(DEADLINE));
+            var readPermit = authorization.authorize(ref, reviewScope, false).block(DEADLINE);
+            assertEquals(page, store.pendingReconciliations(readPermit, 1, 1).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.INVALID_STATE, store.confirmReconciliation(confirm, readPermit).block(DEADLINE).code());
+            var permit = authorization.authorize(ref, reviewScope, true).block(DEADLINE);
+            assertTrue(permit.allowsConfirmation());
+            assertEquals(owner, permit.account().owner());
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> store.confirmReconciliation(confirm, permit)
                     .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                     .then(Mono.error(new IllegalStateException("rollback account review")))).block(DEADLINE));
@@ -1355,6 +1352,7 @@ class R2dbcMySqlIT {
             assertNull(store.reconciliationReceipt(outsider, execution, receiptKey).block(DEADLINE));
             assertEquals(0L, store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE).total());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then().block(DEADLINE);
+            assertThrows(AccessDeniedException.class, () -> authorization.authorize(ref, reviewScope, true).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.confirmReconciliation(confirm, permit).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
             assertEquals(1, countOrganizationRows("arte_platform_audit", "operation_id", execution));
