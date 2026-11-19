@@ -9,7 +9,7 @@ import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolAdmissionDigests;
 import com.arte.ainew.spi.auth.ToolApprovalAccess;
-import com.arte.ainew.spi.persistence.ToolApprovalStore;
+import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
 
@@ -30,9 +30,9 @@ public final class ToolApprovalPolicy {
     public static final Duration INDEPENDENT = Duration.ofMinutes(15);
     private final NewAiToolApprovalProperties properties;
     private final ToolApprovalAccess access;
-    private final ToolApprovalStore store;
+    private final ToolApprovalReadStore store;
 
-    public ToolApprovalPolicy(NewAiToolApprovalProperties properties, ToolApprovalAccess access, ToolApprovalStore store) {
+    public ToolApprovalPolicy(NewAiToolApprovalProperties properties, ToolApprovalAccess access, ToolApprovalReadStore store) {
         this.properties = properties;
         this.access = access;
         this.store = store;

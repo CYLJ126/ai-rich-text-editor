@@ -12,6 +12,8 @@ import com.arte.ainew.spi.auth.ToolApprovalAccess;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.ToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
+import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
@@ -28,12 +30,19 @@ import java.util.List;
 public final class ToolApprovalService {
 
     private final ToolApprovalStore approvals;
+    private final ToolApprovalReadStore reads;
     private final ToolAdmissionStore snapshots;
-    private final ExecutionStore executions;
+    private final ExecutionLookupStore executions;
     private final ToolApprovalAccess access;
 
     public ToolApprovalService(ToolApprovalStore approvals, ToolAdmissionStore snapshots, ExecutionStore executions, ToolApprovalAccess access) {
+        this(approvals, approvals, snapshots, executions, access);
+    }
+
+    public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolAdmissionStore snapshots,
+                               ExecutionLookupStore executions, ToolApprovalAccess access) {
         this.approvals = approvals;
+        this.reads = reads;
         this.snapshots = snapshots;
         this.executions = executions;
         this.access = access;
@@ -50,7 +59,7 @@ public final class ToolApprovalService {
     }
 
     public Mono<Detail> get(String approvalId, String invocationId, ExecutionContext context) {
-        return approvals.visible(ExecutionOwners.from(context), approvalId, invocationId)
+        return reads.visible(ExecutionOwners.from(context), approvalId, invocationId)
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                 .flatMap(approval -> detail(approval, context));
     }
@@ -71,7 +80,7 @@ public final class ToolApprovalService {
 
     public Mono<Inbox> list(String cursor, int limit, ExecutionContext context) {
         ContractChecks.range(limit, "approval page size", 1, 20);
-        return approvals.inbox(ExecutionOwners.from(context), cursor, limit).flatMap(page -> Flux.fromIterable(page.records())
+        return reads.inbox(ExecutionOwners.from(context), cursor, limit).flatMap(page -> Flux.fromIterable(page.records())
                 .concatMap(approval -> detail(approval, context).onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()))
                 .collectList().map(records -> new Inbox(records, page.nextCursor(), page.exhausted())));
     }

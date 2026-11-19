@@ -22,6 +22,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
@@ -130,7 +131,7 @@ public class NewAiToolExecutionConfiguration {
                                               MybatisToolAdmissionStore store, ToolAdmissionAccess access, NewAiProperties properties,
                                               @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
                                               NewAiToolApprovalProperties approvals, ObjectProvider<ToolApprovalAccess> approvalAccess,
-                                              MybatisToolApprovalStore approvalStore, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
+                                              ToolApprovalReadStore approvalStore, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
         var limits = properties.limits();
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(), limits.maxOutputBytes(),
                 ToolExecutionPolicy.ApprovalMode.NONE);
@@ -140,9 +141,9 @@ public class NewAiToolExecutionConfiguration {
 
     @Bean
     @ConditionalOnBean(ToolApprovalAccess.class)
-    ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, MybatisToolAdmissionStore snapshots,
-                                            MybatisExecutionPersistence executions, ToolApprovalAccess access) {
-        return new ToolApprovalService(approvals, snapshots, executions, access);
+    ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, ToolApprovalReadStore reads, MybatisToolAdmissionStore snapshots,
+                                            ExecutionLookupStore executions, ToolApprovalAccess access) {
+        return new ToolApprovalService(approvals, reads, snapshots, executions, access);
     }
 
     /**

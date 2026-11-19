@@ -78,6 +78,7 @@ import com.arte.ainew.config.NewAiSchedulingProperties;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolInvocation;
+import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
@@ -128,6 +129,7 @@ import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
+import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.tool.LocalTextTools;
@@ -2040,6 +2042,74 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void toolApprovalReadsScopeAudienceAndPendingCursor() {
+        var codec = new JacksonExecutionRecordCodec();
+        var store = new R2dbcToolApprovalReadStore(db, codec);
+        var owner = new ExecutionOwner(RUN + "-approval-tenant", RUN + "-approval-workspace", RUN + "-requester");
+        var approver = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-approver");
+        var outsider = new ExecutionOwner(owner.tenantId(), RUN + "-outside", approver.subjectId());
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String actorKey = CanonicalJson.key(approver.tenantId(), approver.workspaceId(), approver.subjectId());
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var plan = new ToolApproval.Plan(ToolExecutionPolicy.ApprovalMode.INDEPENDENT_APPROVAL, Set.of(approver.subjectId()),
+                now.plusSeconds(120), Duration.ofSeconds(30));
+        var records = List.of("a", "b", "c").stream().map(suffix -> {
+            String execution = RUN + "-approval-" + suffix;
+            var pending = new ToolApproval(execution + "-approval", execution, owner, plan, "1".repeat(64), ToolApproval.State.PENDING, 0, null, now, null);
+            return suffix.equals("c") ? pending.decided(ToolApproval.State.REJECTED, approver.subjectId(), now.plusMillis(1)) : pending;
+        }).sorted(java.util.Comparator.comparing(approval -> CanonicalJson.key(approval.invocationId()))).toList();
+        var pending = records.stream().filter(approval -> approval.state() == ToolApproval.State.PENDING).toList();
+        var closed = records.stream().filter(approval -> approval.state() != ToolApproval.State.PENDING).findFirst().orElseThrow();
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> Flux.fromIterable(records).concatMap(approval -> {
+                    String key = CanonicalJson.key(approval.invocationId());
+                    var context = new ExecutionContext(approval.invocationId(), RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                            ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                            now.plusSeconds(600), null, null, RUN, approval.invocationId());
+                    var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                            CapabilityDescriptor.Kind.TOOL, new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
+                            new ExecutionOptions(context.deadline(), 1, 4096, 0, 0), context);
+                    boolean waiting = approval.state() == ToolApproval.State.PENDING;
+                    var error = waiting ? null : new ExecutionError("TOOL_APPROVAL_REJECTED", ExecutionError.Phase.INVOCATION, false,
+                            ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, RUN);
+                    var invocation = new Invocation(request, "1".repeat(64), null, null, null,
+                            waiting ? Invocation.State.WAITING_APPROVAL : Invocation.State.FAILED, 0, null, null, error, now, now);
+                    String snapshot = CanonicalJson.normalize(codec.encode(approval));
+                    return db.sql("""
+                                    INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                        next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 0, 0, 0, 0, 0)
+                                    """).bind("id", key).bind("owner", ownerKey).bind("payload", codec.encode(invocation)).then()
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_tool_approval (invocation_key, owner_key, approval_key, state, version_no, expires_at, payload_digest, snapshot)
+                                    VALUES (:id, :owner, :approval, :state, :version, :expiry, :digest, :snapshot)
+                                    """).bind("id", key).bind("owner", ownerKey).bind("approval", CanonicalJson.key(approval.approvalId()))
+                                    .bind("state", approval.state().name()).bind("version", approval.version()).bind("expiry", plan.expiresAt().toEpochMilli())
+                                    .bind("digest", CanonicalJson.sha256(snapshot)).bind("snapshot", snapshot).then())
+                            .then(db.sql("INSERT INTO arte_ai_tool_approval_audience (actor_key, invocation_key, pending) VALUES (:actor, :id, 1)")
+                                    .bind("actor", actorKey).bind("id", key).then());
+                }).then(store.find(owner, closed.invocationId()).single().doOnNext(value -> assertEquals(closed, value)))
+                .then(store.find(approver, closed.invocationId()).hasElement().doOnNext(found -> assertFalse(found)))
+                .then(store.visible(approver, closed.approvalId(), null).single().doOnNext(value -> assertEquals(closed, value)))
+                .then(store.visible(outsider, null, closed.invocationId()).hasElement().doOnNext(found -> assertFalse(found)))
+                .then(store.inbox(approver, null, 1)).flatMap(first -> {
+                    assertEquals(List.of(pending.getFirst()), first.records());
+                    assertFalse(first.exhausted());
+                    return store.inbox(approver, first.nextCursor(), 1).doOnNext(last -> {
+                        assertEquals(List.of(pending.getLast()), last.records());
+                        assertTrue(last.exhausted());
+                        assertNull(last.nextCursor());
+                    });
+                }).then(db.sql("UPDATE arte_ai_tool_approval SET payload_digest = :digest WHERE invocation_key = :id")
+                        .bind("id", CanonicalJson.key(closed.invocationId())).bind("digest", "f".repeat(64)).then())
+                .then(store.visible(approver, null, closed.invocationId()).then(Mono.<Void>error(new AssertionError("Corrupt approval remained visible")))
+                        .onErrorResume(IllegalStateException.class, error -> {
+                            assertEquals("Approval snapshot bytes are corrupt", error.getMessage());
+                            return Mono.empty();
+                        }))
+                .then(Mono.error(new IllegalStateException("rollback approval query fixture")))).block(FIXTURE_DEADLINE));
+        assertEquals("rollback approval query fixture", rollback.getMessage());
     }
 
     @Test
