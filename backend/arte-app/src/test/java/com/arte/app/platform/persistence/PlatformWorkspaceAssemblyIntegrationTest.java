@@ -10,6 +10,7 @@ import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
@@ -108,6 +109,18 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             when(writes.inviteMember(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.invite(actor, call.getArgument(1))));
             return writes;
+        }
+
+        @Bean
+        R2dbcMembershipAcceptanceService membershipAcceptanceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                                                                     DefaultMembershipGovernanceService members) {
+            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var accepts = mock(R2dbcMembershipAcceptanceService.class);
+            when(accepts.acceptTenant(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.acceptTenantInvitation(actor, call.getArgument(1))));
+            when(accepts.acceptWorkspace(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.accept(actor, call.getArgument(1))));
+            return accepts;
         }
 
         @Bean

@@ -100,7 +100,7 @@ public final class R2dbcWorkspaceWriteService {
     private static final String ISSUE_WORKSPACE = "workspace:invitation:issue";
     private static final String SCHEMA = "workspace:view:v1";
     private static final String INVITATION_SELECT = """
-            SELECT id, tenant_id, workspace_id, target_subject_id, role, state, expires_at, version
+            SELECT id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, version
             FROM arte_platform_membership_invitation WHERE id = :id
             """;
 
@@ -404,7 +404,8 @@ public final class R2dbcWorkspaceWriteService {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "invitation-expiry"));
         }
         String operation = ids.nextId();
-        var row = new InvitationRow(ids.nextId(), draft.scope(), draft.target(), draft.role().getValue(), InvitationStateEnum.PENDING.getValue(), expires, 0);
+        var row = new InvitationRow(ids.nextId(), draft.scope(), draft.target(), identity.actorSubjectId(),
+                draft.role().getValue(), InvitationStateEnum.PENDING.getValue(), expires, 0);
         var insert = database.sql("""
                         INSERT INTO arte_platform_membership_invitation
                             (id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, accepted_member_id, version)
@@ -416,7 +417,7 @@ public final class R2dbcWorkspaceWriteService {
                 .then(Mono.defer(() -> save(identity, digest, draft.meta(), operation, now, schema, view.apply(row, InvitationStateEnum.PENDING), 0)));
     }
 
-    private Mono<InvitationRow> lockedInvitation(String id, CommandScope scope) {
+    Mono<InvitationRow> lockedInvitation(String id, CommandScope scope) {
         var query = database.sql(INVITATION_SELECT + " AND tenant_id = :tenant AND workspace_id <=> :workspace FOR UPDATE")
                 .bind("id", id).bind("tenant", scope.tenantId());
         return readInvitation(bindInvitationWorkspace(query, scope));
@@ -453,17 +454,22 @@ public final class R2dbcWorkspaceWriteService {
         var accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
         long version = Math.incrementExact(row.version());
-        var changed = new InvitationRow(row.id(), row.scope(), row.subject(), row.role(), state.getValue(), row.expiresAt(), version);
-        return writeOne(database.sql("""
-                        UPDATE arte_platform_membership_invitation SET state = :state, accepted_member_id = NULL, version = :version
-                        WHERE id = :id AND target_subject_id = :subject AND state = :pending AND version = :expected
-                        """).bind("id", row.id()).bind("subject", row.subject()).bind("state", state.getValue())
-                .bind("pending", row.state()).bind("version", version).bind("expected", row.version()), meta)
+        var changed = new InvitationRow(row.id(), row.scope(), row.subject(), row.issuer(), row.role(), state.getValue(), row.expiresAt(), version);
+        return updateInvitation(row, state, null, meta)
                 .then(effects.append(identity.actorSubjectId(), row.scope(), identity.commandType(), operation, version, Map.of("recordId", row.id())))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, schema, view.apply(changed, state), version)));
     }
 
-    private Mono<InvitationRow> invitation(String id, String subject, boolean tenantOnly, boolean lock) {
+    Mono<Void> updateInvitation(InvitationRow row, InvitationStateEnum state, String acceptedMember, CommandMeta meta) {
+        var update = database.sql("""
+                        UPDATE arte_platform_membership_invitation SET state = :state, accepted_member_id = :member, version = :version
+                        WHERE id = :id AND target_subject_id = :subject AND state = :pending AND version = :expected
+                        """).bind("id", row.id()).bind("subject", row.subject()).bind("state", state.getValue())
+                .bind("pending", row.state()).bind("version", Math.incrementExact(row.version())).bind("expected", row.version());
+        return writeOne(acceptedMember == null ? update.bindNull("member", String.class) : update.bind("member", acceptedMember), meta);
+    }
+
+    Mono<InvitationRow> invitation(String id, String subject, boolean tenantOnly, boolean lock) {
         return readInvitation(database.sql(INVITATION_SELECT + " AND target_subject_id = :subject"
                         + (tenantOnly ? " AND workspace_id IS NULL" : " AND workspace_id IS NOT NULL") + (lock ? " FOR UPDATE" : ""))
                 .bind("id", id).bind("subject", subject))
@@ -473,7 +479,7 @@ public final class R2dbcWorkspaceWriteService {
     private Mono<InvitationRow> readInvitation(DatabaseClient.GenericExecuteSpec query) {
         return query.map((row, metadata) -> new InvitationRow(row.get("id", String.class),
                 new CommandScope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
-                row.get("target_subject_id", String.class), row.get("role", Integer.class), row.get("state", Integer.class),
+                row.get("target_subject_id", String.class), row.get("issued_by", String.class), row.get("role", Integer.class), row.get("state", Integer.class),
                 PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class)), row.get("version", Long.class))).one();
     }
 
@@ -494,7 +500,7 @@ public final class R2dbcWorkspaceWriteService {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 16:37 ✾
      */
-    private record InvitationRow(String id, CommandScope scope, String subject, int role, int state, Instant expiresAt, long version) {
+    record InvitationRow(String id, CommandScope scope, String subject, String issuer, int role, int state, Instant expiresAt, long version) {
         private TenantInvitationView tenantView(InvitationStateEnum viewState) {
             return new TenantInvitationView(id, scope.tenantId(), subject, viewState, expiresAt, version);
         }

@@ -55,20 +55,24 @@ public final class R2dbcRbacIdentityService {
     }
 
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, String relatedSubject) {
+        return requireCurrentActor(authentication, ignored -> Mono.just(relatedSubject));
+    }
+
+    public Mono<PairedActor> requireCurrentActor(Authentication authentication, Function<String, Mono<String>> relatedLookup) {
         return withSnapshot(authentication, snapshot -> transactions.requireWritable().then(authenticatedAccount(snapshot, false))
                 .flatMap(account -> accountBinding(account.id(), false).map(binding -> binding.identity().subjectId())
                         .switchIfEmpty(Mono.fromSupplier(() -> rules.candidate(account))))
-                .flatMap(subject -> {
+                .flatMap(subject -> relatedLookup.apply(subject).flatMap(relatedSubject -> {
                     // 先根据稳定主体顺序规划，取得账户锁后复核绑定，避免与 JDBC 主体门控交叉等待。
                     var actor = authenticatedAccount(snapshot, true).flatMap(account -> resolveLocked(account, subject));
                     if (subject.equals(relatedSubject)) {
-                        return actor.map(current -> new PairedActor(current, Optional.of(current.actor().principal())));
+                        return actor.map(current -> new PairedActor(current, relatedSubject, Optional.of(current.actor().principal())));
                     }
                     var related = lockRelated(relatedSubject).singleOptional();
                     return subject.compareTo(relatedSubject) < 0
-                            ? actor.flatMap(current -> related.map(principal -> new PairedActor(current, principal)))
-                            : related.flatMap(principal -> actor.map(current -> new PairedActor(current, principal)));
-                }));
+                            ? actor.flatMap(current -> related.map(principal -> new PairedActor(current, relatedSubject, principal)))
+                            : related.flatMap(principal -> actor.map(current -> new PairedActor(current, relatedSubject, principal)));
+                })));
     }
 
     private <T> Mono<T> withSnapshot(Authentication authentication, Function<Authentication, Mono<T>> work) {
@@ -175,6 +179,6 @@ public final class R2dbcRbacIdentityService {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 17:01 ✾
      */
-    public record PairedActor(CurrentActor current, Optional<Principal> related) {
+    public record PairedActor(CurrentActor current, String relatedSubject, Optional<Principal> related) {
     }
 }

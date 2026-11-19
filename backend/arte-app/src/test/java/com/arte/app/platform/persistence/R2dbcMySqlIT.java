@@ -40,6 +40,7 @@ import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
@@ -47,7 +48,10 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
 import com.arte.core.enums.workspace.InvitationStateEnum;
+import com.arte.core.enums.workspace.JoinOutcomeEnum;
+import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
@@ -1383,6 +1387,88 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void invitationAcceptanceKeepsMembershipVersionsAndRevalidatesTheIssuer() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var clock = Clock.systemUTC();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock,
+                DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var service = new R2dbcMembershipAcceptanceService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var targetAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String target = transactions.required(() -> identity.requireCurrentActor(targetAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-accept-tenant", RUN + "-accept-space");
+        var tenantInvite = new TenantCommands.AcceptTenantInvitation(new CommandMeta(RUN + "-tenant-accept", RUN), RUN + "-tenant-invite", 0);
+        var spaceInvite = new AcceptInvitation(new CommandMeta(RUN + "-space-accept", RUN), RUN + "-space-invite", 0);
+        var alreadyInvite = new AcceptInvitation(new CommandMeta(RUN + "-already-accept", RUN), RUN + "-already-invite", 0);
+        var deniedInvite = new AcceptInvitation(new CommandMeta(RUN + "-denied-accept", RUN), RUN + "-denied-invite", 0);
+        try {
+            seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                    INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, version)
+                    VALUES (:tenantInvite, :tenant, NULL, :target, :issuer, 2, 0, '2030-01-01', 0),
+                           (:spaceInvite, :tenant, :workspace, :target, :issuer, 3, 0, '2030-01-01', 0),
+                           (:alreadyInvite, :tenant, :workspace, :target, :issuer, 2, 0, '2030-01-01', 0),
+                           (:deniedInvite, :tenant, :workspace, :target, :issuer, 2, 0, '2030-01-01', 0)
+                    """).bind("target", target).bind("issuer", subject).bind("tenantInvite", tenantInvite.invitationId())
+                    .bind("spaceInvite", spaceInvite.invitationId()).bind("alreadyInvite", alreadyInvite.invitationId())
+                    .bind("deniedInvite", deniedInvite.invitationId()).then()).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.acceptWorkspace(auth, spaceInvite).block(DEADLINE)).getCode());
+            assertEquals("rollback invitation acceptance", assertThrows(IllegalStateException.class,
+                    () -> transactions.required(() -> service.acceptWorkspace(targetAuth, spaceInvite)
+                            .then(Mono.error(new IllegalStateException("rollback invitation acceptance")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_platform_workspace_member", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0, db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
+                    .bind("id", spaceInvite.invitationId()).mapValue(Integer.class).one().block(DEADLINE));
+
+            var joined = service.acceptWorkspace(targetAuth, spaceInvite).block(DEADLINE);
+            assertEquals(JoinOutcomeEnum.JOINED, joined.value().outcome());
+            assertEquals(WorkspaceRoleEnum.GUEST, joined.value().member().role());
+            assertEquals(0L, joined.resultVersion());
+            assertEquals(joined.value().member().memberId(), db.sql("SELECT accepted_member_id FROM arte_platform_membership_invitation WHERE id = :id")
+                    .bind("id", spaceInvite.invitationId()).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(TenantRoleEnum.GUEST.getValue(), db.sql("""
+                    SELECT role FROM arte_platform_tenant_member WHERE tenant_id = :tenant AND subject_id = :subject
+                    """).bind("tenant", scope.tenantId()).bind("subject", target).mapValue(Integer.class).one().block(DEADLINE));
+
+            var upgraded = service.acceptTenant(targetAuth, tenantInvite).block(DEADLINE);
+            assertEquals(JoinOutcomeEnum.JOINED, upgraded.value().outcome());
+            assertEquals(TenantRoleEnum.MEMBER, upgraded.value().member().role());
+            assertEquals(1L, upgraded.resultVersion());
+            assertEquals(0L, db.sql("""
+                    SELECT generation FROM arte_platform_tenant_member WHERE tenant_id = :tenant AND subject_id = :subject
+                    """).bind("tenant", scope.tenantId()).bind("subject", target).mapValue(Long.class).one().block(DEADLINE));
+            var already = service.acceptWorkspace(targetAuth, alreadyInvite).block(DEADLINE);
+            assertEquals(JoinOutcomeEnum.ALREADY_MEMBER, already.value().outcome());
+            assertEquals(joined.value().member(), already.value().member());
+            assertEquals(1L, scopeSql(scope, "SELECT version FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("SELECT version FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId())
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(3L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
+                    """).bind("subject", subject).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.acceptWorkspace(targetAuth, deniedInvite).block(DEADLINE)).getCode());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptWorkspace(targetAuth, spaceInvite).block(DEADLINE).delivery());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptTenant(targetAuth, tenantInvite).block(DEADLINE).delivery());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject)
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

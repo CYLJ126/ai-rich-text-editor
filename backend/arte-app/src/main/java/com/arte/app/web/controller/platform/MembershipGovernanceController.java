@@ -3,6 +3,7 @@ package com.arte.app.web.controller.platform;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
+import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
@@ -59,11 +60,13 @@ public class MembershipGovernanceController {
     private final InvitationStore invitations;
     private final TenantInvitationStore tenantInvitations;
     private final R2dbcWorkspaceWriteService workspaceWrites;
+    private final R2dbcMembershipAcceptanceService membershipAcceptance;
 
     public MembershipGovernanceController(DefaultMembershipGovernanceService service, RbacIdentityProvider identities,
                                           PlatformPersistenceExecutor persistence, TenantStore tenants, WorkspaceStore workspaces,
                                           InvitationStore invitations,
-                                          TenantInvitationStore tenantInvitations, R2dbcWorkspaceWriteService workspaceWrites) {
+                                          TenantInvitationStore tenantInvitations, R2dbcWorkspaceWriteService workspaceWrites,
+                                          R2dbcMembershipAcceptanceService membershipAcceptance) {
         this.service = service;
         this.executor = new PlatformAuthenticatedExecutor(identities, persistence);
         this.identities = identities;
@@ -72,6 +75,7 @@ public class MembershipGovernanceController {
         this.invitations = invitations;
         this.tenantInvitations = tenantInvitations;
         this.workspaceWrites = workspaceWrites;
+        this.membershipAcceptance = membershipAcceptance;
     }
 
     public record Target(@NotBlank @Size(max = 256) String tenantId, Scope scope) implements StrictPlatformRequest {
@@ -327,7 +331,7 @@ public class MembershipGovernanceController {
                                                                                         @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         TenantCommands.AcceptTenantInvitation command = new TenantCommands.AcceptTenantInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.invitationId(), request.expectedInvitationVersion());
-        return call(auth, locale, actor -> service.acceptTenantInvitation(actor, command));
+        return membershipAcceptance.acceptTenant(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/acceptWorkspaceInvitation")
@@ -335,7 +339,7 @@ public class MembershipGovernanceController {
                                                                                      @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         WorkspaceCommands.AcceptInvitation command = new WorkspaceCommands.AcceptInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.invitationId(), request.expectedInvitationVersion());
-        return call(auth, locale, actor -> service.accept(actor, command));
+        return membershipAcceptance.acceptWorkspace(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/declineTenantInvitation")
