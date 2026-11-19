@@ -5,6 +5,7 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.PrincipalIdentity;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -18,6 +19,8 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * 使用当前事务的账户锁和稳定主体关联复核既有登录会话。
@@ -33,6 +36,12 @@ public final class R2dbcRbacIdentityService {
     private final RbacIdentityProvider rules;
     private final Clock clock;
 
+    private static final String ACCOUNT_SELECT = "SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE id = :id";
+    private static final String BINDING_SELECT = """
+            SELECT subject_id, provider, external_user_id, external_created_at, created_at, retired_at, version
+            FROM arte_platform_principal_identity WHERE provider = :provider
+            """;
+
     public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityProvider rules) {
         this.database = database;
         this.transactions = transactions;
@@ -41,52 +50,92 @@ public final class R2dbcRbacIdentityService {
     }
 
     public Mono<CurrentActor> requireCurrentActor(Authentication authentication) {
+        return withSnapshot(authentication, snapshot -> transactions.requireWritable().then(authenticatedAccount(snapshot, true))
+                .flatMap(account -> resolveLocked(account, null)));
+    }
+
+    public Mono<PairedActor> requireCurrentActor(Authentication authentication, String relatedSubject) {
+        return withSnapshot(authentication, snapshot -> transactions.requireWritable().then(authenticatedAccount(snapshot, false))
+                .flatMap(account -> accountBinding(account.id(), false).map(binding -> binding.identity().subjectId())
+                        .switchIfEmpty(Mono.fromSupplier(() -> rules.candidate(account))))
+                .flatMap(subject -> {
+                    // 先根据稳定主体顺序规划，取得账户锁后复核绑定，避免与 JDBC 主体门控交叉等待。
+                    var actor = authenticatedAccount(snapshot, true).flatMap(account -> resolveLocked(account, subject));
+                    if (subject.equals(relatedSubject)) {
+                        return actor.map(current -> new PairedActor(current, Optional.of(current.actor().principal())));
+                    }
+                    var related = lockRelated(relatedSubject).singleOptional();
+                    return subject.compareTo(relatedSubject) < 0
+                            ? actor.flatMap(current -> related.map(principal -> new PairedActor(current, principal)))
+                            : related.flatMap(principal -> actor.map(current -> new PairedActor(current, principal)));
+                }));
+    }
+
+    private <T> Mono<T> withSnapshot(Authentication authentication, Function<Authentication, Mono<T>> work) {
         final Authentication snapshot;
         try {
             snapshot = PlatformAuthenticatedExecutor.capture(authentication);
         } catch (PlatformException rejected) {
             return Mono.error(rejected);
         }
-        var online = ((JwtUserDto) snapshot.getPrincipal()).userOnlineInfo();
-        return transactions.requireWritable()
-                .then(database.sql("""
-                                SELECT id, user_name, status, create_time
-                                FROM arte_rbac_user WHERE id = :id FOR UPDATE
-                                """).bind("id", online.getId())
-                        .map((row, metadata) -> new RbacAccountReader.Account(row.get("id", Long.class),
-                                row.get("user_name", String.class),
-                                StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class))
-                                        ? StatusEnum.DOING : null,
-                                row.get("create_time", LocalDateTime.class))).one())
-                .filter(account -> account.active() && account.name().equals(snapshot.getName())
-                        && account.createdAt().equals(online.getAccountCreatedAt()))
-                .switchIfEmpty(Mono.error(() -> RbacIdentityProvider.failure(PlatformErrorCodeEnum.UNAUTHENTICATED)))
-                .flatMap(this::resolveLocked);
+        return work.apply(snapshot);
     }
 
-    private Mono<CurrentActor> resolveLocked(RbacAccountReader.Account account) {
-        return database.sql("""
-                        SELECT subject_id, provider, external_user_id, external_created_at, created_at, retired_at, version
-                        FROM arte_platform_principal_identity
-                        WHERE provider = :provider AND external_user_id = :accountId FOR UPDATE
-                        """)
+    private Mono<RbacAccountReader.Account> authenticatedAccount(Authentication snapshot, boolean lock) {
+        var online = ((JwtUserDto) snapshot.getPrincipal()).userOnlineInfo();
+        return account(online.getId(), lock)
+                .filter(account -> account.active() && account.name().equals(snapshot.getName())
+                        && account.createdAt().equals(online.getAccountCreatedAt()))
+                .switchIfEmpty(Mono.error(() -> RbacIdentityProvider.failure(PlatformErrorCodeEnum.UNAUTHENTICATED)));
+    }
+
+    private Mono<RbacAccountReader.Account> account(long id, boolean lock) {
+        return database.sql(ACCOUNT_SELECT + (lock ? " FOR UPDATE" : "")).bind("id", id)
+                .map((row, metadata) -> new RbacAccountReader.Account(row.get("id", Long.class), row.get("user_name", String.class),
+                        StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class)) ? StatusEnum.DOING : null,
+                        row.get("create_time", LocalDateTime.class))).one();
+    }
+
+    private Mono<JdbcPrincipalIdentityStore.AccountBinding> accountBinding(long id, boolean lock) {
+        return database.sql(BINDING_SELECT + " AND external_user_id = :accountId" + (lock ? " FOR UPDATE" : ""))
                 .bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
-                .bind("accountId", Long.toString(account.id()))
+                .bind("accountId", Long.toString(id))
                 .map((row, metadata) -> new JdbcPrincipalIdentityStore.AccountBinding(
                         new PrincipalIdentity(row.get("subject_id", String.class), row.get("provider", String.class),
                                 row.get("external_user_id", String.class), row.get("created_at", Instant.class),
                                 row.get("retired_at", Instant.class), row.get("version", Long.class)),
                         row.get("external_created_at", LocalDateTime.class)))
-                .one()
-                .map(binding -> {
-                    rules.validateBinding(binding, account);
-                    return actor(binding.identity(), account);
-                })
-                .switchIfEmpty(Mono.defer(() -> bindLocked(account)));
+                .one();
     }
 
-    private Mono<CurrentActor> bindLocked(RbacAccountReader.Account account) {
-        var identity = new PrincipalIdentity(rules.candidate(account), JdbcPrincipalIdentityStore.PROVIDER,
+    private Mono<CurrentActor> resolveLocked(RbacAccountReader.Account account, String expectedSubject) {
+        return accountBinding(account.id(), true).map(binding -> {
+                    rules.validateBinding(binding, account);
+                    if (expectedSubject != null && !expectedSubject.equals(binding.identity().subjectId())) {
+                        throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
+                    }
+                    return actor(binding.identity(), account);
+                })
+                .switchIfEmpty(Mono.defer(() -> bindLocked(account, expectedSubject)));
+    }
+
+    private Mono<Principal> lockRelated(String subject) {
+        return database.sql("""
+                        SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
+                        """).bind("subject", subject).bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
+                .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), true))
+                .flatMap(account -> accountBinding(account.id(), true).map(binding -> {
+                    rules.validateBinding(binding, account);
+                    if (!subject.equals(binding.identity().subjectId())) {
+                        throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
+                    }
+                    return RbacIdentityProvider.principal(binding.identity(), account);
+                }));
+    }
+
+    private Mono<CurrentActor> bindLocked(RbacAccountReader.Account account, String expectedSubject) {
+        String subject = expectedSubject == null ? rules.candidate(account) : expectedSubject;
+        var identity = new PrincipalIdentity(subject, JdbcPrincipalIdentityStore.PROVIDER,
                 Long.toString(account.id()), clock.instant(), null, 0);
         return database.sql("""
                         INSERT INTO arte_platform_principal_identity
@@ -118,5 +167,14 @@ public final class R2dbcRbacIdentityService {
      * @since 2026/11/19 15:06 ✾
      */
     public record CurrentActor(TrustedActor actor, String accountName) {
+    }
+
+    /**
+     * 按稳定主体顺序锁定当前操作者及关联账户。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 17:01 ✾
+     */
+    public record PairedActor(CurrentActor current, Optional<Principal> related) {
     }
 }

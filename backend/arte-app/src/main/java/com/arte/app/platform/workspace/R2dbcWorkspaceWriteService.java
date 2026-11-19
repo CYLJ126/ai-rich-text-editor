@@ -17,12 +17,15 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
+import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -33,10 +36,14 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
+import com.arte.core.pojo.workspace.Tenant;
+import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.TenantCommands.DeclineTenantInvitation;
+import com.arte.core.pojo.workspace.TenantCommands.InviteTenantMember;
 import com.arte.core.pojo.workspace.TenantCommands.RevokeTenantInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
+import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
@@ -60,12 +67,16 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
@@ -85,6 +96,8 @@ public final class R2dbcWorkspaceWriteService {
     private static final String DECLINE_WORKSPACE = "workspace:invitation:decline";
     private static final String REVOKE_TENANT = "tenant:invitation:revoke";
     private static final String REVOKE_WORKSPACE = "workspace:invitation:revoke";
+    private static final String ISSUE_TENANT = "tenant:invitation:issue";
+    private static final String ISSUE_WORKSPACE = "workspace:invitation:issue";
     private static final String SCHEMA = "workspace:view:v1";
     private static final String INVITATION_SELECT = """
             SELECT id, tenant_id, workspace_id, target_subject_id, role, state, expires_at, version
@@ -258,9 +271,7 @@ public final class R2dbcWorkspaceWriteService {
             var identity = new CommandIdentity(principal.subjectId(), scope, REVOKE_TENANT, command.meta().operationKey());
             return access.lockTenant(tenantId).flatMap(tenant -> access.lockTenantMember(tenantId, principal.subjectId()).singleOptional()
                     .flatMap(member -> {
-                        var version = access.tenantSnapshot(principal, tenantId, tenant, member).flatMap(snapshot ->
-                                tenant.type() == TenantTypeEnum.ORGANIZATION && DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
-                                        ? Mono.just(tenant.version()) : Mono.error(membershipDenied()));
+                        var version = tenantManagerVersion(principal, tenant, member);
                         return revoke(identity, command.meta(), command.invitationId(), command.expectedInvitationVersion(),
                                 command.expectedTenantVersion(), version, DefaultMembershipGovernanceService.TENANT_INVITATION, InvitationRow::tenantView);
                     }));
@@ -275,9 +286,7 @@ public final class R2dbcWorkspaceWriteService {
             var principal = current.actor().principal();
             var identity = new CommandIdentity(principal.subjectId(), range, REVOKE_WORKSPACE, command.meta().operationKey());
             return access.lock(principal, scope).flatMap(locked -> {
-                var version = membershipSnapshot(principal, scope, locked).flatMap(snapshot ->
-                        DefaultRolePermissions.workspace(WORKSPACE_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
-                                ? Mono.just(snapshot.workspace().version()) : Mono.error(membershipDenied()));
+                var version = workspaceManagerVersion(principal, scope, locked, WORKSPACE_MEMBER_MANAGE);
                 return revoke(identity, command.meta(), command.invitationId(), command.expectedInvitationVersion(),
                         command.expectedWorkspaceVersion(), version, DefaultMembershipGovernanceService.SPACE_INVITATION, InvitationRow::workspaceView);
             });
@@ -288,10 +297,7 @@ public final class R2dbcWorkspaceWriteService {
                                                long expectedParent, Mono<Long> parentVersion, String schema,
                                                BiFunction<InvitationRow, InvitationStateEnum, T> view) {
         String digest = DefaultCommandExecutor.digest(List.of(id, Long.toString(expected), Long.toString(expectedParent)));
-        var scope = identity.scope();
-        var query = database.sql(INVITATION_SELECT + " AND tenant_id = :tenant AND workspace_id <=> :workspace FOR UPDATE")
-                .bind("id", id).bind("tenant", scope.tenantId());
-        var row = readInvitation(scope.workspaceId() == null ? query.bindNull("workspace", String.class) : query.bind("workspace", scope.workspaceId()));
+        var row = lockedInvitation(id, identity.scope());
         return receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
             if (saved.isPresent()) {
                 return replayInvitation(saved.get(), digest, schema, parentVersion.then(row).switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::membershipDenied)),
@@ -302,6 +308,122 @@ public final class R2dbcWorkspaceWriteService {
                     : row.switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::missingInvitation))
                     .flatMap(value -> applyInvitation(identity, meta, digest, schema, value, expected, InvitationStateEnum.REVOKED, view)));
         });
+    }
+
+    public Mono<CommandReceipt<TenantInvitationView>> inviteTenantMember(Authentication authentication, InviteTenantMember command) {
+        String target = command.targetSubjectId();
+        var actor = identities.requireCurrentActor(authentication, target);
+        String tenantId = command.tenantId();
+        var draft = new InvitationDraft(command.meta(), new CommandScope(tenantId, null), command.expectedTenantVersion(),
+                target, WorkspaceRoleEnum.MEMBER, command.expiresAt());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), draft.scope(), ISSUE_TENANT, draft.meta().operationKey());
+            return access.lockTenant(tenantId).flatMap(tenant -> access.lockTenantMember(tenantId, principal.subjectId()).singleOptional()
+                    .flatMap(actorMember -> issue(identity, draft, tenantManagerVersion(principal, tenant, actorMember), current.related(),
+                            access.lockTenantMember(tenantId, target)
+                                    .filter(member -> member.state() == MembershipStateEnum.ACTIVE && member.role() != TenantRoleEnum.GUEST).hasElement(),
+                            DefaultMembershipGovernanceService.TENANT_INVITATION, InvitationRow::tenantView)));
+        }));
+    }
+
+    public Mono<CommandReceipt<InvitationView>> inviteMember(Authentication authentication, InviteMember command) {
+        String target = command.targetSubjectId();
+        var actor = identities.requireCurrentActor(authentication, target);
+        var scope = command.scope();
+        var draft = new InvitationDraft(command.meta(), new CommandScope(scope.tenantId(), scope.workspaceId()), command.expectedWorkspaceVersion(),
+                target, command.role(), command.expiresAt());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), draft.scope(), ISSUE_WORKSPACE, draft.meta().operationKey());
+            return access.lock(principal, scope).flatMap(locked -> issue(identity, draft, workspaceManagerVersion(principal, scope, locked, WORKSPACE_INVITE),
+                    current.related(), access.lockWorkspaceMember(scope, target).filter(member -> member.state() == MembershipStateEnum.ACTIVE).hasElement(),
+                    DefaultMembershipGovernanceService.SPACE_INVITATION, InvitationRow::workspaceView));
+        }));
+    }
+
+    private Mono<Long> tenantManagerVersion(Principal principal, Tenant tenant, Optional<TenantMembership> member) {
+        return access.tenantSnapshot(principal, tenant.id(), tenant, member).flatMap(snapshot ->
+                tenant.type() == TenantTypeEnum.ORGANIZATION && DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
+                        ? Mono.just(tenant.version()) : Mono.error(membershipDenied()));
+    }
+
+    private Mono<Long> workspaceManagerVersion(Principal principal, Scope scope, R2dbcWorkspaceAccessStore.LockedWorkspace locked, Action action) {
+        return membershipSnapshot(principal, scope, locked).flatMap(snapshot -> switch (DefaultRolePermissions.workspace(action, snapshot)) {
+            case ALLOWED -> Mono.just(snapshot.workspace().version());
+            case LIFECYCLE_DENIED -> Mono.error(new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "membership"));
+            default -> Mono.error(membershipDenied());
+        });
+    }
+
+    private <T> Mono<CommandReceipt<T>> issue(CommandIdentity identity, InvitationDraft draft, Mono<Long> parentVersion,
+                                              Optional<Principal> related, Mono<Boolean> alreadyMember, String schema,
+                                              BiFunction<InvitationRow, InvitationStateEnum, T> view) {
+        String digest = draft.digest();
+        return receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
+            if (saved.isPresent()) {
+                var stored = saved.get();
+                var locked = parentVersion.then(Mono.defer(() -> {
+                    Object previous = stored.receipt().value();
+                    String id = switch (previous) {
+                        case TenantInvitationView value -> value.invitationId();
+                        case InvitationView value -> value.invitationId();
+                        case null, default -> throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, draft.meta());
+                    };
+                    return lockedInvitation(id, draft.scope()).filter(row -> row.expiresAt().isAfter(clock.instant()));
+                })).switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::membershipDenied));
+                return replayInvitation(stored, digest, schema, locked, InvitationStateEnum.PENDING, view, draft.meta());
+            }
+            return parentVersion.flatMap(version -> {
+                if (version != draft.parentVersion()) return Mono.error(invitationConflict());
+                if (related.filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE).isEmpty()) return Mono.error(missingInvitation());
+                if (identity.actorSubjectId().equals(draft.target())) return Mono.error(membershipDenied());
+                return alreadyMember.flatMap(member -> member ? Mono.error(new PlatformException(PlatformErrorCodeEnum.ALREADY_MEMBER, "membership"))
+                        : pendingInvitation(draft.scope(), draft.target()).flatMap(pending -> pending
+                        ? Mono.error(new PlatformException(PlatformErrorCodeEnum.INVITATION_PENDING, "membership"))
+                        : insertInvitation(identity, draft, digest, schema, view)));
+            });
+        });
+    }
+
+    private Mono<Boolean> pendingInvitation(CommandScope scope, String target) {
+        var query = database.sql("""
+                        SELECT id FROM arte_platform_membership_invitation
+                        WHERE tenant_id = :tenant AND workspace_id <=> :workspace AND target_subject_id = :subject
+                          AND state = :pending AND expires_at > :now ORDER BY id LIMIT 1 FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("subject", target).bind("pending", InvitationStateEnum.PENDING.getValue())
+                .bind("now", PlatformUtcTimes.encode(clock.instant()));
+        return bindInvitationWorkspace(query, scope).mapValue(String.class).one().hasElement();
+    }
+
+    private <T> Mono<CommandReceipt<T>> insertInvitation(CommandIdentity identity, InvitationDraft draft, String digest, String schema,
+                                                         BiFunction<InvitationRow, InvitationStateEnum, T> view) {
+        Instant now = PlatformTimes.businessNow(clock);
+        Instant expires = draft.expires() == null ? now.plus(7, ChronoUnit.DAYS) : draft.expires().truncatedTo(ChronoUnit.MICROS);
+        if (!expires.isAfter(now) || expires.isAfter(now.plus(30, ChronoUnit.DAYS))) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "invitation-expiry"));
+        }
+        String operation = ids.nextId();
+        var row = new InvitationRow(ids.nextId(), draft.scope(), draft.target(), draft.role().getValue(), InvitationStateEnum.PENDING.getValue(), expires, 0);
+        var insert = database.sql("""
+                        INSERT INTO arte_platform_membership_invitation
+                            (id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, accepted_member_id, version)
+                        VALUES (:id, :tenant, :workspace, :target, :issuer, :role, :state, :expires, NULL, 0)
+                        """).bind("id", row.id()).bind("tenant", row.scope().tenantId()).bind("target", row.subject())
+                .bind("issuer", identity.actorSubjectId()).bind("role", row.role()).bind("state", row.state()).bind("expires", PlatformUtcTimes.encode(expires));
+        return writeOne(bindInvitationWorkspace(insert, row.scope()), draft.meta())
+                .then(effects.append(identity.actorSubjectId(), row.scope(), identity.commandType(), operation, 0, Map.of("recordId", row.id())))
+                .then(Mono.defer(() -> save(identity, digest, draft.meta(), operation, now, schema, view.apply(row, InvitationStateEnum.PENDING), 0)));
+    }
+
+    private Mono<InvitationRow> lockedInvitation(String id, CommandScope scope) {
+        var query = database.sql(INVITATION_SELECT + " AND tenant_id = :tenant AND workspace_id <=> :workspace FOR UPDATE")
+                .bind("id", id).bind("tenant", scope.tenantId());
+        return readInvitation(bindInvitationWorkspace(query, scope));
+    }
+
+    private static DatabaseClient.GenericExecuteSpec bindInvitationWorkspace(DatabaseClient.GenericExecuteSpec query, CommandScope scope) {
+        return scope.workspaceId() == null ? query.bindNull("workspace", String.class) : query.bind("workspace", scope.workspaceId());
     }
 
     private <T> Mono<CommandReceipt<T>> replayInvitation(StoredCommandReceipt stored, String digest, String schema,
@@ -379,6 +501,21 @@ public final class R2dbcWorkspaceWriteService {
 
         private InvitationView workspaceView(InvitationStateEnum viewState) {
             return new InvitationView(id, new Scope(scope.tenantId(), scope.workspaceId()), subject, WorkspaceRoleEnum.fromValue(role), viewState, expiresAt, version);
+        }
+    }
+
+    /**
+     * 发出邀请时需要复核的父级版本、目标和有效期。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 17:01 ✾
+     */
+    private record InvitationDraft(CommandMeta meta, CommandScope scope, long parentVersion, String target, WorkspaceRoleEnum role, Instant expires) {
+        private String digest() {
+            String version = Long.toString(parentVersion);
+            String expiry = Objects.toString(expires, "");
+            return DefaultCommandExecutor.digest(scope.workspaceId() == null
+                    ? List.of(version, target, expiry) : List.of(version, target, role.name(), expiry));
         }
     }
 

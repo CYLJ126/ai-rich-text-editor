@@ -127,7 +127,7 @@ public final class R2dbcWorkspaceAccessStore {
                         membershipState(row), row.get("generation", Long.class), row.get("version", Long.class))).one();
     }
 
-    private Mono<WorkspaceMembership> lockWorkspaceMember(Scope scope, String subject) {
+    Mono<WorkspaceMembership> lockWorkspaceMember(Scope scope, String subject) {
         return scoped("""
                         SELECT id, tenant_id, workspace_id, subject_id, role, state, generation, version
                         FROM arte_platform_workspace_member

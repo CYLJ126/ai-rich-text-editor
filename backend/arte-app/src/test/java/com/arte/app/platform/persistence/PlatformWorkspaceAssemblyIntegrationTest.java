@@ -103,6 +103,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     authenticated.call(call.getArgument(0), actor -> members.revokeTenantInvitation(actor, call.getArgument(1))));
             when(writes.revokeInvitation(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.revokeInvitation(actor, call.getArgument(1))));
+            when(writes.inviteTenantMember(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.inviteTenantMember(actor, call.getArgument(1))));
+            when(writes.inviteMember(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.invite(actor, call.getArgument(1))));
             return writes;
         }
 

@@ -47,6 +47,8 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
 import com.arte.core.enums.workspace.InvitationStateEnum;
+import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.app.pojo.base.SummaryDto;
@@ -160,7 +162,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 class R2dbcMySqlIT {
 
-    private static final Duration DEADLINE = Duration.ofSeconds(15);
+    private static final Duration DEADLINE = Duration.ofSeconds(Long.getLong("arte.reactive.it.operation-timeout-seconds", 15));
     private static final Duration FIXTURE_DEADLINE = Duration.ofSeconds(Long.getLong("arte.reactive.it.fixture-timeout-seconds", 15));
     private static final String RUN = "r2-" + UUID.randomUUID().toString().substring(0, 8);
     private static final String ACTOR = RUN + "-actor";
@@ -1381,6 +1383,75 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void invitationIssueLocksBothSubjectsAndPreservesExpiryAndReplayRules() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        Instant now = Instant.parse("2027-01-01T00:00:00Z");
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
+                () -> UUID.randomUUID().toString(), Clock.fixed(now, java.time.ZoneOffset.UTC), defaults, List.of());
+        var auth = authentication(actorCreatedAt, "user:list");
+        var targetAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String target = transactions.required(() -> identity.requireCurrentActor(targetAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-issue-tenant", RUN + "-issue-workspace");
+        String reverseTenant = RUN + "-issue-reverse";
+        var workspaceMeta = new CommandMeta(RUN + "-issue-workspace", RUN);
+        var tenantMeta = new CommandMeta(RUN + "-issue-tenant", RUN);
+        var reverseMeta = new CommandMeta(RUN + "-issue-reverse", RUN);
+        Instant suppliedExpiry = now.plus(1, ChronoUnit.DAYS).plusNanos(789);
+        var workspace = new InviteMember(workspaceMeta, scope, 0, target, WorkspaceRoleEnum.GUEST, suppliedExpiry);
+        var tenant = new TenantCommands.InviteTenantMember(tenantMeta, scope.tenantId(), 0, target, null);
+        var reverse = new TenantCommands.InviteTenantMember(reverseMeta, reverseTenant, 0, subject, null);
+        try {
+            seedRenameWorkspace(scope, subject, json).then(seedWorkspaceTenant(reverseTenant, target, json)).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () -> writes.inviteTenantMember(auth,
+                    new TenantCommands.InviteTenantMember(tenantMeta, scope.tenantId(), 0, target, now.plus(31, ChronoUnit.DAYS)))
+                    .block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> writes.inviteMember(auth,
+                    new InviteMember(workspaceMeta, scope, 0, subject, WorkspaceRoleEnum.MEMBER, null)).block(DEADLINE)).getCode());
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> writes.inviteTenantMember(auth, tenant)
+                    .then(Mono.error(new IllegalStateException("rollback invitation issue")))).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_platform_membership_invitation", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var issued = Mono.zip(writes.inviteMember(auth, workspace), writes.inviteTenantMember(targetAuth, reverse)).block(FIXTURE_DEADLINE);
+            assertEquals(target, issued.getT1().value().targetSubjectId());
+            assertEquals(subject, issued.getT2().value().targetSubjectId());
+            assertEquals(WorkspaceRoleEnum.GUEST, issued.getT1().value().role());
+            assertEquals(suppliedExpiry.truncatedTo(ChronoUnit.MICROS), issued.getT1().value().expiresAt());
+            assertEquals(CommandDeliveryEnum.REPLAYED, writes.inviteMember(auth, workspace).block(DEADLINE).delivery());
+            var defaultExpiry = writes.inviteTenantMember(auth, tenant).block(DEADLINE);
+            assertEquals(now.plus(7, ChronoUnit.DAYS), defaultExpiry.value().expiresAt());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () -> writes.inviteMember(auth,
+                    new InviteMember(workspaceMeta, scope, 0, target, WorkspaceRoleEnum.MEMBER, suppliedExpiry)).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.INVITATION_PENDING, assertThrows(PlatformException.class, () -> writes.inviteTenantMember(auth,
+                    new TenantCommands.InviteTenantMember(new CommandMeta(RUN + "-issue-duplicate", RUN), scope.tenantId(), 0, target, null))
+                    .block(DEADLINE)).getCode());
+            assertEquals(2L, countOrganizationRows("arte_platform_membership_invitation", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var afterExpiry = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
+                    () -> UUID.randomUUID().toString(), Clock.fixed(suppliedExpiry, java.time.ZoneOffset.UTC), defaults, List.of());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> afterExpiry.inviteMember(auth, workspace).block(DEADLINE)).getCode());
+            scopeSql(scope, "UPDATE arte_platform_workspace SET state = 1 WHERE tenant_id = :tenant AND id = :workspace").then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.SPACE_READ_ONLY, assertThrows(PlatformException.class,
+                    () -> writes.inviteMember(auth, workspace).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenantRows(reverseTenant).then(purgeWorkspaceTenant(scope.tenantId(), subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

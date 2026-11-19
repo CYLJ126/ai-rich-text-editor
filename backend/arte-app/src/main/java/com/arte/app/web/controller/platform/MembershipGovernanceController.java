@@ -292,7 +292,7 @@ public class MembershipGovernanceController {
                                                                                         @Valid @RequestBody TenantInvite request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         TenantCommands.InviteTenantMember command = new TenantCommands.InviteTenantMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.expectedTenantVersion(), request.targetSubjectId(), request.expiresAt());
-        return call(auth, locale, actor -> service.inviteTenantMember(actor, command));
+        return workspaceWrites.inviteTenantMember(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/inviteWorkspaceMember")
@@ -301,7 +301,7 @@ public class MembershipGovernanceController {
         WorkspaceCommands.InviteMember command = new WorkspaceCommands.InviteMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.expectedWorkspaceVersion(), request.targetSubjectId(),
                 WorkspaceRoleEnum.values()[request.role()], request.expiresAt());
-        return call(auth, locale, actor -> service.invite(actor, command));
+        return workspaceWrites.inviteMember(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/revokeTenantInvitation")
