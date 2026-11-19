@@ -16,13 +16,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 10:48 ✾
  */
-public interface ToolOutcomeStore {
-
-    /**
-     * 有界扫描历史 UNKNOWN 工具调用，为尚未登记的原调用补建核对任务，并持久化扫描进度。
-     * 不重置已有任务的次数或时限；返回本批补建的任务数量。
-     */
-    Mono<Integer> recoverUnknownBatch();
+public interface ToolOutcomeStore extends ToolOutcomeRecoveryStore {
 
     /**
      * 有界检查需要人工关注的任务，记录去重后的提醒状态并发出运维提示。

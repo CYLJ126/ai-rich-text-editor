@@ -16,11 +16,14 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.util.function.Supplier;
+
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.DELAYS;
 import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.WINDOW;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
@@ -46,22 +49,24 @@ public final class R2dbcToolOutcomeRegistration {
         if (invocation.state() != Invocation.State.UNKNOWN || invocation.request().kind() != CapabilityDescriptor.Kind.TOOL) return Mono.empty();
         return Mono.defer(() -> {
             var storage = components.getIfAvailable();
-            return storage == null ? Mono.empty() : storage.register(invocation, attempt);
+            return storage == null ? Mono.empty() : storage.register(invocation, () -> Mono.just(attempt)).then();
         });
     }
 
-    private Mono<Void> register(Invocation invocation, Attempt attempt) {
+    Mono<Boolean> register(Invocation invocation, Supplier<Mono<Attempt>> originalAttempt) {
         var owner = ExecutionOwners.from(invocation.request().context());
         String execution = invocation.request().context().executionId();
-        require(execution.equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId())
-                && attempt.state() == Attempt.State.UNKNOWN, INVALID_STATE);
         return database.sql("SELECT invocation_key FROM arte_ai_tool_outcome_check WHERE invocation_key = :id FOR UPDATE")
                 .bind("id", key(execution)).mapValue(String.class).one().hasElement().flatMap(found -> {
-                    if (found) return Mono.empty();
-                    return preparation.frozenSnapshot(owner, invocation).flatMap(frozen ->
-                            (frozen.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? Mono.just(frozen)
-                                    : preparation.approvedSnapshot(owner, invocation).doOnNext(approved -> require(approved.equals(frozen), INVALID_STATE))))
-                            .flatMap(frozen -> insert(owner, attempt, frozen));
+                    if (found) return Mono.just(false);
+                    return Mono.defer(originalAttempt).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(attempt -> {
+                        require(execution.equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId())
+                                && attempt.state() == Attempt.State.UNKNOWN, INVALID_STATE);
+                        return preparation.frozenSnapshot(owner, invocation).flatMap(frozen ->
+                                        (frozen.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? Mono.just(frozen)
+                                                : preparation.approvedSnapshot(owner, invocation).doOnNext(approved -> require(approved.equals(frozen), INVALID_STATE))))
+                                .flatMap(frozen -> insert(owner, attempt, frozen)).thenReturn(true);
+                    });
                 });
     }
 

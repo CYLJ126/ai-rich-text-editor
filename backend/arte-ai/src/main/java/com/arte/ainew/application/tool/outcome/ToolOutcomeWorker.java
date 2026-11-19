@@ -4,6 +4,7 @@ import com.arte.ainew.config.NewAiToolOutcomeProperties;
 import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
 import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ainew.spi.persistence.ToolOutcomeStore;
+import com.arte.ainew.spi.persistence.ToolOutcomeRecoveryStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import reactor.core.Disposable;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ToolOutcomeWorker implements SmartLifecycle {
 
     private final ToolOutcomeStore store;
+    private final ToolOutcomeRecoveryStore recovery;
     private final ToolOutcomeQueryRegistry registry;
     private final NewAiToolOutcomeProperties properties;
     private final Scheduler io;
@@ -37,7 +39,13 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
     private Disposable loop;
 
     public ToolOutcomeWorker(ToolOutcomeStore store, ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties, Scheduler io, Clock clock, boolean automatic) {
+        this(store, store, registry, properties, io, clock, automatic);
+    }
+
+    public ToolOutcomeWorker(ToolOutcomeStore store, ToolOutcomeRecoveryStore recovery, ToolOutcomeQueryRegistry registry,
+                             NewAiToolOutcomeProperties properties, Scheduler io, Clock clock, boolean automatic) {
         this.store = store;
+        this.recovery = recovery;
         this.registry = registry;
         this.properties = properties;
         this.io = io;
@@ -48,7 +56,7 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
     public Mono<Integer> pollOnce() {
         return Mono.defer(() -> {
             if (!properties.enabled() || !polling.compareAndSet(false, true)) return Mono.just(0);
-            return store.recoverUnknownBatch().then(store.alertReviews()).then(store.claim(workerId, properties.batchSize())).flatMapMany(Flux::fromIterable).flatMap(claim -> process(claim).onErrorResume(error -> {
+            return recovery.recoverUnknownBatch().then(store.alertReviews()).then(store.claim(workerId, properties.batchSize())).flatMapMany(Flux::fromIterable).flatMap(claim -> process(claim).onErrorResume(error -> {
                         log.warn("AI_TOOL_OUTCOME work failed invocationId={} type={}", claim.work().invocationId(), error.getClass().getSimpleName());
                         return Mono.just(0);
                     }), properties.batchSize(), 1)

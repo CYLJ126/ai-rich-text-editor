@@ -133,6 +133,7 @@ import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
 import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
+import com.arte.app.platform.ai.R2dbcToolOutcomeRecoveryStore;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
@@ -3739,14 +3740,29 @@ class R2dbcMySqlIT {
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(uncertain ? 1L : 0L, countOrganizationRows("arte_ai_tool_outcome_check", "invocation_key", invocationKey));
             if (uncertain) {
-                var job = db.sql("""
+                var readJob = db.sql("""
                         SELECT state, attempt_id, created_at, valid_until FROM arte_ai_tool_outcome_check WHERE invocation_key = :id
-                        """).bind("id", invocationKey).fetch().one().block(DEADLINE);
+                        """).bind("id", invocationKey).fetch().one();
+                var job = readJob.block(DEADLINE);
                 assertEquals("NEEDS_REVIEW", job.get("state"));
                 assertEquals(attemptId, job.get("attempt_id"));
                 assertEquals(recovered.updatedAt().toEpochMilli(), ((Number) job.get("created_at")).longValue());
                 assertEquals(recovered.updatedAt().plus(com.arte.ainew.pojo.tool.ToolOutcomeCheck.WINDOW).toEpochMilli(),
                         ((Number) job.get("valid_until")).longValue());
+                var backfill = new R2dbcToolOutcomeRecoveryStore(db, transactions, codec, budgets, reviewStorage);
+                assertEquals("rollback outcome scan", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                        db.sql("DELETE FROM arte_ai_tool_outcome_check WHERE invocation_key = :id").bind("id", invocationKey).then()
+                                .then(db.sql("""
+                                        INSERT INTO arte_ai_tool_outcome_scan (scan_key, after_key, completed) VALUES ('v1', :after, FALSE)
+                                        ON DUPLICATE KEY UPDATE after_key = :after, completed = FALSE
+                                        """).bind("after", invocationKey.substring(0, 63)).then())
+                                .then(backfill.recoverUnknownBatch()).doOnNext(count -> assertEquals(1, count))
+                                .then(readJob.single().doOnNext(restored -> assertEquals(job, restored)))
+                                .then(db.sql("SELECT after_key FROM arte_ai_tool_outcome_scan WHERE scan_key = 'v1'").mapValue(String.class).one()
+                                        .single().doOnNext(cursor -> assertTrue(cursor.compareTo(invocationKey) >= 0)))
+                                .then(backfill.recoverUnknownBatch()).doOnNext(count -> assertEquals(0, count))
+                                .then(Mono.error(new IllegalStateException("rollback outcome scan")))).block(FIXTURE_DEADLINE)).getMessage());
+                assertEquals(job, readJob.block(DEADLINE));
             }
             assertEquals(1, wakeups.get());
         } finally {

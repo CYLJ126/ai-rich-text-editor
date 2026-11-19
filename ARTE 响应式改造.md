@@ -1487,12 +1487,14 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   3 项 `arte_verify` 用例覆盖到期处理、重复扫描、整笔回滚、审批查询和取消撤权，85 项审批、执行及宿主权限回归通过。
 - 工具审批详情、工作流重放及派发准备读取固定工具快照时改用 R2DBC，复核快照摘要、归属和原调用记录。
   `arte_verify` 用例新增跨归属及固定绑定投影损坏检查，随本轮全量数据库用例通过。
+- 工具 UNKNOWN 历史补建改用 R2DBC 扫描原恢复游标，与正常终态复用同一核对登记。补建与游标推进同事务，保留原 Attempt、查询次数及有效窗。
+  `arte_verify` 在工具常规终态和恢复终态的两项 UNKNOWN 用例中复验缺失工作项补建、重复扫描和游标回滚。
 
 #### R4 门禁复验
 
 2026-11-20 在 `arte_verify` 配合隔离 Redis 复跑 `R2dbcMySqlIT`，79 项全部通过，无跳过。包边界、AI 受理及资料、
-聊天命令、会话、取消、工具工作流、审批和宿主权限的 228 项回归通过。该组合验收包括新旧存储互读，仍需用清除 JDBC 后的产物完成 R4 出口验收。
-启动包装配复验启用了模型发布、助手、工具审批和文章 AI 资料，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。
+聊天命令、会话、取消、工具工作流、审批、核对迁移及宿主权限的 229 项回归通过。该组合验收包括新旧存储互读，仍需用清除 JDBC 后的产物完成 R4 出口验收。
+启动包装配复验启用了模型发布、助手、工具审批、核对及文章 AI 资料，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。
 
 | 门禁 | 结果 | 实际证据与剩余项 |
 | --- | --- | --- |
@@ -1503,9 +1505,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 保留 JDBC 池与事务桥的直接依赖如下。
 
-- 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作、
-  工具 Run 的受理、子调用和控制仍由
-  `NewAiAdmissionConfiguration` 等装配 JDBC 或 MyBatis。工具受理、审批决定、核对工作项执行及处置仍有 JDBC 路径。
+- 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作，
+  以及工具 Run 的受理、子调用和控制仍使用 JDBC 或 MyBatis。文章 AI 动作受理须在同一事务复核文章权限、草稿版本与画布工作租约。
+- 工具受理、审批决定仍依赖当前绑定和发布治理的锁读。核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
   目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。
