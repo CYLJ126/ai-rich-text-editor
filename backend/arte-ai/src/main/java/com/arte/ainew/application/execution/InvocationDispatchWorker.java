@@ -10,7 +10,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.spi.persistence.DispatchSchedulingStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.diagnostics.OperationObservation;
 import com.arte.core.diagnostics.RequestObservation;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
@@ -42,7 +42,7 @@ import java.util.function.Supplier;
 public final class InvocationDispatchWorker implements SmartLifecycle {
 
     private final ExecutionOutboxStore executionOutboxStore;
-    private final ExecutionStore executionStore;
+    private final ExecutionLookupStore executionStore;
     private final InvocationCoordinator invocationCoordinator;
     private final NewAiExecutionProperties newAiExecutionProperties;
     private final Scheduler scheduler;
@@ -56,19 +56,19 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
     private volatile Run current;
     private volatile boolean running;
 
-    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionStore executionStore,
+    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionLookupStore executionStore,
                                     InvocationCoordinator invocationCoordinator, NewAiExecutionProperties newAiExecutionProperties, Scheduler scheduler) {
         this(executionOutboxStore, executionStore, invocationCoordinator, newAiExecutionProperties, scheduler, new LocalDispatchNotifier());
     }
 
-    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionStore executionStore,
+    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionLookupStore executionStore,
                                     InvocationCoordinator invocationCoordinator, NewAiExecutionProperties newAiExecutionProperties,
                                     Scheduler scheduler, LocalDispatchNotifier notifier) {
         this(executionOutboxStore, executionStore, invocationCoordinator, newAiExecutionProperties, scheduler, notifier,
                 NewAiSchedulingProperties.disabled(), () -> null);
     }
 
-    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionStore executionStore,
+    public InvocationDispatchWorker(ExecutionOutboxStore executionOutboxStore, ExecutionLookupStore executionStore,
                                     InvocationCoordinator invocationCoordinator, NewAiExecutionProperties newAiExecutionProperties, Scheduler scheduler,
                                     LocalDispatchNotifier notifier, NewAiSchedulingProperties scheduling, Supplier<String> nodeManifest) {
         this.scheduling = scheduling;

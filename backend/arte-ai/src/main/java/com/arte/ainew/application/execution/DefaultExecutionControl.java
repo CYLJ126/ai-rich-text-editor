@@ -9,7 +9,7 @@ import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.execution.ControlReceipt;
 import com.arte.ainew.pojo.execution.ExecutionControlRequest;
 import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
 
@@ -22,10 +22,10 @@ import reactor.core.publisher.Mono;
 public final class DefaultExecutionControl implements ExecutionControl {
 
     private final AdmissionAuthorization admissionAuthorization;
-    private final ExecutionStore executionStore;
+    private final ExecutionLookupStore executionStore;
     private final InvocationCoordinator invocationCoordinator;
 
-    public DefaultExecutionControl(AdmissionAuthorization admissionAuthorization, ExecutionStore executionStore, InvocationCoordinator invocationCoordinator) {
+    public DefaultExecutionControl(AdmissionAuthorization admissionAuthorization, ExecutionLookupStore executionStore, InvocationCoordinator invocationCoordinator) {
         this.admissionAuthorization = admissionAuthorization;
         this.executionStore = executionStore;
         this.invocationCoordinator = invocationCoordinator;

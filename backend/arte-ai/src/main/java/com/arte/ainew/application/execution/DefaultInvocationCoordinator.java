@@ -8,7 +8,7 @@ import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
 
@@ -26,7 +26,7 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
 
     private final AdmissionInvocationCoordinator admissionInvocationCoordinator;
     private final GenerationDispatcher generationDispatcher;
-    private final ExecutionStore executionStore;
+    private final ExecutionLookupStore executionStore;
     private final ToolDispatcher toolDispatcher;
 
     /**
@@ -34,7 +34,7 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
      * 未装配的种类拒绝派发，不改写其受理记录或伪造终态。
      */
     public DefaultInvocationCoordinator(AdmissionInvocationCoordinator admission, GenerationDispatcher generation,
-                                        ExecutionStore executionStore, ToolDispatcher toolDispatcher) {
+                                        ExecutionLookupStore executionStore, ToolDispatcher toolDispatcher) {
         this.admissionInvocationCoordinator = Objects.requireNonNull(admission);
         this.generationDispatcher = generation;
         this.executionStore = Objects.requireNonNull(executionStore);

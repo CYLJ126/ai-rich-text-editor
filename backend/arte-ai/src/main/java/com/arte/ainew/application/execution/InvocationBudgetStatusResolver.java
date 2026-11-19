@@ -5,7 +5,7 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
 
@@ -17,10 +17,10 @@ import reactor.core.publisher.Mono;
  */
 public final class InvocationBudgetStatusResolver {
 
-    private final ExecutionStore executionStore;
+    private final ExecutionLookupStore executionStore;
     private final BudgetService budgetService;
 
-    public InvocationBudgetStatusResolver(ExecutionStore executionStore, BudgetService budgetService) {
+    public InvocationBudgetStatusResolver(ExecutionLookupStore executionStore, BudgetService budgetService) {
         this.executionStore = executionStore;
         this.budgetService = budgetService;
     }

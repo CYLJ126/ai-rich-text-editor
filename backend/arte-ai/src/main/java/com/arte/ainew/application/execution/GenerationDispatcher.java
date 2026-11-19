@@ -262,7 +262,7 @@ public final class GenerationDispatcher {
                                                         return java.util.Optional.of(root.tools());
                                                     });
                                         }
-                                            return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, executionStore, admissionAuthorization)
+                                            return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
                                                     .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
                                                     .then(tools.flatMap(set -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
                                                 admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, set.orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
@@ -573,7 +573,7 @@ public final class GenerationDispatcher {
             var signals = Flux.defer(() -> {
                         timing.mark("GATEWAY_SUBSCRIBED");
                         Flux<GenerationSignal> output = com.arte.ainew.application.context.ChatLineageAccess
-                                .requireTools(prepared.snapshot().lineage(), prepared.request().context(), executionStore, admissionAuthorization)
+                                .requireTools(prepared.snapshot().lineage(), prepared.request().context(), lookups, admissionAuthorization)
                                 .then(admissionAuthorization.resourceContexts()
                                         .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context()))
                                 .thenMany(Flux.defer(() -> prepared.tools() == null

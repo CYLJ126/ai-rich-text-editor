@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
@@ -26,6 +27,7 @@ import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -1717,6 +1719,66 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE id_key = :id").bind("id", attemptKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .block(DEADLINE);
+        }
+    }
+
+    @Test
+    void eventReadChecksInheritedToolEvidenceThroughIndependentSnapshotStore() {
+        var codec = new JacksonExecutionRecordCodec();
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var payloads = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
+        var auth = org.mockito.Mockito.mock(AdmissionAuthorization.class);
+        var props = newAiExecutionProperties();
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec,
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, props), budgets, props);
+        var events = new R2dbcExecutionEventStore(db, transactions, codec, budgets, attempts);
+        var service = new DefaultExecutionEventService(auth, reads, events, results, null, Clock.systemUTC(), null, null, null, reads, reads);
+        var owner = new ExecutionOwner(RUN + "-lineage-tenant", RUN + "-lineage-space", RUN + "-lineage-subject");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String modelId = RUN + "-lineage-model";
+        String runId = RUN + "-lineage-run";
+        String childId = RUN + "-lineage-tool";
+        var principal = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        var authority = new ExecutionAuthorization(principal, owner.tenantId(), owner.workspaceId(), Set.of("ai:read"), RUN);
+        Instant now = Instant.now();
+        var model = new ExecutionContext(modelId, RUN, authority, now.plusSeconds(600), null, null, RUN, modelId);
+        var child = new ExecutionContext(childId, RUN, authority, model.deadline(), runId, null, RUN, childId);
+        var cap = new DefinitionRef("capability", RUN, "1");
+        var binding = new DefinitionRef("binding", RUN, "1");
+        var options = new ExecutionOptions(model.deadline(), 1, 4096, 0, 0);
+        var childResult = new ResultRef(CanonicalJson.key(childId), "tool-result", 1, "1".repeat(64), false);
+        var lineage = new ChatLineage(List.of(), 0, false, List.of(new ChatLineage.ToolOutcome(runId, childId, childResult)));
+        var messages = List.of(new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("tool evidence")), List.of(), null));
+        var snapshot = new ContextSnapshot(RUN + "-lineage-input", null, binding, messages, List.of(), new ContextBudget(4096, 1024, 128, 0),
+                10, true, TextInputs.TOKENIZER, List.of(), "1".repeat(64), now, model.deadline(), null, List.of(), lineage);
+        var source = new Invocation(new InvocationRequest<>(cap, binding, CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())), options, child),
+                "2".repeat(64), null, null, null, Invocation.State.SUCCEEDED, 1, RUN + "-lineage-attempt", childResult, null, now, now);
+        var derived = new Invocation(new InvocationRequest<>(cap, binding, CapabilityDescriptor.Kind.GENERATION,
+                new GenerationRequest(messages, new GenerationOptions(128, null, null, List.of()), List.of(), new GenerationRequest.TextOutput()),
+                options.withInheritedToolEvidence(true), model), "3".repeat(64), null, snapshot.snapshotId(), null,
+                Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+        String snapshotKey = CanonicalJson.key(ownerKey, snapshot.snapshotId());
+        var keys = List.of(CanonicalJson.key(modelId), CanonicalJson.key(childId));
+        try {
+            assertEquals(StoreOutcome.Code.APPLIED, payloads.put(owner, snapshot).block(DEADLINE).code());
+            Flux.just(derived, source).concatMap(invocation -> db.sql("""
+                    INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                        next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, 0, 0, 0, 0, 0)
+                    """).bind("id", CanonicalJson.key(invocation.request().context().executionId()))
+                    .bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).then()).then().block(DEADLINE);
+            org.mockito.Mockito.when(auth.require(model, AdmissionAuthorization.READ)).thenReturn(Mono.just(model));
+            org.mockito.Mockito.when(auth.readInvocation(derived, model)).thenReturn(Mono.just(derived));
+            org.mockito.Mockito.when(auth.readInvocation(source, model)).thenReturn(Mono.just(source), Mono.error(new AccessDeniedException("tool access revoked")));
+            var cursor = new ExecutionEvent.Cursor(modelId, 0);
+            assertEquals(cursor, service.replay(cursor, 10, model).block(DEADLINE).value().next());
+            assertThrows(AccessDeniedException.class, () -> service.replay(cursor, 10, model).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", snapshotKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("context-payload", snapshotKey)).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key IN (:ids)").bind("ids", keys).then()).block(FIXTURE_DEADLINE);
         }
     }
 

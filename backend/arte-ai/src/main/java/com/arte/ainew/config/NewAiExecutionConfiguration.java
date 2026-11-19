@@ -89,17 +89,17 @@ public class NewAiExecutionConfiguration {
     @Bean("newAiInvocationCoordinator")
     InvocationCoordinator coordinator(ObjectProvider<GenerationDispatcher> dispatcher, ObjectProvider<ToolDispatcher> tools,
                                       AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                      MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                      MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, ExecutionLookupStore lookups,
                                       NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                       PublishedAiCatalog published, BudgetDefinitionProvider definitions) {
         var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, executions, payloads, executions, properties, clock, policies, guard, published, definitions);
-        return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), executions, tools.getIfAvailable());
+        return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable());
     }
 
     @Bean("newAiExecutionControl")
-    ExecutionControl control(AdmissionAuthorization authorization, MybatisExecutionPersistence executions, InvocationCoordinator coordinator) {
-        return new DefaultExecutionControl(authorization, executions, coordinator);
+    ExecutionControl control(AdmissionAuthorization authorization, ExecutionLookupStore lookups, InvocationCoordinator coordinator) {
+        return new DefaultExecutionControl(authorization, lookups, coordinator);
     }
 
     @Bean
@@ -108,18 +108,18 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiInvocationBudgetStatusResolver")
-    InvocationBudgetStatusResolver budgetStatus(MybatisExecutionPersistence executions, BudgetService budgets) {
-        return new InvocationBudgetStatusResolver(executions, budgets);
+    InvocationBudgetStatusResolver budgetStatus(ExecutionLookupStore lookups, BudgetService budgets) {
+        return new InvocationBudgetStatusResolver(lookups, budgets);
     }
 
     @Bean("newAiExecutionEventService")
-    ExecutionEventService events(AdmissionAuthorization authorization, MybatisExecutionPersistence executions,
+    ExecutionEventService events(AdmissionAuthorization authorization, ExecutionLookupStore lookups, ContextSnapshotReader snapshots,
                                  ExecutionEventStore events, ExecutionResultStore results, LocalExecutionEventNotifier notifier,
                                  @Qualifier("newAiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText,
                                  org.springframework.beans.factory.ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility,
                                  com.arte.ainew.spi.persistence.ExecutionReadStore reads) {
-        return new DefaultExecutionEventService(authorization, executions, events, results, notifier, clock,
-                budgetStatus, liveText, visibility.getIfAvailable(), reads);
+        return new DefaultExecutionEventService(authorization, lookups, events, results, notifier, clock,
+                budgetStatus, liveText, visibility.getIfAvailable(), reads, snapshots);
     }
 
     @Bean(name = "newAiWorkerScheduler", destroyMethod = "dispose")
@@ -155,12 +155,12 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiInvocationDispatchWorker")
-    InvocationDispatchWorker worker(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox, InvocationCoordinator coordinator,
+    InvocationDispatchWorker worker(ExecutionLookupStore lookups, ExecutionOutboxStore outbox, InvocationCoordinator coordinator,
                                     NewAiExecutionProperties properties, @Qualifier("newAiWorkerScheduler") Scheduler scheduler,
                                     LocalDispatchNotifier notifier,
                                     ObjectProvider<StaticToolDiscovery> discovery) {
         return new InvocationDispatchWorker(outbox,
-                executions, coordinator, properties, scheduler, notifier, properties.scheduling(), () -> {
+                lookups, coordinator, properties, scheduler, notifier, properties.scheduling(), () -> {
             var source = discovery.getIfAvailable();
             if (source == null) return null;
             var state = source.state();

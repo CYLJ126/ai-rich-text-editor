@@ -17,7 +17,8 @@ import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import lombok.extern.slf4j.Slf4j;
@@ -51,7 +52,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     /**
      * 已提交的调用状态存储，用于确认归属、读取结果引用及判断调用是否进入终态。
      */
-    private final ExecutionStore executionStore;
+    private final ExecutionLookupStore executionStore;
 
     /**
      * 已提交事件及保留边界的存储，按调用内排他游标读取有界页面，不依赖通知携带业务内容。
@@ -62,7 +63,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      * 结果内容存储，沿可信 ResultRef 检查归属、类型、版本及摘要后读取。
      */
     private final ExecutionResultStore executionResultStore;
-    private final com.arte.ainew.spi.persistence.ContextSnapshotStore contextSnapshots;
+    private final ContextSnapshotReader contextSnapshots;
 
     /**
      * 本节点的唤醒通道，可接收本地发布或 Redis 广播后的提示；为 null 时仅支持结果读取和分页重放。
@@ -97,32 +98,32 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     /**
      * 兼容只读取结果／重放的独立装配；实时订阅必须显式共享同一个通知器。
      */
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore,
                                         ExecutionEventStore executionEventStore, ExecutionResultStore executionResultStore) {
         this(authorization, executionStore, executionEventStore, executionResultStore, null, Clock.systemUTC());
     }
 
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore,
                                         ExecutionEventStore executionEventStore, ExecutionResultStore executionResultStore,
                                         LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock) {
         this(authorization, executionStore, executionEventStore, executionResultStore, localExecutionEventNotifier, clock,
                 executionStore instanceof BudgetService budgets ? new InvocationBudgetStatusResolver(executionStore, budgets) : null);
     }
 
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore,
                                         ExecutionEventStore executionEventStore, ExecutionResultStore executionResultStore,
                                         LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock, InvocationBudgetStatusResolver budgetStatus) {
         this(authorization, executionStore, executionEventStore, executionResultStore, localExecutionEventNotifier, clock, budgetStatus, null);
     }
 
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore,
                                         ExecutionEventStore executionEventStore, ExecutionResultStore executionResultStore,
                                         LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock, InvocationBudgetStatusResolver budgetStatus,
                                         LiveTextNotifier liveTextNotifier) {
         this(authorization, executionStore, executionEventStore, executionResultStore, localExecutionEventNotifier, clock, budgetStatus, liveTextNotifier, null);
     }
 
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore, ExecutionEventStore executionEventStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore, ExecutionEventStore executionEventStore,
                                         ExecutionResultStore executionResultStore, LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock,
                                         InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveTextNotifier,
                                         com.arte.ainew.spi.conversation.ConversationContentVisibility contentVisibility) {
@@ -131,10 +132,20 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                 executionStore instanceof ExecutionReadStore batch ? batch : null);
     }
 
-    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionStore executionStore, ExecutionEventStore executionEventStore,
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore, ExecutionEventStore executionEventStore,
                                         ExecutionResultStore executionResultStore, LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock,
                                         InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveTextNotifier,
                                         ConversationContentVisibility contentVisibility, ExecutionReadStore executionReadStore) {
+        this(authorization, executionStore, executionEventStore, executionResultStore, localExecutionEventNotifier, clock,
+                budgetStatus, liveTextNotifier, contentVisibility, executionReadStore,
+                executionResultStore instanceof ContextSnapshotReader snapshots ? snapshots : null);
+    }
+
+    public DefaultExecutionEventService(AdmissionAuthorization authorization, ExecutionLookupStore executionStore, ExecutionEventStore executionEventStore,
+                                        ExecutionResultStore executionResultStore, LocalExecutionEventNotifier localExecutionEventNotifier, Clock clock,
+                                        InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveTextNotifier,
+                                        ConversationContentVisibility contentVisibility, ExecutionReadStore executionReadStore,
+                                        ContextSnapshotReader contextSnapshots) {
         this.contentVisibility = contentVisibility;
         this.executionReadStore = executionReadStore;
         this.liveTextNotifier = liveTextNotifier;
@@ -145,7 +156,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         this.executionStore = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionResultStore = executionResultStore;
-        this.contextSnapshots = executionResultStore instanceof com.arte.ainew.spi.persistence.ContextSnapshotStore contexts ? contexts : null;
+        this.contextSnapshots = contextSnapshots;
     }
 
     @Override
@@ -197,7 +208,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             if (!checked.request().options().hasInheritedToolEvidence()) return Mono.just(checked);
             if (contextSnapshots == null || checked.contextSnapshotId() == null)
                 return Mono.error(new org.springframework.security.access.AccessDeniedException("Chat input evidence unavailable"));
-            return contextSnapshots.find(ExecutionOwners.from(current), checked.contextSnapshotId())
+            return contextSnapshots.findSnapshot(ExecutionOwners.from(current), checked.contextSnapshotId())
                     .filter(snapshot -> snapshot.lineage() != null && !snapshot.lineage().tools().isEmpty())
                     .switchIfEmpty(Mono.error(new org.springframework.security.access.AccessDeniedException("Chat input evidence unavailable")))
                     .flatMap(snapshot -> com.arte.ainew.application.context.ChatLineageAccess

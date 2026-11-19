@@ -11,7 +11,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.tool.ToolChatStep;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -37,7 +37,7 @@ public final class ChatLineageAccess {
     }
 
     public static Mono<RunEvidence> run(String id, ChatLineage prior, List<SourceRef> initialSources,
-                                        ExecutionContext current, ToolChatRunStore runs, ExecutionStore executions,
+                                        ExecutionContext current, ToolChatRunStore runs, ExecutionLookupStore executions,
                                         ExecutionResultStore results, AdmissionAuthorization authorization) {
         ExecutionOwner owner = ExecutionOwners.from(current);
         return runs.steps(owner, id).flatMapMany(Flux::fromIterable).filter(step -> step.input() instanceof ToolChatStep.Tool)
@@ -65,7 +65,7 @@ public final class ChatLineageAccess {
     private record FixedTool(ChatLineage.ToolOutcome reference, List<SourceRef> sources, boolean unresolvedArtifacts) {
     }
 
-    public static Mono<Void> requireTools(ChatLineage lineage, ExecutionContext context, ExecutionStore executions,
+    public static Mono<Void> requireTools(ChatLineage lineage, ExecutionContext context, ExecutionLookupStore executions,
                                           AdmissionAuthorization authorization) {
         if (lineage == null) return Mono.empty();
         return Flux.fromIterable(lineage.tools()).concatMap(tool -> executions.find(ExecutionOwners.from(context), tool.invocationId())
