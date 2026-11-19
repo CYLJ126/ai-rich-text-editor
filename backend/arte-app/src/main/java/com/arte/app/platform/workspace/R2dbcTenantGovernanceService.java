@@ -4,9 +4,12 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
+import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -42,18 +45,21 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
+
 /**
- * 使用一个 R2DBC 事务完成组织创建、锁定授权、审计、发件箱和幂等回执。
+ * 使用 R2DBC 处理组织创建与租户更新，同一事务内复核权限、保存审计、Outbox 和幂等回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:06 ✾
  */
 @Component
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
-public final class R2dbcTenantCreationService {
-    private static final String PERMISSION = "EnvironmentTenants:create";
+public final class R2dbcTenantGovernanceService {
+    private static final String CREATE_PERMISSION = "EnvironmentTenants:create";
     private static final String CREATE = "tenant:organization:create";
     private static final String CREATED = "tenant:organization:created";
+    private static final String UPDATE = "tenant:update";
     private static final String VIEW_SCHEMA = "tenant:view:v1";
     private static final CommandScope GLOBAL = new CommandScope(null, null);
 
@@ -61,6 +67,7 @@ public final class R2dbcTenantCreationService {
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
+    private final R2dbcWorkspaceAccessStore access;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
@@ -69,7 +76,7 @@ public final class R2dbcTenantCreationService {
     private final OrganizationTenantPolicyTemplate template;
 
     @Autowired
-    public R2dbcTenantCreationService(DatabaseClient database, PublicTransactionRunner transactions,
+    public R2dbcTenantGovernanceService(DatabaseClient database, PublicTransactionRunner transactions,
                                       R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                       PublicOutboxStore outbox, PlatformJson json, PlatformIdGenerator ids,
                                       @Qualifier("platformWorkspaceClock") Clock clock, TenantGovernanceProperties governance) {
@@ -77,7 +84,7 @@ public final class R2dbcTenantCreationService {
                 governance.organizationCreationEnabled(), PlatformWorkspaceConfiguration.organizationTemplate(governance, json));
     }
 
-    public R2dbcTenantCreationService(DatabaseClient database, PublicTransactionRunner transactions,
+    public R2dbcTenantGovernanceService(DatabaseClient database, PublicTransactionRunner transactions,
                                       R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                       PublicOutboxStore outbox, PlatformJson json, PlatformIdGenerator ids, Clock clock,
                                       boolean enabled, OrganizationTenantPolicyTemplate template) {
@@ -85,6 +92,7 @@ public final class R2dbcTenantCreationService {
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
+        this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.json = json;
         this.ids = ids;
@@ -97,7 +105,7 @@ public final class R2dbcTenantCreationService {
         var actor = identities.requireCurrentActor(authentication);
         return transactions.required(() -> actor.flatMap(current -> {
             if (template == null) return Mono.just(new CreationOptions(false, false, "CAPABILITY_NOT_ENABLED"));
-            return permitted(current.accountName()).map(allowed ->
+            return permittedToCreate(current.accountName()).map(allowed ->
                     new CreationOptions(true, allowed, allowed ? "ALLOWED" : "ACCESS_DENIED"));
         }));
     }
@@ -115,6 +123,77 @@ public final class R2dbcTenantCreationService {
                         return requirePermission(current.accountName()).then(Mono.defer(() -> insert(command, identity, digest)));
                     }));
         }));
+    }
+
+    public Mono<CommandReceipt<TenantView>> update(Authentication authentication, TenantCommands.UpdateTenant command) {
+        var actor = identities.requireCurrentActor(authentication);
+        String tenantId = command.tenantId();
+        var scope = new CommandScope(tenantId, null);
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(command.expectedTenantVersion()), command.name()));
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, UPDATE, command.meta().operationKey());
+            return access.lockTenant(tenantId).flatMap(tenant -> access.lockTenantMember(tenantId, principal.subjectId()).singleOptional()
+                    .flatMap(member -> {
+                        var authorized = access.tenantSnapshot(principal, tenantId, tenant, member)
+                                .flatMap(snapshot -> requireUpdate(current.accountName(), snapshot));
+                        return receipts.findCurrent(identity)
+                                .flatMap(saved -> replayUpdate(saved, command, digest, authorized))
+                                .switchIfEmpty(Mono.defer(() -> authorized.flatMap(snapshot -> update(command, identity, digest, snapshot))));
+                    }));
+        }));
+    }
+
+    private Mono<CommandReceipt<TenantView>> replayUpdate(StoredCommandReceipt stored, TenantCommands.UpdateTenant command,
+                                                           String digest, Mono<TenantSnapshot> authorized) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, command.meta().traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!VIEW_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof TenantView view) || !command.tenantId().equals(view.id())
+                || receipt.resultVersion() != view.version()) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return authorized.thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                view, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<TenantView>> update(TenantCommands.UpdateTenant command, CommandIdentity identity, String digest,
+                                                    TenantSnapshot snapshot) {
+        var tenant = snapshot.tenant();
+        if (tenant.version() != command.expectedTenantVersion()) {
+            return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        }
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        long version = Math.incrementExact(tenant.version());
+        return database.sql("""
+                        UPDATE arte_platform_tenant SET name = :name, version = :version, updated_at = :time
+                        WHERE id = :id AND version = :expected
+                        """).bind("id", tenant.id()).bind("name", command.name()).bind("version", version)
+                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, tenant.updatedAt())))
+                .bind("expected", tenant.version()).fetch().rowsUpdated().filter(changed -> changed == 1)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .then(effects.append(identity.actorSubjectId(), identity.scope(), "tenant:updated", operation, version,
+                        Map.of("previousTenantVersion", Long.toString(tenant.version()))))
+                .then(Mono.defer(() -> saveReceipt(identity, digest, operation, accepted,
+                        new TenantView(tenant.id(), command.name(), tenant.type(), tenant.state(), snapshot.member().role(), version),
+                        command.meta().traceId())));
+    }
+
+    private Mono<TenantSnapshot> requireUpdate(String accountName, TenantSnapshot snapshot) {
+        if (DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot) != AccessReasonEnum.ALLOWED) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "authorization-check"));
+        }
+        return permitted(accountName, PlatformWorkspaceConfiguration.UPDATE_TENANT_PERMISSION)
+                .onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
+                    var denied = new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "authorization-check");
+                    denied.initCause(failure);
+                    return denied;
+                }).filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "authorization-check")))
+                .thenReturn(snapshot);
     }
 
     private Mono<CommandReceipt<TenantView>> replay(StoredCommandReceipt stored, String digest, String accountName, String traceId) {
@@ -206,28 +285,34 @@ public final class R2dbcTenantCreationService {
         return insertOne(tenantInsert).then(insertOne(memberInsert)).then(insertOne(policyInsert))
                 .then(effects.append(subject, new CommandScope(tenant, null), CREATED, operation, 0,
                         Map.of("organizationTemplateVersion", Long.toString(template.version()))))
-                .then(Mono.defer(() -> {
-                    var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
-                            new TenantView(tenant, command.name(), TenantTypeEnum.ORGANIZATION, TenantStateEnum.ACTIVE,
-                                    TenantRoleEnum.OWNER, 0), 0, accepted, PlatformTimes.notBefore(clock, accepted));
-                    return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, VIEW_SCHEMA, receipt, 0))
-                            .filter(Boolean::booleanValue)
-                            .switchIfEmpty(Mono.error(() ->
-                                    new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, command.meta().traceId())))
-                            .thenReturn(receipt);
-                }));
+                .then(Mono.defer(() -> saveReceipt(identity, digest, operation, accepted,
+                        new TenantView(tenant, command.name(), TenantTypeEnum.ORGANIZATION, TenantStateEnum.ACTIVE, TenantRoleEnum.OWNER, 0),
+                        command.meta().traceId())));
+    }
+
+    private Mono<CommandReceipt<TenantView>> saveReceipt(CommandIdentity identity, String digest, String operation, Instant accepted,
+                                                         TenantView view, String traceId) {
+        var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                view, view.version(), accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, VIEW_SCHEMA, receipt, 0))
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, traceId)))
+                .thenReturn(receipt);
     }
 
     private Mono<Void> requirePermission(String accountName) {
-        return permitted(accountName).filter(Boolean::booleanValue)
+        return permittedToCreate(accountName).filter(Boolean::booleanValue)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED))).then();
     }
 
-    private Mono<Boolean> permitted(String accountName) {
-        if (!enabled) return Mono.just(false);
+    private Mono<Boolean> permittedToCreate(String accountName) {
+        return enabled ? permitted(accountName, CREATE_PERMISSION) : Mono.just(false);
+    }
+
+    private Mono<Boolean> permitted(String accountName, String permission) {
         return relations(accountName, "user_to_operation").flatMap(direct ->
                 relations(accountName, "user_to_role").flatMap(roles -> {
-                    if (roles.isEmpty()) return Mono.just(direct.contains(PERMISSION));
+                    if (roles.isEmpty()) return Mono.just(direct.contains(permission));
                     return database.sql("""
                                     SELECT role_code, status FROM arte_rbac_role
                                     WHERE role_code IN (:roles) ORDER BY role_code FOR UPDATE
@@ -235,9 +320,9 @@ public final class R2dbcTenantCreationService {
                             .bind("roles", roles)
                             .map((row, metadata) -> Map.entry(row.get("role_code", String.class), row.get("status", String.class)))
                             .all().filter(role -> "1".equals(role.getValue())).map(Map.Entry::getKey).collectList()
-                            .flatMap(activeRoles -> activeRoles.isEmpty() ? Mono.just(direct.contains(PERMISSION))
-                                    : inherited(activeRoles).map(inherited -> direct.contains(PERMISSION)
-                                            || inherited.contains(PERMISSION)));
+                            .flatMap(activeRoles -> activeRoles.isEmpty() ? Mono.just(direct.contains(permission))
+                                    : inherited(activeRoles).map(inherited -> direct.contains(permission)
+                                            || inherited.contains(permission)));
                 }));
     }
 

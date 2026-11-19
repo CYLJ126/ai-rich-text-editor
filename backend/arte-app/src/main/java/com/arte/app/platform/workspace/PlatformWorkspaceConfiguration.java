@@ -41,7 +41,7 @@ import java.time.Clock;
 @EnableConfigurationProperties({PlatformWorkspaceProperties.class, TenantGovernanceProperties.class})
 @org.springframework.context.annotation.Import(WorkspaceLifecycleConfiguration.class)
 public class PlatformWorkspaceConfiguration {
-    private static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
+    static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
     private static final String CREATE_ORGANIZATION_PERMISSION = "EnvironmentTenants:create";
 
     public PlatformWorkspaceConfiguration(Environment environment) {
@@ -287,9 +287,8 @@ public class PlatformWorkspaceConfiguration {
     @Bean
     ReactiveTenantQueries reactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                                 TenantQueryService tenants, TenantDirectoryBrowser browser,
-                                                @Qualifier("tenantGovernanceService") TenantGovernanceService governance,
-                                                R2dbcTenantCreationService creation) {
-        return new ReactiveTenantQueries(identities, executor, tenants, browser, governance, creation);
+                                                R2dbcTenantGovernanceService governance) {
+        return new ReactiveTenantQueries(identities, executor, tenants, browser, governance);
     }
 
     /**

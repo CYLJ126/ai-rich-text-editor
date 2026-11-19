@@ -8,7 +8,7 @@ import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
-import com.arte.app.platform.workspace.R2dbcTenantCreationService;
+import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
@@ -83,10 +83,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         }
 
         @Bean
-        R2dbcTenantCreationService tenantCreationFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+        R2dbcTenantGovernanceService tenantGovernanceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                          TenantQueryService queries,
                                                          @Qualifier("tenantGovernanceService") TenantGovernanceService governance) {
-            return PlatformServiceTestFactory.tenantCreationFixture(
+            return PlatformServiceTestFactory.tenantGovernanceFixture(
                     new PlatformAuthenticatedExecutor(identity, executor), queries, governance);
         }
     }

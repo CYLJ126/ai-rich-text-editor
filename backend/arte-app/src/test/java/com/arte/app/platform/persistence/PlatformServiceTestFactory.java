@@ -2,7 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.workspace.R2dbcTenantCreationService;
+import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
@@ -39,7 +39,7 @@ final class PlatformServiceTestFactory {
     private final WorkspaceCursorStore cursors;
 
     static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
-        return context.withBean(R2dbcTenantCreationService.class, () -> mock(R2dbcTenantCreationService.class))
+        return context.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
                 .withBean(R2dbcWorkspaceRenameService.class, () -> mock(R2dbcWorkspaceRenameService.class));
     }
 
@@ -50,14 +50,16 @@ final class PlatformServiceTestFactory {
         return renames;
     }
 
-    static R2dbcTenantCreationService tenantCreationFixture(PlatformAuthenticatedExecutor authenticated,
+    static R2dbcTenantGovernanceService tenantGovernanceFixture(PlatformAuthenticatedExecutor authenticated,
                                                            TenantQueryService queries, TenantGovernanceService governance) {
-        var creation = mock(R2dbcTenantCreationService.class);
-        when(creation.creationOptions(nullable(Authentication.class))).thenAnswer(call ->
+        var reactive = mock(R2dbcTenantGovernanceService.class);
+        when(reactive.creationOptions(nullable(Authentication.class))).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), queries::getCreationOptions));
-        when(creation.create(nullable(Authentication.class), any())).thenAnswer(call ->
+        when(reactive.create(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> governance.createOrganization(actor, call.getArgument(1))));
-        return creation;
+        when(reactive.update(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> governance.updateTenant(actor, call.getArgument(1))));
+        return reactive;
     }
 
     PlatformServiceTestFactory(DataSource source, JdbcTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {

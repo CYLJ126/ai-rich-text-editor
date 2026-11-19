@@ -3,6 +3,7 @@ package com.arte.app.platform.workspace;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
@@ -62,25 +63,24 @@ final class R2dbcWorkspaceAccessStore {
     }
 
     Mono<WorkspaceSnapshot> snapshot(Principal principal, Scope scope, LockedWorkspace facts) {
-        return Mono.defer(() -> {
-            var tenantMember = facts.tenantMember().orElseThrow(R2dbcWorkspaceAccessStore::missing);
-            return tenantPolicy(scope.tenantId()).singleOptional()
-                    .map(policy -> WorkspaceAccessSupport.validateTenantSnapshot(principal, scope.tenantId(), facts.tenant(),
-                            tenantMember, () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false))
-                    .flatMap(tenant -> {
-                        var member = facts.member().orElseThrow(R2dbcWorkspaceAccessStore::missing);
-                        return workspacePolicy(scope).singleOptional()
-                                .map(policy -> WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant, scope, facts.workspace(), member,
-                                        () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false, clock));
-                    });
-        }).onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
-            var denied = unavailable();
-            denied.initCause(failure);
-            return denied;
-        });
+        return tenantSnapshot(principal, scope.tenantId(), facts.tenant(), facts.tenantMember()).flatMap(tenant -> {
+            var member = facts.member().orElseThrow(R2dbcWorkspaceAccessStore::missing);
+            return workspacePolicy(scope).singleOptional()
+                    .map(policy -> WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant, scope, facts.workspace(), member,
+                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false, clock));
+        }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceAccessStore::unavailable);
     }
 
-    private Mono<Tenant> lockTenant(String tenantId) {
+    Mono<TenantSnapshot> tenantSnapshot(Principal principal, String tenantId, Tenant tenant, Optional<TenantMembership> member) {
+        return Mono.defer(() -> {
+            var currentMember = member.orElseThrow(R2dbcWorkspaceAccessStore::missing);
+            return tenantPolicy(tenantId).singleOptional()
+                    .map(policy -> WorkspaceAccessSupport.validateTenantSnapshot(principal, tenantId, tenant, currentMember,
+                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false));
+        }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceAccessStore::unavailable);
+    }
+
+    Mono<Tenant> lockTenant(String tenantId) {
         return database.sql("""
                         SELECT id, name, type, personal_subject_id, state, created_by, version, auth_epoch, created_at, updated_at
                         FROM arte_platform_tenant WHERE id = :tenant FOR UPDATE
@@ -109,7 +109,7 @@ final class R2dbcWorkspaceAccessStore {
                 .switchIfEmpty(Mono.error(R2dbcWorkspaceAccessStore::missing));
     }
 
-    private Mono<TenantMembership> lockTenantMember(String tenantId, String subject) {
+    Mono<TenantMembership> lockTenantMember(String tenantId, String subject) {
         return database.sql("""
                         SELECT id, tenant_id, subject_id, role, state, generation, version
                         FROM arte_platform_tenant_member WHERE tenant_id = :tenant AND subject_id = :subject FOR UPDATE
@@ -190,6 +190,12 @@ final class R2dbcWorkspaceAccessStore {
 
     private static PlatformException unavailable() {
         return new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "authorization-check");
+    }
+
+    private static PlatformException unavailable(Throwable failure) {
+        var denied = unavailable();
+        denied.initCause(failure);
+        return denied;
     }
 
     /**

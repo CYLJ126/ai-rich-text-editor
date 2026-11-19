@@ -31,7 +31,7 @@ import com.arte.app.platform.identity.PlatformIdentityProperties;
 import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.workspace.R2dbcTenantCreationService;
+import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
@@ -725,7 +725,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void organizationCreationLocksIdentityAndCommitsTenantAuditOutboxAndReceiptTogether() {
+    void tenantGovernanceLocksPermissionsAndCommitsTenantAuditOutboxAndReceiptTogether() {
         var source = context.getBean(DataSource.class);
         var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
         var legacy = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
@@ -738,7 +738,7 @@ class R2dbcMySqlIT {
         var template = new OrganizationTenantPolicyTemplate(7L,
                 new PolicyRules(Set.of(), Map.of(), false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()), false, 1, 1);
         PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
-        var service = new R2dbcTenantCreationService(db, transactions, identity, receipts, outbox, json, ids,
+        var service = new R2dbcTenantGovernanceService(db, transactions, identity, receipts, outbox, json, ids,
                 Clock.systemUTC(), true, template);
         var auth = authentication(actorCreatedAt, "EnvironmentTenants:create");
         var command = new TenantCommands.CreateOrganization(new CommandMeta(RUN + "-org", RUN), RUN + "-org");
@@ -780,7 +780,7 @@ class R2dbcMySqlIT {
                             .block(DEADLINE)).getCode());
 
             var failAtReceipt = new AtomicInteger();
-            var failing = new R2dbcTenantCreationService(db, transactions, identity, receipts, outbox, json,
+            var failing = new R2dbcTenantGovernanceService(db, transactions, identity, receipts, outbox, json,
                     () -> failAtReceipt.getAndIncrement() == 0 ? first.operationId() : ids.nextId(), Clock.systemUTC(), true, template);
             var rejected = new TenantCommands.CreateOrganization(new CommandMeta(RUN + "-rollback", RUN), RUN + "-rollback");
             assertThrows(IllegalStateException.class, () -> failing.create(auth, rejected).block(DEADLINE));
@@ -789,9 +789,47 @@ class R2dbcMySqlIT {
             assertEquals(1L, countOrganizationEvents(first.operationId()));
             assertEquals(1L, countOrganizationRows("arte_platform_command", "actor_id", subject));
 
+            String tenant = first.value().id();
+            var update = new TenantCommands.UpdateTenant(new CommandMeta(RUN + "-update-tenant", RUN), tenant, 0, "updated tenant");
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.update(auth, update).block(DEADLINE)).getCode());
+            grant(ROLE, "role_to_operation", "EnvironmentTenants:update").block(DEADLINE);
+            var updates = Mono.zip(service.update(auth, update), service.update(auth, update)).block(DEADLINE);
+            assertNotNull(updates);
+            var updated = updates.getT1();
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(updated.delivery(), updates.getT2().delivery()));
+            assertEquals(updated.operationId(), updates.getT2().operationId());
+            assertEquals(updated.value(), updates.getT2().value());
+            assertEquals(1L, updated.resultVersion());
+            var conflict = new TenantCommands.UpdateTenant(update.meta(), tenant, 0, "different name");
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.update(auth, conflict).block(DEADLINE)).getCode());
+            var stale = new TenantCommands.UpdateTenant(new CommandMeta(RUN + "-stale-tenant", RUN), tenant, 0, "stale");
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.update(auth, stale).block(DEADLINE)).getCode());
+
+            var rollback = new TenantCommands.UpdateTenant(new CommandMeta(RUN + "-rollback-tenant-update", RUN), tenant, 1, "rolled back");
+            failAtReceipt.set(0);
+            assertThrows(IllegalStateException.class, () -> failing.update(auth, rollback).block(DEADLINE));
+            var tenantRow = db.sql("SELECT name, version, auth_epoch FROM arte_platform_tenant WHERE id = :tenant")
+                    .bind("tenant", tenant).fetch().one().block(DEADLINE);
+            assertNotNull(tenantRow);
+            assertEquals("updated tenant", tenantRow.get("name"));
+            assertEquals(1L, tenantRow.get("version"));
+            assertEquals(0L, tenantRow.get("auth_epoch"));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'tenant:updated'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", tenant).mapValue(Long.class).one().block(DEADLINE));
+
             db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.update(auth, update).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                             SELECT subject_id FROM arte_platform_principal_identity

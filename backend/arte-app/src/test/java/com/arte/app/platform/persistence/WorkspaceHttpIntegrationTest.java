@@ -84,10 +84,10 @@ class WorkspaceHttpIntegrationTest {
         var accessProxy = new AspectJProxyFactory(new WorkspaceAccessController(operations));
         accessProxy.setProxyTargetClass(true);
         accessProxy.addAspect(new WebAspect());
-        var creation = PlatformServiceTestFactory.tenantCreationFixture(authenticated, services.tenantQueries(), services.tenantGovernance());
+        var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, services.tenantQueries(), services.tenantGovernance());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
                 new ReactiveTenantQueries(identities, executor, services.tenantQueries(),
-                        new TenantDirectoryBrowser(services.tenantQueries(), cursors, executor), services.tenantGovernance(), creation)));
+                        new TenantDirectoryBrowser(services.tenantQueries(), cursors, executor), creation)));
         tenantProxy.setProxyTargetClass(true);
         tenantProxy.addAspect(new WebAspect());
         validator = new LocalValidatorFactoryBean();
