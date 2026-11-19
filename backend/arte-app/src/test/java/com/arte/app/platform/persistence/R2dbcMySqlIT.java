@@ -32,6 +32,7 @@ import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.entry.ChatCommands;
@@ -103,6 +104,7 @@ import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
 import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
+import com.arte.app.platform.ai.R2dbcConversationStateStore;
 import com.arte.app.platform.ai.R2dbcInvocationControlStore;
 import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
@@ -1847,8 +1849,10 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var dispatch = new LocalDispatchNotifier();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
         var store = new R2dbcGenerationAdmissionStore(db, transactions, codec, new R2dbcContextSnapshotStore(db, transactions, codec),
-                budget, new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties()), dispatch, true);
+                budget, outbox, dispatch, true);
+        var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-admit-tenant", RUN + "-admit-space", RUN + "-admit-user");
@@ -1885,8 +1889,29 @@ class R2dbcMySqlIT {
         String commandKey = CanonicalJson.key(execution, "chat-command");
         var commits = new java.util.concurrent.atomic.AtomicInteger();
         var subscriber = dispatch.commits().subscribe(ignored -> commits.incrementAndGet());
+        String createOperation = execution + "-create";
+        String createDigest = "3".repeat(64);
         try {
-            if (chat) legacy.createConversation(conversation).block(DEADLINE);
+            if (chat) {
+                if (registered) {
+                    assertEquals("rollback conversation creation", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                            states.createConversationOnce(conversation, createOperation, createDigest)
+                                    .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                                    .then(Mono.error(new IllegalStateException("rollback conversation creation")))).block(DEADLINE)).getMessage());
+                    assertNull(states.linkedCreation(owner, createOperation, createDigest).block(DEADLINE));
+                    assertNull(states.findConversation(owner, conversation.conversationId()).block(DEADLINE));
+                    assertEquals(0L, countOrganizationRows("arte_ai_conversation_metadata", "id_key", conversationKey));
+                    assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).code());
+                    assertEquals(StoreOutcome.Code.REPLAYED, legacy.linkedCreation(owner, createOperation, createDigest).block(DEADLINE).code());
+                    assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, states.createConversationOnce(conversation, createOperation,
+                            "4".repeat(64)).block(DEADLINE).code());
+                } else {
+                    assertEquals(StoreOutcome.Code.APPLIED, legacy.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).code());
+                }
+                assertEquals(conversation, states.linkedCreation(owner, createOperation, createDigest).block(DEADLINE).value());
+                assertEquals(1L, states.nextTurnSequence(owner, conversation.conversationId()).block(DEADLINE));
+                assertNull(states.conversationExecutionState(owner, conversation.conversationId()).block(DEADLINE).activeExecution());
+            }
             if (registered) {
                 var registration = new ChatCommands.Registered(conversation.conversationId(), AcceptedExecution.Kind.INVOCATION, null,
                         candidate.requestDigest(), execution, turn.turnId(), actor.idempotencyKey(), actor.releaseRef(), actor.deadline());
@@ -1931,7 +1956,18 @@ class R2dbcMySqlIT {
                 var updated = legacy.findConversation(owner, conversation.conversationId()).block(DEADLINE);
                 assertEquals("atomic input", updated.title());
                 assertEquals(1L, updated.version());
-                assertEquals(turn, legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertEquals(updated, states.findConversation(owner, conversation.conversationId()).block(DEADLINE));
+                assertEquals(updated, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).value());
+                assertEquals(List.of(updated), states.listConversations(owner, 1, 10).block(DEADLINE).records());
+                assertEquals(turn, states.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertEquals(List.of(turn), states.listTurns(owner, conversation.conversationId(), 1, 1, 10).block(DEADLINE).value().records());
+                assertEquals(StoreOutcome.Code.VERSION_CONFLICT, states.listTurns(owner, conversation.conversationId(), 0, 1, 10).block(DEADLINE).code());
+                assertEquals(2L, states.nextTurnSequence(owner, conversation.conversationId()).block(DEADLINE));
+                assertEquals(new ConversationExecutionState.ActiveExecution(ConversationExecutionState.Kind.INVOCATION, execution),
+                        states.conversationExecutionState(owner, conversation.conversationId()).block(DEADLINE).activeExecution());
+                var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
+                assertNull(states.findTurn(other, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertNull(states.conversationExecutionState(other, conversation.conversationId()).block(DEADLINE));
                 assertEquals(invocationKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id AND active_kind = 'INVOCATION'")
                         .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
                 assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
@@ -1957,11 +1993,12 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_message_fact WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:keys)").bind("keys", List.of(
                             CanonicalJson.key("acceptance", scope, CanonicalJson.key(actor.idempotencyKey())),
                             CanonicalJson.key("invocation-id", execution), CanonicalJson.key("context-payload", snapshotKey),
-                            CanonicalJson.key("turn-id", turn.turnId()), CanonicalJson.key("conversation-id", conversation.conversationId()))).then())
+                            CanonicalJson.key("turn-id", turn.turnId()), CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(createOperation)))).then())
                     .block(FIXTURE_DEADLINE);
         }
     }

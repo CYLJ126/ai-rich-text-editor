@@ -28,6 +28,7 @@ import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.InvocationControlStore;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
@@ -107,8 +108,8 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean
-    ConversationExecutionPolicy conversationExecutionPolicy(MybatisExecutionPersistence executions) {
-        return new ConversationExecutionPolicy(executions);
+    ConversationExecutionPolicy conversationExecutionPolicy(ConversationStateStore states) {
+        return new ConversationExecutionPolicy(states);
     }
 
     @Bean("newAiInvocationBudgetStatusResolver")

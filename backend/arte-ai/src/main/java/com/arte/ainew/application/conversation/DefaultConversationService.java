@@ -13,6 +13,7 @@ import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageParam;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -43,6 +44,7 @@ import java.util.UUID;
 public final class DefaultConversationService implements ConversationService {
 
     private final AdmissionCatalogStore admissionCatalogStore;
+    private ConversationStateStore states;
     private final AdmissionAuthorization authorization;
     private final Clock clock;
     private final ConversationArchiveReader archives;
@@ -61,9 +63,15 @@ public final class DefaultConversationService implements ConversationService {
                                       ConversationArchiveReader archives, com.arte.ainew.spi.assistant.AssistantContextAccess assistants) {
         this.assistants = assistants;
         this.admissionCatalogStore = admissionCatalogStore;
+        this.states = admissionCatalogStore;
         this.authorization = authorization;
         this.clock = clock;
         this.archives = archives;
+    }
+
+    public DefaultConversationService states(ConversationStateStore states) {
+        this.states = java.util.Objects.requireNonNull(states);
+        return this;
     }
 
     @Override
@@ -84,7 +92,7 @@ public final class DefaultConversationService implements ConversationService {
     @Override
     public Mono<Conversation> linkedCreation(String digest, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.linkedCreation(ExecutionOwners.from(current), current.idempotencyKey(), digest))
+                .flatMap(current -> states.linkedCreation(ExecutionOwners.from(current), current.idempotencyKey(), digest))
                 .map(receipt -> {
                     if (!receipt.successful()) throw AdmissionException.fromStoreRejection(receipt.code());
                     return receipt.value();
@@ -107,7 +115,7 @@ public final class DefaultConversationService implements ConversationService {
                     ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () ->
                     authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION), initialize)
                     : profile == null && selections.isEmpty()
-                    ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest)
+                    ? states.createConversationOnce(conversation, current.idempotencyKey(), digest)
                     : admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
                 if (profile != null) {
                     assistants.requireNewConversation(current, profile);
@@ -192,7 +200,7 @@ public final class DefaultConversationService implements ConversationService {
     public Mono<Conversation> find(String id, ExecutionContext context) {
         // 搜索的普通打开入口复用详情，归档资格不能只在 PIT 或消息定位路径校验。
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                        .flatMap(current -> admissionCatalogStore.findConversation(ExecutionOwners.from(current), id)
+                        .flatMap(current -> states.findConversation(ExecutionOwners.from(current), id)
                                 .flatMap(value -> (archives == null ? Mono.just(value)
                                         : archives.findArchivedConversationIds(ExecutionOwners.from(current), java.util.Set.of(id))
                                         .switchIfEmpty(Mono.error(new IllegalStateException("Archive qualification is unavailable")))
@@ -207,7 +215,7 @@ public final class DefaultConversationService implements ConversationService {
     public Mono<ConversationExecutionState> executionState(String id, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             ExecutionOwner owner = ExecutionOwners.from(current);
-            Mono<ConversationExecutionState> read = admissionCatalogStore.conversationExecutionState(owner, id);
+            Mono<ConversationExecutionState> read = states.conversationExecutionState(owner, id);
             if (archives == null) {
                 return read;
             }
@@ -221,7 +229,7 @@ public final class DefaultConversationService implements ConversationService {
     public Mono<ConversationPage<Conversation>> list(PageParam page, ExecutionContext context) {
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             Page<Conversation> pagination = MybatisPages.from(page);
-            return admissionCatalogStore.listConversations(ExecutionOwners.from(current), pagination.getCurrent(), pagination.getSize())
+            return states.listConversations(ExecutionOwners.from(current), pagination.getCurrent(), pagination.getSize())
                     .flatMap(result -> Flux.fromIterable(result.records()).concatMap(conversation ->
                                     authorization.resourceContexts().authorizeReferences(conversation.resources(), Purpose.REPLAY, current)
                                             .thenReturn(conversation)
@@ -236,7 +244,7 @@ public final class DefaultConversationService implements ConversationService {
             ContractChecks.id(conversationId, "conversationId");
             ContractChecks.range(expectedVersion, "expectedVersion", 0, Long.MAX_VALUE);
             Page<Conversation> pagination = MybatisPages.from(page);
-            return admissionCatalogStore.listTurns(ExecutionOwners.from(current), conversationId, expectedVersion,
+            return states.listTurns(ExecutionOwners.from(current), conversationId, expectedVersion,
                     pagination.getCurrent(), pagination.getSize()).map(outcome -> {
                 if (!outcome.successful()) {
                     if (outcome.code() == com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND) {
@@ -272,7 +280,7 @@ public final class DefaultConversationService implements ConversationService {
     @Override
     public Mono<Turn> turn(String conversationId, String turnId, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.findTurn(ExecutionOwners.from(current), conversationId, turnId))
+                .flatMap(current -> states.findTurn(ExecutionOwners.from(current), conversationId, turnId))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_TURN_NOT_FOUND)));
     }
 

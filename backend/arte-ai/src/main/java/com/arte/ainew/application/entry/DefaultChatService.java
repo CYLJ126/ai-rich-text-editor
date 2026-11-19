@@ -26,7 +26,7 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationRequest;
 import com.arte.ainew.pojo.execution.InvocationSubmission;
 import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -57,11 +57,12 @@ public final class DefaultChatService implements ChatService {
     private final InvocationCoordinator invocationCoordinator;
     private final Clock clock;
     private final ExecutionStore executionStore;
-    private final AdmissionCatalogStore admissionCatalogStore;
+    private final ConversationStateStore states;
     private final NewAiProperties properties;
 
     public DefaultChatService(AdmissionAuthorization authorization, ConversationService conversationsService, BindingManager bindingManager,
-                              ContextService contextService, InvocationCoordinator invocationCoordinator, Clock clock, ExecutionStore executionStore, AdmissionCatalogStore admissionCatalogStore, NewAiProperties properties) {
+                              ContextService contextService, InvocationCoordinator invocationCoordinator, Clock clock, ExecutionStore executionStore,
+                              ConversationStateStore states, NewAiProperties properties) {
         this.authorization = authorization;
         this.conversationsService = conversationsService;
         this.bindingManager = bindingManager;
@@ -69,7 +70,7 @@ public final class DefaultChatService implements ChatService {
         this.invocationCoordinator = invocationCoordinator;
         this.clock = clock;
         this.executionStore = executionStore;
-        this.admissionCatalogStore = admissionCatalogStore;
+        this.states = states;
         this.properties = properties;
     }
 
@@ -121,7 +122,7 @@ public final class DefaultChatService implements ChatService {
                                             ? contextService.assemble(selection, binding, currentContext)
                                             : contextService.assembleForAssistant(selection, binding, currentContext, profile))
                                     // 提交执行
-                                    .flatMap(snapshot -> admissionCatalogStore.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
+                                    .flatMap(snapshot -> states.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
                                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
                                             .flatMap(sequence -> {
                                                 GenerationRequest generation = new GenerationRequest(snapshot.messages(), request.generationOptions(), List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), null);
@@ -183,7 +184,7 @@ public final class DefaultChatService implements ChatService {
         if (conversation.version() != request.expectedConversationVersion()) {
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT));
         }
-        return admissionCatalogStore.nextTurnSequence(ExecutionOwners.from(current), conversation.conversationId())
+        return states.nextTurnSequence(ExecutionOwners.from(current), conversation.conversationId())
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
                 .flatMap(next -> {
                     if (turn.sequence() != next - 1) {

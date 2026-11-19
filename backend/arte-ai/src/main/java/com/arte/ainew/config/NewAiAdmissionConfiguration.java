@@ -33,6 +33,7 @@ import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
@@ -354,10 +355,11 @@ public class NewAiAdmissionConfiguration {
      * 使用新会话存储；助手适配启用后可选用固定 ChatProfile。
      */
     @Bean("newAiConversationService")
-    ConversationService conversationService(MybatisExecutionPersistence store, AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock,
+    ConversationService conversationService(MybatisExecutionPersistence store, ConversationStateStore states,
+                                            AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock,
                                             ObjectProvider<ConversationArchiveReader> archives,
                                             ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants) {
-        return new DefaultConversationService(store, authorization, clock, archives.getIfAvailable(), assistants.getIfAvailable());
+        return new DefaultConversationService(store, authorization, clock, archives.getIfAvailable(), assistants.getIfAvailable()).states(states);
     }
 
     /**
@@ -430,8 +432,9 @@ public class NewAiAdmissionConfiguration {
 
     @Bean("newAiChatService")
     DefaultChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
-                            ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock, MybatisExecutionPersistence executions, NewAiProperties properties) {
-        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, executions, properties);
+                            ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock,
+                            MybatisExecutionPersistence executions, ConversationStateStore states, NewAiProperties properties) {
+        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, states, properties);
     }
 
     @Bean(initMethod = "verifySchema")

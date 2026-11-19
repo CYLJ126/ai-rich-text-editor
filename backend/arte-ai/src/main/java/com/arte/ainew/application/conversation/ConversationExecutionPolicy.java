@@ -5,7 +5,7 @@ import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
@@ -20,14 +20,14 @@ import reactor.core.publisher.Mono;
  */
 public final class ConversationExecutionPolicy {
 
-    private final AdmissionCatalogStore conversations;
+    private final ConversationStateStore conversations;
 
     /**
      * 创建会话执行判定服务，通过目录存储读取调用关联的耐久会话和轮次。
      *
      * @param conversations 会话及轮次目录存储
      */
-    public ConversationExecutionPolicy(AdmissionCatalogStore conversations) {
+    public ConversationExecutionPolicy(ConversationStateStore conversations) {
         this.conversations = conversations;
     }
 

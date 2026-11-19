@@ -1,0 +1,271 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.conversation.ConversationExecutionState;
+import com.arte.ainew.pojo.conversation.ConversationPage;
+import com.arte.ainew.pojo.conversation.Turn;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.function.Supplier;
+
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+
+/**
+ * 响应式会话创建、执行状态和轮次快照读取。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/20 00:28 ✾
+ */
+@Component
+@Primary
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+public final class R2dbcConversationStateStore implements ConversationStateStore {
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final ExecutionRecordCodec codec;
+    private final R2dbcExecutionOutboxStore locks;
+    private final R2dbcBudgetSettlementService execution;
+
+    public R2dbcConversationStateStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                      R2dbcExecutionOutboxStore locks, R2dbcBudgetSettlementService execution) {
+        this.database = database;
+        this.transactions = transactions;
+        this.codec = codec;
+        this.locks = locks;
+        this.execution = execution;
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotency, String digest) {
+        ContractChecks.id(idempotency, "idempotencyKey");
+        ContractChecks.digest(digest, "requestDigest");
+        ContractChecks.require(conversation.state() == Conversation.State.ACTIVE && conversation.version() == 0, "Conversation must be pristine");
+        var owner = conversation.owner();
+        String ownerKey = ownerKey(owner);
+        String command = key(idempotency);
+        String id = key(conversation.conversationId());
+        return transactions.required(() -> locks.lockKey(key("conversation-creation", ownerKey, command))
+                        .then(created(owner, command, digest, true))
+                        .switchIfEmpty(Mono.defer(() -> insertConversation(conversation, id, ownerKey, command, digest)
+                                .thenReturn(StoreOutcome.applied(conversation)))))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {
+        var at = conversation.createdAt();
+        long micros = Math.addExact(Math.multiplyExact(at.getEpochSecond(), 1_000_000), at.getNano() / 1_000);
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, workspace_snapshot)
+                        VALUES (:id, :owner, 0, :payload)
+                        """).bind("id", id).bind("owner", owner).bind("payload", codec.encode(conversation)))
+                .then(writeOne(database.sql("""
+                        INSERT INTO arte_ai_conversation_metadata (id_key, owner_key, conversation_id, title, active,
+                            metadata_version, pinned, title_manually_edited, auto_title_resolved,
+                            user_message_count, sort_micros, created_micros, statistics_ready)
+                        VALUES (:id, :owner, :conversation, :title, TRUE, 0, FALSE, FALSE, FALSE, 0, :at, :at, TRUE)
+                        """).bind("id", id).bind("owner", owner).bind("conversation", conversation.conversationId())
+                        .bind("title", conversation.title()).bind("at", micros)))
+                .then(writeOne(database.sql("""
+                        INSERT INTO arte_ai_conversation_creation (owner_key, command_key, request_digest, conversation_key)
+                        VALUES (:owner, :command, :digest, :id)
+                        """).bind("owner", owner).bind("command", command).bind("digest", digest).bind("id", id)));
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> linkedCreation(ExecutionOwner owner, String idempotency, String digest) {
+        ContractChecks.id(idempotency, "idempotencyKey");
+        ContractChecks.digest(digest, "requestDigest");
+        return created(owner, key(idempotency), digest, false)
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<StoreOutcome<Conversation>> created(ExecutionOwner owner, String command, String digest, boolean current) {
+        String ownerKey = ownerKey(owner);
+        return database.sql("""
+                        SELECT r.request_digest, r.conversation_key, c.owner_key, c.workspace_snapshot
+                        FROM arte_ai_conversation_creation r LEFT JOIN arte_ai_conversation c ON c.id_key = r.conversation_key
+                        WHERE r.owner_key = :owner AND r.command_key = :command
+                        """ + (current ? " FOR UPDATE" : "")).bind("owner", ownerKey).bind("command", command)
+                .map((row, metadata) -> {
+                    require(digest.equals(row.get("request_digest", String.class)), IDEMPOTENCY_CONFLICT);
+                    var payload = row.get("workspace_snapshot", String.class);
+                    require(payload != null && ownerKey.equals(row.get("owner_key", String.class)), NOT_FOUND);
+                    var conversation = codec.decode(payload, Conversation.class);
+                    require(owner.equals(conversation.owner()) && key(conversation.conversationId()).equals(row.get("conversation_key", String.class)), NOT_FOUND);
+                    return StoreOutcome.replayed(conversation);
+                }).one();
+    }
+
+    @Override
+    public Mono<Conversation> findConversation(ExecutionOwner owner, String id) {
+        ContractChecks.id(id, "conversationId");
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner")
+                .bind("id", key(id)).bind("owner", ownerKey(owner)).mapValue(String.class).one()
+                .map(payload -> ownedConversation(owner, payload)).doOnNext(conversation -> {
+                    if (!id.equals(conversation.conversationId())) throw new IllegalStateException("Conversation identity mismatch");
+                });
+    }
+
+    @Override
+    public Mono<ConversationExecutionState> conversationExecutionState(ExecutionOwner owner, String id) {
+        ContractChecks.id(id, "conversationId");
+        return read(() -> database.sql("""
+                        SELECT version_no, active_invocation, active_kind, workspace_snapshot
+                        FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner
+                        """).bind("id", key(id)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                    var conversation = ownedConversation(owner, row.get("workspace_snapshot", String.class));
+                    if (!id.equals(conversation.conversationId()) || conversation.version() != row.get("version_no", Long.class))
+                        throw new IllegalStateException("Conversation execution version or identity mismatch");
+                    return new Gate(conversation, row.get("active_invocation", String.class), row.get("active_kind", String.class));
+                }).one().flatMap(gate -> gate.active() == null
+                        ? execution.databaseTime().map(now -> new ConversationExecutionState(id, gate.conversation().version(), null, now))
+                        : activeExecution(gate).flatMap(active -> execution.databaseTime()
+                                .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active, now)))));
+    }
+
+    private Mono<ConversationExecutionState.ActiveExecution> activeExecution(Gate gate) {
+        String conversation = gate.conversation().conversationId();
+        var owner = gate.conversation().owner();
+        var candidate = switch (gate.kind() == null ? "" : gate.kind()) {
+            case "INVOCATION" -> database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :id")
+                    .bind("id", gate.active()).mapValue(String.class).one().map(payload -> {
+                        var invocation = codec.decode(payload, Invocation.class);
+                        var context = invocation.request().context();
+                        var link = invocation.conversation();
+                        if (!gate.active().equals(key(context.executionId())) || !owner.equals(ExecutionOwners.from(context))
+                                || context.parentExecutionId() != null || link == null || !conversation.equals(link.conversationId()))
+                            throw new IllegalStateException("Conversation active invocation mismatch");
+                        return new ActiveCandidate(AnswerCandidate.invocation(context.executionId()), link.turnId(), ConversationExecutionState.Kind.INVOCATION);
+                    });
+            case "TOOL_CHAT_RUN" -> database.sql("""
+                            SELECT r.owner_key, r.state_digest, r.state_snapshot, r.version, l.conversation_id, l.turn_id
+                            FROM arte_ai_tool_chat_run r JOIN arte_ai_tool_chat_link l ON l.run_key = r.run_key WHERE r.run_key = :id
+                            """).bind("id", gate.active()).map((row, metadata) -> {
+                        var run = execution.decode(row.get("state_snapshot", String.class), row.get("state_digest", String.class), ToolChatRun.class);
+                        if (!gate.active().equals(key(run.runId())) || !owner.equals(run.owner()) || !ownerKey(owner).equals(row.get("owner_key", String.class))
+                                || run.version() != row.get("version", Long.class) || !conversation.equals(row.get("conversation_id", String.class)))
+                            throw new IllegalStateException("Conversation active run mismatch");
+                        return new ActiveCandidate(AnswerCandidate.run(run.runId()), row.get("turn_id", String.class), ConversationExecutionState.Kind.RUN);
+                    }).one();
+            default -> Mono.<ActiveCandidate>error(new IllegalStateException("Unknown conversation active execution kind"));
+        };
+        return candidate.flatMap(active -> turn(conversation, active.turnId()).filter(turn -> turn.candidates().contains(active.answer()))
+                        .map(turn -> new ConversationExecutionState.ActiveExecution(active.kind(), active.answer().executionId())))
+                .switchIfEmpty(Mono.error(new IllegalStateException("Conversation active candidate is missing")));
+    }
+
+    @Override
+    public Mono<ConversationPage<Conversation>> listConversations(ExecutionOwner owner, long current, long size) {
+        long offset = pageOffset(current, size);
+        String ownerKey = ownerKey(owner);
+        return read(() -> database.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE owner_key = :owner")
+                .bind("owner", ownerKey).mapValue(Long.class).one()
+                .flatMap(total -> (offset >= total ? Mono.just(List.<Conversation>of()) : database.sql("""
+                                SELECT workspace_snapshot FROM arte_ai_conversation WHERE owner_key = :owner ORDER BY id_key LIMIT :size OFFSET :offset
+                                """).bind("owner", ownerKey).bind("size", size).bind("offset", offset).mapValue(String.class)
+                        .all().map(payload -> ownedConversation(owner, payload)).collectList())
+                        .map(records -> new ConversationPage<>(current, size, total, records))));
+    }
+
+    @Override
+    public Mono<StoreOutcome<ConversationPage<Turn>>> listTurns(ExecutionOwner owner, String conversation, long version, long current, long size) {
+        ContractChecks.range(version, "expectedVersion", 0, Long.MAX_VALUE);
+        long offset = pageOffset(current, size);
+        String id = key(conversation);
+        return read(() -> findConversation(owner, conversation).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(value -> {
+                    require(value.version() == version, VERSION_CONFLICT);
+                    return database.sql("SELECT COUNT(*) FROM arte_ai_turn WHERE conversation_key = :id").bind("id", id).mapValue(Long.class).one();
+                }).flatMap(total -> (offset >= total ? Mono.just(List.<Turn>of()) : database.sql("""
+                                SELECT workspace_snapshot FROM arte_ai_turn WHERE conversation_key = :id ORDER BY sequence_no LIMIT :size OFFSET :offset
+                                """).bind("id", id).bind("size", size).bind("offset", offset).mapValue(String.class)
+                        .all().map(payload -> decodeTurn(conversation, payload)).collectList())
+                        .map(records -> StoreOutcome.applied(new ConversationPage<>(current, size, total, records)))))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<Long> nextTurnSequence(ExecutionOwner owner, String id) {
+        return read(() -> findConversation(owner, id).flatMap(conversation ->
+                database.sql("SELECT COALESCE(MAX(sequence_no), 0) FROM arte_ai_turn WHERE conversation_key = :id")
+                        .bind("id", key(id)).mapValue(Long.class).one().map(Math::incrementExact)));
+    }
+
+    @Override
+    public Mono<Turn> findTurn(ExecutionOwner owner, String conversation, String id) {
+        ContractChecks.id(id, "turnId");
+        return read(() -> findConversation(owner, conversation).flatMap(value -> turn(conversation, id)));
+    }
+
+    private Mono<Turn> turn(String conversation, String id) {
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id AND conversation_key = :conversation")
+                .bind("id", key(id)).bind("conversation", key(conversation)).mapValue(String.class).one()
+                .map(payload -> decodeTurn(conversation, payload)).doOnNext(turn -> {
+                    if (!id.equals(turn.turnId())) throw new IllegalStateException("Turn identity mismatch");
+                });
+    }
+
+    private Conversation ownedConversation(ExecutionOwner owner, String payload) {
+        var conversation = codec.decode(payload, Conversation.class);
+        if (!owner.equals(conversation.owner())) throw new IllegalStateException("Conversation owner mismatch");
+        return conversation;
+    }
+
+    private Turn decodeTurn(String conversation, String payload) {
+        var turn = codec.decode(payload, Turn.class);
+        if (!conversation.equals(turn.conversationId())) throw new IllegalStateException("Turn does not match conversation");
+        return turn;
+    }
+
+    private <T> Mono<T> read(Supplier<Mono<T>> work) {
+        return transactions.isTransactionActive().flatMap(active -> active ? Mono.defer(work) : transactions.readOnly(work));
+    }
+
+    private static long pageOffset(long current, long size) {
+        ContractChecks.range(current, "current", 1, Long.MAX_VALUE);
+        ContractChecks.range(size, "size", 1, 100);
+        try {
+            return Math.multiplyExact(current - 1, size);
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("Pagination offset exceeds range", overflow);
+        }
+    }
+
+    private static String ownerKey(ExecutionOwner owner) {
+        return key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+    }
+
+    /**
+     * 会话快照及该版本下保存的活动执行引用。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 00:28 ✾
+     */
+    private record Gate(Conversation conversation, String active, String kind) {}
+
+    /**
+     * 从活动执行记录解析的候选及关联轮次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 00:28 ✾
+     */
+    private record ActiveCandidate(AnswerCandidate answer, String turnId, ConversationExecutionState.Kind kind) {}
+}
