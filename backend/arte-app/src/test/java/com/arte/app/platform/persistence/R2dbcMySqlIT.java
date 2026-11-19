@@ -3,6 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.budget.BudgetReservation;
@@ -716,7 +717,7 @@ class R2dbcMySqlIT {
     void aiEventOutboxSharesClaimFencingWithJdbcAndCommitsOnlyValidAcknowledgments() {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class),
                 new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
-        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, legacy);
+        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, legacy, newAiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-event-tenant", RUN + "-event-workspace", RUN + "-event-subject");
         String execution = RUN + "-event-execution";
         String eventKey = CanonicalJson.key(execution, "EVENT", "1");
@@ -776,10 +777,77 @@ class R2dbcMySqlIT {
         return db.sql("""
                         INSERT INTO arte_ai_outbox (message_key, invocation_key, invocation_id, owner_tenant, owner_workspace,
                             owner_subject, kind, sequence_no, worker_id, token, lease_until, delivered)
-                        VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, :kind, 1, NULL, 0, 0, 0)
+                        VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, :kind, :sequence, NULL, 0, 0, 0)
                         """).bind("key", key).bind("invocation", CanonicalJson.key(execution)).bind("execution", execution)
                 .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId())
-                .bind("kind", kind.name()).then();
+                .bind("kind", kind.name()).bind("sequence", kind == OutboxMessage.Kind.DISPATCH ? 0 : 1).then();
+    }
+
+    private static NewAiExecutionProperties newAiExecutionProperties() {
+        return new NewAiExecutionProperties(true, false, 0, null, null, null, null);
+    }
+
+    @Test
+    void aiOrdinaryDispatchSharesFencingAndUpdatesFixedWindowAndPermitAtomically() {
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, legacy, newAiExecutionProperties());
+        var owner = new ExecutionOwner(RUN + "-dispatch-tenant", RUN + "-dispatch-space", RUN + "-dispatch-user");
+        String firstExecution = RUN + "-dispatch-1";
+        String secondExecution = RUN + "-dispatch-2";
+        var kind = OutboxMessage.Kind.DISPATCH;
+        String firstKey = CanonicalJson.key(firstExecution, kind.name(), "0");
+        String secondKey = CanonicalJson.key(secondExecution, kind.name(), "0");
+        String model = RUN + "-dispatch-model";
+        Duration lease = Duration.ofMinutes(2);
+        var limits = new NewAiExecutionProperties.DispatchLimits(true, 10000, 10, 1, 10, 10000, 10, 10, 10, Duration.ofMinutes(1));
+        assertEquals(0L, db.sql("""
+                SELECT COUNT(*) FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND delivered = 0
+                  AND lease_until <= TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000
+                """).mapValue(Long.class).one().block(DEADLINE), "Use an isolated AI Outbox with no unrelated pending messages");
+        try {
+            seedAiOutboxNotification(owner, firstExecution, firstKey, kind)
+                    .then(seedAiOutboxNotification(owner, secondExecution, secondKey, kind)).block(DEADLINE);
+            var competing = Mono.zip(outbox.claim(kind, "reactive-dispatch", lease, 1), legacy.claim(kind, "jdbc-dispatch", lease, 1)).block(DEADLINE);
+            var first = competing.getT1().getFirst();
+            var second = competing.getT2().getFirst();
+            assertEquals(Set.of(firstKey, secondKey), Set.of(first.messageId(), second.messageId()));
+            assertEquals(StoreOutcome.Code.APPLIED, outbox.validateClaim(second).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(first).block(DEADLINE).code());
+            var userWindow = db.sql("SELECT requests FROM arte_ai_dispatch_rate WHERE bucket_key = :bucket")
+                    .bind("bucket", CanonicalJson.key("dispatch-rate", "user", CanonicalJson.key(owner.tenantId(), owner.subjectId())))
+                    .mapValue(Integer.class).one();
+            var permits = db.sql("SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE message_key IN (:first, :second)")
+                    .bind("first", firstKey).bind("second", secondKey).mapValue(Long.class).one();
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    outbox.acquireDispatchPermit(first, model, limits).doOnNext(decision -> assertTrue(decision.granted()))
+                            .then(outbox.acquireDispatchPermit(first, model, limits)).doOnNext(decision -> assertTrue(decision.granted()))
+                            .then(userWindow).doOnNext(requests -> assertEquals(1, requests))
+                            .then(outbox.acquireDispatchPermit(second, model, limits)).doOnNext(decision -> {
+                                assertFalse(decision.granted());
+                                assertTrue(decision.retryAfter().isPositive());
+                            }).then(outbox.renewClaim(first, lease.plusSeconds(30))).flatMap(renewed -> {
+                                assertEquals(StoreOutcome.Code.APPLIED, renewed.code());
+                                return db.sql("SELECT lease_until FROM arte_ai_dispatch_permit WHERE message_key = :key")
+                                        .bind("key", first.messageId()).mapValue(Long.class).one()
+                                        .doOnNext(expiry -> assertEquals(renewed.value().leaseExpiresAt().toEpochMilli(), expiry));
+                            }).then(outbox.releaseDispatchPermit(first))
+                            .then(outbox.acquireDispatchPermit(second, model, limits)).doOnNext(decision -> assertTrue(decision.granted()))
+                            .then(userWindow).doOnNext(requests -> assertEquals(2, requests))
+                            .then(Mono.error(new IllegalStateException("rollback permit fixture")))).block(Duration.ofSeconds(45)));
+            assertEquals("rollback permit fixture", rollback.getMessage());
+            assertEquals(0L, permits.block(DEADLINE));
+            assertNull(userWindow.block(DEADLINE));
+            assertEquals(StoreOutcome.Code.APPLIED, outbox.defer(first, Duration.ZERO).block(DEADLINE).code());
+            var next = outbox.claim(kind, "dispatch-retry", lease, 1).block(DEADLINE).getFirst();
+            assertEquals(first.messageId(), next.messageId());
+            assertEquals(first.fencingToken() + 1, next.fencingToken());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, outbox.acknowledge(first).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, outbox.acknowledge(next).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, legacy.acknowledge(next).block(DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:first, :second)")
+                    .bind("first", firstKey).bind("second", secondKey).then().block(DEADLINE);
+        }
     }
 
     @Test

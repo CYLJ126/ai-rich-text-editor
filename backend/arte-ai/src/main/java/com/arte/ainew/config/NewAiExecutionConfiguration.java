@@ -64,11 +64,12 @@ public class NewAiExecutionConfiguration {
     @ConditionalOnBean(ModelGateway.class)
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
-                                    MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, ModelGateway gateway,
+                                    MybatisExecutionPersistence executions, ExecutionOutboxStore outbox,
+                                    MybatisPayloadPersistence payloads, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
-        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, executions, payloads, payloads,
+        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, outbox, payloads, payloads,
                 executions, gateway, admission, execution, clock, liveText);
         var store = runs.getIfAvailable();
         return store == null ? dispatcher : dispatcher.toolChats(store);
@@ -143,11 +144,12 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiInvocationDispatchWorker")
-    InvocationDispatchWorker worker(MybatisExecutionPersistence executions, InvocationCoordinator coordinator,
+    InvocationDispatchWorker worker(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox, InvocationCoordinator coordinator,
                                     NewAiExecutionProperties properties, @Qualifier("newAiWorkerScheduler") Scheduler scheduler,
                                     LocalDispatchNotifier notifier,
                                     ObjectProvider<StaticToolDiscovery> discovery) {
-        return new InvocationDispatchWorker(executions, executions, coordinator, properties, scheduler, notifier, properties.scheduling(), () -> {
+        return new InvocationDispatchWorker(properties.scheduling().enabled() ? executions : outbox,
+                executions, coordinator, properties, scheduler, notifier, properties.scheduling(), () -> {
             var source = discovery.getIfAvailable();
             if (source == null) return null;
             var state = source.state();

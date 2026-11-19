@@ -16,6 +16,7 @@ import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -149,11 +150,11 @@ public class NewAiToolExecutionConfiguration {
      * 构造不访问数据库或业务工具；通用协调器在读取权威能力后路由到本派发器。
      */
     @Bean("newAiToolDispatcher")
-    ToolDispatcher toolDispatcher(MybatisExecutionPersistence executions, MybatisToolAdmissionStore snapshots,
+    ToolDispatcher toolDispatcher(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox, MybatisToolAdmissionStore snapshots,
                                   ToolBindingService bindings, ToolAdmissionAccess access, ToolGateway gateway,
                                   MybatisPayloadPersistence results, ExecutionRecordCodec codec, NewAiExecutionProperties properties,
                                   @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
-        return new ToolDispatcher(executions, executions, executions, snapshots, bindings, access, gateway, results, codec, scheduler, clock,
+        return new ToolDispatcher(executions, outbox, executions, snapshots, bindings, access, gateway, results, codec, scheduler, clock,
                 properties.attemptLease()).paid(billing.getIfAvailable());
     }
 }
