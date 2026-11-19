@@ -39,6 +39,11 @@ public interface ToolAdmissionAccess {
         return Mono.error(new org.springframework.security.access.AccessDeniedException("Paid tool access denied"));
     }
 
+    /** 宿主接管原支付预检及同事务预算／费率复核。 */
+    default boolean supportsReactiveCharge(ExecutionContext context) {
+        return false;
+    }
+
     default Mono<Permit> authorize(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         return binding.tool().tool().price() == null ? authorizeFree(input, context, binding) : authorizeCharged(input, context, binding);
     }

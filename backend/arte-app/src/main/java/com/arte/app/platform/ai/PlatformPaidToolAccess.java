@@ -4,6 +4,7 @@ import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.PublishedAiDefinitions;
 import com.arte.ainew.pojo.tool.ToolAdmissionInput;
@@ -16,6 +17,10 @@ import com.arte.ainew.spi.control.PublishedAiCatalog;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
+
 /**
  * 收费工具组合公共身份／空间门控及发布／预算端口，提交事务按同一物理事务再次核验。
  */
@@ -24,6 +29,9 @@ public final class PlatformPaidToolAccess {
     private final StaticToolRegistry registry;
     private final PublishedAiCatalog published;
     private final BudgetDefinitionProvider budgets;
+    private R2dbcToolUseAuthorization reactive;
+    private R2dbcModelDispatchControl control;
+    private R2dbcBudgetSettlementService accounts;
 
     public PlatformPaidToolAccess(PlatformToolManagementAccess platform, StaticToolRegistry registry,
                                   PublishedAiCatalog published, BudgetDefinitionProvider budgets) {
@@ -33,9 +41,22 @@ public final class PlatformPaidToolAccess {
         this.budgets = budgets;
     }
 
+    PlatformPaidToolAccess reactive(R2dbcToolUseAuthorization authorization, R2dbcModelDispatchControl control,
+                                    R2dbcBudgetSettlementService accounts) {
+        this.reactive = authorization;
+        this.control = control;
+        this.accounts = accounts;
+        return this;
+    }
+
+    boolean supportsReactiveCharge(ExecutionContext context) {
+        return reactive != null && control != null && accounts != null && context.parentExecutionId() == null;
+    }
+
     public Mono<ToolAdmissionAccess.Permit> authorize(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         return Mono.defer(() -> {
             requireContract(input, context, binding);
+            if (supportsReactiveCharge(context)) return authorizeReactive(input, context, binding);
             return platform.authorizeUse(context).flatMap(current -> {
                 var scopes = new java.util.HashSet<>(context.authorization().scopes());
                 scopes.retainAll(current.executionScopes());
@@ -50,20 +71,67 @@ public final class PlatformPaidToolAccess {
 
                                 public void requireInCurrentTransaction(ToolExecutionSnapshot actual) {
                                     current.requireInCurrentTransaction(actual.binding().tool().tool().risk().requiredScopes());
-                                    requireContract(actual.input(), context, actual.binding());
-                                    if (!java.util.Objects.equals(actual.input().budgetRef(), actual.request().context().budgetRef()))
-                                        throw denied();
-                                    // 公共门控先取锁，精确目录与预算资格在同一事务读取范围内复核。
-                                    published.inCurrentTransaction(context, latest -> {
-                                        var selected = budgets.resolveInCurrentTransaction(actual.input().budgetRef(), context, BudgetDefinitionProvider.Operation.EXECUTE);
-                                        requireDefinitions(actual.input(), actual.binding(), latest, selected);
-                                        return null;
-                                    });
+                                    requirePublishedBudget(actual, context);
                                 }
                             };
                         }));
             });
         });
+    }
+
+    private Mono<ToolAdmissionAccess.Permit> authorizeReactive(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
+        return reactive.beforeDeadline(context, () -> requirePaid(input, context, binding)).map(current -> {
+            var scopes = new HashSet<>(context.authorization().scopes());
+            scopes.retainAll(current);
+            var authorization = context.authorization().restrictTo(scopes);
+            return new ToolAdmissionAccess.Permit() {
+                public ExecutionAuthorization authorization() {
+                    return authorization;
+                }
+
+                public boolean supportsReactiveTransaction() {
+                    return true;
+                }
+
+                public Mono<Void> requireInReactiveTransaction(ToolExecutionSnapshot actual) {
+                    return Mono.defer(() -> {
+                        requireContract(actual.input(), context, actual.binding());
+                        if (!Objects.equals(actual.input().budgetRef(), actual.request().context().budgetRef())) throw denied();
+                        return requirePaid(actual.input(), context, actual.binding()).then();
+                    });
+                }
+
+                public void requireInCurrentTransaction(ToolExecutionSnapshot actual) {
+                    platform.requireUseInCurrentTransaction(context, actual.binding().tool().tool().risk().requiredScopes());
+                    requirePublishedBudget(actual, context);
+                }
+            };
+        });
+    }
+
+    private void requirePublishedBudget(ToolExecutionSnapshot actual, ExecutionContext context) {
+        requireContract(actual.input(), context, actual.binding());
+        if (!Objects.equals(actual.input().budgetRef(), actual.request().context().budgetRef())) throw denied();
+        published.inCurrentTransaction(context, latest -> {
+            var budget = budgets.resolveInCurrentTransaction(actual.input().budgetRef(), context, BudgetDefinitionProvider.Operation.EXECUTE);
+            requireDefinitions(actual.input(), actual.binding(), latest, budget);
+            return null;
+        });
+    }
+
+    private Mono<Set<String>> requirePaid(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
+        var tool = binding.tool().tool();
+        var charged = new ExecutionContext(context.executionId(), context.traceId(), context.authorization(),
+                context.deadline(), context.parentExecutionId(), input.budgetRef(), context.releaseRef(), context.idempotencyKey());
+        return reactive.require(context, tool.definition(), tool.risk().requiredScopes())
+                .flatMap(scopes -> control.requireToolBudget(charged, tool.price()).flatMap(definition ->
+                        accounts.toolPriceBlocked(tool.price().rate()).flatMap(blocked -> blocked ? Mono.error(denied())
+                                : accounts.lockAccount(definition.owner(), definition.budgetRef(),
+                                        com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND))
+                                .filter(account -> definition.limit().equals(account.limit()) && definition.rate().equals(account.rateVersion()))
+                                .switchIfEmpty(Mono.error(PlatformPaidToolAccess::denied)).thenReturn(scopes)))
+                .onErrorMap(R2dbcBudgetSettlementService.Rejected.class, error -> denied())
+                .onErrorMap(AdmissionException.class, error -> denied());
     }
 
     private void requireContract(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {

@@ -304,7 +304,8 @@ public final class ToolAdmissionService {
                     var price = binding.tool().tool().price();
                     if (price != null && billing == null)
                         return Mono.error(new org.springframework.security.access.AccessDeniedException("Tool billing disabled"));
-                    return (price == null ? Mono.<Void>empty() : billing.requireAccount(input.budgetRef(), price, context).then())
+                    return (price == null || access.supportsReactiveCharge(context)
+                            ? Mono.<Void>empty() : billing.requireAccount(input.budgetRef(), price, context).then())
                             .then(Mono.defer(() -> access.authorize(input, context, binding)));
         })
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_TOOL_POLICY_DENIED)))
@@ -338,7 +339,7 @@ public final class ToolAdmissionService {
                     var prepared = permit.approval();
                     if (reactiveStore != null && permit.permit().supportsReactiveTransaction()
                             && (prepared.plan() == null || prepared.permit().supportsReactiveTransaction())
-                            && snapshot.request().context().parentExecutionId() == null && snapshot.binding().tool().tool().price() == null) {
+                            && snapshot.request().context().parentExecutionId() == null) {
                         java.util.function.Function<ToolExecutionSnapshot, Mono<Void>> current = actual ->
                                 (prepared.plan() == null ? Mono.<Void>empty() : prepared.permit().requireInReactiveTransaction(actual, prepared.plan()))
                                         .then(Mono.defer(() -> permit.permit().requireInReactiveTransaction(actual)))

@@ -158,8 +158,11 @@ public class PlatformToolExecutionConfiguration {
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-billing", name = "enabled", havingValue = "true")
     PlatformPaidToolAccess paidToolAccess(PlatformToolManagementAccess platform, StaticToolRegistry registry,
                                           com.arte.ainew.spi.control.PublishedAiCatalog published,
-                                          com.arte.ainew.spi.control.BudgetDefinitionProvider budgets) {
-        return new PlatformPaidToolAccess(platform, registry, published, budgets);
+                                          com.arte.ainew.spi.control.BudgetDefinitionProvider budgets,
+                                          ObjectProvider<R2dbcToolUseAuthorization> authorization, ObjectProvider<R2dbcModelDispatchControl> control,
+                                          ObjectProvider<R2dbcBudgetSettlementService> accounts) {
+        return new PlatformPaidToolAccess(platform, registry, published, budgets)
+                .reactive(authorization.getIfAvailable(), control.getIfAvailable(), accounts.getIfAvailable());
     }
 
     @Bean

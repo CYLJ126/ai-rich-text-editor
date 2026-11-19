@@ -48,7 +48,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 原子保存直接免费工具调用的绑定方案、固定快照、回执、审批及事件。
+ * 原子保存独立工具调用的绑定方案、固定快照、回执、审批及事件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 07:19 ✾
@@ -117,8 +117,8 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
         String bindingId = candidate.input().bindingId();
         String operation = context.idempotencyKey();
         ContractChecks.require(request.kind() == CapabilityDescriptor.Kind.TOOL && owner.equals(candidate.binding().owner())
-                && context.parentExecutionId() == null && context.budgetRef() == null && candidate.binding().tool().tool().price() == null,
-                "Expected direct free tool admission");
+                && context.parentExecutionId() == null, "Expected standalone tool admission");
+        boolean authorizeBeforeLock = plan == null && context.budgetRef() == null;
         return Mono.fromCallable(() -> {
             String snapshot = CanonicalJson.normalize(codec.encode(candidate));
             ContractChecks.require(snapshot.getBytes(StandardCharsets.UTF_8).length <= 8 * 1024 * 1024, "Tool execution snapshot exceeds byte limit");
@@ -127,10 +127,10 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
             var created = new AtomicBoolean();
             var check = ToolObservation.mono(COMMIT_AUTHORIZATION, context, () -> authorization.apply(candidate));
             return observeCommit(candidate, created, plan == null)
-                    .then(plan == null ? check : Mono.empty())
+                    .then(authorizeBeforeLock ? check : Mono.empty())
                     .then(outbox.lockKey(key("tool-admission", ownerKey(owner), key(bindingId), key(operation))))
                     .then(accepted(owner, bindingId, operation, true).singleOptional())
-                    .flatMap(previous -> (plan == null ? Mono.<Void>empty() : check)
+                    .flatMap(previous -> (authorizeBeforeLock ? Mono.<Void>empty() : check)
                             .then(Mono.defer(() -> previous.isPresent() ? replay(candidate, previous.get(), plan, authorization)
                                     : storeNewAdmission(candidate, owner, plan, material).doOnNext(saved -> created.set(true)))));
         })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, error -> Mono.just(StoreOutcome.rejected(error.code)));

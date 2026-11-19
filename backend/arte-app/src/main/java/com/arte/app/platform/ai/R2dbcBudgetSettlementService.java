@@ -24,6 +24,7 @@ import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -280,6 +281,12 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .switchIfEmpty(Mono.error(() -> rejected(missing)))
                 .filter(account -> account.owner().equals(owner) && account.budgetRef().equals(budgetRef))
                 .switchIfEmpty(Mono.error(() -> rejected(OWNER_MISMATCH)));
+    }
+
+    Mono<Boolean> toolPriceBlocked(DefinitionRef rate) {
+        return transactions.requireWritable().then(database.sql("""
+                        SELECT blocked FROM arte_ai_tool_price_guard WHERE rate_key = :rate FOR UPDATE
+                        """).bind("rate", key(rate.toString())).mapValue(Boolean.class).one().defaultIfEmpty(false));
     }
 
     Mono<BudgetCommands.Account> reviewAccount(String budgetRef) {

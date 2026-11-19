@@ -138,7 +138,7 @@ public final class R2dbcToolUseAuthorization {
                 .onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
     }
 
-    private <T> Mono<T> beforeDeadline(ExecutionContext context, Supplier<Mono<T>> work) {
+    <T> Mono<T> beforeDeadline(ExecutionContext context, Supplier<Mono<T>> work) {
         return Mono.defer(() -> {
             var remaining = java.time.Duration.between(clock.instant(), context.deadline());
             if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());

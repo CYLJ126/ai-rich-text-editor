@@ -147,6 +147,7 @@ import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
 import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolApprovalDecisionStore;
 import com.arte.ainew.pojo.tool.ToolApprovalCommand;
+import com.arte.app.platform.ai.PlatformPaidToolAccess;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRecoveryStore;
@@ -877,8 +878,9 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void modelDispatchReadsCurrentBudgetRulesAndDefinitionsInCallerTransaction() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void modelDispatchReadsCurrentBudgetRulesAndDefinitionsInCallerTransaction(boolean paidTool) {
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
@@ -888,7 +890,8 @@ class R2dbcMySqlIT {
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var scope = new Scope(RUN + "-rule-tenant", RUN + "-rule-space");
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
-        var rate = new DefinitionRef("rate", RUN + "-dispatch", "1");
+        var price = PlatformToolBillingIntegrationTest.PRICE;
+        var rate = paidTool ? price.rate() : new DefinitionRef("rate", RUN + "-dispatch", "1");
         var money = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
         var budget = new ControlConfiguration.Budget(RUN + "-dispatch-budget", owner, money, rate);
         var actor = new ExecutionContext(RUN + "-rule-dispatch", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
@@ -897,7 +900,8 @@ class R2dbcMySqlIT {
         var rules = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rate, money)), 0);
         var revoked = new AiControlData.BudgetRules(scope, List.of(), 1);
         var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(),
-                List.of(new ControlConfiguration.Rate(rate, money, money, null)), List.of(), List.of(),
+                List.of(paidTool ? new ControlConfiguration.Rate(rate, null, null, price.perCall())
+                        : new ControlConfiguration.Rate(rate, money, money, null)), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()));
         assertThrows(IllegalStateException.class, () -> control.requireBudget(actor, rate).block(DEADLINE));
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -921,6 +925,7 @@ class R2dbcMySqlIT {
                             assertEquals(owner, found.owner());
                             assertEquals(money, found.limit());
                         }).switchIfEmpty(Mono.error(new AssertionError("Expected an active budget definition"))))
+                        .then(paidTool ? verifyPaidToolPreflight(control, identities, json, actor, money) : Mono.empty())
                         .then(scopeSql(scope, """
                                 UPDATE arte_ai_workspace_budget_rule SET payload = :rules, version = 1
                                 WHERE tenant_id = :tenant AND workspace_id = :workspace
@@ -933,6 +938,52 @@ class R2dbcMySqlIT {
                                 }))).block(FIXTURE_DEADLINE));
         assertEquals("rollback budget authority fixture", rollback.getMessage());
         assertEquals(0L, countOrganizationRows("arte_ai_workspace_budget_rule", "tenant_id", scope.tenantId()));
+    }
+
+    private Mono<Void> verifyPaidToolPreflight(R2dbcModelDispatchControl control, R2dbcRbacIdentityService identities, PlatformJson json,
+                                               ExecutionContext actor, Money limit) {
+        var clock = Clock.systemUTC();
+        var codec = new JacksonExecutionRecordCodec();
+        var contract = new PlatformToolBillingIntegrationTest.Contract(new LocalTextTools(clock));
+        var nativeAccess = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var paid = new PlatformPaidToolAccess(null, contract.registry(), null, null);
+        ReflectionTestUtils.invokeMethod(paid, "reactive", nativeAccess, control, budgets);
+        var owner = com.arte.ainew.common.execution.ExecutionOwners.from(actor);
+        var tool = contract.revision().tool();
+        var rate = tool.price().rate();
+        var account = new BudgetCommands.Account(actor.budgetRef(), owner, limit,
+                new Money(BigDecimal.ZERO, limit.currency()), new Money(BigDecimal.ZERO, limit.currency()), rate, 0);
+        var binding = new ToolBindingResolution(new DefinitionRef("binding", RUN, "p1-" + "a".repeat(64)), new DefinitionRef("binding", RUN, "r1"),
+                owner, contract.revision(), "1".repeat(64), tool.defaultConfiguration(), ToolCatalogDigests.configuration(tool.defaultConfiguration()),
+                tool.defaultPolicy(), Set.of(), Map.of());
+        var arguments = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC paid authorization")));
+        var input = new ToolAdmissionInput(binding.definition().id(), arguments, null, null, null, actor.budgetRef());
+        var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+        var cutoff = now.plus(tool.defaultPolicy().timeout());
+        var context = new ExecutionContext(actor.executionId(), actor.traceId(), actor.authorization(), cutoff,
+                null, actor.budgetRef(), actor.releaseRef(), actor.idempotencyKey());
+        var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(ToolAdmissionDigests.callId(owner, binding.definition().id(), context.idempotencyKey()), tool.definition(), arguments),
+                new ExecutionOptions(cutoff, 1, tool.defaultPolicy().maxOutputBytes(), 0, 0, tool.defaultPolicy().timeout()), context);
+        var snapshot = new ToolExecutionSnapshot(input, request, binding, tool.defaultPolicy(), contract.text.definitions().schemas(), now);
+        return db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
+                .bind("id", CanonicalJson.key(account.budgetRef())).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                .bind("snapshot", codec.encode(account)).then()
+                .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor").bind("actor", ACTOR).then())
+                .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                .then(paid.authorize(input, context, binding)).switchIfEmpty(Mono.error(new AssertionError("Missing paid tool permit")))
+                .flatMap(permit -> {
+                    assertTrue(permit.supportsReactiveTransaction());
+                    return permit.requireInReactiveTransaction(snapshot)
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_tool_price_guard (rate_key, blocked) VALUES (:rate, TRUE)
+                                    ON DUPLICATE KEY UPDATE blocked = TRUE
+                                    """).bind("rate", CanonicalJson.key(rate.toString())).then())
+                            .then(permit.requireInReactiveTransaction(snapshot)
+                                    .then(Mono.<Void>error(new AssertionError("Blocked tool rate remained executable")))
+                                    .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()));
+                });
     }
 
     @Test
@@ -2064,8 +2115,10 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void fixedToolBindingRechecksCurrentReleaseInCallerTransaction(boolean approvalRequired) {
+    @ValueSource(strings = {"free", "approval", "paid"})
+    void fixedToolBindingRechecksCurrentReleaseInCallerTransaction(String scenario) {
+        boolean approvalRequired = scenario.equals("approval");
+        var price = scenario.equals("paid") ? PlatformToolBillingIntegrationTest.PRICE : null;
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
         var source = context.getBean(DataSource.class);
@@ -2093,10 +2146,10 @@ class R2dbcMySqlIT {
                 defaults.maxOutputBytes(), mode);
         var unsigned = new ToolDefinition(toolRef, provider.definition().id(), base.tool().title(), base.tool().description(), base.tool().tags(),
                 base.tool().capability(), schemas.get(0).definition(), schemas.get(1).definition(), schemas.get(2).definition(),
-                base.tool().defaultConfiguration(), base.tool().capabilities(), base.tool().risk(), toolPolicy, "0".repeat(64));
+                base.tool().defaultConfiguration(), base.tool().capabilities(), base.tool().risk(), toolPolicy, "0".repeat(64), price);
         var tool = new ToolDefinition(toolRef, unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(),
                 unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(), unsigned.defaultConfiguration(),
-                unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned));
+                unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned), price);
         var revision = new ToolDefinitionRevision(tool, provider.definition(), base.target());
         var owner = new ExecutionOwner(RUN + "-governance-t", RUN + "-governance-w", RUN + "-governance-u");
         var actor = new TrustedActor(new com.arte.core.pojo.platform.Principal(owner.subjectId(),
@@ -2296,9 +2349,10 @@ class R2dbcMySqlIT {
                 owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN);
         var tool = binding.tool().tool();
         var deadline = now.plus(binding.effectivePolicy().timeout());
-        var actor = new ExecutionContext(execution, RUN, permission, deadline, null, null, RUN, execution);
+        String budget = tool.price() == null ? null : RUN + "-native-tool-budget";
+        var actor = new ExecutionContext(execution, RUN, permission, deadline, null, budget, RUN, execution);
         var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("R2DBC tool acceptance")));
-        var input = new ToolAdmissionInput(binding.definition().id(), values, null, null, null);
+        var input = new ToolAdmissionInput(binding.definition().id(), values, null, null, null, budget);
         var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
                 new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
                 new ExecutionOptions(deadline, 1, binding.effectivePolicy().maxOutputBytes(), 0, 0, binding.effectivePolicy().timeout()), actor);
@@ -2315,6 +2369,8 @@ class R2dbcMySqlIT {
                                     .bind("id", id).mapValue(String.class).all().collectList().doOnNext(kinds -> assertEquals(List.of("DISPATCH", "EVENT"), kinds)))
                             .then(db.sql("SELECT work_class FROM arte_ai_outbox WHERE invocation_key = :id AND queue_pending = 1 AND queue_reserved = 1")
                                     .bind("id", id).mapValue(String.class).one().single().doOnNext(value -> assertEquals("TOOL_LONG", value)))
+                            .then(db.sql("SELECT COUNT(*) FROM arte_ai_reservation WHERE invocation_key = :id").bind("id", id)
+                                    .mapValue(Long.class).one().single().doOnNext(count -> assertEquals(0L, count)))
                             .then(Mono.error(new IllegalStateException("rollback tool admission")))).block(DEADLINE)).getMessage());
             assertNull(store.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", id));

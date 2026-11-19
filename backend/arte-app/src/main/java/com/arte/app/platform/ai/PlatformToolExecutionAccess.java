@@ -131,6 +131,11 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     }
 
     @Override
+    public boolean supportsReactiveCharge(ExecutionContext context) {
+        return paid != null && paid.supportsReactiveCharge(context);
+    }
+
+    @Override
     public Mono<ExecutionAuthorization> authorizeCharged(com.arte.ainew.pojo.tool.ToolExecutionCall call) {
         var request = call.call().request();
         var input = new ToolAdmissionInput(call.binding().definition().id(), request.input().arguments(), request.options().requestedTimeout(),

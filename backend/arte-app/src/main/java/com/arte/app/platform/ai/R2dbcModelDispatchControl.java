@@ -6,6 +6,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.tool.ToolPrice;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -71,6 +72,15 @@ public final class R2dbcModelDispatchControl {
 
     public Mono<BudgetDefinition> requireBudget(ExecutionContext context, DefinitionRef expectedRate) {
         return lock(context).map(facts -> facts.requireBudget(context, expectedRate));
+    }
+
+    Mono<BudgetDefinition> requireToolBudget(ExecutionContext context, ToolPrice price) {
+        return lock(context).map(facts -> {
+            var budget = facts.requireBudget(context, price.rate());
+            if (facts.catalog().rates().stream().noneMatch(rate -> rate.definition().equals(price.rate())
+                    && price.perCall().equals(rate.toolPerCall()))) throw denied();
+            return budget;
+        });
     }
 
     Mono<LockedControl> lock(ExecutionContext context) {
