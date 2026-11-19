@@ -1,5 +1,6 @@
 package com.arte.ainew.config;
 
+import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.application.tool.admission.ToolAdmissionService;
 import com.arte.ainew.application.tool.approval.ToolApprovalPolicy;
 import com.arte.ainew.application.tool.approval.ToolApprovalRecovery;
@@ -48,8 +49,9 @@ public class NewAiToolExecutionConfiguration {
     @ConditionalOnBean({com.arte.ainew.application.auth.AdmissionAuthorization.class, PublishedAiCatalog.class, BudgetDefinitionProvider.class})
     com.arte.ainew.application.tool.billing.ToolBillingService toolBillingService(com.arte.ainew.application.auth.AdmissionAuthorization authorization,
                                                                                   PublishedAiCatalog catalog,
-                                                                                  BudgetDefinitionProvider definitions, MybatisExecutionPersistence executions, org.springframework.core.env.Environment environment) {
-        return new com.arte.ainew.application.tool.billing.ToolBillingService(authorization, catalog, definitions, executions, executions, executions)
+                                                                                  BudgetDefinitionProvider definitions, BudgetService budgets,
+                                                                                  MybatisExecutionPersistence executions, org.springframework.core.env.Environment environment) {
+        return new com.arte.ainew.application.tool.billing.ToolBillingService(authorization, catalog, definitions, budgets, executions, executions)
                 .enabled(environment.getProperty("arte.ai-new-tool-billing.enabled", Boolean.class, false));
     }
 

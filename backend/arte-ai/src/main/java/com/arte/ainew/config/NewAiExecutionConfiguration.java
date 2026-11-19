@@ -2,6 +2,7 @@ package com.arte.ainew.config;
 
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
+import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.api.execution.InvocationCoordinator;
@@ -65,12 +66,12 @@ public class NewAiExecutionConfiguration {
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
                                     MybatisExecutionPersistence executions, ExecutionOutboxStore outbox,
-                                    MybatisPayloadPersistence payloads, ModelGateway gateway,
+                                    MybatisPayloadPersistence payloads, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, outbox, payloads, payloads,
-                executions, gateway, admission, execution, clock, liveText);
+                budgets, gateway, admission, execution, clock, liveText);
         var store = runs.getIfAvailable();
         return store == null ? dispatcher : dispatcher.toolChats(store);
     }

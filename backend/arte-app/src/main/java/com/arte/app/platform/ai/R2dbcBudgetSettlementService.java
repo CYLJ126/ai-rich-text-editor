@@ -1,0 +1,354 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.api.execution.BudgetService;
+import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.common.execution.ExecutionError;
+import com.arte.ainew.common.execution.ExecutionEvent;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ainew.pojo.budget.BudgetCommands;
+import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.budget.BudgetSettlement;
+import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionPayload;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationBudgetState;
+import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolChatBudget;
+import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.reactive.TransactionSynchronization;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
+import reactor.core.publisher.Mono;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ainew.serialization.CanonicalJson.key;
+
+/**
+ * 自动预算结算的 R2DBC 实现，原子更新账户、运行预算、预留、耐久事件及 Outbox。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 16:32 ✾
+ */
+@Component
+@Primary
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+public final class R2dbcBudgetSettlementService implements BudgetService {
+    private static final Logger log = LoggerFactory.getLogger(R2dbcBudgetSettlementService.class);
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final ExecutionRecordCodec codec;
+    private final LocalExecutionEventNotifier notifier;
+    private final MybatisExecutionPersistence budgets;
+
+    public R2dbcBudgetSettlementService(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                        LocalExecutionEventNotifier notifier, MybatisExecutionPersistence budgets) {
+        this.database = database;
+        this.transactions = transactions;
+        this.codec = codec;
+        this.notifier = notifier;
+        this.budgets = budgets;
+    }
+
+    @Override
+    public Mono<StoreOutcome<BudgetReservation>> reserve(BudgetCommands.Reserve command) {
+        return budgets.reserve(command);
+    }
+
+    @Override
+    public Mono<BudgetCommands.Account> account(ExecutionOwner owner, String budgetRef) {
+        return budgets.account(owner, budgetRef);
+    }
+
+    @Override
+    public Mono<BudgetReservation> reservation(ExecutionOwner owner, String reservationId) {
+        return budgets.reservation(owner, reservationId);
+    }
+
+    @Override
+    public Mono<BudgetSettlement> finalSettlement(ExecutionOwner owner, String reservationId) {
+        return budgets.finalSettlement(owner, reservationId);
+    }
+
+    @Override
+    public Mono<StoreOutcome<BudgetReservation>> settle(BudgetCommands.Settle command) {
+        String reservationKey = key(command.settlement().reservationId());
+        return transactions.required(() -> snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id",
+                        reservationKey, BudgetReservation.class).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .flatMap(pointer -> lockInvocation(command.owner(), pointer).flatMap(invocation ->
+                        lockRunBudget(invocation.invocation().request().context().parentExecutionId()).flatMap(runBudget ->
+                                lockPriceGuard(invocation, pointer).then(lockAccount(command.owner(), pointer.budgetRef()))
+                                        .flatMap(account -> snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE",
+                                                        reservationKey, BudgetReservation.class).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                                                .flatMap(reservation -> settle(command, invocation, runBudget, account, reservation)))))))
+                .onErrorResume(Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, BudgetReservation pointer) {
+        return database.sql("SELECT workspace_snapshot, next_sequence, written_bytes FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE")
+                .bind("id", key(pointer.invocationId())).map((row, metadata) -> {
+                    var invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
+                    require(ExecutionOwners.from(invocation.request().context()).equals(owner), OWNER_MISMATCH);
+                    require(invocation.request().context().executionId().equals(pointer.invocationId()), INVALID_STATE);
+                    return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class));
+                }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
+    }
+
+    private Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef) {
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id FOR UPDATE", key(budgetRef), BudgetCommands.Account.class)
+                .filter(account -> account.owner().equals(owner) && account.budgetRef().equals(budgetRef))
+                .switchIfEmpty(Mono.error(() -> rejected(OWNER_MISMATCH)));
+    }
+
+    private Mono<Void> lockPriceGuard(ExecutionFact fact, BudgetReservation pointer) {
+        if (!fact.paidTool()) return Mono.empty();
+        return database.sql("""
+                        INSERT INTO arte_ai_tool_price_guard (rate_key, blocked) VALUES (:rate, FALSE)
+                        ON DUPLICATE KEY UPDATE rate_key = rate_key
+                        """).bind("rate", key(pointer.rateVersion().toString())).then();
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> settle(BudgetCommands.Settle command, ExecutionFact fact, List<ToolChatBudget> runBudget,
+                                                         BudgetCommands.Account account, BudgetReservation reservation) {
+        var settlement = command.settlement();
+        String reported = codec.encode(settlement);
+        String digest = key(reported, command.evidence().name(), Objects.toString(command.evidenceRef(), ""));
+        require(settlement.reservationId().equals(reservation.reservationId()) && fact.executionId().equals(reservation.invocationId())
+                && account.budgetRef().equals(reservation.budgetRef()), INVALID_STATE);
+        return database.sql("""
+                        SELECT digest, result_snapshot FROM arte_ai_settlement
+                        WHERE reservation_key = :reservation AND settlement_key = :settlement FOR UPDATE
+                        """).bind("reservation", key(reservation.reservationId())).bind("settlement", key(settlement.settlementKey()))
+                .map((row, metadata) -> {
+                    require(digest.equals(row.get("digest", String.class)), IDEMPOTENCY_CONFLICT);
+                    return StoreOutcome.replayed(codec.decode(row.get("result_snapshot", String.class), BudgetReservation.class));
+                }).one().switchIfEmpty(Mono.defer(() -> {
+                    require(reservation.version() == command.expectedReservationVersion(), VERSION_CONFLICT);
+                    require(reservation.state() == BudgetReservation.State.RESERVED
+                            || reservation.state() == BudgetReservation.State.PENDING_RECONCILIATION, INVALID_STATE);
+                    require(settlement.charge() == null || settlement.charge().currency().equals(reservation.reserved().currency()), CURRENCY_MISMATCH);
+                    return verifyEvidence(command, fact, reservation)
+                            .then(Mono.defer(() -> apply(command, fact, runBudget, account, reservation, reported, digest)));
+                }));
+    }
+
+    private Mono<Void> verifyEvidence(BudgetCommands.Settle command, ExecutionFact fact, BudgetReservation reservation) {
+        var evidence = command.evidence();
+        if (evidence != BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED && evidence != BudgetCommands.Evidence.PROVEN_NO_EXECUTION) return Mono.empty();
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE", key(reservation.attemptId()), Attempt.class)
+                .filter(attempt -> attempt.invocationId().equals(reservation.invocationId()) && attempt.attemptId().equals(reservation.attemptId()))
+                .filter(attempt -> evidence == BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED
+                        ? attempt.dispatch() == Attempt.Dispatch.NOT_STARTED
+                        : safelyRejected(attempt) && fact.writtenBytes() == 0 && command.settlement().charge().amount().signum() == 0)
+                .switchIfEmpty(Mono.error(() -> rejected(RECONCILIATION_REQUIRED))).then();
+    }
+
+    private static boolean safelyRejected(Attempt attempt) {
+        return (attempt.state() == Attempt.State.FAILED || attempt.state() == Attempt.State.INTERRUPTED
+                || attempt.state() == Attempt.State.CANCELLED || attempt.state() == Attempt.State.TIMED_OUT)
+                && attempt.error() != null && attempt.error().certainty() == ExecutionError.Certainty.KNOWN
+                && attempt.error().sideEffect() == ExecutionError.SideEffect.NONE;
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> apply(BudgetCommands.Settle command, ExecutionFact fact, List<ToolChatBudget> runBudget,
+                                                        BudgetCommands.Account account, BudgetReservation previous, String reported, String digest) {
+        var settlement = command.settlement();
+        var state = BudgetReservation.State.valueOf(settlement.state().name());
+        boolean finished = state != BudgetReservation.State.PENDING_RECONCILIATION;
+        long accountVersion = finished ? Math.incrementExact(account.version()) : account.version();
+        var reservation = new BudgetReservation(previous.reservationId(), previous.budgetRef(), previous.invocationId(),
+                previous.attemptId(), previous.reserved(), previous.rateVersion(), state, Math.incrementExact(previous.version()),
+                previous.reservedAt(), previous.expiresAt());
+        return settleRunBudget(runBudget, previous, settlement, reservation)
+                .then(Mono.defer(() -> blockPriceIfExceeded(command, fact, previous)))
+                .then(Mono.defer(() -> finished ? saveAccount(account, previous, settlement, accountVersion) : Mono.empty()))
+                .then(writeOne(database.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                        .bind("id", key(reservation.reservationId())).bind("snapshot", codec.encode(reservation))))
+                .then(insertSettlement(command, reservation, reported, digest))
+                .then(appendEvent(command.owner(), fact, reservation, accountVersion))
+                .thenReturn(StoreOutcome.applied(reservation));
+    }
+
+    private Mono<Void> saveAccount(BudgetCommands.Account account, BudgetReservation reservation, BudgetSettlement settlement, long version) {
+        require(account.held().amount().compareTo(reservation.reserved().amount()) >= 0, INVALID_STATE);
+        var updated = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(),
+                new Money(account.held().amount().subtract(reservation.reserved().amount()), account.held().currency()),
+                new Money(account.charged().amount().add(settlement.charge().amount()), account.charged().currency()), account.rateVersion(), version);
+        return writeOne(database.sql("UPDATE arte_ai_account SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                .bind("id", key(account.budgetRef())).bind("snapshot", codec.encode(updated)));
+    }
+
+    private Mono<Void> blockPriceIfExceeded(BudgetCommands.Settle command, ExecutionFact fact, BudgetReservation previous) {
+        var charge = command.settlement().charge();
+        if (!fact.paidTool() || charge == null || charge.amount().compareTo(previous.reserved().amount()) <= 0) return Mono.empty();
+        var update = database.sql("UPDATE arte_ai_tool_price_guard SET blocked = TRUE, evidence_ref = :evidence WHERE rate_key = :rate")
+                .bind("rate", key(previous.rateVersion().toString()));
+        return (command.evidenceRef() == null ? update.bindNull("evidence", String.class) : update.bind("evidence", command.evidenceRef())).then();
+    }
+
+    private Mono<Void> insertSettlement(BudgetCommands.Settle command, BudgetReservation reservation, String reported, String digest) {
+        var insert = database.sql("""
+                        INSERT INTO arte_ai_settlement (reservation_key, settlement_key, digest, workspace_snapshot, result_snapshot, evidence_kind, evidence_ref)
+                        VALUES (:reservation, :settlement, :digest, :reported, :result, :evidence, :reference)
+                        """).bind("reservation", key(reservation.reservationId())).bind("settlement", key(command.settlement().settlementKey()))
+                .bind("digest", digest).bind("reported", reported).bind("result", codec.encode(reservation)).bind("evidence", command.evidence().name());
+        return writeOne(command.evidenceRef() == null ? insert.bindNull("reference", String.class) : insert.bind("reference", command.evidenceRef()));
+    }
+
+    private Mono<List<ToolChatBudget>> lockRunBudget(String runId) {
+        if (runId == null) return Mono.just(List.of());
+        return database.sql("SELECT run_key, currency, version, digest, snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :id ORDER BY currency FOR UPDATE")
+                .bind("id", key(runId)).map((row, metadata) -> {
+                    var budget = decode(row.get("snapshot", String.class), row.get("digest", String.class), ToolChatBudget.class);
+                    if (!runId.equals(budget.runId()) || !key(runId).equals(row.get("run_key", String.class))
+                            || budget.version() != row.get("version", Long.class)
+                            || !budget.limit().currency().getCurrencyCode().equals(row.get("currency", String.class))) {
+                        throw new IllegalStateException("Run budget index mismatch");
+                    }
+                    return budget;
+                }).all().collectList().doOnNext(rows -> require(!rows.isEmpty(), INVALID_STATE));
+    }
+
+    private Mono<Void> settleRunBudget(List<ToolChatBudget> balances, BudgetReservation previous, BudgetSettlement settlement, BudgetReservation result) {
+        if (balances.isEmpty()) return Mono.empty();
+        String run = balances.getFirst().runId();
+        return database.sql("SELECT * FROM arte_ai_tool_chat_budget_allocation WHERE reservation_key = :id FOR UPDATE")
+                .bind("id", key(previous.reservationId())).map((row, metadata) -> {
+                    var allocation = decode(row.get("snapshot", String.class), row.get("digest", String.class), ToolChatBudgetAllocation.class);
+                    require(allocation.runId().equals(run) && key(run).equals(row.get("run_key", String.class))
+                            && allocation.invocationId().equals(previous.invocationId()) && allocation.attemptId().equals(previous.attemptId())
+                            && key(allocation.invocationId()).equals(row.get("invocation_key", String.class))
+                            && key(allocation.attemptId()).equals(row.get("attempt_key", String.class))
+                            && allocation.attemptNumber() == row.get("attempt_number", Integer.class)
+                            && allocation.chargeKind().equals(row.get("charge_kind", String.class))
+                            && key(allocation.reservationId()).equals(row.get("reservation_key", String.class))
+                            && allocation.reservationId().equals(previous.reservationId()) && allocation.quote().equals(previous.reserved())
+                            && allocation.budgetRef().equals(previous.budgetRef()) && allocation.rate().equals(previous.rateVersion())
+                            && allocation.state() == previous.state() && allocation.version() == previous.version(), INVALID_STATE);
+                    return allocation;
+                }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(allocation -> {
+                    var balance = balances.stream().filter(row -> row.limit().currency().equals(allocation.quote().currency())).findFirst().orElseThrow();
+                    boolean finished = result.state() != BudgetReservation.State.PENDING_RECONCILIATION;
+                    var synced = new ToolChatBudgetAllocation(run, allocation.invocationId(), allocation.attemptId(), allocation.attemptNumber(),
+                            allocation.chargeKind(), allocation.budgetRef(), allocation.rate(), allocation.reservationId(), allocation.quote(),
+                            result.state(), finished ? settlement.charge() : null, result.version());
+                    String encoded = codec.encode(synced);
+                    return (finished ? settleRunBalance(balance, allocation.quote(), settlement.charge()) : Mono.<Void>empty())
+                            .then(writeOne(database.sql("""
+                                    UPDATE arte_ai_tool_chat_budget_allocation SET digest = :digest, snapshot = :snapshot
+                                    WHERE reservation_key = :reservation AND run_key = :run AND attempt_key = :attempt
+                                    """).bind("run", key(run)).bind("reservation", key(allocation.reservationId())).bind("attempt", key(allocation.attemptId()))
+                                    .bind("digest", CanonicalJson.sha256(encoded)).bind("snapshot", encoded)));
+                });
+    }
+
+    private Mono<Void> settleRunBalance(ToolChatBudget balance, Money quote, Money charge) {
+        require(balance.held().amount().compareTo(quote.amount()) >= 0, INVALID_STATE);
+        var currency = balance.limit().currency();
+        var held = new Money(balance.held().amount().subtract(quote.amount()), currency);
+        var charged = new Money(balance.charged().amount().add(charge.amount()), currency);
+        boolean blocked = balance.blocked() || charge.amount().compareTo(quote.amount()) > 0
+                || charged.amount().add(held.amount()).compareTo(balance.limit().amount()) > 0;
+        var updated = new ToolChatBudget(balance.runId(), balance.limit(), charged, held, blocked, Math.incrementExact(balance.version()));
+        String encoded = codec.encode(updated);
+        return writeOne(database.sql("""
+                        UPDATE arte_ai_tool_chat_budget SET version = :version, digest = :digest, snapshot = :snapshot
+                        WHERE run_key = :run AND currency = :currency AND version = :expected
+                        """).bind("version", updated.version()).bind("digest", CanonicalJson.sha256(encoded)).bind("snapshot", encoded)
+                .bind("run", key(balance.runId())).bind("currency", currency.getCurrencyCode()).bind("expected", balance.version()));
+    }
+
+    private Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, BudgetReservation reservation, long accountVersion) {
+        String invocationKey = key(fact.executionId());
+        long sequence = Math.incrementExact(fact.nextSequence());
+        var payload = new ExecutionPayload.BudgetChanged(InvocationBudgetState.valueOf(reservation.state().name()), reservation.version(), accountVersion);
+        return database.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().flatMap(now -> {
+                    var event = new ExecutionEvent<>(1, fact.executionId(), reservation.attemptId(), sequence, payload.eventKind(),
+                            Instant.ofEpochMilli(now), "budget-changed", 1, payload);
+                    return writeOne(database.sql("""
+                                    INSERT INTO arte_ai_event (invocation_key, sequence_no, workspace_snapshot) VALUES (:id, :sequence, :snapshot)
+                                    """).bind("id", invocationKey).bind("sequence", sequence).bind("snapshot", codec.encode(event)));
+                }).then(writeOne(database.sql("""
+                        UPDATE arte_ai_invocation SET next_sequence = :sequence WHERE id_key = :id AND next_sequence = :expected
+                        """).bind("id", invocationKey).bind("sequence", sequence).bind("expected", fact.nextSequence())))
+                .then(writeOne(database.sql("""
+                        INSERT INTO arte_ai_outbox (message_key, invocation_key, invocation_id, owner_tenant, owner_workspace,
+                            owner_subject, kind, sequence_no, worker_id, token, lease_until, delivered)
+                        VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, 'EVENT', :sequence, NULL, 0, 0, 0)
+                        """).bind("key", key(fact.executionId(), "EVENT", Long.toString(sequence))).bind("invocation", invocationKey)
+                        .bind("execution", fact.executionId()).bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId())
+                        .bind("subject", owner.subjectId()).bind("sequence", sequence)))
+                .then(TransactionSynchronizationManager.forCurrentTransaction().doOnNext(synchronization ->
+                        synchronization.registerSynchronization(new TransactionSynchronization() {
+                            @Override
+                            public Mono<Void> afterCommit() {
+                                return Mono.<Void>fromRunnable(notifier::wakePublisher).onErrorResume(failure -> {
+                                    log.warn("Budget event wakeup failed; outbox scan will recover, errorType={}", failure.getClass().getName());
+                                    return Mono.empty();
+                                });
+                            }
+                        })).then());
+    }
+
+    private <T> Mono<T> snapshot(String sql, String id, Class<T> type) {
+        return database.sql(sql).bind("id", id).mapValue(String.class).one().map(value -> codec.decode(value, type));
+    }
+
+    private <T> T decode(String bytes, String digest, Class<T> type) {
+        if (!CanonicalJson.sha256(bytes).equals(digest)) throw new IllegalStateException("Run budget checksum mismatch");
+        return codec.decode(bytes, type);
+    }
+
+    private static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().filter(changed -> changed == 1)
+                .switchIfEmpty(Mono.error(() -> rejected(VERSION_CONFLICT))).then();
+    }
+
+    private static void require(boolean condition, StoreOutcome.Code code) {
+        if (!condition) throw rejected(code);
+    }
+
+    private static Rejected rejected(StoreOutcome.Code code) {
+        return new Rejected(code);
+    }
+
+    /**
+     * 已在写事务中锁定的调用、事件序号和输出字节数。
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 16:32 ✾
+     */
+    private record ExecutionFact(Invocation invocation, long nextSequence, long writtenBytes) {
+        String executionId() { return invocation.request().context().executionId(); }
+        boolean paidTool() { return invocation.request().kind() == CapabilityDescriptor.Kind.TOOL; }
+    }
+
+    /**
+     * 在事务回滚后转换为既有的业务拒绝结果。
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 16:32 ✾
+     */
+    private static final class Rejected extends RuntimeException {
+        private final StoreOutcome.Code code;
+
+        private Rejected(StoreOutcome.Code code) {
+            super(code.name());
+            this.code = code;
+        }
+    }
+}
