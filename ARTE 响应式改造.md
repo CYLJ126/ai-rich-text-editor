@@ -1239,6 +1239,12 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入的主要入口为 `DefaultWorkspaceServices` 的空间治理和成员命令、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`
   的文章业务写入，以及 `MybatisExecutionPersistence` 的派发、终态、预算预留和结算。上述入口仍需原事务管理器，D5/D6 待验收。
+- 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
+  中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
+  此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。
+- 分离上述夹具后，合并回归通过 189 例。随后 `R2dbcMySqlIT` 的 `@BeforeAll` 首次访问 `arte_verify` 时，
+  在连接池的 3 秒取连接期限内未取得连接，合并运行未执行该类的业务断言。保持同一配置单独复跑仍在初始化时取连接超时。
+  各子步骤的实库通过记录仍见上文；当前取连接问题留待复验。
 
 ### R5：ES 9 响应式检索和投影
 
