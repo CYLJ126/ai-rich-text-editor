@@ -47,6 +47,11 @@ public final class R2dbcToolApprovalReadStore implements ToolApprovalReadStore {
                 .bind("id", key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> decode(row, codec)).one();
     }
 
+    Mono<ToolApproval> byKey(String invocationKey, boolean lock) {
+        return database.sql(APPROVALS + "WHERE a.invocation_key = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("id", invocationKey).map((row, metadata) -> decode(row, codec)).one();
+    }
+
     @Override
     public Mono<ToolApproval> visible(ExecutionOwner actor, String approvalId, String invocationId) {
         ContractChecks.require((approvalId == null) != (invocationId == null), "Exactly one approval locator required");

@@ -1,7 +1,7 @@
 package com.arte.ainew.application.tool.approval;
 
 import com.arte.ainew.config.NewAiToolApprovalProperties;
-import com.arte.ainew.spi.persistence.ToolApprovalStore;
+import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import reactor.core.Disposable;
@@ -17,12 +17,12 @@ import reactor.core.scheduler.Scheduler;
 @Slf4j
 public final class ToolApprovalRecovery implements SmartLifecycle {
 
-    private final ToolApprovalStore store;
+    private final ToolApprovalExpiryStore store;
     private final NewAiToolApprovalProperties properties;
     private final Scheduler scheduler;
     private Disposable loop;
 
-    public ToolApprovalRecovery(ToolApprovalStore store, NewAiToolApprovalProperties properties, Scheduler scheduler) {
+    public ToolApprovalRecovery(ToolApprovalExpiryStore store, NewAiToolApprovalProperties properties, Scheduler scheduler) {
         this.store = store;
         this.properties = properties;
         this.scheduler = scheduler;

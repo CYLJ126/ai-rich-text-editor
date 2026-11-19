@@ -16,18 +16,13 @@ import java.util.function.BiConsumer;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 00:05 ✾
  */
-public interface ToolApprovalStore extends ToolApprovalReadStore {
+public interface ToolApprovalStore extends ToolApprovalReadStore, ToolApprovalExpiryStore {
 
     /**
      * actor 来自当前可信身份；批准不替换 snapshot 内原发起者。
      */
     Mono<StoreOutcome<ToolApprovalReceipt>> decide(ToolApprovalCommand command, ExecutionOwner actor,
                                                    BiConsumer<ToolApproval, ToolExecutionSnapshot> authorization);
-
-    /**
-     * 有界系统恢复，每条独立事务，与决定和取消共用 Invocation 行锁；多实例可重复扫描。
-     */
-    Mono<Integer> expire(int limit);
 
     /**
      * 网关必须验证批准与当前真实 Attempt，不能只检查调用参数中声明已批准。

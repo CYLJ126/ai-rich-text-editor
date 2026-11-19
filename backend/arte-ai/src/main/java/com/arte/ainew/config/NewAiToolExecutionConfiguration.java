@@ -23,6 +23,7 @@ import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
+import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
@@ -118,7 +119,7 @@ public class NewAiToolExecutionConfiguration {
 
     @Bean("newAiToolApprovalRecovery")
     @ConditionalOnProperty(prefix = "arte", name = {"ai-new-tool-approval.enabled", "ai-new-execution.worker-enabled"}, havingValue = "true")
-    ToolApprovalRecovery toolApprovalRecovery(MybatisToolApprovalStore store, NewAiToolApprovalProperties properties,
+    ToolApprovalRecovery toolApprovalRecovery(ToolApprovalExpiryStore store, NewAiToolApprovalProperties properties,
                                               @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
         return new ToolApprovalRecovery(store, properties, scheduler);
     }

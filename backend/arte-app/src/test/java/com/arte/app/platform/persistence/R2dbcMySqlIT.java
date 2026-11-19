@@ -130,6 +130,7 @@ import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
+import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.tool.LocalTextTools;
@@ -2042,6 +2043,86 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void toolApprovalExpiryClosesAudienceAndCommitsOnlyAProvenUnsentTerminal() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var props = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, props);
+        var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox,
+                new R2dbcExecutionResultStore(db, transactions, codec, budgets), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
+        var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
+        var approvals = new R2dbcToolApprovalReadStore(db, codec);
+        var expiry = new R2dbcToolApprovalExpiryStore(db, transactions, approvals, budgets, preparation, completions);
+        var records = new R2dbcExecutionReadStore(db, transactions, codec);
+        String execution = RUN + "-expiry-approval";
+        String id = CanonicalJson.key(execution);
+        var owner = new ExecutionOwner(RUN + "-expiry-approval-t", RUN + "-expiry-approval-w", RUN + "-expiry-approval-u");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var received = Instant.now().truncatedTo(ChronoUnit.MILLIS).minusSeconds(60);
+        var local = new LocalTextTools(Clock.systemUTC());
+        var original = local.revision().tool().defaultPolicy();
+        var policy = new ToolExecutionPolicy(Duration.ofMinutes(10), original.maxAttempts(), original.retryBackoff(), original.maxInputBytes(),
+                original.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.REQUESTER_CONFIRMATION);
+        var revision = PlatformToolBillingIntegrationTest.Contract.fixtureRevision(local, null, policy);
+        var tool = revision.tool();
+        var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("approval expiry")));
+        var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                received.plus(policy.timeout()), null, null, RUN, execution);
+        var configuration = tool.defaultConfiguration();
+        var binding = new ToolBindingResolution(new DefinitionRef("binding", execution, "p1-" + "a".repeat(64)),
+                new DefinitionRef("binding", execution, "r1"), owner, revision, "b".repeat(64), configuration,
+                ToolCatalogDigests.configuration(configuration), policy, Set.of(), Map.of());
+        var input = new ToolAdmissionInput(execution, values, null, null, null, null);
+        var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), values),
+                new ExecutionOptions(actor.deadline(), 1, 1024, 0, 0, policy.timeout()), actor);
+        var snapshot = new ToolExecutionSnapshot(input, request, binding, policy, local.definitions().schemas(), received);
+        var plan = new ToolApproval.Plan(policy.approvalMode(), Set.of(), received.plusSeconds(30), Duration.ofSeconds(30));
+        var approval = ToolApproval.pending(snapshot, plan);
+        var invocation = new Invocation(request, snapshot.requestDigest(), null, null, null, Invocation.State.WAITING_APPROVAL, 0,
+                null, null, null, received, received);
+        String fixedPayload = codec.encode(snapshot);
+        String approvalPayload = CanonicalJson.normalize(codec.encode(approval));
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> db.sql("""
+                                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                    next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 0, 0, 0, 0, 0)
+                                """).bind("id", id).bind("owner", ownerKey).bind("payload", codec.encode(invocation)).then()
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_tool_execution_snapshot (invocation_key, owner_key, binding_key, idempotency_key,
+                                    submission_digest, request_digest, payload_digest, snapshot)
+                                VALUES (:id, :owner, :binding, :operation, :submission, :request, :digest, :snapshot)
+                                """).bind("id", id).bind("owner", ownerKey).bind("binding", CanonicalJson.key(input.bindingId()))
+                                .bind("operation", CanonicalJson.key(actor.idempotencyKey())).bind("submission", snapshot.submissionDigest())
+                                .bind("request", snapshot.requestDigest()).bind("digest", CanonicalJson.sha256(fixedPayload)).bind("snapshot", fixedPayload).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_tool_approval (invocation_key, owner_key, approval_key, state, version_no, expires_at, payload_digest, snapshot)
+                                VALUES (:id, :owner, :approval, 'PENDING', 0, :expiry, :digest, :snapshot)
+                                """).bind("id", id).bind("owner", ownerKey).bind("approval", CanonicalJson.key(approval.approvalId()))
+                                .bind("expiry", plan.expiresAt().toEpochMilli()).bind("digest", CanonicalJson.sha256(approvalPayload))
+                                .bind("snapshot", approvalPayload).then())
+                        .then(db.sql("INSERT INTO arte_ai_tool_approval_audience (actor_key, invocation_key, pending) VALUES (:actor, :id, 1)")
+                                .bind("actor", ownerKey).bind("id", id).then())
+                        .then(expiry.expire(10)).doOnNext(count -> assertEquals(1, count))
+                        .then(approvals.find(owner, execution).single().doOnNext(current -> assertEquals(ToolApproval.State.EXPIRED, current.state())))
+                        .then(records.find(owner, execution).single().doOnNext(current -> {
+                            assertEquals(Invocation.State.TIMED_OUT, current.state());
+                            assertEquals("TOOL_APPROVAL_EXPIRED", current.error().code());
+                            assertNull(current.activeAttemptId());
+                        }))
+                        .then(db.sql("SELECT pending FROM arte_ai_tool_approval_audience WHERE invocation_key = :id")
+                                .bind("id", id).mapValue(Integer.class).one().single().doOnNext(pending -> assertEquals(0, pending)))
+                        .then(db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id")
+                                .bind("id", id).mapValue(String.class).all().collectList().doOnNext(kinds -> assertEquals(List.of("EVENT"), kinds)))
+                        .then(expiry.expire(10)).doOnNext(count -> assertEquals(0, count))
+                        .then(Mono.error(new IllegalStateException("rollback approval expiry fixture")))).block(FIXTURE_DEADLINE));
+        assertEquals("rollback approval expiry fixture", rollback.getMessage());
+        assertNull(approvals.find(owner, execution).block(DEADLINE));
+        assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", id));
     }
 
     @Test
