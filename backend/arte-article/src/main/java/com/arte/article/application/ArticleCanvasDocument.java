@@ -122,6 +122,10 @@ public final class ArticleCanvasDocument {
         return positionPathDigest(parse(current), position);
     }
 
+    public static Reference referenceAt(DocumentInput document, String nodeId) {
+        return reference(find(parse(document), nodeId).value());
+    }
+
     static String positionPathDigest(JsonNode current, Position position) {
         if ("INSERT_EMPTY".equals(position.kind())) {
             if (!empty(current)) throw new ArticleFailure(CANVAS_TARGET_MISSING);

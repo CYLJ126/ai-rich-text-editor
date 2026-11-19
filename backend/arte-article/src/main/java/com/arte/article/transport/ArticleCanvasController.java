@@ -76,8 +76,8 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/copy")
-    public ResultContext<?> copy(@RequestHeader("Idempotency-Key") String key, @RequestBody Copy input) {
-        return ResultContext.success(service.copy(actors.currentActor(), meta(key), input));
+    public Mono<ResultContext<?>> copy(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Copy input) {
+        return revisions.copyCanvas(authentication, meta(key), input).map(ResultContext::success);
     }
 
     public record ReceiptRequest(Scope scope, String type, String key) {

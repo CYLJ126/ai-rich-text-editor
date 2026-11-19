@@ -377,7 +377,7 @@ public final class ArticleCanvasService {
         var gates = new ArrayList<>(editGates(target));
         gates.add(request(source.scope(), ArticleCollaborationService.ref(source), ARTICLE_READ));
         return commands.execute(actor, target.scope(), meta, COPY, ArticleCanvas.COMMIT_RESULT, CommitReceipt.class,
-                List.of(JSON.writeValueAsString(input)), gates,
+                copyDigestFields(input), gates,
                 receipt -> {
                     readBranch(actor, target, input.branch());
                     readBranch(actor, source, input.source().branch());
@@ -390,6 +390,10 @@ public final class ArticleCanvasService {
                             null, null, operation, source);
                     return new Result<>(result, result.draftRevision() == null ? result.articleVersion() : result.draftRevision());
                 });
+    }
+
+    public static List<String> copyDigestFields(Copy input) {
+        return List.of(JSON.writeValueAsString(input));
     }
 
     private CommitReceipt apply(TrustedActor actor, Target target, Branch branch, Position position, String targetPathDigest, Source source,

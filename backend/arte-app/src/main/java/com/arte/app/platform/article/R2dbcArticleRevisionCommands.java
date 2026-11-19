@@ -571,7 +571,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.COMMIT, meta.operationKey());
             return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity).singleOptional()
                     .flatMap(stored -> editableBranch(target, input.branch(), principal.subjectId()).flatMap(branch -> {
-                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, input);
+                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch());
                         return canvasStore.draft(target, principal.subjectId(), input.branch(), input.canvasDraftId(), NOT_FOUND)
                                 .flatMap(draft -> {
                                     if (draft.version() != input.canvasDraftVersion() || draft.baseRevision() != input.branch().revisionNo()
@@ -591,31 +591,98 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var target = input.target();
         String operation = ids.nextId();
         Instant now = PlatformTimes.businessNow(clock);
+        var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), draft.source(), draft.pages(), draft.path());
+        return applyCanvasPlacement(placement, principal, snapshot, branch, input.expectedArticleVersion(), input.expectedDraftRevision(),
+                operation, now, meta)
+                .flatMap(value -> canvasStore.deleteDraft(target, input.canvasDraftId(), principal.subjectId(), draft.version(), attachmentsEnabled)
+                        .then(Mono.defer(() -> save(identity, digest, meta, operation, now, ArticleCanvas.COMMIT_RESULT, value,
+                                canvasResultVersion(value)))));
+    }
+
+    @Override
+    public Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> copyCanvas(Authentication authentication, CommandMeta meta, ArticleCanvas.Copy input) {
+        var target = input.target();
+        var source = input.source().target();
+        if (!canvasEnabled || !target.scope().equals(source.scope())) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        String digest = DefaultCommandExecutor.digest(ArticleCanvasService.copyDigestFields(input));
+        var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.COPY, meta.operationKey());
+            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> access.requireRead(principal, source, snapshot)
+                    .then(receipts.findCurrent(identity).singleOptional()).flatMap(stored ->
+                            editableBranch(target, input.branch(), principal.subjectId()).flatMap(targetBranch ->
+                                    editableBranch(source, input.source().branch(), principal.subjectId()).flatMap(sourceBranch -> {
+                                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch());
+                                        return lockCopySource(input.source(), sourceBranch.orElse(null))
+                                                .flatMap(version -> applyCopy(input, identity, digest, meta, principal, snapshot, targetBranch.orElse(null), version));
+                                    }))));
+        })).switchIfEmpty(Mono.defer(() -> legacyCanvasExecutor.call(authentication, actor -> legacyCanvas.getObject().copy(actor, meta, input))));
+    }
+
+    private Mono<com.arte.article.infrastructure.ArticleCanvasStore.Version> lockCopySource(ArticleCanvas.Location location, Draft branch) {
+        var target = location.target();
+        return branchDocument(target, location.branch(), branch).flatMap(document -> {
+            var ref = ArticleCanvasDocument.referenceAt(document, location.nodeId());
+            if (ref == null) return Mono.error(new ArticleFailure(NOT_FOUND));
+            return canvasStore.linked(target, location.branch(), ref.nodeId(), ref.version()).filter(Boolean::booleanValue)
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .then(canvasStore.version(target, ref.version())).filter(value -> value.view().canvasId().equals(ref.canvasId()))
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        });
+    }
+
+    private Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> applyCopy(ArticleCanvas.Copy input, CommandIdentity identity, String digest,
+            CommandMeta meta, Principal principal, WorkspaceSnapshot snapshot, Draft branch,
+            com.arte.article.infrastructure.ArticleCanvasStore.Version version) {
+        var target = input.target();
+        var view = version.view();
+        var source = new ArticleCanvas.Source(view.canvasType(), view.title(), version.source(), view.sourceDigest(), view.coverPage());
+        if ("whiteboard".equals(source.canvasType()) && !handwritingEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        if (ArticleCanvasService.draftUsesAttachments(source)) return Mono.empty();
+        return branchDocument(target, input.branch(), branch).flatMap(contents -> {
+            String path = ArticleCanvasDocument.positionPathDigest(contents, input.targetNode());
+            var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), source, view.pages(), path);
+            String operation = ids.nextId();
+            Instant accepted = PlatformTimes.businessNow(clock);
+            return applyCanvasPlacement(placement, principal, snapshot, branch, null, null, operation, accepted, meta)
+                    .flatMap(value -> save(identity, digest, meta, operation, accepted, ArticleCanvas.COMMIT_RESULT, value, canvasResultVersion(value)));
+        });
+    }
+
+    private Mono<DocumentInput> branchDocument(Target target, ArticleCanvas.Branch branch, Draft draft) {
+        if (draft == null) return revision(target, branch.revisionNo())
+                .map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
+        if (draft.draft().draftRevision() != branch.revisionNo()) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+        return Mono.just(draft.document());
+    }
+
+    private Mono<ArticleCanvas.CommitReceipt> applyCanvasPlacement(CanvasPlacement placement, Principal principal, WorkspaceSnapshot snapshot,
+            Draft branch, Long expectedArticle, Long expectedDraft, String operation, Instant now, CommandMeta meta) {
+        var target = placement.target();
         return head(target).flatMap(head -> {
             long currentRevision = branch == null ? head.revision() : branch.draft().draftRevision();
-            if (branch == null && input.expectedArticleVersion() > head.version()) return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
-            if (branch != null && (input.branch().revisionNo() > currentRevision || input.expectedDraftRevision() > currentRevision))
+            if (expectedArticle != null && expectedArticle > head.version()) return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
+            if (branch != null && (placement.branch().revisionNo() > currentRevision || expectedDraft != null && expectedDraft > currentRevision))
                 return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
             var previous = branch == null ? revision(target, currentRevision).singleOptional() : Mono.<java.util.Optional<Revision>>just(java.util.Optional.empty());
             return previous.flatMap(formal -> {
                 var contents = formal.map(value -> new DocumentInput(value.content().schemaVersion(), value.content().json()))
                         .orElseGet(() -> branch.document());
-                if (!ArticleCanvasDocument.positionPathDigest(contents, input.targetNode()).equals(draft.path()))
+                if (!ArticleCanvasDocument.positionPathDigest(contents, placement.position()).equals(placement.path()))
                     return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
-                return writeCanvasVersion(input, draft, contents, principal, snapshot, head, formal.orElse(null), branch,
+                return writeCanvasVersion(placement, contents, principal, snapshot, head, formal.orElse(null), branch,
                         currentRevision, operation, now, meta);
             });
-        }).flatMap(value -> canvasStore.deleteDraft(target, input.canvasDraftId(), principal.subjectId(), draft.version(), attachmentsEnabled)
-                .then(Mono.defer(() -> save(identity, digest, meta, operation, now, ArticleCanvas.COMMIT_RESULT, value,
-                        canvasResultVersion(value)))));
+        });
     }
 
-    private Mono<ArticleCanvas.CommitReceipt> writeCanvasVersion(ArticleCanvas.Commit input, R2dbcArticleCanvasWriteStore.CanvasDraft draft,
+    private Mono<ArticleCanvas.CommitReceipt> writeCanvasVersion(CanvasPlacement placement,
             DocumentInput contents, Principal principal, WorkspaceSnapshot snapshot, Head head, Revision formal, Draft branch,
             long currentRevision, String operation, Instant now, CommandMeta meta) {
-        var target = input.target();
-        var position = input.targetNode();
-        var source = draft.source();
+        var target = placement.target();
+        var position = placement.position();
+        var source = placement.source();
         String parent = position.previousCanvasVersionId();
         String canvas = position.canvasId() == null ? ids.nextId() : position.canvasId();
         String node = "REPLACE".equals(position.kind()) ? position.nodeId() : ids.nextId();
@@ -627,17 +694,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 if (!view.canvasType().equals(source.canvasType()) || !view.canvasId().equals(canvas))
                     return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
                 if (view.sourceDigest().equals(source.sourceDigest()) && view.title().equals(source.title()) && view.coverPage() == source.coverPage())
-                    return Mono.just(new ArticleCanvas.CommitReceipt(target.articleId(), head.version(), head.revision(), input.branch().draftId(),
+                    return Mono.just(new ArticleCanvas.CommitReceipt(target.articleId(), head.version(), head.revision(), placement.branch().draftId(),
                             branch == null ? null : currentRevision, node, view, true));
             }
             String version = ids.nextId();
             long next = nextDraftRevision(currentRevision);
-            var view = new ArticleCanvas.VersionView(canvas, version, source.canvasType(), source.title(), source.sourceDigest(), draft.pages(), source.coverPage());
+            var view = new ArticleCanvas.VersionView(canvas, version, source.canvasType(), source.title(), source.sourceDigest(), placement.pages(), source.coverPage());
             var document = codec.validate(ArticleCanvasDocument.patch(contents, position, node, view));
             Mono<Long> number = parent == null ? canvasStore.insertCanvas(target, canvas, source.canvasType(), principal.subjectId(), now).thenReturn(1L)
                     : canvasStore.nextVersion(target, canvas);
-            return number.flatMap(sequence -> canvasStore.insertVersion(version, canvas, sequence, parent, source, draft.pages(), now)
-                            .then(canvasStore.link(target, input.branch(), next, node, version))
+            return number.flatMap(sequence -> canvasStore.insertVersion(version, canvas, sequence, parent, source, placement.pages(), now)
+                            .then(canvasStore.link(target, placement.branch(), next, node, version))
                             .then(Mono.defer(() -> queueCanvasPreview(target, principal.subjectId(), operation, version, sequence, now, meta))))
                     .then(Mono.defer(() -> {
                         if (branch == null) {
@@ -662,18 +729,28 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private static Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> replayCanvasCommit(StoredCommandReceipt stored, String digest, CommandMeta meta,
-                                                                                       ArticleCanvas.Commit input) {
+                                                                                       Target target, ArticleCanvas.Branch branch) {
         if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
         var receipt = stored.receipt();
         if (!ArticleCanvas.COMMIT_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof ArticleCanvas.CommitReceipt value) || canvasResultVersion(value) != receipt.resultVersion()
-                || !input.articleId().equals(value.articleId()) || !Objects.equals(input.branch().draftId(), value.draftId()))
+                || !target.articleId().equals(value.articleId()) || !Objects.equals(branch.draftId(), value.draftId()))
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
         return replayed(stored, value);
     }
 
     private static long canvasResultVersion(ArticleCanvas.CommitReceipt receipt) {
         return receipt.draftRevision() == null ? receipt.articleVersion() : receipt.draftRevision();
+    }
+
+    /**
+     * 已校验来源的画布内容及其目标锚点。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 21:12 ✾
+     */
+    private record CanvasPlacement(Target target, ArticleCanvas.Branch branch, ArticleCanvas.Position position,
+                                   ArticleCanvas.Source source, List<String> pages, String path) {
     }
 
     private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,

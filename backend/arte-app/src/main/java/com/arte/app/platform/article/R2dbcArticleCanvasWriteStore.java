@@ -58,6 +58,15 @@ final class R2dbcArticleCanvasWriteStore {
                 .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
+    Mono<Boolean> linked(Target target, ArticleCanvas.Branch branch, String node, String canvasVersion) {
+        return scoped(target, """
+                        SELECT canvas_version_id FROM arte_article_canvas_link
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND branch_id = :branch AND branch_revision = :revision AND node_id = :node AND canvas_version_id = :version
+                        """).bind("branch", branch.key()).bind("revision", branch.revisionNo()).bind("node", node)
+                .bind("version", canvasVersion).mapValue(String.class).one().hasElement();
+    }
+
     Mono<Long> nextVersion(Target target, String canvasId) {
         return scoped(target, """
                         SELECT id FROM arte_article_canvas

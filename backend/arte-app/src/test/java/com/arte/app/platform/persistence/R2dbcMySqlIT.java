@@ -1074,13 +1074,22 @@ class R2dbcMySqlIT {
                             WHERE article_id = :article AND branch_id = '' AND branch_revision = 6 AND node_id = :node AND canvas_version_id = :version
                             """).bind("article", article).bind("node", appliedCanvas.value().nodeId())
                     .bind("version", appliedCanvas.value().version().canvasVersionId()).mapValue(Long.class).one().block(DEADLINE));
+            var sourceBranch = new com.arte.article.contract.ArticleCanvas.Branch("FORMAL", 6, null);
+            var location = new com.arte.article.contract.ArticleCanvas.Location(scope, article, sourceBranch, appliedCanvas.value().nodeId(), null);
+            var copy = new com.arte.article.contract.ArticleCanvas.Copy(location, scope, article, sourceBranch, position);
+            var copyMeta = new CommandMeta(RUN + "-canvas-copy", RUN);
+            var copied = revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE);
+            assertEquals(7L, copied.value().revisionNo());
+            assertNotEquals(appliedCanvas.value().version().canvasId(), copied.value().version().canvasId());
+            assertEquals(appliedCanvas.value().version().sourceDigest(), copied.value().version().sourceDigest());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE).delivery());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(17L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
-            assertEquals(7L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
-            assertEquals(5L, db.sql("""
+            assertEquals(18L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(9L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(6L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("type", ArticleRevisionCommitted.EVENT_TYPE).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
