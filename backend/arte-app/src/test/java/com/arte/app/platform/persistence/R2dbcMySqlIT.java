@@ -2107,6 +2107,9 @@ class R2dbcMySqlIT {
                                 .bind("snapshot", approvalPayload).then())
                         .then(db.sql("INSERT INTO arte_ai_tool_approval_audience (actor_key, invocation_key, pending) VALUES (:actor, :id, 1)")
                                 .bind("actor", ownerKey).bind("id", id).then())
+                        .then(records.snapshot(owner, execution).single().doOnNext(value -> assertEquals(snapshot, value)))
+                        .then(records.snapshot(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), execution)
+                                .hasElement().doOnNext(found -> assertFalse(found)))
                         .then(expiry.expire(10)).doOnNext(count -> assertEquals(1, count))
                         .then(approvals.find(owner, execution).single().doOnNext(current -> assertEquals(ToolApproval.State.EXPIRED, current.state())))
                         .then(records.find(owner, execution).single().doOnNext(current -> {
@@ -2119,6 +2122,13 @@ class R2dbcMySqlIT {
                         .then(db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id")
                                 .bind("id", id).mapValue(String.class).all().collectList().doOnNext(kinds -> assertEquals(List.of("EVENT"), kinds)))
                         .then(expiry.expire(10)).doOnNext(count -> assertEquals(0, count))
+                        .then(db.sql("UPDATE arte_ai_tool_execution_snapshot SET binding_key = :binding WHERE invocation_key = :id")
+                                .bind("binding", "f".repeat(64)).bind("id", id).then())
+                        .then(records.snapshot(owner, execution).then(Mono.<Void>error(new AssertionError("Corrupt tool snapshot remained readable")))
+                                .onErrorResume(IllegalStateException.class, error -> {
+                                    assertEquals("Tool snapshot metadata mismatch", error.getMessage());
+                                    return Mono.empty();
+                                }))
                         .then(Mono.error(new IllegalStateException("rollback approval expiry fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback approval expiry fixture", rollback.getMessage());
         assertNull(approvals.find(owner, execution).block(DEADLINE));

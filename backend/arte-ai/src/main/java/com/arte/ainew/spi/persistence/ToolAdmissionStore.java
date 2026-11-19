@@ -20,19 +20,13 @@ import java.util.function.Consumer;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 16:30 ✾
  */
-public interface ToolAdmissionStore {
+public interface ToolAdmissionStore extends ToolExecutionSnapshotReader {
 
     /**
      * 按归属、稳定绑定和幂等键查找原受理记录。
      * 内部重放定位，不授予读取权；服务必须重新授权后才返回回执。
      */
     Mono<Accepted> findAccepted(ExecutionOwner owner, String bindingId, String idempotencyKey);
-
-    /**
-     * 读取某次调用已固定的执行材料。
-     * 内部派发／审计读取；owner 不匹配或不存在返回空，损坏通过 onError 传播。
-     */
-    Mono<ToolExecutionSnapshot> snapshot(ExecutionOwner owner, String invocationId);
 
     /**
      * 原子受理或返回原调用；当前授权与治理检查覆盖首次提交和重放，任一写入／检查失败整体回滚。

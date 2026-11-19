@@ -10,7 +10,7 @@ import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.tool.ToolWorkflowStep;
 import com.arte.ainew.serialization.ToolAdmissionDigests;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
 
@@ -33,11 +33,11 @@ import java.util.concurrent.TimeoutException;
 public final class WorkflowToolService implements WorkflowToolExecution {
 
     private final ToolAdmissionService admission;
-    private final ToolAdmissionStore snapshots;
+    private final ToolExecutionSnapshotReader snapshots;
     private final ExecutionEventService events;
     private final Clock clock;
 
-    public WorkflowToolService(ToolAdmissionService admission, ToolAdmissionStore snapshots, ExecutionEventService events, Clock clock) {
+    public WorkflowToolService(ToolAdmissionService admission, ToolExecutionSnapshotReader snapshots, ExecutionEventService events, Clock clock) {
         this.admission = Objects.requireNonNull(admission);
         this.snapshots = Objects.requireNonNull(snapshots);
         this.events = Objects.requireNonNull(events);

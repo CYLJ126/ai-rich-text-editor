@@ -53,7 +53,7 @@ public final class ToolDispatcher {
 
     private final ExecutionOutboxStore outbox;
     private final DispatchPreparationStore preparation;
-    private final ToolAdmissionStore snapshots;
+    private final ToolExecutionSnapshotReader snapshots;
     private final ToolBindingService bindings;
     private final ToolAdmissionAccess access;
     private final ToolGateway gateway;
@@ -99,7 +99,7 @@ public final class ToolDispatcher {
      * 所有存储由组合模块使用同库实现；构造不读库、不授权、不调用工具，调度器生命周期归容器。
      */
     public ToolDispatcher(ExecutionStore executions, ExecutionOutboxStore outbox, DispatchPreparationStore preparation,
-                          ToolAdmissionStore snapshots, ToolBindingService bindings, ToolAdmissionAccess access,
+                          ToolExecutionSnapshotReader snapshots, ToolBindingService bindings, ToolAdmissionAccess access,
                           ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
                           Scheduler scheduler, Clock clock, Duration attemptLease) {
         executionStores(executions, executions, executions);

@@ -24,6 +24,7 @@ import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
@@ -142,7 +143,7 @@ public class NewAiToolExecutionConfiguration {
 
     @Bean
     @ConditionalOnBean(ToolApprovalAccess.class)
-    ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, ToolApprovalReadStore reads, MybatisToolAdmissionStore snapshots,
+    ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
                                             ExecutionLookupStore executions, ToolApprovalAccess access) {
         return new ToolApprovalService(approvals, reads, snapshots, executions, access);
     }
@@ -152,7 +153,7 @@ public class NewAiToolExecutionConfiguration {
      */
     @Bean
     com.arte.ainew.api.orchestrator.WorkflowToolExecution workflowToolExecution(
-            ToolAdmissionService admission, MybatisToolAdmissionStore snapshots,
+            ToolAdmissionService admission, ToolExecutionSnapshotReader snapshots,
             com.arte.ainew.api.execution.ExecutionEventService events, @Qualifier("newAiClock") Clock clock) {
         return new com.arte.ainew.application.tool.workflow.WorkflowToolService(admission, snapshots, events, clock);
     }
@@ -164,7 +165,7 @@ public class NewAiToolExecutionConfiguration {
     ToolDispatcher toolDispatcher(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox,
                                   DispatchPreparationStore preparation, ToolRecoveryStore recovery, ExecutionRecoveryStore expired,
                                   ExecutionLookupStore lookups, ExecutionAttemptStore attempts, ExecutionCompletionStore completions,
-                                  MybatisToolAdmissionStore snapshots,
+                                  ToolExecutionSnapshotReader snapshots,
                                   ToolBindingService bindings, ToolAdmissionAccess access, ToolGateway gateway,
                                   ExecutionResultStore results, ExecutionRecordCodec codec, NewAiExecutionProperties properties,
                                   @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {

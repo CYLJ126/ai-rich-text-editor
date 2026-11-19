@@ -6,11 +6,13 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -32,7 +34,7 @@ import java.util.Objects;
 @Primary
 @Component
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore, ContextSnapshotReader {
+public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore, ContextSnapshotReader, ToolExecutionSnapshotReader {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -50,6 +52,35 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
         return database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :invocation AND owner_key = :owner")
                 .bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).mapValue(String.class).one()
                 .map(payload -> currentInvocation(payload, owner, invocationId));
+    }
+
+    @Override
+    public Mono<ToolExecutionSnapshot> snapshot(ExecutionOwner owner, String invocationId) {
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(invocationId, "invocationId");
+        return database.sql("""
+                        SELECT s.binding_key, s.idempotency_key, s.request_digest, s.submission_digest, s.payload_digest, s.snapshot,
+                            i.workspace_snapshot AS invocation FROM arte_ai_tool_execution_snapshot s
+                        LEFT JOIN arte_ai_invocation i ON i.id_key = s.invocation_key
+                        WHERE s.invocation_key = :id AND s.owner_key = :owner
+                        """).bind("id", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                    var payload = row.get("snapshot", String.class);
+                    if (!CanonicalJson.sha256(payload).equals(row.get("payload_digest", String.class))) {
+                        throw new IllegalStateException("Tool snapshot bytes are corrupt");
+                    }
+                    var snapshot = codec.decode(payload, ToolExecutionSnapshot.class);
+                    var invocation = currentInvocation(Objects.requireNonNull(row.get("invocation", String.class),
+                            "Tool snapshot invocation is missing"), owner, invocationId);
+                    var request = snapshot.request();
+                    if (!request.equals(invocation.request()) || !snapshot.requestDigest().equals(invocation.requestDigest())
+                            || !CanonicalJson.key(snapshot.input().bindingId()).equals(row.get("binding_key", String.class))
+                            || !CanonicalJson.key(request.context().idempotencyKey()).equals(row.get("idempotency_key", String.class))
+                            || !snapshot.requestDigest().equals(row.get("request_digest", String.class))
+                            || !snapshot.submissionDigest().equals(row.get("submission_digest", String.class))) {
+                        throw new IllegalStateException("Tool snapshot metadata mismatch");
+                    }
+                    return snapshot;
+                }).one();
     }
 
     @Override

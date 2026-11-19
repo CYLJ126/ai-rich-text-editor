@@ -13,6 +13,7 @@ import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.ToolAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import org.springframework.security.access.AccessDeniedException;
@@ -31,7 +32,7 @@ public final class ToolApprovalService {
 
     private final ToolApprovalStore approvals;
     private final ToolApprovalReadStore reads;
-    private final ToolAdmissionStore snapshots;
+    private final ToolExecutionSnapshotReader snapshots;
     private final ExecutionLookupStore executions;
     private final ToolApprovalAccess access;
 
@@ -39,7 +40,7 @@ public final class ToolApprovalService {
         this(approvals, approvals, snapshots, executions, access);
     }
 
-    public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolAdmissionStore snapshots,
+    public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
                                ExecutionLookupStore executions, ToolApprovalAccess access) {
         this.approvals = approvals;
         this.reads = reads;
