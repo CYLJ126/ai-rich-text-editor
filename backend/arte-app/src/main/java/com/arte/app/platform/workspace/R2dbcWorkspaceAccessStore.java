@@ -39,17 +39,24 @@ import java.util.function.ToIntFunction;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:51 ✾
  */
-final class R2dbcWorkspaceAccessStore {
+public final class R2dbcWorkspaceAccessStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final PlatformJson json;
     private final Clock clock;
 
-    R2dbcWorkspaceAccessStore(DatabaseClient database, PublicTransactionRunner transactions, PlatformJson json, Clock clock) {
+    public R2dbcWorkspaceAccessStore(DatabaseClient database, PublicTransactionRunner transactions, PlatformJson json, Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.json = json;
         this.clock = clock;
+    }
+
+    /** 在调用方写事务中核验当前成员资格、工作区生命周期与策略。调用方先锁定可信主体。 */
+    public Mono<WorkspaceSnapshot> currentSnapshot(Principal principal, Scope scope) {
+        return lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked))
+                .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING
+                        ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
     }
 
     Mono<LockedWorkspace> lock(Principal principal, Scope scope) {

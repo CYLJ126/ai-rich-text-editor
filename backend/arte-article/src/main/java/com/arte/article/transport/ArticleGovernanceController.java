@@ -5,13 +5,16 @@ import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleGovernance.*;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.util.UUID;
 import java.util.function.Function;
@@ -30,11 +33,14 @@ public class ArticleGovernanceController {
     private final ArticleGovernanceService governance;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner transactions;
+    private final ArticleWritingSettingsCommands settings;
 
-    public ArticleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors, JdbcTransactionRunner transactions) {
+    public ArticleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors, JdbcTransactionRunner transactions,
+                                       ArticleWritingSettingsCommands settings) {
         this.governance = governance;
         this.actors = actors;
         this.transactions = transactions;
+        this.settings = settings;
     }
 
     /**
@@ -153,14 +159,14 @@ public class ArticleGovernanceController {
 
     /** 保存本人写作偏好。 */
     @PostMapping("/writing/profile")
-    public ResultContext<?> profile(@RequestBody ChangeProfile input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.saveProfile(actor, input, meta(key)));
+    public Mono<ResultContext<?>> profile(Authentication authentication, @RequestBody ChangeProfile input, @RequestHeader("Idempotency-Key") String key) {
+        return settings.saveProfile(authentication, input, meta(key)).map(ResultContext::success);
     }
 
     /** 更新空间术语及发布审阅规则。 */
     @PostMapping("/writing/terms")
-    public ResultContext<?> terms(@RequestBody ChangeTerms input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.saveTerms(actor, input, meta(key)));
+    public Mono<ResultContext<?>> terms(Authentication authentication, @RequestBody ChangeTerms input, @RequestHeader("Idempotency-Key") String key) {
+        return settings.saveTerms(authentication, input, meta(key)).map(ResultContext::success);
     }
 
     private <T> ResultContext<T> write(Function<TrustedActor, T> operation) {

@@ -18,6 +18,7 @@ import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
+import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;
 import com.arte.core.api.access.AuthorizationService;
@@ -881,6 +882,7 @@ class ResourceAclIntegrationTest {
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
         context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                 () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
+        context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
         context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
         context.registerBean(DefaultResourceAccessService.class, services::resources);
         context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);

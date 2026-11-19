@@ -225,11 +225,8 @@ public final class ArticleGovernanceStore {
 
     public <T> Optional<Versioned<T>> profile(Scope scope, String subject, Class<T> type, boolean lock) {
         return jdbc.query("select version,profile_json from arte_article_writing_profile where id=?" + locking(lock),
-                        (row, index) -> {
-                            JsonNode value = JSON.readTree(row.getString("profile_json"));
-                            T profile = value.isString() ? JSON.readValue(value.asString(), type) : JSON.treeToValue(value, type);
-                            return new Versioned<>(row.getLong("version"), profile);
-                        }, profileId(scope, subject))
+                        (row, index) -> new Versioned<>(row.getLong("version"), readProfile(row.getString("profile_json"), type)),
+                        profileId(scope, subject))
                 .stream().findFirst();
     }
 
@@ -249,7 +246,12 @@ public final class ArticleGovernanceStore {
         }
     }
 
-    private static String profileId(Scope scope, String subject) {
+    public static <T> T readProfile(String stored, Class<T> type) {
+        JsonNode value = JSON.readTree(stored);
+        return value.isString() ? JSON.readValue(value.asString(), type) : JSON.treeToValue(value, type);
+    }
+
+    public static String profileId(Scope scope, String subject) {
         return ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject == null ? "terms" : "personal", subject == null ? "" : subject);
     }
 

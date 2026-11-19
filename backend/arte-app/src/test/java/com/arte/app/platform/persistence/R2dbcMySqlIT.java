@@ -21,6 +21,7 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
+import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
@@ -52,6 +53,8 @@ import com.arte.app.service.rbac.RoleServiceImpl;
 import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleGovernance;
+import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.cache.CacheConfig;
@@ -588,6 +591,56 @@ class R2dbcMySqlIT {
 
     private static DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {
         return db.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
+    }
+
+    @Test
+    void articleWritingSettingsKeepExistingJsonAndEnforceVersionPermissionAndRollback() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identity,
+                new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(), Clock.systemUTC());
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-settings-tenant", RUN + "-settings-space");
+        var profile = new ArticleGovernance.Profile(true, "  清楚  ", "中文", "", "", "", false);
+        var terms = new ArticleGovernance.WorkspaceTerms(true, "共用术语", "", "", true);
+        var profileMeta = new CommandMeta(RUN + "-profile", RUN);
+        var termsMeta = new CommandMeta(RUN + "-terms", RUN);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var input = new ArticleGovernance.ChangeProfile(scope, 0, profile);
+            var results = Mono.zip(settings.saveProfile(auth, input, profileMeta), settings.saveProfile(auth, input, profileMeta)).block(DEADLINE);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(results.getT1().delivery(), results.getT2().delivery()));
+            assertEquals(results.getT1().operationId(), results.getT2().operationId());
+            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+            String profileId = ArticleGovernanceStore.profileId(scope, subject);
+            String persisted = jdbc.queryForObject("SELECT profile_json FROM arte_article_writing_profile WHERE id = ?", String.class, profileId);
+            assertEquals("清楚", ArticleGovernanceStore.readProfile(persisted, ArticleGovernance.Profile.class).tone());
+            var differentProfile = new ArticleGovernance.Profile(false, "", "", "", "", "", false);
+            var conflict = new ArticleGovernance.ChangeProfile(scope, 0, differentProfile);
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> settings.saveProfile(auth, conflict, profileMeta).block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
+                    () -> settings.saveProfile(auth, conflict, new CommandMeta(RUN + "-profile-stale", RUN)).block(DEADLINE)).code());
+            var termInput = new ArticleGovernance.ChangeTerms(scope, 0, terms);
+            assertEquals(1L, settings.saveTerms(auth, termInput, termsMeta).block(DEADLINE).resultVersion());
+            var rollback = new ArticleGovernance.ChangeProfile(scope, 1, differentProfile);
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> settings.saveProfile(auth, rollback,
+                    new CommandMeta(RUN + "-rollback-profile", RUN)).then(Mono.error(new IllegalStateException("rollback settings")))).block(DEADLINE));
+            assertEquals(persisted, jdbc.queryForObject("SELECT profile_json FROM arte_article_writing_profile WHERE id = ?", String.class, profileId));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> settings.saveTerms(auth, termInput, termsMeta).block(DEADLINE)).getCode());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.saveProfile(auth, input, profileMeta).block(DEADLINE).delivery());
+        } finally {
+            db.sql("DELETE FROM arte_article_writing_profile WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
     }
 
     @Test

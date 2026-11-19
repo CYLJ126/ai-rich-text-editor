@@ -528,17 +528,23 @@ public final class ArticleGovernanceService {
     }
 
     public CommandReceipt<Changed> saveProfile(TrustedActor actor, ChangeProfile input, CommandMeta meta) {
-        Profile value = Objects.requireNonNull(input.profile());
-        Profile clean = new Profile(value.enabled(), text(value.tone(), 100, false), text(value.language(), 60, false),
-                text(value.length(), 80, false), text(value.terminology(), 240, false), text(value.preserve(), 240, false), value.muted());
-        return saveSettings(actor, input.scope(), subject(actor), input.version(), clean, Profile.class, WORKSPACE_READ, meta);
+        return saveSettings(actor, input.scope(), subject(actor), input.version(), normalizeProfile(input.profile()), Profile.class, WORKSPACE_READ, meta);
     }
 
     public CommandReceipt<Changed> saveTerms(TrustedActor actor, ChangeTerms input, CommandMeta meta) {
-        WorkspaceTerms value = Objects.requireNonNull(input.terms());
-        WorkspaceTerms clean = new WorkspaceTerms(value.enabled(), text(value.terminology(), 240, false),
+        return saveSettings(actor, input.scope(), null, input.version(), normalizeTerms(input.terms()), WorkspaceTerms.class, WORKSPACE_POLICY_WRITE, meta);
+    }
+
+    public static Profile normalizeProfile(Profile value) {
+        Objects.requireNonNull(value);
+        return new Profile(value.enabled(), text(value.tone(), 100, false), text(value.language(), 60, false),
+                text(value.length(), 80, false), text(value.terminology(), 240, false), text(value.preserve(), 240, false), value.muted());
+    }
+
+    public static WorkspaceTerms normalizeTerms(WorkspaceTerms value) {
+        Objects.requireNonNull(value);
+        return new WorkspaceTerms(value.enabled(), text(value.terminology(), 240, false),
                 text(value.preserve(), 240, false), text(value.sensitivityNotice(), 240, false), value.requireApprovedPublicRevision());
-        return saveSettings(actor, input.scope(), null, input.version(), clean, WorkspaceTerms.class, WORKSPACE_POLICY_WRITE, meta);
     }
 
     private <T> CommandReceipt<Changed> saveSettings(TrustedActor actor, Scope scope, String owner, long expected, T value, Class<T> type,
