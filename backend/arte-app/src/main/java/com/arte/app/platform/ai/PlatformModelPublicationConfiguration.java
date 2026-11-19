@@ -96,10 +96,13 @@ public class PlatformModelPublicationConfiguration {
                                                                           ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                                                           ModelCredentialCipher cipher, DefaultModelPublicationService publications,
                                                                           ObjectProvider<DatabaseAiControlService> control, IdentityProvider identity,
+                                                                          ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority,
+                                                                          ObjectProvider<PublicTransactionRunner> reactiveTransactions,
                                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                                           @Qualifier("platformWorkspaceClock") Clock clock) {
         return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), executions::getObject,
-                releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock);
+                releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock)
+                .reactive(reactiveAuthority.getIfAvailable(), reactiveTransactions.getIfAvailable());
     }
 }

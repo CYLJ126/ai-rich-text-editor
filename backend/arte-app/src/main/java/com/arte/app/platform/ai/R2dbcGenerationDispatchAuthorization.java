@@ -13,6 +13,8 @@ import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelPublication;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Boundary;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Check;
@@ -21,6 +23,7 @@ import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.ai.R2dbcModelDispatchEligibility.LockedModel;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -87,6 +90,19 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
                         }));
                     }));
         });
+    }
+
+    Mono<ModelDrafts.Credential> requireCredential(DefinitionRef secret, ExecutionContext context, Invocation invocation) {
+        if (!properties.releaseRef().equals(context.releaseRef())) return Mono.error(unavailable());
+        return controls.lock(context).flatMap(control -> models.requireUse(control, invocation.request().binding()).map(model -> {
+            var publication = model.publication();
+            if (!secret.equals(model.release().secret()) || !secret.equals(publication.connection().credential())
+                    || !invocation.request().capability().equals(publication.binding().capability().definition())) throw unavailable();
+            var config = configuration(context, control, model.selectedPublications());
+            authorization.requireConfigurationScope(config, context, AdmissionAuthorization.INVOKE);
+            control.requireBudget(context, publication.rate().definition(), config.rates());
+            return model.credential();
+        }));
     }
 
     private Mono<Void> requireAssistant(Check check, LockedControl control) {

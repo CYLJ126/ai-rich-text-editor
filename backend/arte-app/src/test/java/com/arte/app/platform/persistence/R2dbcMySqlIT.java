@@ -16,6 +16,7 @@ import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
+import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
@@ -87,6 +88,8 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
@@ -98,6 +101,7 @@ import com.arte.app.platform.ai.R2dbcModelDispatchEligibility;
 import com.arte.app.platform.ai.R2dbcGenerationDispatchAuthorization;
 import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
+import com.arte.app.platform.ai.ModelPublicationCredentialResolver;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
@@ -915,7 +919,7 @@ class R2dbcMySqlIT {
         var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-plan", "1"), "Fixture",
                 template.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                 4096, rateRef, at, subject, 1);
-        var secret = new DefinitionRef("secret", RUN + "-fixture-key-ref", "v1");
+        var secret = new DefinitionRef("secret", "model-resource-" + RUN, "v1");
         var connection = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-published-connection", "1"), template.providerId(),
                 template.protocol(), template.endpoint(), secret, template.state(), template.connectTimeout(), template.responseTimeout(), template.maxResponseBytes());
         var binding = new ResolvedBinding(new DefinitionRef("binding", family, "v1"), ReviewedModelPlanChecks.metadata(plan).capability(),
@@ -1024,6 +1028,15 @@ class R2dbcMySqlIT {
         var check = new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.DISPATCH);
         var attemptId = RUN + "-native-dispatch-attempt";
         var invocation = new Invocation(request, "1".repeat(64), null, snapshot.snapshotId(), null, Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
+        var invocationReads = org.mockito.Mockito.mock(ExecutionReadStore.class);
+        org.mockito.Mockito.when(invocationReads.snapshots(owner, List.of(actor.executionId())))
+                .thenReturn(Mono.just(List.of(new ExecutionReadStore.Snapshot(invocation, InvocationBudgetState.RESERVED))));
+        var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
+        org.mockito.Mockito.when(cipher.decrypt(org.mockito.ArgumentMatchers.any(ModelDrafts.Credential.class), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn("fixture-token");
+        var credentialResolver = new ModelPublicationCredentialResolver((secret, context) -> Mono.error(new AssertionError("Unexpected fallback")),
+                () -> invocationReads, null, null, null, cipher, null, null, null, null, Schedulers.immediate(), Clock.systemUTC());
+        ReflectionTestUtils.invokeMethod(credentialResolver, "reactive", nativeGuard, transactions);
         var quote = new Money(BigDecimal.ONE, rate.inputPerMillion().currency());
         var zero = new Money(BigDecimal.ZERO, quote.currency());
         var budget = new ControlConfiguration.Budget(actor.budgetRef(), owner, quote, rate.definition());
@@ -1052,7 +1065,15 @@ class R2dbcMySqlIT {
                 .flatMap(held -> attempts.markGenerationDispatch(new ExecutionCommands.Dispatch(ExecutionCommands.Guard.from(owner, invocation, held),
                         RUN + "-remote-model"), () -> nativeGuard.require(check, entitlement)))
                 .switchIfEmpty(Mono.error(new AssertionError("Expected a guarded dispatch marker")))
-                .doOnNext(marked -> assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, marked.value().dispatch())).then();
+                .doOnNext(marked -> assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, marked.value().dispatch()))
+                .then(credentialResolver.resolve(release.secret(), actor)
+                        .switchIfEmpty(Mono.error(new AssertionError("Expected a credential for the exact release")))
+                        .doOnNext(credential -> assertEquals("BearerCredential[REDACTED]", credential.toString())))
+                .then(credentialResolver.resolve(new DefinitionRef("secret", release.secret().id(), "v2"), actor)
+                        .flatMap(credential -> Mono.<Void>error(new AssertionError("Incorrect credential version was decrypted")))
+                        .onErrorResume(GenerationException.class, denied -> Mono.empty()))
+                .then(Mono.fromRunnable(() -> org.mockito.Mockito.verify(cipher, org.mockito.Mockito.times(1))
+                        .decrypt(org.mockito.ArgumentMatchers.any(ModelDrafts.Credential.class), org.mockito.ArgumentMatchers.anyString())));
     }
 
     private static Mono<Void> assertModelDispatchDenied(Mono<ModelPublication> check) {

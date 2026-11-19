@@ -22,6 +22,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
@@ -55,6 +56,16 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
     private final JdbcTransactionRunner tx;
     private final Scheduler scheduler;
     private final Clock clock;
+    private R2dbcGenerationDispatchAuthorization reactiveAuthority;
+    private PublicTransactionRunner reactiveTransactions;
+
+    ModelPublicationCredentialResolver reactive(R2dbcGenerationDispatchAuthorization authority, PublicTransactionRunner transactions) {
+        if (authority != null) {
+            this.reactiveAuthority = authority;
+            this.reactiveTransactions = Objects.requireNonNull(transactions);
+        }
+        return this;
+    }
 
     public ModelPublicationCredentialResolver(ConnectionCredentialResolver legacy, Supplier<ExecutionReadStore> executions,
                                               ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
@@ -86,12 +97,18 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                         return Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
                     }
                     Invocation invocation = rows.getFirst().invocation();
+                    if (reactiveAuthority != null) {
+                        return reactiveTransactions.required(() -> Mono.defer(() -> {
+                            requireRunning(context, invocation);
+                            return reactiveAuthority.requireCredential(secret, context, invocation);
+                        })).map(this::decrypt);
+                    }
                     return Mono.fromCallable(() -> tx.required(() -> resolveCurrent(secret, context, invocation))).subscribeOn(scheduler);
                 }).onErrorMap(RuntimeException.class, failure -> failure instanceof GenerationException ? failure
                         : GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
     }
 
-    private BearerCredential resolveCurrent(DefinitionRef secret, ExecutionContext context, Invocation invocation) {
+    private void requireRunning(ExecutionContext context, Invocation invocation) {
         ExecutionContext stored = invocation.request().context();
         if (invocation.state() != Invocation.State.RUNNING || !stored.executionId().equals(context.executionId())
                 || !ExecutionOwners.from(stored).equals(ExecutionOwners.from(context)) || !Objects.equals(stored.releaseRef(), context.releaseRef())
@@ -100,6 +117,10 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                 || !context.authorization().scopes().contains("ai:invoke") || !clock.instant().isBefore(context.deadline())) {
             throw GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE");
         }
+    }
+
+    private BearerCredential resolveCurrent(DefinitionRef secret, ExecutionContext context, Invocation invocation) {
+        requireRunning(context, invocation);
         Principal principal = identity.findBySubjectId(context.authorization().principal().subjectId())
                 .filter(context.authorization().principal()::sameIdentityAs).orElseThrow(() -> GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
         TrustedActor actor = new TrustedActor(principal, clock.instant());
@@ -122,7 +143,10 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                 && budget.owner().equals(ExecutionOwners.from(context)) && budget.rate().equals(publication.rate().definition()))) {
             throw GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE");
         }
-        ModelDrafts.Credential credential = drafts.credential(release.resource()).orElseThrow();
+        return decrypt(drafts.credential(release.resource()).orElseThrow());
+    }
+
+    private BearerCredential decrypt(ModelDrafts.Credential credential) {
         return new BearerCredential(cipher.decrypt(credential, DefaultModelDraftService.associatedData(credential)));
     }
 }

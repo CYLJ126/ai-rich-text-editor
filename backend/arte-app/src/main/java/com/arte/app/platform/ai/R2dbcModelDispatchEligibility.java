@@ -82,21 +82,25 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     Mono<LockedModel> requireUse(LockedControl control, ResolvedBinding binding, ConnectionDefinition connection) {
+        return requireUse(control, binding.definition()).filter(model -> binding.equals(model.publication().binding())
+                        && connection.equals(model.publication().connection()))
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
+    }
+
+    Mono<LockedModel> requireUse(LockedControl control, DefinitionRef binding) {
         var scope = control.settings().scope();
-        if (!ModelPublications.isResourceBinding(binding.definition())) return Mono.error(rejected());
+        if (!ModelPublications.isResourceBinding(binding)) return Mono.error(rejected());
         return sharing(scope.tenantId()).flatMap(shares -> selectedPublications(control, shares)
-                .flatMap(publications -> Mono.justOrEmpty(publications.get(binding.definition()))
+                .flatMap(publications -> Mono.justOrEmpty(publications.get(binding))
                         .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).flatMap(selected -> {
                             var release = selected.release();
                             var publication = selected.version().publication();
-                            if (!binding.equals(publication.binding()) || !connection.equals(publication.connection())
-                                    || binding.capability().availability() != com.arte.ainew.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
-                                    || connection.state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
+                            if (publication.binding().capability().availability() != com.arte.ainew.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
+                                    || publication.connection().state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
+                            var selectedVersions = publications.values().stream().map(value -> value.version().publication()).toList();
                             return workspaces.lockGovernanceScope(control.principal(), release.scope())
                                     .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
-                                    .flatMap(resource -> requireCurrent(control, resource, release, publication, shares.get(resource.resource()))
-                                            .map(egress -> new LockedModel(resource, release, publication, egress, publications.values().stream()
-                                                    .map(value -> value.version().publication()).toList())));
+                                    .flatMap(resource -> requireCurrent(control, resource, release, publication, shares.get(resource.resource()), selectedVersions));
                         })));
     }
 
@@ -195,8 +199,8 @@ public final class R2dbcModelDispatchEligibility {
         }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 
-    private Mono<AiControlData.EgressPolicyView> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
-                                                               ModelPublication publication, ModelSharingPolicy sharing) {
+    private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
+                                             ModelPublication publication, ModelSharingPolicy sharing, List<ModelPublication> selectedVersions) {
         var scope = control.settings().scope();
         var snapshot = control.workspace();
         var plan = control.catalog().reviewedPlans().stream().filter(value -> value.planRef().equals(release.planRef())).findFirst()
@@ -221,11 +225,13 @@ public final class R2dbcModelDispatchEligibility {
         return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))
                 .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(rejected()))
                 .then(requireCredential(model, release, control, sharing))
-                .then(egress()).filter(policy -> HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), template.endpoint()))
-                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
+                .flatMap(credential -> egress().filter(policy -> HttpEgressPolicy.allows(
+                                policy.origins().stream().map(URI::create).toList(), template.endpoint()))
+                        .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                        .map(policy -> new LockedModel(model, release, publication, policy, selectedVersions, credential)));
     }
 
-    private Mono<Void> requireCredential(ModelResource model, ModelPublications.Release release, LockedControl control, ModelSharingPolicy sharing) {
+    private Mono<ModelDrafts.Credential> requireCredential(ModelResource model, ModelPublications.Release release, LockedControl control, ModelSharingPolicy sharing) {
         var ref = release.resource();
         return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
                 .bind("key", resourceKey(ref)).map((row, metadata) -> {
@@ -241,7 +247,7 @@ public final class R2dbcModelDispatchEligibility {
                     return credential.responsibleSubjectId().equals(subject)
                             || sharing != null && model.ownership().workspaceId() == null && sharing.credentialVersion() == credential.version()
                             && Objects.equals(sharing.consumers().get(subject), control.workspace().tenant().member().generation());
-                }).switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).then();
+                }).switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
     }
 
     private Mono<AiControlData.EgressPolicyView> egress() {
@@ -274,7 +280,8 @@ public final class R2dbcModelDispatchEligibility {
      * @since 2026/11/19 22:12 ✾
      */
     record LockedModel(ModelResource resource, ModelPublications.Release release, ModelPublication publication,
-                       AiControlData.EgressPolicyView egress, List<ModelPublication> selectedPublications) {
+                       AiControlData.EgressPolicyView egress, List<ModelPublication> selectedPublications,
+                       ModelDrafts.Credential credential) {
     }
 
     /**
