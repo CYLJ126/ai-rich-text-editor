@@ -32,7 +32,11 @@ import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.core.application.workspace.DefaultWorkspacePolicies;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
+import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -176,7 +180,7 @@ class R2dbcMySqlIT {
                 "spring.r2dbc.password", password,
                 "spring.r2dbc.pool.initial-size", 0,
                 "spring.r2dbc.pool.max-size", 4,
-                "spring.r2dbc.pool.max-acquire-time", "3s",
+                "spring.r2dbc.pool.max-acquire-time", System.getProperty("arte.reactive.it.acquire-timeout", "3s"),
                 "spring.datasource.druid.app.url", jdbcUrl,
                 "spring.datasource.druid.app.username", user,
                 "spring.datasource.druid.app.password", password
@@ -867,6 +871,101 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void workspaceCreationCommitsOwnerInheritedPolicyAndProvisioningTogether() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String tenant = RUN + "-creation-tenant";
+        var calls = new AtomicInteger();
+        var failProvisioning = new AtomicBoolean();
+        var participant = new WorkspaceProvisioningParticipant() {
+            @Override
+            public void provision(TrustedActor actor, Scope scope, String operationId) {
+                fail("Creation must call reactive provisioning");
+            }
+
+            @Override
+            public Mono<Void> provisionReactive(TrustedActor actor, Scope scope, String operationId) {
+                return transactions.requireWritable().then(scopeSql(scope, """
+                        SELECT COUNT(*) FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace
+                        """).mapValue(Long.class).one()).flatMap(rows -> {
+                    assertEquals(1L, rows);
+                    calls.incrementAndGet();
+                    return failProvisioning.get() ? Mono.error(new IllegalStateException("provisioning failed")) : Mono.empty();
+                });
+            }
+        };
+        var service = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, Clock.systemUTC(),
+                defaults, List.of(participant));
+        var command = new CreateWorkspace(new CommandMeta(RUN + "-create-space", RUN), tenant, "space", "description");
+        try {
+            seedWorkspaceTenant(tenant, subject, json).block(DEADLINE);
+            db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant").bind("tenant", tenant).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_platform_tenant_policy SET members_may_create_workspace = 1 WHERE tenant_id = :tenant")
+                    .bind("tenant", tenant).then().block(DEADLINE);
+            var results = Mono.zip(service.create(auth, command), service.create(auth, command)).block(DEADLINE);
+            var first = results.getT1();
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(first.delivery(), results.getT2().delivery()));
+            assertEquals(first.operationId(), results.getT2().operationId());
+            assertEquals(first.value(), results.getT2().value());
+            assertEquals(1, calls.get());
+            var scope = first.value().scope();
+            assertEquals(tenant, scope.tenantId());
+            var inherited = scopeSql(scope, """
+                    SELECT policy.rules AS workspace_rules, parent.rules AS tenant_rules,
+                           policy.policy_schema_version, policy.role_preset_version FROM arte_platform_workspace_member member
+                    JOIN arte_platform_workspace space ON member.tenant_id = space.tenant_id AND member.workspace_id = space.id
+                    JOIN arte_platform_workspace_policy policy ON policy.tenant_id = space.tenant_id AND policy.workspace_id = space.id
+                    JOIN arte_platform_tenant_policy parent ON parent.tenant_id = space.tenant_id
+                    WHERE member.tenant_id = :tenant AND member.workspace_id = :workspace AND member.role = 0
+                      AND member.workspace_created_at = space.created_at
+                    """).fetch().one().block(DEADLINE);
+            assertNotNull(inherited);
+            assertEquals(json.read((String) inherited.get("tenant_rules"), PolicyRules.class),
+                    json.read((String) inherited.get("workspace_rules"), PolicyRules.class));
+            assertEquals(1, inherited.get("policy_schema_version"));
+            assertEquals(1, inherited.get("role_preset_version"));
+            var conflict = new CreateWorkspace(command.meta(), tenant, "different", "");
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.create(auth, conflict).block(DEADLINE)).getCode());
+
+            failProvisioning.set(true);
+            var failing = new CreateWorkspace(new CommandMeta(RUN + "-creation-rollback", RUN), tenant, "rollback", "");
+            assertThrows(IllegalStateException.class, () -> service.create(auth, failing).block(DEADLINE));
+            assertEquals(2, calls.get());
+            assertEquals(1L, countOrganizationRows("arte_platform_workspace", "tenant_id", tenant));
+            assertEquals(1L, countOrganizationRows("arte_platform_workspace_member", "tenant_id", tenant));
+            assertEquals(1L, countOrganizationRows("arte_platform_workspace_policy", "tenant_id", tenant));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", tenant));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", tenant));
+            var parent = db.sql("SELECT version, auth_epoch FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", tenant)
+                    .fetch().one().block(DEADLINE);
+            assertEquals(1L, parent.get("version"));
+            assertEquals(2L, parent.get("auth_epoch"));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:created'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", tenant).mapValue(Long.class).one().block(DEADLINE));
+
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
+                    assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(tenant, subject).block(DEADLINE);
+        }
+    }
+
+    @Test
     void workspaceRenameReauthorizesReplayAndCommitsOrRollsBackAllWrites() {
         var rules = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
@@ -875,7 +974,9 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
         PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
-        var service = new R2dbcWorkspaceRenameService(db, transactions, identity, receipts, outbox, json, ids, Clock.systemUTC());
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        var service = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, Clock.systemUTC(),
+                defaults, List.of());
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-rename-tenant", RUN + "-rename-space");
@@ -912,8 +1013,8 @@ class R2dbcMySqlIT {
             updateRole.bind("role", 0).then().block(DEADLINE);
 
             var failAtReceipt = new AtomicInteger();
-            var failing = new R2dbcWorkspaceRenameService(db, transactions, identity, receipts, outbox, json,
-                    () -> failAtReceipt.getAndIncrement() == 0 ? first.operationId() : ids.nextId(), Clock.systemUTC());
+            var failing = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
+                    () -> failAtReceipt.getAndIncrement() == 0 ? first.operationId() : ids.nextId(), Clock.systemUTC(), defaults, List.of());
             assertThrows(IllegalStateException.class, () -> failing.rename(auth, rejected).block(DEADLINE));
             assertWorkspaceRenameWrites(scope, subject, first.operationId());
 
@@ -926,47 +1027,52 @@ class R2dbcMySqlIT {
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
                     assertThrows(PlatformException.class, () -> service.rename(auth, command).block(DEADLINE)).getCode());
         } finally {
-            scopeSql(scope, "DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
-                    .then(scopeSql(scope, "DELETE FROM arte_platform_workspace_policy WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
-                    .then(scopeSql(scope, "DELETE FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace").then())
-                    .then(db.sql("DELETE FROM arte_platform_tenant_member WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
-                    .then(db.sql("DELETE FROM arte_platform_tenant_policy WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
-                    .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId()).then())
-                    .then(db.sql("DELETE FROM arte_platform_audit WHERE actor_subject_id = :subject").bind("subject", subject).then())
-                    .then(db.sql("DELETE FROM arte_platform_command WHERE actor_id = :subject").bind("subject", subject).then())
-                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
-                    .then(purgeEvents()).block(DEADLINE);
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
         }
     }
 
+    private static Mono<Void> purgeWorkspaceTenant(String tenant, String subject) {
+        return Flux.fromIterable(List.of("arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
+                        "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_audit", "arte_platform_command"))
+                .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", tenant).then())
+                .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                .then(purgeEvents());
+    }
+
     private static Mono<Void> seedRenameWorkspace(Scope scope, String subject, PlatformJson json) {
-        String rules = json.write(new PolicyRules(Set.of(), Map.of(), false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
-        return db.sql("""
-                        INSERT INTO arte_platform_tenant (id, name, type, state, created_by, version, auth_epoch, created_at, updated_at)
-                        VALUES (:tenant, 'rename tenant', 1, 0, :subject, 0, 1, '2025-01-01', '2025-01-01')
-                        """).bind("tenant", scope.tenantId()).bind("subject", subject).then()
+        String rules = json.write(DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules());
+        return seedWorkspaceTenant(scope.tenantId(), subject, json)
                 .then(scopeSql(scope, """
                         INSERT INTO arte_platform_workspace (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
                         VALUES (:tenant, :workspace, 'old name', '', 0, :subject, 0, 4, '2025-01-01', '2025-01-01')
                         """).bind("subject", subject).then())
-                .then(db.sql("""
-                        INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
-                        VALUES (:id, :tenant, :subject, 0, 0, 0, 0)
-                        """).bind("id", RUN + "-rename-tm").bind("tenant", scope.tenantId()).bind("subject", subject).then())
                 .then(scopeSql(scope, """
                         INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
                             workspace_created_at, role, state, generation, version)
                         SELECT :id, tenant_id, id, :subject, :digest, created_at, 0, 0, 0, 0
                         FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
                         """).bind("id", RUN + "-rename-wm").bind("subject", subject).bind("digest", ContentDigests.sha256(subject)).then())
-                .then(db.sql("""
-                        INSERT INTO arte_platform_tenant_policy (tenant_id, rules, members_may_create_workspace, policy_schema_version,
-                            role_preset_version, version) VALUES (:tenant, :rules, 0, 1, 1, 0)
-                        """).bind("tenant", scope.tenantId()).bind("rules", rules).then())
                 .then(scopeSql(scope, """
                         INSERT INTO arte_platform_workspace_policy (tenant_id, workspace_id, rules, policy_schema_version, role_preset_version, version)
                         VALUES (:tenant, :workspace, :rules, 1, 1, 0)
                         """).bind("rules", rules).then());
+    }
+
+    private static Mono<Void> seedWorkspaceTenant(String tenant, String subject, PlatformJson json) {
+        String rules = json.write(DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(tenant).rules());
+        return db.sql("""
+                        INSERT INTO arte_platform_tenant (id, name, type, state, created_by, version, auth_epoch, created_at, updated_at)
+                        VALUES (:tenant, 'fixture tenant', 1, 0, :subject, 0, 1, '2025-01-01', '2025-01-01')
+                        """).bind("tenant", tenant).bind("subject", subject).then()
+                .then(db.sql("""
+                        INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                        VALUES (:id, :tenant, :subject, 0, 0, 0, 0)
+                        """).bind("id", tenant + "-tm").bind("tenant", tenant).bind("subject", subject).then())
+                .then(db.sql("""
+                        INSERT INTO arte_platform_tenant_policy (tenant_id, rules, members_may_create_workspace, policy_schema_version,
+                            role_preset_version, version) VALUES (:tenant, :rules, 0, 1, 1, 0)
+                        """).bind("tenant", tenant).bind("rules", rules).then());
     }
 
     private static void assertWorkspaceRenameWrites(Scope scope, String subject, String operation) {

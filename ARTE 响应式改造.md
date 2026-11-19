@@ -1233,6 +1233,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   用版本条件更新后原子保存审计、Outbox 和命令回执。`arte_verify` 验证了并发同键应用一次、同键异参和旧版本拒绝、降权后仅允许重放、
   撤销成员后隐藏回执、归档拒写、回执主键冲突全部回滚。定向 verify 通过 196 例，其中 `R2dbcMySqlIT` 20 例。
   `LocalWorkspaceTools` 中在 JDBC 事务内组合调用的改名随工具事务迁移。
+- `POST /workspace/createWorkspace` 使用 R2DBC。在同一事务复核租户创建资格，保存空间、负责人和继承策略，递增租户版本与授权代次，
+  执行响应式初始化并原子保存审计、Outbox 与回执。`arte_verify` 验证普通成员需租户策略允许、并发同键只创建一次、同键异参拒绝、
+  初始化失败整体回滚及成员撤销后拒绝重放。定向 verify 通过 121 例，其中 `R2dbcMySqlIT` 22 例。首次合并运行在本机 TLS 握手后
+  触发测试连接获取超时，复验通过 `-Darte.reactive.it.acquire-timeout=12s` 调整测试夹具期限，生产配置保持原值。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis

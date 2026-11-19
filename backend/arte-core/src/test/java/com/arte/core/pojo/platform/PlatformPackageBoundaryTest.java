@@ -25,7 +25,8 @@ class PlatformPackageBoundaryTest {
                         if (!line.startsWith("import ")) continue;
                         if (line.equals("import reactor.core.publisher.Mono;") && List.of(
                                 Path.of("spi/platform/PublicTransactionRunner.java"),
-                                Path.of("spi/platform/PublicOutboxStore.java")).contains(SOURCE.relativize(path))) continue;
+                                Path.of("spi/platform/PublicOutboxStore.java"),
+                                Path.of("spi/workspace/WorkspaceProvisioningParticipant.java")).contains(SOURCE.relativize(path))) continue;
                         for (String forbidden : List.of("com.arte.ainew.", "com.arte.ai.", "com.arte.app.",
                                 "reactor.", "org.springframework.", "com.baomidou.", "jakarta.persistence.")) {
                             assertFalse(line.contains(forbidden), path + ": " + line);

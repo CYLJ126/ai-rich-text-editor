@@ -9,7 +9,7 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
 import com.arte.app.web.controller.platform.MembershipGovernanceController;
@@ -77,9 +77,9 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
     static class Stores {
         @Bean
-        R2dbcWorkspaceRenameService workspaceRenameFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+        R2dbcWorkspaceWriteService workspaceWriteFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                            WorkspaceService workspaces) {
-            return PlatformServiceTestFactory.workspaceRenameFixture(new PlatformAuthenticatedExecutor(identity, executor), workspaces);
+            return PlatformServiceTestFactory.workspaceWriteFixture(new PlatformAuthenticatedExecutor(identity, executor), workspaces);
         }
 
         @Bean

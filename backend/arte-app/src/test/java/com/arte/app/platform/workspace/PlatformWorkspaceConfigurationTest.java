@@ -87,7 +87,7 @@ class PlatformWorkspaceConfigurationTest {
     private ApplicationContextRunner dependencies() {
         return runner.withBean(RbacIdentityProvider.class, () -> mock(RbacIdentityProvider.class))
                 .withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
-                .withBean(R2dbcWorkspaceRenameService.class, () -> mock(R2dbcWorkspaceRenameService.class))
+                .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
                 .withBean(com.arte.app.platform.persistence.PlatformJson.class, com.arte.app.platform.persistence.PlatformJson::new)
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> mock(javax.sql.DataSource.class, RETURNS_DEEP_STUBS))
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> mock(JdbcTransactionRunner.class))

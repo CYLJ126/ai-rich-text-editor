@@ -3,7 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
 import com.arte.core.api.workspace.TenantGovernanceService;
@@ -40,14 +40,16 @@ final class PlatformServiceTestFactory {
 
     static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
         return context.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
-                .withBean(R2dbcWorkspaceRenameService.class, () -> mock(R2dbcWorkspaceRenameService.class));
+                .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class));
     }
 
-    static R2dbcWorkspaceRenameService workspaceRenameFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces) {
-        var renames = mock(R2dbcWorkspaceRenameService.class);
-        when(renames.rename(nullable(Authentication.class), any())).thenAnswer(call ->
+    static R2dbcWorkspaceWriteService workspaceWriteFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces) {
+        var writes = mock(R2dbcWorkspaceWriteService.class);
+        when(writes.create(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> workspaces.create(actor, call.getArgument(1))));
+        when(writes.rename(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> workspaces.rename(actor, call.getArgument(1))));
-        return renames;
+        return writes;
     }
 
     static R2dbcTenantGovernanceService tenantGovernanceFixture(PlatformAuthenticatedExecutor authenticated,

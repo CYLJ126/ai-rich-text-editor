@@ -77,7 +77,7 @@ class WorkspaceHttpIntegrationTest {
         operations = new ReactiveWorkspaceOperations(identities, executor,
                 services.personal(), services.workspaces(), services.preferences(), services.scopes(), services.authorization(), services.writeGuard(), services.receiptQueries(), services.policies(),
                 new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor),
-                PlatformServiceTestFactory.workspaceRenameFixture(authenticated, services.workspaces()));
+                PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces()));
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAspect(new WebAspect());
