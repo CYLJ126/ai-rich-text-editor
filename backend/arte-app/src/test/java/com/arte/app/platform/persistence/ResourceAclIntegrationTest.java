@@ -2091,15 +2091,21 @@ class ResourceAclIntegrationTest {
                 return alice.principal().subjectId().equals(subjectId) ? java.util.Optional.of("alice-login") : java.util.Optional.empty();
             }
         };
-        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, tx, org.mockito.Mockito.mock(ArticleRevisionCommands.class)))
+        var revisions = org.mockito.Mockito.mock(ArticleRevisionCommands.class);
+        org.mockito.Mockito.when(revisions.create(org.mockito.ArgumentMatchers.nullable(org.springframework.security.core.Authentication.class),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> reactor.core.publisher.Mono.just(tx.required(() ->
+                        writing.create(actors.currentActorInTransaction(), call.getArgument(1)))));
+        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, tx, revisions))
                 .setControllerAdvice(new ArticleWritingErrors()).build();
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
         String scopeJson = json.writeValueAsString(scope);
         String input = """
                 {"scope":%s,"title":"", "document":{"schemaVersion":"%s","json":%s}}
                 """.formatted(scopeJson, ArticleContracts.SCHEMA_VERSION, articleDocument("").canonicalJson());
-        String output = mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
-                        .header("Idempotency-Key", "http-create").contentType(MediaType.APPLICATION_JSON).content(input))
+        var request = mvc.perform(post("/arte/article/articles/create").contextPath("/arte")
+                        .header("Idempotency-Key", "http-create").contentType(MediaType.APPLICATION_JSON).content(input)).andReturn();
+        String output = mvc.perform(asyncDispatch(request))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.revisionNo").value(1))
                 .andReturn().getResponse().getContentAsString();
         String id = json.readTree(output).path("data").path("value").path("articleId").asString();

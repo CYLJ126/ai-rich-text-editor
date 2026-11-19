@@ -100,11 +100,11 @@ public class ArticleWritingController {
 
     /** 新建文章并保存初始正文。 */
     @PostMapping("/articles/create")
-    public ResultContext<?> create(@RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
+    public Mono<ResultContext<?>> create(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody String raw) {
         CreateInput body = read(raw, CreateInput.class);
         Create command = new Create(meta(key), body.scope(), body.folderId(), body.title(), document(body.document()),
                 body.sharingConfirmation());
-        return mutate(actor -> service.create(actor, command));
+        return revisions.create(authentication, command).map(ResultContext::success);
     }
 
     /** 分页列出可用于新建文章的目录。 */

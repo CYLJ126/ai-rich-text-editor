@@ -632,6 +632,106 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void articleCreationCommitsInitialAclFolderRulesAndRevisionTogether() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-create-article-tenant", RUN + "-create-article-space");
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        String folder = RUN + "-create-article-folder";
+        String rule = RUN + "-create-article-rule";
+        var folderType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+        var articleType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+        var ref = new ResourceRef(scope.tenantId(), folderType, folder);
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var folderAcl = new ResourceAccess(ref, owner, ResourceVisibilityEnum.EXPLICIT, 0);
+        var recipient = new GrantTarget.Subject(subject, range, 0);
+        String folderKey = PlatformJson.resourceKey(ref);
+        var meta = new CommandMeta(RUN + "-create-article-op", RUN);
+        var document = ResourceAclIntegrationTest.articleDocument("新文章");
+        String confirmation = com.arte.core.application.platform.DefaultCommandExecutor.digest(
+                List.of(subject, scope.tenantId(), scope.workspaceId(), folderType.value(), folder, rule, "3"));
+        var command = new ArticleContracts.Create(meta, scope, folder, "新文章", document, confirmation);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_folder (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
+                            VALUES (:folder, :tenant, :workspace, 'created fixture folder', 1, 'ACTIVE', 0, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("folder", folder).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :folder, :payload, 0)
+                            """).bind("key", folderKey).bind("type", folderType.value()).bind("folder", folder).bind("payload", json.write(folderAcl)).then())
+                    .thenMany(Flux.just(com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ,
+                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT).concatMap(action -> {
+                                var grant = new ResourceGrant(UUID.randomUUID().toString(), ref, recipient, action, GrantStateEnum.ACTIVE, null,
+                                        GrantSourceEnum.CREATION, RUN, subject, Instant.now(), 0);
+                                return db.sql("""
+                                        INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                        VALUES (:id, :key, :source, :payload, 0)
+                                        """).bind("id", grant.id()).bind("key", folderKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                                        .bind("payload", json.write(grant)).then();
+                            }))
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id, recipient_kind,
+                                recipient_value, mode, version, created_by)
+                            VALUES (:rule, :tenant, :workspace, :kind, :folder, 'SPACE', '', 'AUTOMATIC', 3, :subject)
+                            """).bind("rule", rule).bind("kind", folderType.value()).bind("folder", folder).bind("subject", subject).then())
+                    .block(FIXTURE_DEADLINE);
+            var missingConfirmation = assertThrows(com.arte.article.contract.ArticleFailure.class, () ->
+                    service.create(auth, new ArticleContracts.Create(meta, scope, folder, "新文章", document)).block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, missingConfirmation.code());
+            assertEquals("create article rollback", assertThrows(IllegalStateException.class,
+                    () -> transactions.required(() -> service.create(auth, command)
+                            .then(Mono.error(new IllegalStateException("create article rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_article_share_job", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var saved = service.create(auth, command).block(DEADLINE);
+            assertEquals(1L, saved.value().articleVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.create(auth, command).block(DEADLINE).delivery());
+            String article = saved.value().articleId();
+            String key = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), articleType, article));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_article_search_work", "tenant_id", scope.tenantId()));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_article_share_job WHERE article_id = :article AND rule_id = :rule
+                      AND rule_version = 3 AND relation_generation = 0 AND state = 'PENDING'
+                    """).bind("article", article).bind("rule", rule).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT version FROM arte_article_folder WHERE id = :id").bind("id", folder).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(5L, scopeSql(scope, "SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(com.arte.core.application.access.DefaultResourceAccessService.initialActions(articleType).size(),
+                    db.sql("SELECT COUNT(*) FROM arte_platform_resource_grant WHERE resource_key = :key")
+                            .bind("key", key).mapValue(Integer.class).one().block(DEADLINE));
+            assertTrue(service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-creation-confirm-read", RUN), scope, article, 1,
+                    ArticleContracts.SaveReason.AUTO_SAVE, "新文章", document)).block(DEADLINE).value().noChange());
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                        (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_share_job", "arte_article_share_rule",
+                            "arte_article_notice", "arte_article_search_work", "arte_article_location", "arte_article_revision",
+                            "arte_article_document", "arte_article_folder"))
+                           .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleRevisionsKeepAclBindingsProjectionsAndReceiptsAtomic() {
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

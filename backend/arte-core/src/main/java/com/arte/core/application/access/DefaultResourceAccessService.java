@@ -575,7 +575,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
                     check(store.insertAccess(root));
                     // 将创建者解析为绑定当前成员代次的直接授权目标。
                     GrantTarget target = recipient(scope, root, new GrantRecipient.Subject(actor.principal().subjectId()));
-                    for (Action action : initial(descriptor.resource().type())) {
+                    for (Action action : initialActions(descriptor.resource().type())) {
                         // 为创建者逐项保存 CREATION 来源的显式初始授权，即保存具体的动作授权。
                         insert(root.resource(), target, action, null, GrantSourceEnum.CREATION, operation, actor);
                     }
@@ -932,7 +932,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
      * @param type 新建资源的类型。
      * @return 对应资源类型的不可变初始动作集合；未支持的类型拒绝处理。
      */
-    private static Set<Action> initial(ResourceType type) {
+    public static Set<Action> initialActions(ResourceType type) {
         if (type.equals(MODEL)) {
             return Set.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_SHARE, MODEL_USE, RESOURCE_ACCESS_MANAGE);
         }

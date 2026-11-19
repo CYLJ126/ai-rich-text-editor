@@ -4,9 +4,11 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -19,17 +21,29 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.GrantStateEnum;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.GrantTarget;
+import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceGrant;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -40,6 +54,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -55,6 +70,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
  * 在同一 R2DBC 事务中校验文章读写权限并写入修订检查点、审计和幂等回执。
@@ -74,6 +90,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleRevisionBindings bindings;
     private final R2dbcArticleRevisionProjections projections;
+    private final R2dbcArticleFolderCreation folders;
     private final ArticleDocumentCodec codec;
     private final PublicOutboxStore outbox;
     private final PlatformJson json;
@@ -95,11 +112,108 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 organizationEnabled);
         this.bindings = new R2dbcArticleRevisionBindings(database, access, collaborationEnabled);
         this.projections = new R2dbcArticleRevisionProjections(database, searchEnabled, searchEnabled && elasticsearchEnabled, collaborationEnabled);
+        this.folders = new R2dbcArticleFolderCreation(database, ids, clock, organizationEnabled);
         this.outbox = outbox;
         this.codec = codec;
         this.json = json;
         this.ids = ids;
         this.clock = clock;
+    }
+
+    @Override
+    public Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create input) {
+        var content = codec.validate(input.document());
+        var actor = identities.requireCurrentActor(authentication);
+        var scope = input.scope();
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var meta = input.meta();
+        String digest = DefaultCommandExecutor.digest(input.sharingConfirmation() == null
+                ? Arrays.asList(input.folderId(), input.title(), content.digest())
+                : Arrays.asList(input.folderId(), input.title(), content.digest(), input.sharingConfirmation()));
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:create", meta.operationKey());
+            return access.requireCreate(principal, scope, input.folderId()).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(saved -> {
+                        var receipt = savedSave(saved, digest, meta);
+                        return access.requireRead(principal, new Target(scope, receipt.articleId()), snapshot).then(replayed(saved, receipt));
+                    })
+                    .switchIfEmpty(Mono.defer(() -> folders.confirm(scope, input.folderId(), principal.subjectId(), input.sharingConfirmation())
+                            .flatMap(rules -> applyCreate(input, content, identity, digest, principal, snapshot, rules)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> applyCreate(Create input, Document content, CommandIdentity identity, String digest,
+                                                          Principal principal, WorkspaceSnapshot snapshot, List<R2dbcArticleFolderCreation.Rule> rules) {
+        var meta = input.meta();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var target = new Target(input.scope(), ids.nextId());
+        String subject = principal.subjectId();
+        Instant now = PlatformTimes.businessNow(clock);
+        var metadata = new Metadata("", null);
+        var first = new RevisionChange(input.title(), metadata, content, "CREATE", null);
+        var insert = scoped(target, """
+                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                    created_by, updated_by, created_at, updated_at)
+                VALUES (:article, :tenant, :space, 'ACTIVE', :title, :subject, 1, 1, :subject, :subject, :now, :now)
+                """).bind("title", input.title()).bind("subject", subject).bind("now", now);
+        var createLocation = scoped(target, """
+                INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
+                VALUES (:tenant, :space, :article, :folder, 0, 0, :now)
+                """).bind("now", now);
+        createLocation = input.folderId() == null ? createLocation.bindNull("folder", String.class) : createLocation.bind("folder", input.folderId());
+        return written(insert, meta).then(written(createLocation, meta))
+                .then(insertRevision(target, first, 1, subject, now, meta))
+                .then(projections.search(target, 1, now))
+                .then(Mono.defer(() -> registerCreated(target, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
+                .then(folders.added(target, input.folderId(), subject, rules))
+                .then(bindings.bind(principal, snapshot, target, content, metadata, 1, 0))
+                .then(emitRevision(target, subject, "article:create", operation, 1, 1, now, meta))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
+                        new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
+    }
+
+    private Mono<Void> registerCreated(Target target, Principal actor, WorkspaceSnapshot snapshot, CommandMeta meta) {
+        var scope = target.scope();
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var resource = new ResourceRef(scope.tenantId(), ARTICLE, target.articleId());
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var acl = new ResourceAccess(resource, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var identity = new CommandIdentity(actor.subjectId(), range, "resource:register", meta.operationKey());
+        String digest = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId(), ARTICLE.value(), target.articleId(),
+                "1", actor.subjectId(), "ACTIVE"));
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String key = PlatformJson.resourceKey(resource);
+        var insert = scoped(target, """
+                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                VALUES (:key, :tenant, :space, :kind, :article, :payload, 0)
+                """).bind("key", key).bind("kind", ARTICLE.value()).bind("payload", json.write(acl));
+        var recipient = new GrantTarget.Subject(actor.subjectId(), range, snapshot.member().generation());
+        var workspace = snapshot.workspace();
+        var bump = database.sql("""
+                UPDATE arte_platform_workspace SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :now
+                WHERE tenant_id = :tenant AND id = :space AND version = :previous
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("previous", workspace.version())
+                .bind("now", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())));
+        return written(insert, meta)
+                .thenMany(Flux.fromIterable(DefaultResourceAccessService.initialActions(ARTICLE)).concatMap(action -> {
+                    var grant = new ResourceGrant(ids.nextId(), resource, recipient, action, GrantStateEnum.ACTIVE,
+                            null, GrantSourceEnum.CREATION, operation, actor.subjectId(), PlatformTimes.businessNow(clock), 0);
+                    return written(database.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)), meta);
+                })).then(written(bump, meta)).then(Mono.defer(() -> {
+                    Instant now = PlatformTimes.businessNow(clock);
+                    var event = new PublicEvent(ids.nextId(), range, "resource:registered", 1, 0, now,
+                            Map.of("resourceType", ARTICLE.value(), "resourceId", target.articleId(), "operationId", operation));
+                    return outbox.append(event).then(audit(target, actor.subjectId(), "resource:registered", operation, now, meta))
+                            .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
+                                    new AccessView(resource, ownership, acl.visibility(), 0), 0))).then();
+                }));
     }
 
     @Override
@@ -192,15 +306,19 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 """).bind("revision", revision).bind("title", candidate.title()).bind("subject", principal.subjectId())
                 .bind("now", now).bind("expected", head.version());
         long inherited = candidate.sourceRevision() == null ? head.revision() : candidate.sourceRevision();
-        var event = new ArticleRevisionCommitted(target.scope(), target.articleId(), version, revision).toPublicEvent(ids.nextId(), now);
         return update.fetch().rowsUpdated().filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
                 .then(insertRevision(target, candidate, revision, principal.subjectId(), now, meta))
                 .then(projections.search(target, version, now))
                 .then(bindings.bind(principal, snapshot, target, candidate.content(), candidate.metadata(), revision, inherited))
-                .then(projections.delivery(target, revision, now))
-                .then(outbox.append(event)).then(audit(target, principal.subjectId(), "article:save", operation, now, meta))
+                .then(emitRevision(target, principal.subjectId(), "article:save", operation, version, revision, now, meta))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
                         new SaveReceipt(target.articleId(), version, revision, contentDigest, false), version)));
+    }
+
+    private Mono<Void> emitRevision(Target target, String subject, String action, String operation, long version, long revision, Instant now, CommandMeta meta) {
+        return projections.delivery(target, revision, now).then(Mono.defer(() ->
+                        outbox.append(new ArticleRevisionCommitted(target.scope(), target.articleId(), version, revision).toPublicEvent(ids.nextId(), now))))
+                .then(Mono.defer(() -> audit(target, subject, action, operation, now, meta)));
     }
 
     private Mono<Head> head(Target target) {
@@ -281,12 +399,23 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private static Mono<CommandReceipt<SaveReceipt>> replaySave(StoredCommandReceipt stored, String digest, CommandMeta meta, Target target) {
-        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var value = savedSave(stored, digest, meta);
+        return target.articleId().equals(value.articleId()) ? replayed(stored, value)
+                : Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+    }
+
+    private static SaveReceipt savedSave(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) throw new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId());
         var receipt = stored.receipt();
         if (!SAVE_RESULT_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                || !(receipt.value() instanceof SaveReceipt value) || !target.articleId().equals(value.articleId()) || value.articleVersion() != receipt.resultVersion()) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+                || !(receipt.value() instanceof SaveReceipt value) || value.articleVersion() != receipt.resultVersion()) {
+            throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId());
         }
+        return value;
+    }
+
+    private static <T> Mono<CommandReceipt<T>> replayed(StoredCommandReceipt stored, T value) {
+        var receipt = stored.receipt();
         return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
                 value, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }

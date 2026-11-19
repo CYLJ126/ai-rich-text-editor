@@ -1,0 +1,99 @@
+package com.arte.app.platform.article;
+
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.Recipient;
+import com.arte.article.contract.ArticleOrganization.RecipientKind;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import org.springframework.r2dbc.core.DatabaseClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+
+/**
+ * 复核目录自动共享的确认值并随文章创建登记共享任务。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 18:02 ✾
+ */
+final class R2dbcArticleFolderCreation {
+    private final DatabaseClient database;
+    private final PlatformIdGenerator ids;
+    private final Clock clock;
+    private final boolean enabled;
+
+    R2dbcArticleFolderCreation(DatabaseClient database, PlatformIdGenerator ids, Clock clock, boolean enabled) {
+        this.database = database;
+        this.ids = ids;
+        this.clock = clock;
+        this.enabled = enabled;
+    }
+
+    Mono<List<Rule>> confirm(Scope scope, String folder, String subject, String confirmation) {
+        if (!enabled || folder == null) return Mono.just(List.of());
+        return database.sql("""
+                SELECT id, version, expires_at, recipient_kind, recipient_value FROM arte_article_share_rule
+                WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :folder
+                  AND mode = 'AUTOMATIC' ORDER BY id FOR UPDATE
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("kind", ARTICLE_FOLDER.value())
+                .bind("folder", folder).map((row, metadata) -> {
+                    new Recipient(RecipientKind.valueOf(row.get("recipient_kind", String.class)), row.get("recipient_value", String.class));
+                    return new Rule(row.get("id", String.class), row.get("version", Long.class), row.get("expires_at", Instant.class));
+                }).all().filter(rule -> rule.expiresAt() == null || rule.expiresAt().isAfter(clock.instant())).collectList().flatMap(rules -> {
+                    if (rules.isEmpty()) return Mono.just(rules);
+                    var fields = new ArrayList<>(List.of(subject, scope.tenantId(), scope.workspaceId(), ARTICLE_FOLDER.value(), folder));
+                    for (Rule rule : rules) {
+                        fields.add(rule.id());
+                        fields.add(Long.toString(rule.version()));
+                    }
+                    return DefaultCommandExecutor.digest(fields).equals(confirmation) ? Mono.just(rules)
+                            : Mono.error(new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT));
+                });
+    }
+
+    Mono<Void> added(Target target, String folder, String subject, List<Rule> rules) {
+        if (!enabled || folder == null) return Mono.empty();
+        var scope = target.scope();
+        return database.sql("""
+                UPDATE arte_article_folder SET version = version + 1 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :folder
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("folder", folder)
+                .fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))
+                .thenMany(Flux.fromIterable(rules).concatMap(rule -> enqueue(target, subject, rule))).then();
+    }
+
+    private Mono<Void> enqueue(Target target, String subject, Rule rule) {
+        Instant now = PlatformTimes.businessNow(clock);
+        if (rule.expiresAt() != null && !rule.expiresAt().isAfter(now)) return Mono.empty();
+        return database.sql("""
+                SELECT rule_id FROM arte_article_share_rule_exclusion
+                WHERE rule_id = :rule AND subject_id = '' AND article_id IN ('', :article) LIMIT 1 FOR UPDATE
+                """).bind("rule", rule.id()).bind("article", target.articleId()).mapValue(String.class).one().hasElement()
+                .flatMap(excluded -> excluded ? Mono.empty() : database.sql("""
+                        INSERT INTO arte_article_share_job (id, tenant_id, workspace_id, rule_id, article_id, relation_generation,
+                            rule_version, actor_id, accepted_at, next_attempt, attempts, state)
+                        VALUES (:id, :tenant, :space, :rule, :article, 0, :version, :subject, :now, :now, 0, 'PENDING')
+                        """).bind("id", ids.nextId()).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                        .bind("rule", rule.id()).bind("article", target.articleId()).bind("version", rule.version())
+                        .bind("subject", subject).bind("now", now).then());
+    }
+
+    /**
+     * 参与创建确认和自动共享任务的规则版本。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 18:02 ✾
+     */
+    record Rule(String id, long version, Instant expiresAt) {
+    }
+}

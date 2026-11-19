@@ -5,6 +5,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -19,6 +20,7 @@ import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -33,6 +35,9 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -68,6 +73,34 @@ final class R2dbcArticleWriteAccess {
                         requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
                                 .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT)))
                                 .thenReturn(snapshot)))))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<WorkspaceSnapshot> requireCreate(Principal principal, Scope scope, String folderId) {
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
+            var allowed = DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot);
+            if (allowed != AccessReasonEnum.ALLOWED) return Mono.error(permissionFailure(allowed));
+            if (folderId == null) return Mono.just(snapshot);
+            var folder = new Target(scope, folderId);
+            var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folderId);
+            var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+            return scope(folder, """
+                    SELECT state, version, created_by FROM arte_article_folder
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                    """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                    row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
+                    .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+                    .flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records ->
+                            requireAction(principal, folder, snapshot, head, acl, records, ARTICLE_FOLDER_READ)
+                                    .then(Mono.defer(() -> requireAction(principal, folder, snapshot, head, acl, records, ARTICLE_FOLDER_EDIT))))))
+                    .thenReturn(snapshot);
+        }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return head(target, resource).flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(resource)
+                        .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ))))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
@@ -129,8 +162,7 @@ final class R2dbcArticleWriteAccess {
                                      ResourceAccess acl, List<ResourceGrant> grants, Action action) {
         var policy = ResourceAclSupport.policy(action, snapshot, false);
         if (policy != AccessReasonEnum.ALLOWED) {
-            return Mono.error(rejected(policy == AccessReasonEnum.LIFECYCLE_DENIED
-                    ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.POLICY_DENIED));
+            return Mono.error(permissionFailure(policy));
         }
         return Flux.fromIterable(grants)
                 .filter(grant -> action.equals(grant.action()) && ResourceAclSupport.matches(grant, acl, snapshot, clock.instant()))
@@ -218,6 +250,14 @@ final class R2dbcArticleWriteAccess {
 
     private static PlatformException rejected(PlatformErrorCodeEnum code) {
         return new PlatformException(code, "article-writing");
+    }
+
+    private static PlatformException permissionFailure(AccessReasonEnum reason) {
+        return rejected(switch (reason) {
+            case LIFECYCLE_DENIED -> PlatformErrorCodeEnum.SPACE_READ_ONLY;
+            case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
+            default -> PlatformErrorCodeEnum.ACCESS_DENIED;
+        });
     }
 
     /**

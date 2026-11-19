@@ -1,5 +1,6 @@
 package com.arte.article.spi;
 
+import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -17,6 +18,8 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
+
     Mono<CommandReceipt<Checkpoint>> checkpoint(Authentication authentication, CommandMeta meta, Target target, long revisionNo, String name);
 
     Mono<CommandReceipt<SaveReceipt>> save(Authentication authentication, Save command);
