@@ -316,12 +316,6 @@ public final class ArticleCanvasService {
                 original.canvasDraftId(), original.canvasDraftVersion(), data);
     }
 
-    public static boolean draftUsesAttachments(Source source) {
-        if (!"whiteboard".equals(source.canvasType())) return false;
-        ArticleCanvasSource.validate(source);
-        return !ArticleWhiteboardSource.validate(source.source()).isEmpty();
-    }
-
     /** 画布草稿的幂等摘要沿用固定字段和 JSON 编码。 */
     public static List<String> draftDigestFields(SaveDraft input) {
         return Arrays.asList(input.articleId(), JSON.writeValueAsString(input.branch()), JSON.writeValueAsString(input.targetNode()),

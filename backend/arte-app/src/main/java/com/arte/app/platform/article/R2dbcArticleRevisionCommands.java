@@ -1,7 +1,6 @@
 package com.arte.app.platform.article;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
@@ -75,7 +74,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
@@ -116,8 +117,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean attachmentsEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcWhiteboardAssets whiteboardAssets;
-    private final PlatformAuthenticatedExecutor legacyCanvasExecutor;
-    private final ObjectProvider<ArticleCanvasService> legacyCanvas;
 
     public R2dbcArticleRevisionCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, PlatformJson json, PlatformIdGenerator ids, PublicOutboxStore outbox,
@@ -128,7 +127,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                        @Value("${arte.article.search.elasticsearch.enabled:false}") boolean elasticsearchEnabled,
                                        @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled,
                                        @Value("${arte.article.canvas.handwriting.enabled:false}") boolean handwritingEnabled,
-                                       PlatformAuthenticatedExecutor legacyCanvasExecutor, ObjectProvider<ArticleCanvasService> legacyCanvas,
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
         this.transactions = transactions;
@@ -149,8 +147,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.attachmentsEnabled = collaborationEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
-        this.legacyCanvasExecutor = legacyCanvasExecutor;
-        this.legacyCanvas = legacyCanvas;
     }
 
     @Override
@@ -499,12 +495,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         : Mono.just(List.<R2dbcWhiteboardAssets.Snapshot>of()))
                                 .map(snapshots -> new CanvasDraftPreparation(null, snapshots));
                     }))));
-        })).flatMap(prepared -> prepared.saved() != null ? Mono.just(prepared.saved()) : transactions.isTransactionActive()
-                .flatMap(active -> {
-                    if (active && prepared.assets().stream().anyMatch(R2dbcWhiteboardAssets.Snapshot::usesObjectStore))
-                        return Mono.error(new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE));
-                    return whiteboardAssets.verify(prepared.assets());
-                }).flatMap(proofs -> writeCanvasDraft(authentication, meta, input, pages, digest, scope, canonical, proofs)));
+        })).flatMap(prepared -> prepared.saved() != null ? Mono.just(prepared.saved()) : verifyCanvasAssets(prepared.assets())
+                .flatMap(proofs -> writeCanvasDraft(authentication, meta, input, pages, digest, scope, canonical, proofs)));
     }
 
     private Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> writeCanvasDraft(Authentication authentication, CommandMeta meta,
@@ -618,6 +610,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     public Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> commitCanvas(Authentication authentication, CommandMeta meta, ArticleCanvas.Commit input) {
         if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         String digest = DefaultCommandExecutor.digest(ArticleCanvasService.commitDigestFields(input));
+        return performCanvasWrite(proofs -> commitCanvasAttempt(authentication, meta, input, digest, proofs));
+    }
+
+    private Mono<CanvasWritePreparation> commitCanvasAttempt(Authentication authentication, CommandMeta meta, ArticleCanvas.Commit input,
+            String digest, Optional<List<R2dbcWhiteboardAssets.Proof>> proofs) {
         var target = input.target();
         var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
@@ -625,27 +622,26 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.COMMIT, meta.operationKey());
             return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity).singleOptional()
                     .flatMap(stored -> editableBranch(target, input.branch(), principal.subjectId()).flatMap(branch -> {
-                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch());
+                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch())
+                                .map(result -> new CanvasWritePreparation(result, List.of()));
                         return canvasStore.draft(target, principal.subjectId(), input.branch(), input.canvasDraftId(), NOT_FOUND)
                                 .flatMap(draft -> {
                                     if (draft.version() != input.canvasDraftVersion() || draft.baseRevision() != input.branch().revisionNo()
                                             || !draft.position().equals(input.targetNode())) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
-                                    if ("whiteboard".equals(draft.source().canvasType()) && !handwritingEnabled)
-                                        return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-                                    if (ArticleCanvasService.draftUsesAttachments(draft.source())) return Mono.empty();
-                                    return applyCanvasCommit(input, identity, digest, meta, principal, snapshot, branch.orElse(null), draft);
+                                    return prepareCanvasWrite(principal, snapshot, target, target, input.targetNode(), draft.source(), proofs,
+                                            available -> applyCanvasCommit(input, identity, digest, meta, principal, snapshot, branch.orElse(null), draft, available));
                                 });
                     })));
-        })).switchIfEmpty(Mono.defer(() -> legacyCanvasExecutor.call(authentication, actor -> legacyCanvas.getObject().commit(actor, meta, input))));
+        }));
     }
 
     private Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> applyCanvasCommit(ArticleCanvas.Commit input, CommandIdentity identity,
             String digest, CommandMeta meta, Principal principal, WorkspaceSnapshot snapshot, Draft branch,
-            R2dbcArticleCanvasWriteStore.CanvasDraft draft) {
+            R2dbcArticleCanvasWriteStore.CanvasDraft draft, List<R2dbcWhiteboardAssets.Proof> assets) {
         var target = input.target();
         String operation = ids.nextId();
         Instant now = PlatformTimes.businessNow(clock);
-        var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), draft.source(), draft.pages(), draft.path());
+        var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), draft.source(), draft.pages(), draft.path(), target, assets);
         return applyCanvasPlacement(placement, principal, snapshot, branch, input.expectedArticleVersion(), input.expectedDraftRevision(),
                 operation, now, meta)
                 .flatMap(value -> canvasStore.deleteDraft(target, input.canvasDraftId(), principal.subjectId(), draft.version(), attachmentsEnabled)
@@ -659,6 +655,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var source = input.source().target();
         if (!canvasEnabled || !target.scope().equals(source.scope())) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         String digest = DefaultCommandExecutor.digest(ArticleCanvasService.copyDigestFields(input));
+        return performCanvasWrite(proofs -> copyCanvasAttempt(authentication, meta, input, digest, proofs));
+    }
+
+    private Mono<CanvasWritePreparation> copyCanvasAttempt(Authentication authentication, CommandMeta meta, ArticleCanvas.Copy input,
+            String digest, Optional<List<R2dbcWhiteboardAssets.Proof>> proofs) {
+        var target = input.target();
+        var source = input.source().target();
         var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
@@ -667,11 +670,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .then(receipts.findCurrent(identity).singleOptional()).flatMap(stored ->
                             editableBranch(target, input.branch(), principal.subjectId()).flatMap(targetBranch ->
                                     editableBranch(source, input.source().branch(), principal.subjectId()).flatMap(sourceBranch -> {
-                                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch());
+                                        if (stored.isPresent()) return replayCanvasCommit(stored.orElseThrow(), digest, meta, target, input.branch())
+                                                .map(result -> new CanvasWritePreparation(result, List.of()));
                                         return lockCopySource(input.source(), sourceBranch.orElse(null))
-                                                .flatMap(version -> applyCopy(input, identity, digest, meta, principal, snapshot, targetBranch.orElse(null), version));
+                                                .flatMap(version -> applyCopy(input, identity, digest, meta, principal, snapshot, targetBranch.orElse(null), version, proofs));
                                     }))));
-        })).switchIfEmpty(Mono.defer(() -> legacyCanvasExecutor.call(authentication, actor -> legacyCanvas.getObject().copy(actor, meta, input))));
+        }));
     }
 
     private Mono<com.arte.article.infrastructure.ArticleCanvasStore.Version> lockCopySource(ArticleCanvas.Location location, Draft branch) {
@@ -686,22 +690,55 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         });
     }
 
-    private Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> applyCopy(ArticleCanvas.Copy input, CommandIdentity identity, String digest,
+    private Mono<CanvasWritePreparation> applyCopy(ArticleCanvas.Copy input, CommandIdentity identity, String digest,
             CommandMeta meta, Principal principal, WorkspaceSnapshot snapshot, Draft branch,
-            com.arte.article.infrastructure.ArticleCanvasStore.Version version) {
+            com.arte.article.infrastructure.ArticleCanvasStore.Version version, Optional<List<R2dbcWhiteboardAssets.Proof>> proofs) {
         var target = input.target();
         var view = version.view();
         var source = new ArticleCanvas.Source(view.canvasType(), view.title(), version.source(), view.sourceDigest(), view.coverPage());
-        if ("whiteboard".equals(source.canvasType()) && !handwritingEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-        if (ArticleCanvasService.draftUsesAttachments(source)) return Mono.empty();
-        return branchDocument(target, input.branch(), branch).flatMap(contents -> {
-            String path = ArticleCanvasDocument.positionPathDigest(contents, input.targetNode());
-            var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), source, view.pages(), path);
-            String operation = ids.nextId();
-            Instant accepted = PlatformTimes.businessNow(clock);
-            return applyCanvasPlacement(placement, principal, snapshot, branch, null, null, operation, accepted, meta)
-                    .flatMap(value -> save(identity, digest, meta, operation, accepted, ArticleCanvas.COMMIT_RESULT, value, canvasResultVersion(value)));
+        return prepareCanvasWrite(principal, snapshot, target, input.source().target(), input.targetNode(), source, proofs,
+                available -> branchDocument(target, input.branch(), branch).flatMap(contents -> {
+                    String path = ArticleCanvasDocument.positionPathDigest(contents, input.targetNode());
+                    var placement = new CanvasPlacement(target, input.branch(), input.targetNode(), source, view.pages(), path, input.source().target(), available);
+                    String operation = ids.nextId();
+                    Instant accepted = PlatformTimes.businessNow(clock);
+                    return applyCanvasPlacement(placement, principal, snapshot, branch, null, null, operation, accepted, meta)
+                            .flatMap(value -> save(identity, digest, meta, operation, accepted, ArticleCanvas.COMMIT_RESULT, value, canvasResultVersion(value)));
+                }));
+    }
+
+    private Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> performCanvasWrite(
+            Function<Optional<List<R2dbcWhiteboardAssets.Proof>>, Mono<CanvasWritePreparation>> attempt) {
+        return attempt.apply(Optional.empty()).flatMap(prepared -> prepared.receipt() != null ? Mono.just(prepared.receipt())
+                : verifyCanvasAssets(prepared.snapshots()).flatMap(proofs -> attempt.apply(Optional.of(proofs))
+                        .map(result -> Objects.requireNonNull(result.receipt()))));
+    }
+
+    private Mono<CanvasWritePreparation> prepareCanvasWrite(Principal principal, WorkspaceSnapshot snapshot, Target target, Target inherited,
+            ArticleCanvas.Position position, ArticleCanvas.Source source, Optional<List<R2dbcWhiteboardAssets.Proof>> proofs,
+            Function<List<R2dbcWhiteboardAssets.Proof>, Mono<CommandReceipt<ArticleCanvas.CommitReceipt>>> write) {
+        boolean whiteboard = "whiteboard".equals(source.canvasType());
+        if (whiteboard && !handwritingEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var assets = whiteboard ? ArticleWhiteboardSource.validate(source.source()) : List.<ArticleWhiteboardSource.Asset>of();
+        if (proofs.isPresent() || assets.isEmpty())
+            return write.apply(proofs.orElseGet(List::of)).map(receipt -> new CanvasWritePreparation(receipt, List.of()));
+        var unchanged = position.previousCanvasVersionId() == null ? Mono.just(false) : canvasStore.version(target, position.previousCanvasVersionId())
+                .map(previous -> sameCanvasContent(previous.view(), source));
+        return unchanged.flatMap(same -> same ? write.apply(List.of()).map(receipt -> new CanvasWritePreparation(receipt, List.of()))
+                : whiteboardAssets.prepare(principal, snapshot, target, inherited, assets).map(prepared -> new CanvasWritePreparation(null, prepared)));
+    }
+
+    private Mono<List<R2dbcWhiteboardAssets.Proof>> verifyCanvasAssets(List<R2dbcWhiteboardAssets.Snapshot> prepared) {
+        return transactions.isTransactionActive().flatMap(active -> {
+            if (active && prepared.stream().anyMatch(R2dbcWhiteboardAssets.Snapshot::usesObjectStore))
+                return Mono.error(new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE));
+            return whiteboardAssets.verify(prepared);
         });
+    }
+
+    private static boolean sameCanvasContent(ArticleCanvas.VersionView view, ArticleCanvas.Source source) {
+        return view.canvasType().equals(source.canvasType()) && view.sourceDigest().equals(source.sourceDigest())
+                && view.title().equals(source.title()) && view.coverPage() == source.coverPage();
     }
 
     private Mono<DocumentInput> branchDocument(Target target, ArticleCanvas.Branch branch, Draft draft) {
@@ -747,7 +784,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 var view = saved.orElseThrow();
                 if (!view.canvasType().equals(source.canvasType()) || !view.canvasId().equals(canvas))
                     return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
-                if (view.sourceDigest().equals(source.sourceDigest()) && view.title().equals(source.title()) && view.coverPage() == source.coverPage())
+                if (sameCanvasContent(view, source))
                     return Mono.just(new ArticleCanvas.CommitReceipt(target.articleId(), head.version(), head.revision(), placement.branch().draftId(),
                             branch == null ? null : currentRevision, node, view, true));
             }
@@ -758,6 +795,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             Mono<Long> number = parent == null ? canvasStore.insertCanvas(target, canvas, source.canvasType(), principal.subjectId(), now).thenReturn(1L)
                     : canvasStore.nextVersion(target, canvas);
             return number.flatMap(sequence -> canvasStore.insertVersion(version, canvas, sequence, parent, source, placement.pages(), now)
+                            .then(Mono.defer(() -> bindCanvasVersionAssets(principal, snapshot, placement, version, sequence)))
                             .then(canvasStore.link(target, placement.branch(), next, node, version))
                             .then(Mono.defer(() -> queueCanvasPreview(target, principal.subjectId(), operation, version, sequence, now, meta))))
                     .then(Mono.defer(() -> {
@@ -774,6 +812,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         articleDraft.draftId(), next, node, view, false));
                     }));
         });
+    }
+
+    private Mono<Void> bindCanvasVersionAssets(Principal principal, WorkspaceSnapshot snapshot, CanvasPlacement placement, String version, long sequence) {
+        if (!"whiteboard".equals(placement.source().canvasType())) return Mono.empty();
+        if (!ArticleWhiteboardSource.validate(placement.source().source()).equals(placement.assets().stream().map(R2dbcWhiteboardAssets.Proof::asset).toList()))
+            return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
+        return whiteboardAssets.bind(principal, snapshot, placement.target(), placement.inherited(), "CANVAS_VERSION", version, sequence, placement.assets());
     }
 
     private Mono<Void> queueCanvasPreview(Target target, String actor, String operation, String version, long number, Instant now, CommandMeta meta) {
@@ -804,7 +849,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
      * @since 2026/11/19 21:12 ✾
      */
     private record CanvasPlacement(Target target, ArticleCanvas.Branch branch, ArticleCanvas.Position position,
-                                   ArticleCanvas.Source source, List<String> pages, String path) {
+                                   ArticleCanvas.Source source, List<String> pages, String path, Target inherited, List<R2dbcWhiteboardAssets.Proof> assets) {
+    }
+
+    /**
+     * 画布提交或复制的回执，或等待事务外验证的素材快照。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 21:23 ✾
+     */
+    private record CanvasWritePreparation(CommandReceipt<ArticleCanvas.CommitReceipt> receipt, List<R2dbcWhiteboardAssets.Snapshot> snapshots) {
     }
 
     private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,

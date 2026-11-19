@@ -695,7 +695,6 @@ class R2dbcMySqlIT {
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
                 new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false,
-                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class),
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -818,7 +817,6 @@ class R2dbcMySqlIT {
         var objectBeans = new StaticListableBeanFactory(Map.of("objects", objects));
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true,
-                null, new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasService.class),
                 objectBeans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -1130,13 +1128,34 @@ class R2dbcMySqlIT {
             assertEquals(replacement, db.sql("""
                             SELECT attachment_id FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_DRAFT' AND reference_id = :id
                             """).bind("id", assetDraft.value().canvasDraftId()).mapValue(String.class).one().block(DEADLINE));
+            var commitAsset = new com.arte.article.contract.ArticleCanvas.Commit(scope, article, branch, position,
+                    assetDraft.value().canvasDraftId(), 1, 1L, null);
+            var publishAssetMeta = new CommandMeta(RUN + "-publish-asset-canvas", RUN);
+            var publishedAsset = revisions.commitCanvas(auth, publishAssetMeta, commitAsset).block(DEADLINE);
+            assertEquals(8L, publishedAsset.value().revisionNo());
+            assertEquals(2, reads.get());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.commitCanvas(auth, publishAssetMeta, commitAsset).block(DEADLINE).delivery());
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", attach.id()).then().block(DEADLINE);
+            var assetBranch = new com.arte.article.contract.ArticleCanvas.Branch("FORMAL", 8, null);
+            var assetLocation = new com.arte.article.contract.ArticleCanvas.Location(scope, article, assetBranch, publishedAsset.value().nodeId(), null);
+            var copyAsset = new com.arte.article.contract.ArticleCanvas.Copy(assetLocation, scope, article, assetBranch, position);
+            var copyAssetMeta = new CommandMeta(RUN + "-copy-asset-canvas", RUN);
+            var copiedAsset = revisions.copyCanvas(auth, copyAssetMeta, copyAsset).block(DEADLINE);
+            assertEquals(9L, copiedAsset.value().revisionNo());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.copyCanvas(auth, copyAssetMeta, copyAsset).block(DEADLINE).delivery());
+            assertEquals(3, reads.get());
+            assertEquals(2L, db.sql("""
+                            SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_VERSION'
+                             AND attachment_id = :asset AND reference_id IN (:ids)
+                            """).bind("asset", replacement).bind("ids", List.of(publishedAsset.value().version().canvasVersionId(), copiedAsset.value().version().canvasVersionId()))
+                    .mapValue(Long.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(19L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
-            assertEquals(9L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
-            assertEquals(6L, db.sql("""
+            assertEquals(21L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(13L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(8L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("type", ArticleRevisionCommitted.EVENT_TYPE).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
