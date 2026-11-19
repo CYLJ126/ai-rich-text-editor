@@ -47,7 +47,7 @@ public final class DefaultAssistantManager implements AssistantManager {
 
     public DefaultAssistantManager(AssistantStore store, JdbcTransactionRunner tx, WorkspaceGovernanceLocks locks,
                                    AuthorizationService authorization, ResourceRegistrationService registration,
-                                   IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                   IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                    AuditSink audit, PlatformIdGenerator ids, Clock clock, AssistantTrialVerifier trials) {
         this.store = store;
         this.tx = tx;

@@ -35,7 +35,7 @@ public abstract class AbstractCacheManager implements CacheManager, ApplicationC
             Class<?> keyType = record.cacheKeyType();
             Class<?> valueType = record.cacheValueType();
             // 获取或创建缓存实例
-            Cache<?, ?> cache = getCache(cacheName, keyType, valueType);
+            ReactiveCache<?, ?> cache = getCache(cacheName, keyType, valueType);
             // 检查是否已存在同名单例 Bean
             if (beanFactory.containsSingleton(cacheName)) {
                 log.info("缓存 Bean {} 已存在，跳过注册", cacheName);

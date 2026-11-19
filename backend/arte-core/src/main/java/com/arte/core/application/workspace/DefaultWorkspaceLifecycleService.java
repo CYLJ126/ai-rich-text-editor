@@ -48,7 +48,7 @@ public final class DefaultWorkspaceLifecycleService implements WorkspaceLifecycl
     public DefaultWorkspaceLifecycleService(IdentityProvider identity, JdbcTransactionRunner tx, TenantStore tenants,
                                             WorkspaceStore spaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                             PolicyStore policies, PreferenceStore preferences, WorkspaceAccessFactsStore facts, CommandReceiptStore receipts,
-                                            PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock, ClosureWorkStore store,
+                                            JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock, ClosureWorkStore store,
                                             List<WorkspaceClosureInspector> inspectors, TenantInvitationStore invitations,
                                             Set<String> requiredInspectors) {
         this.principals = new CurrentPrincipalResolver(identity);

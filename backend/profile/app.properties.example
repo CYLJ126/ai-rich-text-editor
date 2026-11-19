@@ -92,7 +92,7 @@ arte.platform.identity.bindings[0].subject-id=example-subject-id
 
 arte.platform.persistence.enabled=true
 # 工作空间的日常读写可独立运行。需要 Redis Streams 或 Outbox 消费时开启事件投递。
-arte.platform.persistence.outbox-enabled=false
+arte.platform.persistence.outbox-enabled=true
 # 高级持久化参数的默认值见 common.properties，可在部署文件中逐项覆盖。
 
 arte.platform.workspace.enabled=true

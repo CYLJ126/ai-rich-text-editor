@@ -48,7 +48,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final CommandReceiptStore receipts;
-    private final PublicOutboxStore outbox;
+    private final JdbcOutboxStore outbox;
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -62,7 +62,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
                                  ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox, audit, ids, clock, null);
     }
@@ -70,7 +70,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
                                  ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
                 audit, ids, clock, sharing, null, null);
@@ -79,7 +79,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
                                  ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
@@ -89,7 +89,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
                                  ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleCanvasStore canvases) {
         this.attachments = attachments;

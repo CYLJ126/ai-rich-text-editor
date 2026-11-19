@@ -63,7 +63,7 @@ public class WorkspaceLifecycleConfiguration {
     DefaultWorkspaceLifecycleService workspaceLifecycleService(IdentityProvider identity,
                                                                @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, TenantStore tenants, WorkspaceStore spaces,
                                                                TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PolicyStore policies, PreferenceStore preferences,
-                                                               WorkspaceAccessFactsStore facts, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                                               WorkspaceAccessFactsStore facts, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                                                PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock, JdbcWorkspaceClosureStore store,
                                                                List<WorkspaceClosureInspector> inspectors, DefaultWorkspaceServices services, TenantInvitationStore invitations,
                                                                Environment environment) {

@@ -259,7 +259,7 @@ class AssistantControlIntegrationTest {
                 .withBean(WorkspaceAccessFactsStore.class, stores::facts)
                 .withBean(ResourceGrantStore.class, stores::grants)
                 .withBean(CommandReceiptStore.class, stores::receipts)
-                .withBean(PublicOutboxStore.class, stores::outbox)
+                .withBean(JdbcOutboxStore.class, stores::outbox)
                 .withBean(AuditSink.class, stores::audit)
                 .withBean(PlatformIdGenerator.class, () -> AssistantControlIntegrationTest::id)
                 .withBean(WorkspaceCursorStore.class, PlatformPersistenceIntegrationTest.Cursors::new)

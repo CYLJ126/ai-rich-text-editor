@@ -52,7 +52,7 @@ public final class DatabaseModelUsagePreparationService implements ModelUsagePre
     public DatabaseModelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance, DefaultModelPublicationService publications,
                                                 ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
                                                 AuthorizationService authorization, JdbcTransactionRunner tx, IdentityProvider identity, CommandReceiptStore receipts,
-                                                PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                                JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.control = control;
         this.governance = governance;
         this.publications = publications;

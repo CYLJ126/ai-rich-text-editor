@@ -1,5 +1,6 @@
 package com.arte.app.api.rbac;
 
+import reactor.core.publisher.Mono;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
@@ -17,7 +18,7 @@ public interface MenuOperationService extends IService<MenuOperationDto> {
 
     PageView<MenuOperationDto> selectMenuOperations(MenuOperationParam param);
 
-    MenuOperationDto getMenuOperation(MenuOperationParam param);
+    Mono<MenuOperationDto> getMenuOperation(MenuOperationParam param);
 
     Boolean addMenuOperation(MenuOperationDto param);
 

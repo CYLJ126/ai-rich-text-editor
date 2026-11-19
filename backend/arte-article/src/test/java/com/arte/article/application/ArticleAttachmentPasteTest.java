@@ -102,7 +102,7 @@ class ArticleAttachmentPasteTest {
                 return saved.putIfAbsent(receipt.identity(), receipt) == null;
             });
             var commands = new ArticleOrganizationCommands(authorization, guard, tx, identities, receipts,
-                    mock(PublicOutboxStore.class), mock(AuditSink.class), () -> UUID.randomUUID().toString(),
+                    mock(JdbcOutboxStore.class), mock(AuditSink.class), () -> UUID.randomUUID().toString(),
                     Clock.fixed(actor.authenticatedAt(), ZoneOffset.UTC));
             var descriptors = mock(ArticleResourceAccess.class);
             when(descriptors.findCurrent(any())).thenReturn(Optional.of(mock(ResourceDescriptor.class)));

@@ -445,7 +445,7 @@ class ModelResourceIntegrationTest {
                 .withBean(com.arte.core.spi.access.ResourceGrantStore.class, stores::grants)
                 .withBean(ModelResourceStore.class, () -> store)
                 .withBean(CommandReceiptStore.class, stores::receipts)
-                .withBean(PublicOutboxStore.class, stores::outbox)
+                .withBean(JdbcOutboxStore.class, stores::outbox)
                 .withBean(AuditSink.class, stores::audit)
                 .withBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString())
                 .withBean(WorkspaceCursorStore.class, PlatformPersistenceIntegrationTest.Cursors::new)

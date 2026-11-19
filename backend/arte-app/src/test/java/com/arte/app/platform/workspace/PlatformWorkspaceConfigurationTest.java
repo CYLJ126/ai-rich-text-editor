@@ -98,7 +98,7 @@ class PlatformWorkspaceConfigurationTest {
                 .withBean(PolicyStore.class, () -> mock(PolicyStore.class))
                 .withBean(PreferenceStore.class, () -> mock(PreferenceStore.class))
                 .withBean(CommandReceiptStore.class, () -> mock(CommandReceiptStore.class))
-                .withBean(PublicOutboxStore.class, () -> mock(PublicOutboxStore.class))
+                .withBean(JdbcOutboxStore.class, () -> mock(JdbcOutboxStore.class))
                 .withBean(AuditSink.class, () -> mock(AuditSink.class))
                 .withBean(PlatformIdGenerator.class, () -> () -> java.util.UUID.randomUUID().toString())
                 .withBean(WorkspaceAccessFactsStore.class, () -> mock(WorkspaceAccessFactsStore.class))

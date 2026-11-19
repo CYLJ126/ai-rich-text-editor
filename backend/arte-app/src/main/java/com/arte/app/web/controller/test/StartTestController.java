@@ -1,7 +1,6 @@
 package com.arte.app.web.controller.test;
 
 import com.arte.core.annotations.AnonymousAccess;
-import com.arte.core.cache.Cache;
 import com.arte.core.cache.CacheManager;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +9,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
+import reactor.core.publisher.Mono;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
@@ -35,7 +35,7 @@ public class StartTestController {
     @AnonymousAccess
     @GetMapping(value = "/start", produces = "application/json")
     @ResponseBody
-    public Map<String, Object> start() {
+    public Mono<Map<String, Object>> start() {
         Map<String, Object> result = new HashMap<>();
         // 检查所有 ServletRegistrationBean
         String[] beanNames = applicationContext.getBeanNamesForType(ServletRegistrationBean.class);
@@ -49,17 +49,22 @@ public class StartTestController {
             result.put("statViewServletError", e.getMessage());
         }
         // 检查缓存管理器
-        try {
-            Cache<Object, Object> testCache = cacheManager.createCache("testCache");
-            testCache.put("testAAA", new MyTestCacheDto("testAAA", "testValue", LocalDateTime.now()));
-            result.put("testAAA", testCache.get("testAAA"));
-            result.put("testCacheExists", true);
-        } catch (Exception e) {
-            log.error("检查缓存管理器失败", e);
+        return Mono.defer(() -> {
+            var testCache = cacheManager.getCache("testCache", String.class, MyTestCacheDto.class);
+            return testCache.put("testAAA", new MyTestCacheDto("testAAA", "testValue", LocalDateTime.now()))
+                    .then(testCache.get("testAAA"))
+                    .switchIfEmpty(Mono.error(() -> new IllegalStateException("Cache diagnostic value missing")))
+                    .map(value -> {
+                        result.put("testAAA", value);
+                        result.put("testCacheExists", true);
+                        return result;
+                    });
+        }).onErrorResume(failure -> {
+            log.error("检查缓存管理器失败", failure);
             result.put("testCacheExists", false);
-            result.put("testCacheError", e.getMessage());
-        }
-        return result;
+            result.put("testCacheError", failure.getMessage());
+            return Mono.just(result);
+        });
     }
 
     public record MyTestCacheDto(String key, String value, LocalDateTime time) {

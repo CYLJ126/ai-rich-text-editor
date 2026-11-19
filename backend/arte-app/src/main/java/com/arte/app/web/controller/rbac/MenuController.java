@@ -1,5 +1,6 @@
 package com.arte.app.web.controller.rbac;
 
+import reactor.core.publisher.Mono;
 import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
@@ -79,8 +80,10 @@ public class MenuController {
 
     @PostMapping("/getMenuByCode")
     @PreAuthorize("@pcs.check('menu:list')")
-    public ResultContext<MenuDto> getMenuByCode(@RequestBody MenuParam param) {
-        return ResultContext.wrap(param, menuService::getMenu);
+    public Mono<ResultContext<MenuDto>> getMenuByCode(@RequestBody MenuParam param) {
+        Assert.notBlank(param.getMenuCode(), MessageUtils.get("error.field.menuCodeRequired"));
+        return menuService.getDisplayByCode(param.getMenuCode()).map(ResultContext::success)
+                .defaultIfEmpty(ResultContext.success());
     }
 
     @PostMapping("/listMenu")

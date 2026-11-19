@@ -15,7 +15,7 @@ class PlatformPackageBoundaryTest {
     private static final Pattern ENUM_DECLARATION = Pattern.compile("\\benum\\s+([A-Za-z_$][\\w$]*)");
 
     @Test
-    void domainAndContractsHaveNoReverseDependenciesOrPersistenceTypesAndOnlyTheTransactionSpiUsesReactor() throws Exception {
+    void domainAndContractsHaveNoReverseDependenciesOrPersistenceTypes() throws Exception {
         for (String area : List.of("pojo/platform", "pojo/workspace", "pojo/access",
                 "api/platform", "api/workspace", "api/access", "spi/platform", "spi/workspace", "spi/access",
                 "application/platform", "application/workspace", "application/access")) {
@@ -23,8 +23,9 @@ class PlatformPackageBoundaryTest {
                 for (Path path : paths.filter(p -> p.toString().endsWith(".java")).toList()) {
                     for (String line : Files.readAllLines(path)) {
                         if (!line.startsWith("import ")) continue;
-                        if (SOURCE.relativize(path).equals(Path.of("spi/platform/PublicTransactionRunner.java"))
-                                && line.equals("import reactor.core.publisher.Mono;")) continue;
+                        if (line.equals("import reactor.core.publisher.Mono;") && List.of(
+                                Path.of("spi/platform/PublicTransactionRunner.java"),
+                                Path.of("spi/platform/PublicOutboxStore.java")).contains(SOURCE.relativize(path))) continue;
                         for (String forbidden : List.of("com.arte.ainew.", "com.arte.ai.", "com.arte.app.",
                                 "reactor.", "org.springframework.", "com.baomidou.", "jakarta.persistence.")) {
                             assertFalse(line.contains(forbidden), path + ": " + line);

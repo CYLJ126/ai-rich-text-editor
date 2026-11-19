@@ -74,7 +74,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
                                           ModelConnectionTemplates templates, ReviewedModelPlanSource catalog,
                                           JdbcTransactionRunner tx, IdentityProvider identity,
                                           TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
-                                          PreferenceStore preferences, AuthorizationService authorization, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                          PreferenceStore preferences, AuthorizationService authorization, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                           AuditSink audit, PlatformIdGenerator ids, Clock clock, Supplier<ModelGateway> gateway) {
         this.models = models;
         this.drafts = drafts;

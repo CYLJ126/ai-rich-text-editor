@@ -15,8 +15,7 @@ public enum CacheTypeEnum implements IEnum<String>, MyEnum<String> {
     USER("user", "用户"),
     MENU("menu", "菜单"),
     ROLE("role", "角色"),
-    MENU_OPERATION("menuOperation", "菜单操作"),
-    DEFAULT_MODEL_CONFIG("defaultModelConfig", "默认模型配置");
+    MENU_OPERATION("menuOperation", "菜单操作");
 
     private final String value;
     private final String cacheName;

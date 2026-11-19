@@ -18,7 +18,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.JdbcOutboxStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -246,7 +246,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                 });
             }
             if (failure.equals("OUTBOX")) {
-                ReflectionTestUtils.setField(effects, "outbox", (PublicOutboxStore) entry -> {
+                ReflectionTestUtils.setField(effects, "outbox", (JdbcOutboxStore) entry -> {
                     throw new IllegalStateException("injected");
                 });
             }

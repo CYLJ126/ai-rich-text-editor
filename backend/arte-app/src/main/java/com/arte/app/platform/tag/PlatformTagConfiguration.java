@@ -33,7 +33,7 @@ public class PlatformTagConfiguration {
                                           @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                           @Qualifier("platformWorkspaceClock") Clock clock,
                                           WorkspaceWriteGuard guard, IdentityProvider identities,
-                                          CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                          CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                           PlatformIdGenerator ids, ObjectProvider<ResourceTagAdapter> adapters,
                                           ObjectProvider<TagDictionaryListener> listeners) {
         var store = new JdbcResourceTagStore(source, tx);

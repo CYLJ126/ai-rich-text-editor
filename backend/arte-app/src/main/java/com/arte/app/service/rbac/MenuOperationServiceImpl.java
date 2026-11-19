@@ -1,5 +1,7 @@
 package com.arte.app.service.rbac;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -12,20 +14,16 @@ import com.arte.app.mapper.rbac.MenuOperationMapper;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.MenuOperationPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
-import com.arte.core.cache.Cache;
-import com.arte.core.cache.CacheableDataSource;
+import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * <p>
@@ -45,13 +43,8 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     @Resource
     private UserService userService;
 
-    @Resource(name = "menuOperationCache")
-    @Lazy
-    private CacheableDataSource<String, MenuOperationDto> cacheableDataSource;
-
-    @Resource(name = "menuOperationCache")
-    @Lazy
-    private Cache<String, MenuOperationDto> menuOperationCache;
+    @Resource
+    private RbacCaches caches;
 
     @Override
     public PageView<MenuOperationDto> selectMenuOperations(MenuOperationParam param) {
@@ -59,31 +52,31 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     }
 
     @Override
-    public MenuOperationDto getMenuOperation(MenuOperationParam param) {
-        return cacheableDataSource.get(getCacheKey(param), (key) -> this.getOne(getQueryWrapper(param)));
+    public Mono<MenuOperationDto> getMenuOperation(MenuOperationParam param) {
+        if (param.getId() != null || param.getStatus() != null || CharSequenceUtil.isNotBlank(param.getOperationName())) {
+            return Mono.fromCallable(() -> this.getOne(getQueryWrapper(param))).subscribeOn(Schedulers.boundedElastic());
+        }
+        String key = getCacheKey(param);
+        return caches.read(CacheTypeEnum.MENU_OPERATION, key, MenuOperationDto.class,
+                () -> this.getOne(getQueryWrapper(param)));
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean addMenuOperation(MenuOperationDto param) {
-        String cacheKey = param.getAuthority();
-        if (menuOperationCache.exists(cacheKey)) {
-            log.info("操作权限已存在，菜单：{}，操作码：{}", param.getMenuCode(), param.getOperationCode());
-            return false;
-        }
-        boolean result = this.save(param);
-        if (result) {
-            menuOperationCache.put(cacheKey, param);
-        }
-        return result;
+        var byKey = new MenuOperationParam().setMenuCodes(Set.of(param.getMenuCode())).setOperationCode(param.getOperationCode());
+        if (this.exists(getQueryWrapper(byKey))) return false;
+        boolean created = this.save(param);
+        if (created) recordCacheChange();
+        return created;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean updateMenuOperation(MenuOperationDto param) {
-        AtomicBoolean result = new AtomicBoolean(false);
-        cacheableDataSource.putAndUpdate(param.getAuthority(), param, (key, tempMenuOperation) -> {
-            result.set(this.updateById(tempMenuOperation));
-        });
-        return result.get();
+        boolean updated = this.updateById(param);
+        if (updated) recordCacheChange();
+        return updated;
     }
 
     @Transactional(rollbackFor = Throwable.class)
@@ -93,9 +86,13 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
         StatusEnum targetStatus = menuOperationParam.getStatus();
         menuOperationParam.setStatus(null);
         if (StatusEnum.CLOSED.equals(targetStatus)) {
-            return innerDeactivateMenuOperation(menuOperationParam);
+            boolean updated = innerDeactivateMenuOperation(menuOperationParam);
+            if (!updated) TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return updated;
         } else if (StatusEnum.DOING.equals(targetStatus)) {
-            return activateMenuOperation(menuOperationParam);
+            boolean updated = activateMenuOperation(menuOperationParam);
+            if (!updated) TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return updated;
         } else {
             log.info("操作权限状态异常，菜单：{}，操作码：{}，状态：{}", menuOperationParam.getMenuCodes(), menuOperationParam.getOperationCode(), targetStatus);
             return false;
@@ -104,13 +101,11 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
 
     private boolean innerDeactivateMenuOperation(MenuOperationParam param) {
         PageView<MenuOperationDto> menuOperations = this.selectMenuOperations(param);
-        int size = (int) menuOperations.getSize();
-        Set<String> keysToEvict = new HashSet<>(size);
+        int size = menuOperations.getRecords().size();
         Set<String> authoritiesToCancel = new HashSet<>(size);
         List<Integer> idsToClose = new ArrayList<>(size);
         menuOperations.forEach(menuOperation -> {
             idsToClose.add(menuOperation.getId());
-            keysToEvict.add(menuOperation.getAuthority());
             authoritiesToCancel.add(menuOperation.getAuthority());
         });
         boolean result = CollUtil.split(idsToClose, 1000).stream().allMatch(idBatch -> {
@@ -119,9 +114,9 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
             updateWrapper.in(MenuOperationPo.COL_ID, idBatch);
             return this.update(updateWrapper);
         });
-        if (result) {
-            menuOperationCache.multiEvict(keysToEvict);
-            // 逐出用户和角色的操作权限缓存
+        if (result && !idsToClose.isEmpty()) {
+            recordCacheChange();
+            // 停用操作后，删除相关角色和用户权限关系
             roleService.cancelOperationsToRole(Collections.emptyList(), authoritiesToCancel);
             userService.cancelOperationsToUser(Collections.emptyList(), authoritiesToCancel);
         }
@@ -130,7 +125,7 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
 
     private boolean activateMenuOperation(MenuOperationParam param) {
         PageView<MenuOperationDto> menuOperations = this.selectMenuOperations(param);
-        int size = (int) menuOperations.getSize();
+        int size = menuOperations.getRecords().size();
         List<Integer> idsToActive = new ArrayList<>(size);
         menuOperations.forEach(menuOperation -> {
             idsToActive.add(menuOperation.getId());
@@ -142,10 +137,12 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
             updateWrapper.in(MenuOperationPo.COL_ID, idBatch);
             return this.update(updateWrapper);
         });
-        if (result) {
-            menuOperationCache.multiPut(menuOperations.stream().collect(Collectors.toMap(MenuOperationDto::getAuthority, Function.identity())));
-        }
+        if (result && !idsToActive.isEmpty()) recordCacheChange();
         return result;
+    }
+
+    private void recordCacheChange() {
+        caches.record(CacheTypeEnum.MENU_OPERATION, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
     }
 
     private static String getCacheKey(MenuOperationParam param) {
@@ -153,7 +150,8 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
         if (CollUtil.size(menuCodes) != 1 || CharSequenceUtil.isBlank(param.getOperationCode())) {
             throw new IllegalArgumentException("查询菜单操作缓存时，必须指定唯一的菜单编码和操作编码");
         }
-        return menuCodes.iterator().next() + ":" + param.getOperationCode();
+        String menuCode = menuCodes.iterator().next();
+        return menuCode.length() + ":" + menuCode + ":" + param.getOperationCode();
     }
 
     private static QueryWrapper<MenuOperationDto> getQueryWrapper(MenuOperationParam menuOperationParam) {

@@ -22,7 +22,7 @@ public interface UserService extends IService<UserDto> {
 
     UserDto getUser(UserParam user);
 
-    Mono<Void> evictDeactivatedUser(String userName);
+    Mono<UserDto> getDisplayByName(String userName);
 
     UserDto getByName(String name);
 

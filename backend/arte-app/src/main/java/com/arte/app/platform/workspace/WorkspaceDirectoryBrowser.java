@@ -1,12 +1,13 @@
 package com.arte.app.platform.workspace;
 
+import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
-import com.arte.core.pojo.workspace.WorkspaceBrowseResult;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.pojo.workspace.WorkspaceViews;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 
@@ -23,10 +24,13 @@ public final class WorkspaceDirectoryBrowser {
 
     private final WorkspaceService workspaces;
     private final WorkspaceCursorStore cursors;
+    private final PlatformPersistenceExecutor executor;
 
-    public WorkspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors) {
+    public WorkspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors,
+                                     PlatformPersistenceExecutor executor) {
         this.workspaces = java.util.Objects.requireNonNull(workspaces);
         this.cursors = java.util.Objects.requireNonNull(cursors);
+        this.executor = java.util.Objects.requireNonNull(executor);
     }
 
     /**
@@ -56,20 +60,26 @@ public final class WorkspaceDirectoryBrowser {
      * @throws IllegalArgumentException                           游标令牌格式不合法，或游标绑定的主体、结果条数、搜索条件与本次请求不一致
      * @throws com.arte.core.exception.platform.PlatformException 游标不存在或已失效，或游标存储、当前授权验证不可用
      */
-    public Page browse(TrustedActor actor, String token, WorkspaceBrowseQuery query) {
-        WorkspaceCandidateKey after = null;
-        if (token != null) {
-            WorkspaceCursorStore.Cursor cursor = cursors.load(token);
+    public Mono<Page> browse(TrustedActor actor, String token, WorkspaceBrowseQuery query) {
+        if (token == null) {
+            return browseFrom(actor, query, null);
+        }
+        return cursors.load(token).flatMap(cursor -> {
             if (!cursor.subjectId().equals(actor.principal().subjectId()) || cursor.size() != query.size()
                     || !cursor.search().equals(query.search())
                     || !java.util.Objects.equals(cursor.tenantId(), query.tenantId())) {
                 throw new IllegalArgumentException("Cursor context mismatch");
             }
-            after = cursor.key();
-        }
-        WorkspaceBrowseResult result = workspaces.browseAccessible(actor, query, after);
-        String next = result.exhausted() ? null : cursors.save(new WorkspaceCursorStore.Cursor(
-                actor.principal().subjectId(), 3, query.size(), query.search(), result.nextBoundary(), query.tenantId()));
-        return new Page(result.records(), next, result.exhausted());
+            return browseFrom(actor, query, cursor.key());
+        });
+    }
+
+    private Mono<Page> browseFrom(TrustedActor actor, WorkspaceBrowseQuery query, WorkspaceCandidateKey after) {
+        return executor.read(() -> workspaces.browseAccessible(actor, query, after)).flatMap(result -> {
+            if (result.exhausted()) return Mono.just(new Page(result.records(), null, true));
+            return cursors.save(new WorkspaceCursorStore.Cursor(actor.principal().subjectId(), 3,
+                            query.size(), query.search(), result.nextBoundary(), query.tenantId()))
+                    .map(next -> new Page(result.records(), next, false));
+        });
     }
 }

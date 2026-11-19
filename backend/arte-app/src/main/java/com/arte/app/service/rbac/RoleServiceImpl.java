@@ -16,14 +16,15 @@ import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.RolePo;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
-import com.arte.core.cache.Cache;
-import com.arte.core.cache.CacheableDataSource;
+import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.*;
 
@@ -38,13 +39,8 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
     @Resource
     private RbacRelationService rbacRelationService;
 
-    @Resource(name = "roleCache")
-    @Lazy
-    private CacheableDataSource<String, RoleDto> cacheableDataSource;
-
-    @Resource(name = "roleCache")
-    @Lazy
-    private Cache<String, RoleDto> roleCache;
+    @Resource
+    private RbacCaches caches;
 
     @Override
     public PageView<RoleDto> selectRoles(RoleParam param) {
@@ -60,43 +56,44 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
         role.setMenuOperations(rbacRelationService.listOperationsBySource(new RbacRelationParam()
                 .setBindingType(RbacRelationEnum.ROLE_TO_OPERATION).setSource(role.getRoleCode())).stream().map(RbacRelationDto::getTarget).toList());
         role.setMenus(rbacRelationService.listBySource(role.getRoleCode(), RbacRelationEnum.ROLE_TO_MENU).stream().map(RbacRelationDto::getTarget).toList());
-        roleCache.put(role.getRoleCode(), role);
         return role;
     }
 
     @Override
     public RoleDto getRoleByCode(String roleCode) {
-        return cacheableDataSource.get(roleCode, (key) -> getRole(new RoleParam().setRoleCode(roleCode)));
+        if (CharSequenceUtil.isBlank(roleCode)) return null;
+        return getRole(new RoleParam().setRoleCode(roleCode));
     }
 
     @Override
-    public Boolean addRole(RoleDto param) {
-        if (roleCache.exists(param.getRoleCode())) {
-            log.info("角色已存在，角色编码：{}", param.getRoleCode());
-            return false;
+    public Mono<RoleDto> getDisplayByCode(RoleParam param) {
+        String roleCode = param.getRoleCode();
+        if (CharSequenceUtil.isBlank(roleCode) || param.getId() != null || CharSequenceUtil.isNotBlank(param.getRoleName())
+                || param.getStatus() != null || CharSequenceUtil.isNotBlank(param.getCreateBy())
+                || param.getCreateTimeFloor() != null || param.getCreateTimeCeil() != null) {
+            return Mono.fromCallable(() -> getRole(param)).subscribeOn(Schedulers.boundedElastic());
         }
-        boolean result = this.save(param);
-        if (result) {
-            roleCache.put(param.getRoleCode(), param);
-        }
-        return result;
+        return caches.read(CacheTypeEnum.ROLE, roleCode, RoleDto.class, () -> getRoleByCode(roleCode));
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public Boolean addRole(RoleDto param) {
+        if (this.exists(getQueryWrapper(new RoleParam().setRoleCode(param.getRoleCode())))) return false;
+        boolean created = this.save(param);
+        if (created) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+        return created;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean updateRole(RoleDto param) {
         boolean updated = this.updateById(param);
-        if (updated) {
-            RbacRelationParam rbacRelationParam = new RbacRelationParam()
-                    .setBindingType(RbacRelationEnum.ROLE_TO_OPERATION).setSource(param.getRoleCode());
-            List<RbacRelationDto> menuOperations = rbacRelationService.listOperationsBySource(rbacRelationParam);
-            if (CollUtil.isNotEmpty(menuOperations)) {
-                param.setMenuOperations(menuOperations.stream().map(RbacRelationDto::getTarget).toList());
-            }
-            roleCache.put(param.getRoleCode(), param);
-        }
+        if (updated) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
         return updated;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean deactivateRole(RoleParam param) {
         UpdateWrapper<RoleDto> wrapper = new UpdateWrapper<>();
@@ -104,40 +101,22 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
         wrapper.eq(RolePo.COL_ROLE_CODE, param.getRoleCode());
         wrapper.eq(RolePo.COL_ID, param.getId());
         boolean result = this.update(wrapper);
-        if (result) {
-            roleCache.evict(param.getRoleCode());
-        }
+        if (result) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
         return result;
     }
 
     @Override
     public Collection<String> getAuthorities(RoleParam param) {
         RoleDto role = getRoleByCode(param.getRoleCode());
-        if (role == null || StatusEnum.CLOSED.equals(role.getStatus())) {
-            return Collections.emptySet();
-        }
-        Set<String> menuOperations = new HashSet<>(role.getMenuOperations());
-        if (CollUtil.isEmpty(menuOperations)) {
-            RbacRelationParam rbacRelationParam = new RbacRelationParam();
-            rbacRelationParam.setBindingType(RbacRelationEnum.ROLE_TO_OPERATION).setSource(param.getRoleCode());
-            menuOperations.addAll(rbacRelationService.listOperationsBySource(rbacRelationParam).stream().map(RbacRelationDto::getTarget).toList());
-            role.setMenuOperations(menuOperations);
-            roleCache.put(param.getRoleCode(), role);
-        }
-        return menuOperations;
+        return role == null || !StatusEnum.isNormal(role.getStatus()) ? Set.of() : Set.copyOf(role.getMenuOperations());
     }
 
     @Override
     public Boolean assignOperationsToRole(RoleParam param) {
-        Boolean bindResult = rbacRelationService.bind(param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION);
-        if (bindResult) {
-            RoleDto tempRole = getRoleByCode(param.getRoleCode());
-            tempRole.setMenuOperations(param.getMenuOperations());
-            roleCache.put(param.getRoleCode(), tempRole);
-        }
-        return bindResult;
+        return rbacRelationService.bind(param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public void cancelOperationsToRole(Collection<String> roleCodes, Collection<String> operationCodes) {
         if (CollUtil.isEmpty(operationCodes)) {
@@ -149,29 +128,14 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
         queryWrapper.in(RbacRelationPo.COL_TARGET, operationCodes);
         queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.ROLE_TO_OPERATION);
         List<RbacRelationDto> relations = rbacRelationService.list(queryWrapper);
-        boolean result = rbacRelationService.removeBatchByIds(relations);
-        if (result) {
-            Map<String, RoleDto> roleMap = new HashMap<>();
-            relations.stream().map(RbacRelationDto::getSource).forEach(roleCode -> {
-                RoleDto tempRole = getRoleByCode(roleCode);
-                if (tempRole != null) {
-                    tempRole.setMenuOperations(CollUtil.subtract(tempRole.getMenuOperations(), operationCodes));
-                    roleMap.put(roleCode, tempRole);
-                }
-            });
-            roleCache.multiPut(roleMap);
+        if (!relations.isEmpty() && rbacRelationService.removeBatchByIds(relations)) {
+            caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
         }
     }
 
     @Override
     public Boolean assignMenusToRole(RoleParam roleParam) {
-        Boolean bindResult = rbacRelationService.bind(roleParam.getRoleCode(), roleParam.getMenus(), RbacRelationEnum.ROLE_TO_MENU);
-        if (bindResult) {
-            RoleDto tempRole = this.getRoleByCode(roleParam.getRoleCode());
-            tempRole.setMenus(roleParam.getMenus());
-            roleCache.put(roleParam.getRoleCode(), tempRole);
-        }
-        return bindResult;
+        return rbacRelationService.bind(roleParam.getRoleCode(), roleParam.getMenus(), RbacRelationEnum.ROLE_TO_MENU);
     }
 
     private static QueryWrapper<RoleDto> getQueryWrapper(RoleParam roleParam) {

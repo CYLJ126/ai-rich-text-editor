@@ -1,5 +1,7 @@
 package com.arte.app.api.rbac;
 
+import reactor.core.publisher.Mono;
+
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.param.RoleParam;
@@ -22,6 +24,8 @@ public interface RoleService extends IService<RoleDto> {
     RoleDto getRole(RoleParam param);
 
     RoleDto getRoleByCode(String roleCode);
+
+    Mono<RoleDto> getDisplayByCode(RoleParam param);
 
     Boolean addRole(RoleDto param);
 

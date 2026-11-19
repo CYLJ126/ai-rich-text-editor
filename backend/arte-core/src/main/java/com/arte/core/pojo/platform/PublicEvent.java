@@ -28,10 +28,20 @@ public record PublicEvent(
         Instant occurredAt,
         Map<String, String> attributes) {
 
+    public static final String CACHE_INVALIDATE = "CACHE_INVALIDATE";
+
+    public static PublicEvent cacheInvalidation(String id, String cacheName, long version, Instant at) {
+        return new PublicEvent(id, CommandScope.GLOBAL_RBAC, CACHE_INVALIDATE, 1, version, at,
+                Map.of("cacheName", cacheName, "operation", "CLEAR", "cacheScope", "GLOBAL_RBAC"));
+    }
+
     public PublicEvent {
         PlatformChecks.id(id, "id");
         Objects.requireNonNull(scope, "scope");
-        PlatformChecks.token(eventType, "eventType");
+        boolean cacheInvalidation = CACHE_INVALIDATE.equals(eventType);
+        if (!cacheInvalidation) PlatformChecks.token(eventType, "eventType");
+        PlatformChecks.require(CommandScope.GLOBAL_RBAC.equals(scope) == cacheInvalidation,
+                "Cache invalidation requires its explicit global RBAC scope");
         PlatformChecks.require(schemaVersion >= 1, "schemaVersion must be positive");
         PlatformChecks.version(version, "version");
         Objects.requireNonNull(occurredAt, "occurredAt");

@@ -160,7 +160,7 @@ class ArticleCanvasAiConfiguration {
                                                   ArticleWritingService writing, ArticleAiContextAdapter texts, ObjectProvider<ArticleAiExecutionContext> availableContexts, ExecutionContextFactory factory,
                                                   PreparedActionService actions, ExecutionControl control, ArticlePersistenceContext persistence,
                                                   ObjectProvider<ArticleOrganizationCommands> existing, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                  WorkspaceWriteGuard guard, IdentityProvider identities, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                                  WorkspaceWriteGuard guard, IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                                   AuditSink audit, PlatformIdGenerator ids, NewAiProperties properties, @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled) {
         Clock clock = Clock.systemUTC();
         ArticleOrganizationCommands commands = existing.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard,

@@ -4,6 +4,7 @@ import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.utils.platform.PlatformChecks;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import reactor.core.publisher.Mono;
 
 /**
  * 租户与空间目录公开游标的存储接口
@@ -69,7 +70,7 @@ public interface WorkspaceCursorStore {
      * @return 客户端用于继续浏览的令牌
      * @throws com.arte.core.exception.platform.PlatformException 游标存储不可用
      */
-    String save(Cursor cursor);
+    Mono<String> save(Cursor cursor);
 
     /**
      * 读取令牌对应的有效导航状态，不验证其与当前请求主体或查询条件是否一致。
@@ -79,9 +80,9 @@ public interface WorkspaceCursorStore {
      * @throws IllegalArgumentException                           令牌格式不合法
      * @throws com.arte.core.exception.platform.PlatformException 游标不存在、过期或存储内容失效，或游标存储不可用
      */
-    Cursor load(String token);
+    Mono<Cursor> load(String token);
 
-    String saveTenant(TenantCursor cursor);
+    Mono<String> saveTenant(TenantCursor cursor);
 
-    TenantCursor loadTenant(String token);
+    Mono<TenantCursor> loadTenant(String token);
 }

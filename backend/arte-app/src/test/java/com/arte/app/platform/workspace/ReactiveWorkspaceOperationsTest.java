@@ -55,12 +55,13 @@ class ReactiveWorkspaceOperationsTest {
     }
 
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
-        return new ReactiveWorkspaceOperations(identities,
-                new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class)), personal,
+        var executor = new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class));
+        return new ReactiveWorkspaceOperations(identities, executor, personal,
                 interfaceMock(WorkspaceService.class), preferences, interfaceMock(ScopeResolver.class),
                 interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), interfaceMock(com.arte.core.api.workspace.WorkspacePolicyService.class),
-                new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class), interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class)));
+                new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class),
+                        interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class), executor));
     }
 
     @Test

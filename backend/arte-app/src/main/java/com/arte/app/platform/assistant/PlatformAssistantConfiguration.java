@@ -57,7 +57,7 @@ public class PlatformAssistantConfiguration {
                                       ResourceRegistrationService registration, IdentityProvider identity,
                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                       WorkspaceMembershipStore members, PreferenceStore preferences, CommandReceiptStore receipts,
-                                      PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                      JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                       @Qualifier("platformWorkspaceClock") Clock clock, ObjectProvider<AssistantTrialVerifier> trials) {
         var locks = new WorkspaceGovernanceLocks(tx, tenants, workspaces, tenantMembers, members, preferences);
         return new DefaultAssistantManager(store, tx, locks, authorization, registration, identity, receipts,

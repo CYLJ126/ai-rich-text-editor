@@ -2,13 +2,13 @@ package com.arte.core.cache;
 
 import com.arte.core.cache.redis.RedissonCacheManager;
 import com.arte.core.factory.YamlPropertySourceFactory;
-import com.arte.core.serialize.SerializerFactory;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.PropertySource;
@@ -27,39 +27,17 @@ public class CacheAutoConfiguration {
     @Value("${cache.cache-type}")
     private String cacheType;
 
-    @Value("${cache.default.cache-key-prefix:myCache:}")
-    private String keyPrefix;
-
-    @Value("${cache.default.expire:60000}")
-    private Long expire;
-
-    @Value("${cache.default.max-size:65536}")
-    private Integer maxSize;
-
-    @Bean
-    public CacheKeyGenerator cacheKeyGenerator() {
-        return new CacheKeyGenerator();
-    }
-
-    @Bean
-    public SerializerFactory cacheSerializerFactory() {
-        return new SerializerFactory();
-    }
-
     @ConditionalOnMissingBean(CacheConfig.class)
     @Bean
+    @ConfigurationProperties(prefix = "cache")
     public CacheConfig defaultCacheConfig() {
-        CacheConfig config = new CacheConfig();
-        config.setDefaultExpire(expire);
-        config.setMaxSize(maxSize);
-        config.setKeyPrefix(keyPrefix);
-        return config;
+        return new CacheConfig();
     }
 
     @ConditionalOnExpression("'${cache.cache-type:}'.matches('(?i)redis|redisson')")
     @Bean
-    public CacheManager redissonCacheManager(RedissonClient redissonClient) {
-        return new RedissonCacheManager(redissonClient, cacheKeyGenerator(), defaultCacheConfig());
+    public CacheManager redissonCacheManager(RedissonClient redis, CacheConfig config) {
+        return new RedissonCacheManager(redis, config);
     }
 
     @PostConstruct

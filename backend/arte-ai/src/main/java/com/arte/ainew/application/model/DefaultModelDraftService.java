@@ -71,7 +71,7 @@ public final class DefaultModelDraftService implements ModelDraftService {
                                     ModelCredentialCipher cipher, ReviewedModelPlanSource plans, Supplier<ModelGateway> gateway, JdbcTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
                                     WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                     PreferenceStore preferences, AuthorizationService authorization, CommandReceiptStore receipts,
-                                    PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                    JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.models = models;
         this.store = store;
         this.publications = publications;

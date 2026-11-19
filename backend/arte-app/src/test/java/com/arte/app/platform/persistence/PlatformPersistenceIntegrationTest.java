@@ -18,6 +18,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Files;
@@ -57,26 +58,26 @@ class PlatformPersistenceIntegrationTest {
         final Map<String, Cursor> values = new ConcurrentHashMap<>();
         final Map<String, TenantCursor> tenantValues = new ConcurrentHashMap<>();
 
-        public String saveTenant(TenantCursor cursor) {
+        public Mono<String> saveTenant(TenantCursor cursor) {
             String token = UUID.randomUUID().toString();
             tenantValues.put(token, cursor);
-            return token;
+            return Mono.just(token);
         }
 
-        public TenantCursor loadTenant(String token) {
-            return Optional.ofNullable(tenantValues.get(token))
-                    .orElseThrow(() -> new PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CURSOR_EXPIRED, "test-cursor"));
+        public Mono<TenantCursor> loadTenant(String token) {
+            return Mono.defer(() -> Mono.justOrEmpty(tenantValues.get(token))
+                    .switchIfEmpty(Mono.error(() -> new PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CURSOR_EXPIRED, "test-cursor"))));
         }
 
-        public String save(Cursor cursor) {
+        public Mono<String> save(Cursor cursor) {
             String token = UUID.randomUUID().toString();
             values.put(token, cursor);
-            return token;
+            return Mono.just(token);
         }
 
-        public Cursor load(String token) {
-            return Optional.ofNullable(values.get(token))
-                    .orElseThrow(() -> new PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CURSOR_EXPIRED, "test-cursor"));
+        public Mono<Cursor> load(String token) {
+            return Mono.defer(() -> Mono.justOrEmpty(values.get(token))
+                    .switchIfEmpty(Mono.error(() -> new PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CURSOR_EXPIRED, "test-cursor"))));
         }
     }
 
@@ -168,7 +169,7 @@ class PlatformPersistenceIntegrationTest {
 
     DefaultWorkspaceServices services(
             com.arte.core.spi.platform.IdentityProvider provider,
-            com.arte.core.spi.platform.PublicOutboxStore events,
+            com.arte.core.spi.platform.JdbcOutboxStore events,
             com.arte.core.spi.platform.AuditSink audits) {
         return new DefaultWorkspaceServices(
                 provider,

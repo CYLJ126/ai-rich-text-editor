@@ -10,7 +10,6 @@ import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Objects;
@@ -40,43 +40,32 @@ public class WebsiteInfoController {
 
     @PostMapping("/listWebsiteNews")
     @PreAuthorize("@pcs.check('website:list')")
-    public ResultContext<List<WebsiteInfoDto>> listWebsiteNews(@RequestBody WebsiteInfoDto param) {
+    public Mono<ResultContext<List<WebsiteInfoDto>>> listWebsiteNews(@RequestBody WebsiteInfoDto param) {
         Assert.notNull(param.getTagName(), MessageUtils.get("error.field.newsTagNameRequired"));
         WebsiteInfoTypeEnum websiteInfoType = WebsiteInfoTypeEnum.getByLabel(param.getTagName());
         if (Objects.isNull(websiteInfoType)) {
-            return ResultContext.fail("error.news.typeNotFound");
-        } else {
-            param.setType(websiteInfoType.getValue());
-            return ResultContext.wrap(param, websiteInfoService::listByType);
+            return Mono.just(ResultContext.fail("error.news.typeNotFound"));
         }
+        param.setType(websiteInfoType.getValue());
+        return websiteInfoService.listByType(param).map(ResultContext::success);
     }
 
     @PostMapping("/refreshNews")
     @PreAuthorize("@pcs.check('website:refresh')")
-    public ResultContext<Boolean> refreshNews() {
-        return ResultContext.wrap(() -> websiteInfoService.refreshNews());
+    public Mono<ResultContext<Boolean>> refreshNews() {
+        return websiteInfoService.refreshNews().map(ResultContext::success);
     }
 
     @PostMapping("/getWebsiteLogo")
     @PreAuthorize("@pcs.check('website:list')")
-    public ResponseEntity<org.springframework.core.io.Resource> getWebsiteLogo(@RequestBody WebsiteInfoDto param) {
+    public Mono<ResponseEntity<org.springframework.core.io.Resource>> getWebsiteLogo(@RequestBody WebsiteInfoDto param) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.websiteIdRequired"));
         Assert.notNull(param.getLogoUrl(), "logo 地址不能为空");
-        // 如果获取不到 logo，返回默认 logo，此时会清空 param 中的 logoUrl 字段，不是合理的处理方式
-        byte[] imageBytes = websiteInfoService.getLogoImg(param);
-        if (imageBytes == null || imageBytes.length == 0) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
-        }
-        // 包装为 Resource 对象
-        ByteArrayResource resource = new ByteArrayResource(imageBytes);
-
-        // 构建响应头
-        HttpHeaders headers = new HttpHeaders();
-        // 设置 Media Type 为 PNG
-        headers.setContentType(getMediaType(param.getLogoUrl()));
-        return ResponseEntity.ok()
-                .headers(headers)
-                .body(resource);
+        return websiteInfoService.getLogoImg(param).filter(imageBytes -> imageBytes.length != 0)
+                .map(imageBytes -> ResponseEntity.ok()
+                        .contentType(getMediaType(param.getLogoUrl()))
+                        .<org.springframework.core.io.Resource>body(new ByteArrayResource(imageBytes)))
+                .defaultIfEmpty(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
     }
 
     private MediaType getMediaType(String url) {

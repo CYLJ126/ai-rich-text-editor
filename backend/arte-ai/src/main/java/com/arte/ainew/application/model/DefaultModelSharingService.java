@@ -53,7 +53,7 @@ public final class DefaultModelSharingService {
     public DefaultModelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,
                                       AuthorizationService authorization, JdbcTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
                                       WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
-                                      PreferenceStore preferences, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                      PreferenceStore preferences, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.models = models;
         this.drafts = drafts;
         this.store = store;

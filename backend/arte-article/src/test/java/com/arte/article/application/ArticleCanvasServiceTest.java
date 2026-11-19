@@ -94,7 +94,7 @@ class ArticleCanvasServiceTest {
                 StoredCommandReceipt receipt = call.getArgument(0);
                 return saved.putIfAbsent(receipt.identity(), receipt) == null;
             });
-            PublicOutboxStore outbox = mock(PublicOutboxStore.class);
+            JdbcOutboxStore outbox = mock(JdbcOutboxStore.class);
             AuditSink audit = mock(AuditSink.class);
             PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
             Clock clock = Clock.fixed(now, ZoneOffset.UTC);

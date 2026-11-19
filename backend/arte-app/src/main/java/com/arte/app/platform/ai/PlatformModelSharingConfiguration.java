@@ -46,7 +46,7 @@ public class PlatformModelSharingConfiguration {
                                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                    IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                    TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
-                                                   PreferenceStore preferences, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                                   PreferenceStore preferences, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                                    AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DefaultModelSharingService(models, drafts, store, authorization, tx, identity, tenants, workspaces, tenantMembers, members, preferences, receipts, outbox, audit, ids, clock);
     }

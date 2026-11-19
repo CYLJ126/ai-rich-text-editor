@@ -12,12 +12,15 @@ import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
 import org.springframework.core.io.ClassPathResource;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
 
 /**
  * 单次 Lua 仲裁名额、租约、PIT 引用和 TTL；集群内同主体键使用相同 hash tag。
@@ -55,25 +58,54 @@ public final class RedisConversationSearchSessions implements ConversationSearch
         return ms;
     }
 
-    private String eval(String lua, List<Object> keys, Duration timeout, Object... args) {
-        try {
-            return redis.getScript(StringCodec.INSTANCE).<String>evalAsync(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.VALUE, keys, args)
-                    .toCompletableFuture().get(timeout(timeout), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException failure) {
-            Thread.currentThread().interrupt();
-            throw new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE, failure);
-        } catch (Exception failure) {
-            throw new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE, failure);
-        }
+    private CompletionStage<String> command(String lua, List<Object> keys, Object... args) {
+        return redis.getScript(StringCodec.INSTANCE).evalAsync(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.VALUE, keys, args);
     }
 
-    private SearchSession call(String operation, ExecutionOwner owner, String id, Map<String, Object> payload, Duration timeout) {
-        payload.put("id", id);
-        payload.put("ownerKey", SearchCursor.owner(owner));
+    private Mono<String> eval(Duration budget, Supplier<CompletionStage<String>> command,
+                              Supplier<CompletionStage<String>> discard) {
+        return Mono.defer(() -> {
+            var limit = Duration.ofMillis(timeout(budget));
+            var response = command.get();
+            var read = Mono.fromCompletionStage(response);
+            if (discard != null) {
+                // The Redis command can acquire a lease even after the subscriber stops waiting.
+                read = Mono.fromFuture(response.toCompletableFuture(), true).doOnCancel(() ->
+                        response.thenCompose(result -> result != null && !result.isEmpty() && !result.startsWith("!")
+                                ? discard.get() : CompletableFuture.completedFuture(null))
+                                .exceptionally(failure -> {
+                                    System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                                            "Search lease cleanup failed: {0}", failure.getClass().getSimpleName());
+                                    return null;
+                                }));
+            }
+            return read.timeout(limit);
+        }).onErrorMap(error -> !(error instanceof SearchFailure),
+                error -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE, error));
+    }
+
+    private Mono<SearchSession> call(String operation, ExecutionOwner owner, String id, Map<String, Object> payload, Duration budget) {
+        return Mono.defer(() -> {
+            var request = new LinkedHashMap<>(payload);
+            request.put("id", id);
+            request.put("ownerKey", SearchCursor.owner(owner));
+            var keys = keys(owner, id);
+            Supplier<CompletionStage<String>> discard = "ACQUIRE".equals(operation)
+                    ? () -> sessionCommand("RELEASE", keys, Map.of("id", id, "ownerKey", request.get("ownerKey"),
+                            "operationToken", request.get("operationToken")))
+                    : null;
+            return eval(budget, () -> sessionCommand(operation, keys, request), discard)
+                    .filter(result -> !result.isEmpty()).map(this::decode);
+        });
+    }
+
+    private CompletionStage<String> sessionCommand(String operation, List<Object> keys, Map<String, Object> request) {
         long lease = Math.max(30000, properties.limits().requestTimeout().toMillis() + properties.session().redisTimeout().toMillis() * 2);
-        String result = eval(script, keys(owner, id), timeout, operation, json.writeValueAsString(payload), lease,
+        return command(script, keys, operation, json.writeValueAsString(request), lease,
                 properties.session().idleTimeout().toMillis(), properties.session().maxLifetime().toMillis(), properties.session().maxPerSubject());
-        if (result == null || result.isEmpty()) return null;
+    }
+
+    private SearchSession decode(String result) {
         if (result.startsWith("!")) throw new SearchFailure(switch (result) {
             case "!LIMIT" -> SearchFailure.Code.SEARCH_LIMIT_REACHED;
             case "!BUSY" -> SearchFailure.Code.SEARCH_BUSY;
@@ -92,7 +124,7 @@ public final class RedisConversationSearchSessions implements ConversationSearch
     }
 
     @Override
-    public SearchSession reserve(ExecutionOwner owner, String id, String queryHash, int size, String rules, Duration timeout) {
+    public Mono<SearchSession> reserve(ExecutionOwner owner, String id, String queryHash, int size, String rules, Duration timeout) {
         var seed = new LinkedHashMap<String, Object>();
         seed.put("queryHash", queryHash);
         seed.put("size", size);
@@ -105,12 +137,12 @@ public final class RedisConversationSearchSessions implements ConversationSearch
     }
 
     @Override
-    public SearchSession acquire(ExecutionOwner owner, String id, String queryHash, int size, Duration timeout) {
+    public Mono<SearchSession> acquire(ExecutionOwner owner, String id, String queryHash, int size, Duration timeout) {
         return call("ACQUIRE", owner, id, new LinkedHashMap<>(Map.of("queryHash", queryHash, "size", size, "operationToken", UUID.randomUUID().toString())), timeout);
     }
 
     @Override
-    public SearchSession pit(ExecutionOwner owner, SearchSession lease, ConversationSearchIndex.Pit pit, long expiresAt, Duration timeout) {
+    public Mono<SearchSession> pit(ExecutionOwner owner, SearchSession lease, ConversationSearchIndex.Pit pit, long expiresAt, Duration timeout) {
         var args = token(lease);
         args.put("pitId", pit.id());
         args.put("generation", pit.generation());
@@ -119,28 +151,28 @@ public final class RedisConversationSearchSessions implements ConversationSearch
     }
 
     @Override
-    public SearchSession complete(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+    public Mono<SearchSession> complete(ExecutionOwner owner, SearchSession lease, Duration timeout) {
         return call("COMPLETE", owner, lease.id(), token(lease), timeout);
     }
 
     @Override
-    public void release(ExecutionOwner owner, SearchSession lease, Duration timeout) {
-        call("RELEASE", owner, lease.id(), token(lease), timeout);
+    public Mono<Void> release(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+        return call("RELEASE", owner, lease.id(), token(lease), timeout).then();
     }
 
     @Override
-    public SearchSession close(ExecutionOwner owner, String id, Duration timeout) {
+    public Mono<SearchSession> close(ExecutionOwner owner, String id, Duration timeout) {
         return call("CLOSE", owner, id, new LinkedHashMap<>(), timeout);
     }
 
     @Override
-    public SearchSession cancelReservation(ExecutionOwner owner, String id, Duration timeout) {
+    public Mono<SearchSession> cancelReservation(ExecutionOwner owner, String id, Duration timeout) {
         return call("CANCEL", owner, id, new LinkedHashMap<>(), timeout);
     }
 
     @Override
-    public String historySigningKey(Duration timeout) {
-        return eval("local k=redis.call('GET',KEYS[1]);if not k then redis.call('SET',KEYS[1],ARGV[1]);k=ARGV[1] end;return k",
-                List.of(properties.session().namespace() + ":history-signing:v1"), timeout, SearchCursor.randomKey());
+    public Mono<String> historySigningKey(Duration timeout) {
+        return eval(timeout, () -> command("local k=redis.call('GET',KEYS[1]);if not k then redis.call('SET',KEYS[1],ARGV[1]);k=ARGV[1] end;return k",
+                List.of(properties.session().namespace() + ":history-signing:v1"), SearchCursor.randomKey()), null);
     }
 }

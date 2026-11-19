@@ -44,7 +44,7 @@ class ArticleOrganizationConfiguration {
     ArticleOrganizationCommands articleOrganizationCommands(
             @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
             ArticlePersistenceContext context, IdentityProvider identities, CommandReceiptStore receipts,
-            PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids) {
+            JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids) {
         return new ArticleOrganizationCommands(authorization, guard, context.transactions(), identities,
                 receipts, outbox, audit, ids, Clock.systemUTC());
     }
@@ -74,7 +74,7 @@ class ArticleOrganizationConfiguration {
                                                           ResourceRegistrationService registration, ResourceAccessService acl,
                                                           ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                                           ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                          ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                                          ArticleDocumentCodec codec, JdbcOutboxStore outbox,
                                                           ObjectProvider<ArticleAttachmentService> attachments,
                                                           ObjectProvider<ArticleDeliveryStore> deliveries,
                                                           ObjectProvider<ArticleGovernanceStore> governance) {

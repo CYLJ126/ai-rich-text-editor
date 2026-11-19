@@ -22,7 +22,7 @@ import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
-import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.JdbcOutboxStore;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -62,7 +62,7 @@ public final class ArticleOrganizationService {
     private final ArticleOrganizationCommands commands;
     private final JdbcTransactionRunner transactions;
     private final ArticleDocumentCodec codec;
-    private final PublicOutboxStore outbox;
+    private final JdbcOutboxStore outbox;
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryStore deliveries;
     private final ArticleGovernanceStore governance;
@@ -72,7 +72,7 @@ public final class ArticleOrganizationService {
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                       ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, PublicOutboxStore outbox) {
+                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox) {
         this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
                 transactions, codec, outbox, null, null);
     }
@@ -81,7 +81,7 @@ public final class ArticleOrganizationService {
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                       ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox,
                                       ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
         this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
                 transactions, codec, outbox, attachments, deliveries, null);
@@ -91,7 +91,7 @@ public final class ArticleOrganizationService {
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
                                       ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, PublicOutboxStore outbox,
+                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox,
                                       ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleGovernanceStore governance) {
         this.attachments = attachments;
         this.deliveries = deliveries;

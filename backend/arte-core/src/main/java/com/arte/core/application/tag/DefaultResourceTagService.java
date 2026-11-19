@@ -50,7 +50,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
     private final WorkspaceWriteGuard guard;
     private final JdbcTransactionRunner tx;
     private final DefaultCommandExecutor commands;
-    private final PublicOutboxStore outbox;
+    private final JdbcOutboxStore outbox;
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -59,7 +59,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
     public DefaultResourceTagService(ResourceTagStore store, List<ResourceTagAdapter> adapters,
                                      AuthorizationService authorization, WorkspaceWriteGuard guard,
                                      JdbcTransactionRunner tx, IdentityProvider identities, CommandReceiptStore receipts,
-                                     PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock,
+                                     JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock,
                                      List<TagDictionaryListener> listeners) {
         this.store = store;
         this.adapters = adapters.stream().collect(Collectors.toUnmodifiableMap(ResourceTagAdapter::resourceType, a -> a));

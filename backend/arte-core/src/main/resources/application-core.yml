@@ -2,7 +2,4 @@
 cache:
   cache-type: @cache.cache-type@
   scan-packages: @cache.scan-packages@
-  default:
-    cache-key-prefix: @cache.default.cache-key-prefix@
-    expire: @cache.default.expire@
-    max-size: @cache.default.max-size@
+  key-prefix: @cache.default.cache-key-prefix@

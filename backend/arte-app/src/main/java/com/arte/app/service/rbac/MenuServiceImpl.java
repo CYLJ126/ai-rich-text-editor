@@ -1,5 +1,6 @@
 package com.arte.app.service.rbac;
 
+import reactor.core.publisher.Mono;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -13,18 +14,16 @@ import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.MenuPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.MenuParam;
-import com.arte.core.cache.Cache;
-import com.arte.core.cache.CacheableDataSource;
+import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -43,13 +42,8 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
     @Resource
     private MenuOperationService menuOperationService;
 
-    @Resource(name = "menuCache")
-    @Lazy
-    private CacheableDataSource<String, MenuDto> cacheableDataSource;
-
-    @Resource(name = "menuCache")
-    @Lazy
-    private Cache<String, MenuDto> menuCache;
+    @Resource
+    private RbacCaches caches;
 
     @Override
     public List<MenuDto> listRecursive(MenuDto param) {
@@ -75,22 +69,20 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
         return rootList;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean addMenu(MenuDto param) {
-        boolean result = this.save(param);
-        if (result) {
-            menuCache.put(param.getMenuCode(), param);
-        }
-        return result;
+        boolean created = this.save(param);
+        if (created) caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+        return created;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean updateMenu(MenuDto param) {
-        AtomicBoolean result = new AtomicBoolean(false);
-        cacheableDataSource.putAndUpdate(param.getMenuCode(), param, (key, tempMenu) -> {
-            result.set(this.updateById(tempMenu));
-        });
-        return result.get();
+        boolean updated = this.updateById(param);
+        if (updated) caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+        return updated;
     }
 
     @Override
@@ -102,12 +94,13 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
         wrapper.eq(MenuPo.COL_ID, param.getId());
         boolean result = this.update(wrapper);
         if (result) {
-            menuCache.evict(param.getMenuCode());
-            // TODO: 逐出子菜单缓存和关联的角色、用户权限缓存
-            // 逐出操作权限缓存
-            menuOperationService.deactivateMenuOperation(new MenuOperationParam()
+            caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+            if (!menuOperationService.deactivateMenuOperation(new MenuOperationParam()
                     .setMenuCodes(Set.of(param.getMenuCode()))
-                    .setStatus(StatusEnum.CLOSED));
+                    .setStatus(StatusEnum.CLOSED))) {
+                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+                return false;
+            }
         }
         return result;
     }
@@ -122,7 +115,13 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
 
     @Override
     public MenuDto getMenuByCode(String menuCode) {
-        return cacheableDataSource.get(menuCode, (key) -> this.getOne(getQueryWrapper(new MenuParam().setMenuCode(menuCode))));
+        if (CharSequenceUtil.isBlank(menuCode)) return null;
+        return this.getOne(getQueryWrapper(new MenuParam().setMenuCode(menuCode)));
+    }
+
+    @Override
+    public Mono<MenuDto> getDisplayByCode(String menuCode) {
+        return caches.read(CacheTypeEnum.MENU, menuCode, MenuDto.class, () -> getMenuByCode(menuCode));
     }
 
     @Override

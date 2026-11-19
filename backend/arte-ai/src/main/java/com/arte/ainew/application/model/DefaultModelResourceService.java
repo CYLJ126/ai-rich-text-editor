@@ -69,7 +69,7 @@ public final class DefaultModelResourceService implements ModelResourceService {
     public DefaultModelResourceService(ModelResourceStore store, ModelPublicationSource publications, JdbcTransactionRunner tx,
                                        IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                        WorkspaceMembershipStore members, PreferenceStore preferences, AuthorizationService authorization,
-                                       ResourceRegistrationService registration, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                       ResourceRegistrationService registration, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                        PlatformIdGenerator ids, Clock clock) {
         this.store = store;
         this.publications = publications;

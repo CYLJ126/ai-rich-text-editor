@@ -1,6 +1,7 @@
 package com.arte.core.spi.platform;
 
 import com.arte.core.pojo.platform.PublicEvent;
+import reactor.core.publisher.Mono;
 
 /**
  * 公共事件的可靠存储接口
@@ -15,5 +16,5 @@ public interface PublicOutboxStore {
     /**
      * 与状态变更同事务保存可靠事件，相同事件 ID 的内容冲突时报告失败。
      */
-    void append(PublicEvent event);
+    Mono<Void> append(PublicEvent event);
 }

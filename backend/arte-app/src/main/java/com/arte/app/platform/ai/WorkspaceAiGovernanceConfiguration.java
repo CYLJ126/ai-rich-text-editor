@@ -46,7 +46,7 @@ public class WorkspaceAiGovernanceConfiguration {
                                                               WorkspaceStore workspaces, PolicyStore policies, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                               ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
                                                               ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,
-                                                              IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                                              IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                                               PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new WorkspaceAiGovernanceService(mapper, json, tx, guards, workspaces, policies, authorization, control, publications,
                 resources, runtime, identity, receipts, outbox, audit, ids, clock);

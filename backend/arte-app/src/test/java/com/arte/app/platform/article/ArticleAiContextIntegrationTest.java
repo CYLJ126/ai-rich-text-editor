@@ -233,7 +233,7 @@ class ArticleAiContextIntegrationTest {
         TrustedActor actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         CommandReceiptStore receipts = commandReceipts(new AtomicBoolean(false));
         PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
-        PublicOutboxStore outbox = mock(PublicOutboxStore.class);
+        JdbcOutboxStore outbox = mock(JdbcOutboxStore.class);
         AuditSink audit = mock(AuditSink.class);
         ArticleOrganizationCommands commands = new ArticleOrganizationCommands(authorization, guard, transactions, identities, receipts, outbox, audit, ids, clock);
         ArticleWritingService writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
@@ -440,7 +440,7 @@ class ArticleAiContextIntegrationTest {
         var receipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
         var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, receipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+                transactions, identities, receipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
@@ -558,7 +558,7 @@ class ArticleAiContextIntegrationTest {
         CommandReceiptStore commandReceipts = commandReceipts(receiptFailure);
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
         var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
         var actions = mock(AiActionService.class);
@@ -710,7 +710,7 @@ class ArticleAiContextIntegrationTest {
         var commandReceipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
         var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
         var prepared = mock(PreparedActionService.class);
@@ -980,7 +980,7 @@ class ArticleAiContextIntegrationTest {
         var commandReceipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
         var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(PublicOutboxStore.class), mock(AuditSink.class), ids, clock);
+                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
         var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
         var knowledge = new ArticleKnowledgeService(articles, adapter, writing, codec, authorization, guard, transactions,
                 new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock),

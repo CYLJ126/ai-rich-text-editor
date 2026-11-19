@@ -75,7 +75,7 @@ class WorkspaceHttpIntegrationTest {
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
         operations = new ReactiveWorkspaceOperations(identities, executor,
                 services.personal(), services.workspaces(), services.preferences(), services.scopes(), services.authorization(), services.writeGuard(), services.receiptQueries(), services.policies(),
-                new WorkspaceDirectoryBrowser(services.workspaces(), cursors));
+                new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor));
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAspect(new WebAspect());
@@ -84,7 +84,7 @@ class WorkspaceHttpIntegrationTest {
         accessProxy.addAspect(new WebAspect());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
                 new ReactiveTenantQueries(identities, executor, services.tenantQueries(),
-                        new TenantDirectoryBrowser(services.tenantQueries(), cursors), services.tenantGovernance())));
+                        new TenantDirectoryBrowser(services.tenantQueries(), cursors, executor), services.tenantGovernance())));
         tenantProxy.setProxyTargetClass(true);
         tenantProxy.addAspect(new WebAspect());
         validator = new LocalValidatorFactoryBean();

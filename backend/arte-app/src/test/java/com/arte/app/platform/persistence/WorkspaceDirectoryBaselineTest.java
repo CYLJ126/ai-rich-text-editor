@@ -78,22 +78,22 @@ class WorkspaceDirectoryBaselineTest {
                 var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(source)),
                         new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-                var delegate = new RedisWorkspaceCursorStore(redis, fixture.json, Duration.ofMinutes(10), prefix);
+                var delegate = new RedisWorkspaceCursorStore(redis.reactive(), fixture.json, Duration.ofMinutes(10), prefix);
                 var cursors = new WorkspaceCursorStore() {
-                    public String saveTenant(TenantCursor cursor) {
+                    public reactor.core.publisher.Mono<String> saveTenant(TenantCursor cursor) {
                         return delegate.saveTenant(cursor);
                     }
 
-                    public TenantCursor loadTenant(String token) {
+                    public reactor.core.publisher.Mono<TenantCursor> loadTenant(String token) {
                         return delegate.loadTenant(token);
                     }
 
-                    public String save(Cursor cursor) {
+                    public reactor.core.publisher.Mono<String> save(Cursor cursor) {
                         if (active.get() != null) active.get().redisWrites++;
                         return delegate.save(cursor);
                     }
 
-                    public Cursor load(String token) {
+                    public reactor.core.publisher.Mono<Cursor> load(String token) {
                         if (active.get() != null) active.get().redisReads++;
                         return delegate.load(token);
                     }
@@ -104,7 +104,9 @@ class WorkspaceDirectoryBaselineTest {
                         factory.receipts(), factory.outbox(), factory.audit(), () -> UUID.randomUUID().toString(),
                         Clock.systemUTC(), new DefaultWorkspacePolicies(factory.templates()), factory.facts());
                 var executor = new PlatformPersistenceExecutor(scheduler, tx);
-                var browser = new com.arte.app.platform.workspace.WorkspaceDirectoryBrowser(services.workspaces(), cursors);
+                // 保留旧基线的单工作线程采样口径；生产目录入口独立组合 Redis 发布者。
+                var browser = new com.arte.app.platform.workspace.WorkspaceDirectoryBrowser(services.workspaces(), cursors,
+                        new PlatformPersistenceExecutor(Schedulers.immediate(), tx));
                 String mode = System.getProperty("platform.workspace.baseline.mode", "legacy");
                 assertTrue(Set.of("legacy", "browse").contains(mode));
                 var output = new ArrayList<Map<String, Object>>();
@@ -118,7 +120,7 @@ class WorkspaceDirectoryBaselineTest {
                             // Warm both the workers and the query/connection paths; exclude warm-up samples.
                             for (int i = 0; i < 2; i++)
                                 executor.read(() -> mode.equals("browse")
-                                        ? browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, ""))
+                                        ? browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, "")).block(Duration.ofSeconds(15))
                                         : services.workspaces().listAccessible(fixture.actor, new PageQuery(1, 20))).block();
                             var samples = new ArrayList<Sample>();
                             for (int offset = 0; offset < requests; offset += concurrency) {
@@ -133,7 +135,7 @@ class WorkspaceDirectoryBaselineTest {
                                         active.set(sample);
                                         try {
                                             if (mode.equals("browse")) {
-                                                var page = browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, ""));
+                                                var page = browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, "")).block(Duration.ofSeconds(15));
                                                 assertTrue(page.records().size() <= Math.min(20, 1L + count * visiblePercent / 100));
                                                 assertTrue(sample.candidateBatches <= 4);
                                                 assertTrue(sample.candidateRowsFetched <= 204);

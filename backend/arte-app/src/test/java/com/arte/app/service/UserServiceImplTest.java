@@ -6,27 +6,26 @@ import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.service.rbac.UserServiceImpl;
-import com.arte.core.cache.Cache;
+import com.arte.app.service.rbac.RbacCaches;
+import com.arte.core.cache.CacheManager;
 import com.arte.core.enums.StatusEnum;
-import com.arte.core.pojo.UserContext;
+import com.arte.core.spi.platform.JdbcOutboxStore;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class UserServiceImplTest {
 
     @Test
-    @SuppressWarnings("unchecked")
     void addUser() {
         var users = mock(UserMapper.class);
-        var cache = (Cache<String, UserDto>) mock(Cache.class);
         var security = new WebSecurityProperties();
         security.setDefaultPassword("rbac-test-default");
         var encoder = new BCryptPasswordEncoder(4);
@@ -35,12 +34,12 @@ class UserServiceImplTest {
         ReflectionTestUtils.setField(userService, "webSecurityProperties", security);
         ReflectionTestUtils.setField(userService, "bCryptPasswordEncoder", encoder);
         ReflectionTestUtils.setField(userService, "tagService", mock(TagService.class));
-        ReflectionTestUtils.setField(userService, "rbacRelationService", mock(RbacRelationService.class));
-        ReflectionTestUtils.setField(userService, "userCache", cache);
-        doAnswer(call -> {
-            UserContext.clear();
-            return null;
-        }).when(cache).put(anyString(), any(UserDto.class));
+        var relations = mock(RbacRelationService.class);
+        ReflectionTestUtils.setField(userService, "rbacRelationService", relations);
+        var beanFactory = new StaticListableBeanFactory();
+        var store = beanFactory.getBeanProvider(JdbcOutboxStore.class);
+        ReflectionTestUtils.setField(userService, "caches", new RbacCaches(mock(CacheManager.class), store,
+                beanFactory.getBeanProvider(JdbcTransactionRunner.class), false, false));
 
         var user = new UserDto();
         user.setId(1L);
@@ -56,6 +55,8 @@ class UserServiceImplTest {
         assertTrue(userService.addUser(user));
         assertTrue(encoder.matches(security.getDefaultPassword(), user.getPassword()));
         verify(users).insert(user);
-        verify(cache, timeout(2000)).put(user.getUserName(), user);
+        verify(relations, timeout(2000)).bind(user.getUserName(),
+                java.util.List.of("tag:list", "menu:list", "website:list", "website:refresh"),
+                com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION);
     }
 }

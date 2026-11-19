@@ -1,7 +1,8 @@
 package com.arte.core.cache;
 
+import reactor.core.publisher.Mono;
+
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,7 +22,7 @@ public interface CacheManager {
      * @param valueType 值类型
      * @return 缓存实例
      */
-    <K, V> Cache<K, V> getCache(String cacheName, Class<K> keyType, Class<V> valueType);
+    <K, V> ReactiveCache<K, V> getCache(String cacheName, Class<K> keyType, Class<V> valueType);
 
     /**
      * 获取指定名称的缓存（默认String类型的key）
@@ -30,31 +31,7 @@ public interface CacheManager {
      * @param valueType 值类型
      * @return 缓存实例
      */
-    <V> Cache<String, V> getCache(String cacheName, Class<V> valueType);
-
-    /**
-     * 创建缓存，使用默认缓存配置
-     *
-     * @param cacheName 缓存名称
-     * @return 缓存实例
-     */
-    <K, V> Cache<K, V> createCache(String cacheName);
-
-    /**
-     * 创建缓存
-     *
-     * @param cacheName 缓存名称
-     * @param config    缓存配置
-     * @return 缓存实例
-     */
-    <K, V> Cache<K, V> createCache(String cacheName, CacheConfig config);
-
-    /**
-     * 销毁缓存
-     *
-     * @param cacheName 缓存名称
-     */
-    void destroyCache(String cacheName);
+    <V> ReactiveCache<String, V> getCache(String cacheName, Class<V> valueType);
 
     /**
      * 获取所有缓存名称
@@ -64,13 +41,16 @@ public interface CacheManager {
     Set<String> getCacheNames();
 
     /**
+     * 清理已注册的单个缓存命名空间，失败时保留发件箱重试。
+     */
+    Mono<Long> clear(CacheTypeEnum type);
+
+    /**
      * 获取缓存统计信息
      *
      * @return 缓存统计
      */
-    default Map<String, Object> getStats() {
-        return Collections.emptyMap();
-    }
+    Mono<Map<String, Object>> getStats();
 
     /**
      * 注册各类型缓存

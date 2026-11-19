@@ -83,9 +83,7 @@ public class TokenServiceImpl extends AbstractSecurityService implements TokenSe
     @Override
     public void renewal(String token, HttpServletRequest request) {
         RBucket<UserOnlineInfo> bucket = redissonClient.getBucket(webSecurityProperties.getOnlineKey() + token);
-        if (bucket.isExists()) {
-            bucket.expire(Duration.ofSeconds(webSecurityProperties.getTokenValidityInSeconds()));
-        }
+        bucket.expire(Duration.ofSeconds(webSecurityProperties.getTokenValidityInSeconds()));
     }
 
     @Override

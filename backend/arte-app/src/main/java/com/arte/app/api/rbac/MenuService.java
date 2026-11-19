@@ -1,5 +1,6 @@
 package com.arte.app.api.rbac;
 
+import reactor.core.publisher.Mono;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.param.MenuParam;
@@ -28,6 +29,8 @@ public interface MenuService extends IService<MenuDto> {
     MenuDto getMenu(MenuParam param);
 
     MenuDto getMenuByCode(String menuCode);
+
+    Mono<MenuDto> getDisplayByCode(String menuCode);
 
     PageView<MenuDto> selectMenus(MenuParam param);
 }

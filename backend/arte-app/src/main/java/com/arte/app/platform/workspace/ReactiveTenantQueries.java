@@ -13,6 +13,8 @@ import com.arte.core.pojo.workspace.WorkspaceViews;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.util.function.Function;
+
 /**
  * 在现有身份和数据库调度边界内执行租户查询与治理命令。
  *
@@ -35,7 +37,7 @@ public final class ReactiveTenantQueries {
     }
 
     public Mono<TenantDirectoryBrowser.Page> browse(Authentication authentication, String token, TenantBrowseQuery query) {
-        return authenticated.call(authentication, actor -> browser.browse(actor, token, query));
+        return authenticated.call(authentication, Function.identity()).flatMap(actor -> browser.browse(actor, token, query));
     }
 
     public Mono<TenantDirectoryViews.Detail> detail(Authentication authentication, String tenantId) {

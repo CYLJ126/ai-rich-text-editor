@@ -17,8 +17,7 @@ import com.arte.app.pojo.rbac.*;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.app.pojo.rbac.param.UserParam;
-import com.arte.core.cache.Cache;
-import com.arte.core.cache.CacheableDataSource;
+import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserContext;
@@ -29,7 +28,6 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -37,6 +35,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -66,14 +66,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Resource
     private TagService tagService;
 
-    @Resource(name = "userCache")
-    @Lazy
-    private CacheableDataSource<String, UserDto> cacheableDataSource;
+    @Resource
+    private RbacCaches caches;
 
-    @Resource(name = "userCache")
-    @Lazy
-    private Cache<String, UserDto> userCache;
-
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean addUser(UserDto user) {
         // 设置默认密码
@@ -81,53 +77,61 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         user.setPassword(encodedPassword);
         boolean result = this.save(user);
         if (result) {
-            // 预设相应参数
-            asyncAddPostProcess(user);
+            caches.record(CacheTypeEnum.USER);
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        asyncAddPostProcess(user);
+                    }
+                });
+            } else {
+                asyncAddPostProcess(user);
+            }
         }
         return result;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean updateUser(UserDto user) {
-        // 不更新密码
         user.setPassword(null);
         boolean updated = this.updateById(user);
-        if (updated) {
-            UserParam userParam = new UserParam().setUserName(user.getUserName());
-            user.setMenuOperations(getAuthorities(userParam));
-            user.setRoles(getRoles(userParam));
-            userCache.put(user.getUserName(), user);
-        }
+        if (updated) caches.record(CacheTypeEnum.USER);
         return updated;
     }
 
     @Override
     public UserDto getUser(UserParam userParam) {
         UserDto user = this.getOne(getQueryWrapper(userParam));
+        if (user == null) return null;
         List<RbacRelationDto> menuOperations = rbacRelationService.listOperationsBySource(new RbacRelationParam()
-                .setSource(userParam.getUserName()).setBindingType(RbacRelationEnum.USER_TO_OPERATION));
+                .setSource(user.getUserName()).setBindingType(RbacRelationEnum.USER_TO_OPERATION));
         user.setMenuOperations(menuOperations.stream().map(RbacRelationDto::getTarget).toList());
-        List<RoleDto> roles = rbacRelationService.listRolesByUserName(userParam.getUserName());
+        List<RoleDto> roles = rbacRelationService.listRolesByUserName(user.getUserName());
         user.setRoles(new ArrayList<>(roles.stream().map(RoleDto::getRoleCode).toList()));
-        List<MenuDto> menus = rbacRelationService.listMenusByUserName(userParam.getUserName());
+        List<MenuDto> menus = rbacRelationService.listMenusByUserName(user.getUserName());
         user.setMenus(menus.stream().map(MenuDto::getMenuCode).toList());
         return user;
     }
 
     @Override
-    public Mono<Void> evictDeactivatedUser(String userName) {
-        // R3 migrates the cache transport. No JDBC or open transaction crosses this boundary.
-        return Mono.<Void>fromRunnable(() -> userCache.evict(userName))
-                .subscribeOn(Schedulers.boundedElastic());
+    public UserDto getByName(String name) {
+        if (CharSequenceUtil.isBlank(name)) return null;
+        return getUser(new UserParam().setUserName(name));
     }
 
     @Override
-    public UserDto getByName(String name) {
-        return cacheableDataSource.get(name, (key) -> {
-            UserParam userParam = new UserParam();
-            userParam.setUserName(key);
-            return getUser(userParam);
-        });
+    public Mono<UserDto> getDisplayByName(String name) {
+        return Mono.fromCallable(() -> {
+                    var rows = baseMapper.selectIdentityByName(name);
+                    return rows.size() == 1 ? rows.getFirst().getUserName() : null;
+                }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(key -> caches.read(CacheTypeEnum.USER, key, UserDto.class, () -> {
+                    UserDto user = getByName(key);
+                    if (user != null) user.setPassword(null);
+                    return user;
+                }));
     }
 
     @Override
@@ -179,25 +183,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Override
     public Collection<String> getMenus(UserParam userParam) {
         UserDto user = getByName(userParam.getUserName());
-        if (user == null) {
-            return Collections.emptySet();
-        }
-        if (CollUtil.isNotEmpty(user.getMenus())) {
-            return user.getMenus();
-        }
-        List<MenuDto> menus = rbacRelationService.listMenusByUserName(userParam.getUserName());
-        if (CollUtil.isNotEmpty(menus)) {
-            List<String> menuCodes = menus.stream().map(MenuDto::getMenuCode).toList();
-            user.setMenus(menuCodes);
-            userCache.put(userParam.getUserName(), user);
-            return menuCodes;
-        }
-        return Collections.emptySet();
+        return user == null ? Collections.emptySet() : user.getMenus();
     }
 
     @Override
     public Collection<String> getAuthorities(UserParam userParam) {
         UserDto user = getByName(userParam.getUserName());
+        if (user == null) return Collections.emptySet();
         Set<String> menuOperations = new HashSet<>(user.getMenuOperations());
         if (CollUtil.isNotEmpty(user.getRoles())) {
             // 添加角色权限
@@ -214,22 +206,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Override
     public Collection<String> getRoles(UserParam userParam) {
         UserDto user = getByName(userParam.getUserName());
-        if (user == null) {
-            return Collections.emptySet();
-        }
-        if (CollUtil.isNotEmpty(user.getRoles())) {
-            return user.getRoles();
-        }
-        Collection<String> roleCodes = user.getRoles();
-        if (CollUtil.isEmpty(roleCodes)) {
-            List<RoleDto> roles = rbacRelationService.listRolesByUserName(userParam.getUserName());
-            if (CollUtil.isNotEmpty(roles)) {
-                roleCodes = roles.stream().map(RoleDto::getRoleCode).toList();
-                user.setRoles(roleCodes);
-                userCache.put(userParam.getUserName(), user);
-            }
-        }
-        return roleCodes;
+        return user == null ? Collections.emptySet() : user.getRoles();
     }
 
     @Override
@@ -246,39 +223,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Override
     public Boolean assignRolesToUser(UserParam userParam) {
         String userName = userParam.getUserName();
-        UserDto user = getByName(userName);
-        if (Objects.isNull(user)) {
-            return false;
-        }
-        boolean result = rbacRelationService.bind(userName, userParam.getRoles(), RbacRelationEnum.USER_TO_ROLE);
-        if (result) {
-            UserDto newUser = getByName(userName);
-            newUser.setRoles(userParam.getRoles());
-            userCache.put(newUser.getUserName(), newUser);
-        }
-        return result;
+        if (getByName(userName) == null) return false;
+        return rbacRelationService.bind(userName, userParam.getRoles(), RbacRelationEnum.USER_TO_ROLE);
     }
 
     @Override
     public Boolean assignOperationsToUser(UserParam param) {
-        Boolean bindResult = rbacRelationService.bind(param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION);
-        if (bindResult) {
-            UserDto tempUser = this.getByName(param.getUserName());
-            tempUser.setMenuOperations(param.getMenuOperations());
-            userCache.put(param.getUserName(), tempUser);
-        }
-        return bindResult;
+        return rbacRelationService.bind(param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION);
     }
 
     @Override
     public Boolean assignMenusToUser(UserParam param) {
-        Boolean bindResult = rbacRelationService.bind(param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU);
-        if (bindResult) {
-            UserDto tempUser = this.getByName(param.getUserName());
-            tempUser.setMenus(param.getMenus());
-            userCache.put(param.getUserName(), tempUser);
-        }
-        return bindResult;
+        return rbacRelationService.bind(param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU);
     }
 
     @Transactional(rollbackFor = Throwable.class)
@@ -291,6 +247,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         }
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public void cancelOperationsToUser(Collection<String> userNames, Collection<String> operationCodes) {
         if (CollUtil.isEmpty(operationCodes)) {
@@ -302,41 +259,21 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.USER_TO_OPERATION);
         queryWrapper.in(RbacRelationPo.COL_TARGET, operationCodes);
         List<RbacRelationDto> relations = rbacRelationService.list(queryWrapper);
-        boolean result = rbacRelationService.removeBatchByIds(relations);
-        if (result) {
-            Map<String, UserDto> userMap = new HashMap<>();
-            relations.stream().map(RbacRelationDto::getSource).forEach(userName -> {
-                UserDto tempUser = getByName(userName);
-                if (tempUser != null) {
-                    tempUser.setMenuOperations(CollUtil.subtract(tempUser.getMenuOperations(), operationCodes));
-                    userMap.put(userName, tempUser);
-                }
-            });
-            userCache.multiPut(userMap);
-        }
+        if (!relations.isEmpty() && rbacRelationService.removeBatchByIds(relations)) caches.record(CacheTypeEnum.USER);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean changePassword(UserParam userParam) {
-        try {
-            UpdateWrapper<UserDto> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.set(UserPo.COL_PASSWORD, bCryptPasswordEncoder.encode(userParam.getNewPassword()))
-                    .eq(UserPo.COL_USER_NAME, userParam.getUserName());
-            boolean updated = update(updateWrapper);
-            if (updated) {
-                userCache.evict(userParam.getUserName());
-            }
-            return updated;
-        } catch (Exception e) {
-            log.info("修改密码失败！", e);
-            return false;
-        }
+        UpdateWrapper<UserDto> updateWrapper = new UpdateWrapper<>();
+        updateWrapper.set(UserPo.COL_PASSWORD, bCryptPasswordEncoder.encode(userParam.getNewPassword()))
+                .eq(UserPo.COL_USER_NAME, userParam.getUserName());
+        return update(updateWrapper);
     }
 
     private boolean innerAssignRoleToUsers(RoleParam param) {
         List<String> userNames = param.getUserNames();
         List<RbacRelationDto> relations = new ArrayList<>(userNames.size());
-        Map<String, UserDto> userMap = new HashMap<>(userNames.size());
         userNames.forEach(userName -> {
             UserDto user = getByName(userName);
             if (Objects.isNull(user)) {
@@ -347,24 +284,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                 RbacRelationDto relation = new RbacRelationDto();
                 relation.setTarget(param.getRoleCode()).setSource(userName).setBindingType(RbacRelationEnum.USER_TO_ROLE);
                 relations.add(relation);
-                existsRoles.add(param.getRoleCode());
-                user.setRoles(CollUtil.union(existsRoles, user.getRoles()));
-                userMap.put(userName, user);
             }
         });
         // 将用户-角色的关系更新到数据库
+        if (relations.isEmpty()) return false;
         boolean result = rbacRelationService.saveBatch(relations);
-        if (result) {
-            // 更新所有用户缓存
-            userCache.multiPut(userMap);
-        }
+        if (result) caches.record(CacheTypeEnum.USER);
         return result;
     }
 
     private boolean cancelRoleToUsers(RoleParam param) {
         List<String> userNames = param.getUserNames();
         Set<String> usersToRoleToDelete = new HashSet<>(userNames.size());
-        Map<String, UserDto> userMap = new HashMap<>(userNames.size());
         userNames.forEach(userName -> {
             UserDto user = getByName(userName);
             if (Objects.isNull(user)) {
@@ -373,21 +304,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
             Set<String> existsRoles = new HashSet<>(user.getRoles());
             if (existsRoles.contains(param.getRoleCode())) {
                 usersToRoleToDelete.add(userName);
-                existsRoles.remove(param.getRoleCode());
-                user.setRoles(existsRoles);
-                userMap.put(userName, user);
             }
         });
+        if (usersToRoleToDelete.isEmpty()) return false;
         // 将用户-角色的关系从数据库中删除
         QueryWrapper<RbacRelationDto> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq(RbacRelationPo.COL_TARGET, param.getRoleCode());
         queryWrapper.in(RbacRelationPo.COL_SOURCE, usersToRoleToDelete);
         queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.USER_TO_ROLE);
         boolean result = rbacRelationService.remove(queryWrapper);
-        if (result) {
-            // 更新所有用户缓存
-            userCache.multiPut(userMap);
-        }
+        if (result) caches.record(CacheTypeEnum.USER);
         return result;
     }
 
@@ -406,8 +332,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     /**
      * 1. 添加初始标签列表；
-     * 2. 添加菜单操作权限；
-     * 3. 刷新用户缓存；
+     * 2. 添加菜单操作权限。
      *
      * @param user 待添加用户
      */
@@ -431,14 +356,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                 rbacRelationService.bind(user.getUserName(), menus, RbacRelationEnum.USER_TO_MENU);
                 List<String> menuOperations = List.of("tag:list", "menu:list", "website:list", "website:refresh");
                 rbacRelationService.bind(user.getUserName(), menuOperations, RbacRelationEnum.USER_TO_OPERATION);
-                // 刷新用户缓存
-                user.setMenus(menus);
-                user.setMenuOperations(menuOperations);
             } catch (Exception e) {
                 log.error("为新用户 {} 预设配置失败", user.getUserName(), e);
             } finally {
-                // 无论预设成功与否，都刷新用户缓存
-                userCache.put(user.getUserName(), user);
+                UserContext.clear();
             }
         });
     }

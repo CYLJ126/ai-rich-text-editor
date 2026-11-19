@@ -191,7 +191,12 @@ final class SearchQueryFixture implements AutoCloseable {
             return next;
         }
 
-        public synchronized SearchSession reserve(ExecutionOwner owner, String id, String hash, int size, String rule, Duration timeout) {
+        @Override
+        public Mono<SearchSession> reserve(ExecutionOwner owner, String id, String hash, int size, String rule, Duration timeout) {
+            return Mono.fromCallable(() -> reserveSync(owner, id, hash, size, rule, timeout));
+        }
+
+        private synchronized SearchSession reserveSync(ExecutionOwner owner, String id, String hash, int size, String rule, Duration timeout) {
             if (cancelled.contains(id)) throw new SearchFailure(SearchFailure.Code.SEARCH_EXPIRED);
             long active = values.values().stream().filter(s -> s.ownerKey().equals(SearchCursor.owner(owner)) && s.idleExpiresAt() > clock.millis()).count();
             if (active >= p.session().maxPerSubject()) throw new SearchFailure(SearchFailure.Code.SEARCH_LIMIT_REACHED);
@@ -201,7 +206,12 @@ final class SearchQueryFixture implements AutoCloseable {
             return s;
         }
 
-        public synchronized SearchSession acquire(ExecutionOwner owner, String id, String hash, int size, Duration timeout) {
+        @Override
+        public Mono<SearchSession> acquire(ExecutionOwner owner, String id, String hash, int size, Duration timeout) {
+            return Mono.fromCallable(() -> acquireSync(owner, id, hash, size, timeout));
+        }
+
+        private synchronized SearchSession acquireSync(ExecutionOwner owner, String id, String hash, int size, Duration timeout) {
             var s = current(owner, id);
             if (!s.queryHash().equals(hash) || s.size() != size)
                 throw new SearchFailure(SearchFailure.Code.INVALID_CURSOR);
@@ -209,22 +219,42 @@ final class SearchQueryFixture implements AutoCloseable {
             return save(s, UUID.randomUUID().toString(), Math.min(clock.millis() + 30000, s.idleExpiresAt()), s.pitId(), s.generation(), s.pitExpiresAt(), s.idleExpiresAt(), s.lastSuccessAt());
         }
 
-        public synchronized SearchSession pit(ExecutionOwner owner, SearchSession lease, Pit pit, long end, Duration timeout) {
+        @Override
+        public Mono<SearchSession> pit(ExecutionOwner owner, SearchSession lease, Pit pit, long end, Duration timeout) {
+            return Mono.fromCallable(() -> pitSync(owner, lease, pit, end, timeout));
+        }
+
+        private synchronized SearchSession pitSync(ExecutionOwner owner, SearchSession lease, Pit pit, long end, Duration timeout) {
             var s = guard(owner, lease);
             return save(s, s.operationToken(), s.operationUntil(), pit.id(), pit.generation(), end, s.idleExpiresAt(), s.lastSuccessAt());
         }
 
-        public synchronized SearchSession complete(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+        @Override
+        public Mono<SearchSession> complete(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+            return Mono.fromCallable(() -> completeSync(owner, lease, timeout));
+        }
+
+        private synchronized SearchSession completeSync(ExecutionOwner owner, SearchSession lease, Duration timeout) {
             var s = guard(owner, lease);
             return save(s, "", 0, s.pitId(), s.generation(), s.pitExpiresAt(), Math.min(clock.millis() + p.session().idleTimeout().toMillis(), Math.min(s.hardExpiresAt(), s.pitExpiresAt())), clock.millis());
         }
 
-        public synchronized void release(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+        @Override
+        public Mono<Void> release(ExecutionOwner owner, SearchSession lease, Duration timeout) {
+            return Mono.fromRunnable(() -> releaseSync(owner, lease, timeout));
+        }
+
+        private synchronized void releaseSync(ExecutionOwner owner, SearchSession lease, Duration timeout) {
             var s = guard(owner, lease);
             save(s, "", 0, s.pitId(), s.generation(), s.pitExpiresAt(), s.idleExpiresAt(), s.lastSuccessAt());
         }
 
-        public synchronized SearchSession close(ExecutionOwner owner, String id, Duration timeout) {
+        @Override
+        public Mono<SearchSession> close(ExecutionOwner owner, String id, Duration timeout) {
+            return Mono.fromCallable(() -> closeSync(owner, id, timeout));
+        }
+
+        private synchronized SearchSession closeSync(ExecutionOwner owner, String id, Duration timeout) {
             var s = values.get(id);
             if (s != null && s.ownerKey().equals(SearchCursor.owner(owner))) {
                 values.remove(id);
@@ -234,12 +264,22 @@ final class SearchQueryFixture implements AutoCloseable {
             return null;
         }
 
-        public synchronized SearchSession cancelReservation(ExecutionOwner owner, String id, Duration timeout) {
-            cancelled.add(id);
-            return close(owner, id, timeout);
+        @Override
+        public Mono<SearchSession> cancelReservation(ExecutionOwner owner, String id, Duration timeout) {
+            return Mono.fromCallable(() -> cancelReservationSync(owner, id, timeout));
         }
 
-        public String historySigningKey(Duration timeout) {
+        private synchronized SearchSession cancelReservationSync(ExecutionOwner owner, String id, Duration timeout) {
+            cancelled.add(id);
+            return closeSync(owner, id, timeout);
+        }
+
+        @Override
+        public Mono<String> historySigningKey(Duration timeout) {
+            return Mono.fromCallable(() -> historySigningKeySync(timeout));
+        }
+
+        private String historySigningKeySync(Duration timeout) {
             return history;
         }
     }

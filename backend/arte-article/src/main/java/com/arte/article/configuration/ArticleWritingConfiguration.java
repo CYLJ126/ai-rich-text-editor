@@ -58,7 +58,7 @@ class ArticleWritingConfiguration {
                                                 @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                 WorkspaceWriteGuard guard, ResourceRegistrationService registration,
                                                 ArticlePersistenceContext context, IdentityProvider identities,
-                                                CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                                CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                                 PlatformIdGenerator ids, ObjectProvider<ArticleSharingService> sharing,
                                                 ObjectProvider<ArticleAttachmentService> attachments,
                                                 ObjectProvider<ArticleDeliveryStore> deliveries, ArticleCanvasStore canvases) {
@@ -80,7 +80,7 @@ class ArticleWritingConfiguration {
                                               ArticlePersistenceContext context, CommandReceiptStore receipts, Environment environment,
                                               @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                               WorkspaceWriteGuard guard, IdentityProvider identities,
-                                              PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                              JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                               ObjectProvider<ArticleAttachmentService> attachments) {
         var commands = organization.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard, context.transactions(),
                 identities, receipts, outbox, audit, ids, Clock.systemUTC()));

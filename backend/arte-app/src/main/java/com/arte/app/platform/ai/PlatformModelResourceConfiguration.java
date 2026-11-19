@@ -57,7 +57,7 @@ public class PlatformModelResourceConfiguration {
                                               TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                               PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                               ResourceRegistrationService registration, CommandReceiptStore receipts,
-                                              PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                              JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                               @Qualifier("platformWorkspaceClock") Clock clock, ObjectProvider<ModelSharingStore> sharing,
                                               RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource source) {
         DefaultModelResourceService service = new DefaultModelResourceService(store, publications, tx, identity, tenants,

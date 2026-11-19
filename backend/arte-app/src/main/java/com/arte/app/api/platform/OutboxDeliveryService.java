@@ -6,7 +6,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * app 内部 Outbox 租约投递接口，供 Redis 发布器使用；治理业务仍注入 core PublicOutboxStore。
+ * app 内部 Outbox 租约投递接口，供 Redis 发布器使用；治理业务仍注入 core JdbcOutboxStore。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾

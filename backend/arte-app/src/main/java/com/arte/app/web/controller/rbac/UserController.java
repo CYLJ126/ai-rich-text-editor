@@ -58,22 +58,19 @@ public class UserController {
     }
 
     @PostMapping("/deactivateUser")
-    @PreAuthorize("hasAnyAuthority('admin', 'user:delete')")
+    @PreAuthorize("isAuthenticated()")
     public Mono<ResultContext<Boolean>> deactivateUser(@RequestBody UserParam param, Authentication authentication) {
         String targetName = param.getUserName();
         Assert.notBlank(targetName, MessageUtils.get("error.field.userNameRequired"));
-        return r2dbcAccounts.deactivate(authentication, targetName)
-                .flatMap(updated -> updated
-                        ? userService.evictDeactivatedUser(targetName).thenReturn(true)
-                        : Mono.just(false))
-                .map(ResultContext::success);
+        return r2dbcAccounts.deactivate(authentication, targetName).map(ResultContext::success);
     }
 
     @PostMapping("/getUserByName")
     @PreAuthorize("@pcs.check('user:list')")
-    public ResultContext<UserDto> getUserByName(@RequestBody UserParam param) {
+    public Mono<ResultContext<UserDto>> getUserByName(@RequestBody UserParam param) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return ResultContext.wrap(param.getUserName(), userService::getByName);
+        return userService.getDisplayByName(param.getUserName()).map(ResultContext::success)
+                .defaultIfEmpty(ResultContext.success());
     }
 
     @PostMapping("/listUser")

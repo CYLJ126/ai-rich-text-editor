@@ -1,7 +1,10 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService;
-import org.redisson.api.RLock;
+import com.arte.core.cache.CacheManager;
+import com.arte.core.cache.CacheTypeEnum;
+import com.arte.core.cache.redis.RedissonLease;
+import com.arte.core.pojo.platform.PublicEvent;
 import org.redisson.api.RStream;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.stream.StreamAddArgs;
@@ -13,8 +16,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.Arrays;
 
 /**
  * At least once delivery. Consumers deduplicate by eventId; Redis is transport, not the durable
@@ -25,12 +27,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class RedisOutboxPublisher implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(RedisOutboxPublisher.class);
-    private static final AtomicLong OWNERS = new AtomicLong(-1);
     private final RedissonClient redis;
     private final OutboxDeliveryService outbox;
     private final PlatformPersistenceExecutor executor;
     private final PlatformJson json;
     private final PlatformPersistenceProperties properties;
+    private final CacheManager caches;
     private Disposable polling;
 
     public RedisOutboxPublisher(
@@ -38,46 +40,19 @@ public final class RedisOutboxPublisher implements AutoCloseable {
             OutboxDeliveryService outbox,
             PlatformPersistenceExecutor executor,
             PlatformJson json,
-            PlatformPersistenceProperties properties) {
+            PlatformPersistenceProperties properties,
+            CacheManager caches) {
         this.redis = redis;
         this.outbox = outbox;
         this.executor = executor;
         this.json = json;
         this.properties = properties;
-    }
-
-    private record Lock(RLock lock, long owner, boolean acquired) {
+        this.caches = caches;
     }
 
     public Mono<Integer> drainOnce() {
-        return Mono.defer(
-                () -> {
-                    RLock lock = redis.getLock(properties.redisPrefix() + "outbox:publisher");
-                    long owner = OWNERS.getAndDecrement();
-                    return Mono.usingWhen(
-                            Mono.fromFuture(
-                                            lock.tryLockAsync(
-                                                            0,
-                                                            properties.lease().toMillis(),
-                                                            TimeUnit.MILLISECONDS,
-                                                            owner)
-                                                    .toCompletableFuture(),
-                                            true)
-                                    .map(acquired -> new Lock(lock, owner, acquired)),
-                            handle -> handle.acquired() ? publishBatch() : Mono.just(0),
-                            this::release,
-                            (handle, failure) -> release(handle),
-                            this::release);
-                });
-    }
-
-    private Mono<Void> release(Lock handle) {
-        if (!handle.acquired()) return Mono.empty();
-        return Mono.fromFuture(
-                        handle.lock().unlockAsync(handle.owner()).toCompletableFuture(), true)
-                .onErrorResume(failure -> Mono.empty()); // Lease may already have expired; DB lease
-        // tokens fence late
-        // completions.
+        return Mono.defer(() -> RedissonLease.tryUse(redis.getLock(properties.redisPrefix() + "outbox:publisher"),
+                properties.lease(), this::publishBatch)).defaultIfEmpty(0);
     }
 
     private Mono<Integer> publishBatch() {
@@ -90,7 +65,7 @@ public final class RedisOutboxPublisher implements AutoCloseable {
 
     private Mono<Integer> deliver(OutboxDeliveryService.Delivery delivery) {
         return send(delivery.event())
-                .flatMap(id -> executor.inTransaction(() -> outbox.acknowledge(delivery)))
+                .then(executor.inTransaction(() -> outbox.acknowledge(delivery)))
                 .map(acknowledged -> acknowledged ? 1 : 0)
                 .onErrorResume(
                         failure -> {
@@ -104,16 +79,29 @@ public final class RedisOutboxPublisher implements AutoCloseable {
                         });
     }
 
-    private Mono<org.redisson.api.stream.StreamMessageId> send(
-            com.arte.core.pojo.platform.PublicEvent event) {
+    private Mono<Void> send(PublicEvent event) {
         return Mono.defer(
                 () -> {
+                    if (PublicEvent.CACHE_INVALIDATE.equals(event.eventType())) {
+                        var attributes = event.attributes();
+                        if (event.schemaVersion() != 1 || attributes.size() != 3
+                                || !"CLEAR".equals(attributes.get("operation"))
+                                || !"GLOBAL_RBAC".equals(attributes.get("cacheScope"))) {
+                            return Mono.error(new IllegalArgumentException("Invalid cache invalidation event"));
+                        }
+                        var type = Arrays.stream(CacheTypeEnum.values())
+                                .filter(cache -> cache.getCacheName().equals(attributes.get("cacheName")))
+                                .findFirst().orElseThrow(() -> new IllegalArgumentException("Unsupported cache namespace"));
+                        return caches.clear(type).then();
+                    }
                     RStream<String, String> stream =
                             redis.getStream(
                                     properties.redisPrefix() + "events", StringCodec.INSTANCE);
                     var attributes = Map.of("eventId", event.id(), "event", json.write(event));
                     var future = stream.addAsync(StreamAddArgs.entries(attributes));
-                    return Mono.fromFuture(future.toCompletableFuture(), true);
+                    return Mono.fromFuture(future.toCompletableFuture(), true)
+                            .switchIfEmpty(Mono.error(() -> new IllegalStateException("Missing stream message ID")))
+                            .then();
                 });
     }
 

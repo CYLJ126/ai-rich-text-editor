@@ -10,8 +10,11 @@ import com.arte.app.pojo.rbac.RbacRelationDto;
 import com.arte.app.pojo.rbac.RbacRelationPo;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
+import com.arte.core.cache.CacheTypeEnum;
+import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.List;
 import java.util.Objects;
@@ -26,6 +29,9 @@ import java.util.Objects;
  */
 @Service
 public class RbacRelationServiceImpl extends ServiceImpl<RbacRelationMapper, RbacRelationDto> implements RbacRelationService {
+
+    @Resource
+    private RbacCaches caches;
 
     @Override
     public List<RoleDto> listRolesByUserName(String userName) {
@@ -45,9 +51,10 @@ public class RbacRelationServiceImpl extends ServiceImpl<RbacRelationMapper, Rba
     @Transactional(rollbackFor = Throwable.class)
     @Override
     public Boolean bind(String source, List<String> targets, RbacRelationEnum type) {
-        deleteBySource(source, type);
+        boolean removed = removeRelations(source, type);
         List<String> safeTargets = Objects.requireNonNullElse(targets, List.of());
         if (safeTargets.isEmpty()) {
+            if (removed) recordInvalidation(type);
             return true;
         }
         List<RbacRelationDto> relations = safeTargets.stream().distinct().map(targetCode -> {
@@ -57,15 +64,35 @@ public class RbacRelationServiceImpl extends ServiceImpl<RbacRelationMapper, Rba
             relation.setTarget(targetCode);
             return relation;
         }).toList();
-        return this.saveBatch(relations);
+        if (!this.saveBatch(relations)) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return false;
+        }
+        recordInvalidation(type);
+        return true;
     }
 
+    @Transactional(rollbackFor = Throwable.class)
     @Override
     public Boolean deleteBySource(String source, RbacRelationEnum type) {
+        boolean removed = removeRelations(source, type);
+        if (removed) recordInvalidation(type);
+        return removed;
+    }
+
+    private boolean removeRelations(String source, RbacRelationEnum type) {
         QueryWrapper<RbacRelationDto> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, type)
                 .eq(RbacRelationPo.COL_SOURCE, source);
         return this.remove(queryWrapper);
+    }
+
+    private void recordInvalidation(RbacRelationEnum type) {
+        if (type == RbacRelationEnum.ROLE_TO_MENU || type == RbacRelationEnum.ROLE_TO_OPERATION) {
+            caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+        } else {
+            caches.record(CacheTypeEnum.USER);
+        }
     }
 
     @Override

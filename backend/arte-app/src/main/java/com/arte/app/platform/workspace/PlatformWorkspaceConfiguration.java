@@ -103,7 +103,7 @@ public class PlatformWorkspaceConfiguration {
                                                        @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                        TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                        WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
-                                                       CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                                       CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                                        @Qualifier("platformWorkspaceClock") Clock clock,
                                                        @Qualifier("platformWorkspacePolicies") DefaultWorkspacePolicies defaults,
                                                        WorkspaceAccessFactsStore facts, java.util.List<WorkspaceProvisioningParticipant> provisioning,
@@ -263,8 +263,9 @@ public class PlatformWorkspaceConfiguration {
      * @return 面向客户端的空间目录浏览适配器
      */
     @Bean
-    WorkspaceDirectoryBrowser workspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors) {
-        return new WorkspaceDirectoryBrowser(workspaces, cursors);
+    WorkspaceDirectoryBrowser workspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors,
+                                                         PlatformPersistenceExecutor executor) {
+        return new WorkspaceDirectoryBrowser(workspaces, cursors, executor);
     }
 
     @Bean
@@ -273,8 +274,9 @@ public class PlatformWorkspaceConfiguration {
     }
 
     @Bean
-    TenantDirectoryBrowser tenantDirectoryBrowser(TenantQueryService tenants, WorkspaceCursorStore cursors) {
-        return new TenantDirectoryBrowser(tenants, cursors);
+    TenantDirectoryBrowser tenantDirectoryBrowser(TenantQueryService tenants, WorkspaceCursorStore cursors,
+                                                   PlatformPersistenceExecutor executor) {
+        return new TenantDirectoryBrowser(tenants, cursors, executor);
     }
 
     @Bean

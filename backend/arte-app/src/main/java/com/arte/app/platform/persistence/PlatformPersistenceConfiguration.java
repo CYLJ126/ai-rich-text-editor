@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.cache.CacheManager;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -64,7 +65,7 @@ public class PlatformPersistenceConfiguration {
     @Bean
     WorkspaceCursorStore workspaceCursorStore(
             RedissonClient r, PlatformJson j, PlatformPersistenceProperties p) {
-        return new RedisWorkspaceCursorStore(r, j, p.cursorTtl(), p.redisPrefix() + "cursor:v3:");
+        return new RedisWorkspaceCursorStore(r.reactive(), j, p.cursorTtl(), p.redisPrefix() + "cursor:v3:");
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
@@ -77,7 +78,8 @@ public class PlatformPersistenceConfiguration {
             com.arte.app.api.platform.OutboxDeliveryService o,
             PlatformPersistenceExecutor e,
             PlatformJson j,
-            PlatformPersistenceProperties p) {
-        return new RedisOutboxPublisher(r, o, e, j, p);
+            PlatformPersistenceProperties p,
+            CacheManager caches) {
+        return new RedisOutboxPublisher(r, o, e, j, p, caches);
     }
 }

@@ -33,6 +33,7 @@ services:
       SPRING_APPLICATION_NAME: AIRichTextEditor
       LOGGING_CONFIG: classpath:log4j2.xml
       ARTE_BACKEND_CONFIG_FILE: /app/config/source-app.properties
+      ARTE_PLATFORM_PERSISTENCE_OUTBOX_ENABLED: "true"
       REDIS_ADDRESS: redis://redis:6379
       REDIS_PASSWORD: ""
       ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED: ${ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED:-false}

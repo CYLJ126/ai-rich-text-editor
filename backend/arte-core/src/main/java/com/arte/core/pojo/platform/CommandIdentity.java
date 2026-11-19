@@ -23,6 +23,7 @@ public record CommandIdentity(
     public CommandIdentity {
         PlatformChecks.id(actorSubjectId, "actorSubjectId");
         Objects.requireNonNull(scope, "scope");
+        PlatformChecks.require(scope.namespace() == null, "Receipt requires a personal, tenant or workspace scope");
         PlatformChecks.token(commandType, "commandType");
         PlatformChecks.id(operationKey, "operationKey");
     }

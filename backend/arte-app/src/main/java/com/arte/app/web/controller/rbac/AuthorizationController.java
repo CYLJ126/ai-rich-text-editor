@@ -9,6 +9,7 @@ import com.arte.app.config.bean.LoginProperties;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.UserPo;
 import com.arte.app.pojo.rbac.param.UserParam;
+import com.arte.app.service.rbac.ReactiveOnlineSessions;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.i18n.MessageUtils;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 /**
  * 认证相关 Controller
@@ -46,6 +48,9 @@ public class AuthorizationController {
 
     @Resource
     private RedissonClient redissonClient;
+
+    @Resource
+    private ReactiveOnlineSessions onlineSessions;
 
     @Resource
     private AuthenticationManager authenticationManager;
@@ -85,9 +90,9 @@ public class AuthorizationController {
 
     @PostMapping("/logout")
     @AnonymousAccess
-    public ResultContext<Void> logout(HttpServletRequest request) {
-        boolean delete = redissonClient.getBucket(webSecurityProperties.getOnlineKey() + tokenService.getToken(request)).delete();
-        return delete ? ResultContext.success() : ResultContext.fail("error.auth.logout");
+    public Mono<ResultContext<Void>> logout(HttpServletRequest request) {
+        return onlineSessions.revoke(tokenService.getToken(request))
+                .map(deleted -> deleted ? ResultContext.success() : ResultContext.fail("error.auth.logout"));
     }
 
     @PostMapping("/onlineInfo")

@@ -467,7 +467,7 @@ final class InMemoryWorkspaceFixture {
         }
     };
 
-    final PublicOutboxStore outbox = event -> {
+    final JdbcOutboxStore outbox = event -> {
         transactions.requireActive();
         if (failEvents) throw new IllegalStateException("Outbox unavailable");
         events.add(event);

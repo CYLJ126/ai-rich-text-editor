@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.search.ConversationSearch.*;
 
@@ -58,9 +59,9 @@ public final class DefaultConversationSearchService implements ConversationSearc
     private final class Operation {
         final long deadline = System.nanoTime() + properties.limits().requestTimeout().toNanos();
         final AtomicBoolean cancelled = new AtomicBoolean();
-        SearchSession lease;
-        ConversationSearchIndex.Pit latest;
-        String newId;
+        volatile SearchSession lease;
+        volatile ConversationSearchIndex.Pit latest;
+        volatile String newId;
         long baseNano;
 
         Duration remaining() {
@@ -81,133 +82,181 @@ public final class DefaultConversationSearchService implements ConversationSearc
             return Duration.ofMillis(ms);
         }
 
-        void remember(ExecutionOwner owner, ConversationSearchIndex.Pit pit, long expires) {
-            if (latest != null && !latest.generation().equals(pit.generation()))
-                throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
-            latest = pit;
-            lease = searchSessions.pit(owner, lease, pit, expires, remaining());
-            baseNano = System.nanoTime();
+        Mono<Void> remember(ExecutionOwner owner, ConversationSearchIndex.Pit pit, long expires) {
+            return Mono.defer(() -> {
+                if (latest != null && !latest.generation().equals(pit.generation())) {
+                    return closePit(pit).then(Mono.error(new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)));
+                }
+                latest = pit;
+                return searchSessions.pit(owner, lease, pit, expires, remaining())
+                        .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
+                        .doOnNext(updated -> {
+                            lease = updated;
+                            baseNano = System.nanoTime();
+                        }).then();
+            });
         }
     }
 
-    private <T> Mono<T> execute(Function<Operation, T> work) {
+    private <T> Mono<T> execute(Function<Operation, Mono<T>> work) {
         return Mono.defer(() -> {
             if (!properties.enabled() || !properties.queryEnabled())
                 return Mono.error(new SearchFailure(SearchFailure.Code.SEARCH_NOT_ENABLED));
             var op = new Operation();
-            return Mono.fromCallable(() -> {
-                        try {
-                            return work.apply(op);
-                        } catch (SearchFailure | AccessDeniedException | com.arte.ainew.application.support.AdmissionException |
-                                 IllegalArgumentException known) {
-                            throw known;
-                        } catch (Exception failure) {
-                            throw new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE, failure);
-                        }
-                    }).subscribeOn(scheduler).doOnCancel(() -> op.cancelled.set(true))
-                    .timeout(properties.limits().requestTimeout(), Mono.error(new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)));
+            return Mono.defer(() -> work.apply(op))
+                    .doOnCancel(() -> op.cancelled.set(true))
+                    .timeout(properties.limits().requestTimeout())
+                    .onErrorMap(failure -> !(failure instanceof SearchFailure || failure instanceof AccessDeniedException
+                                    || failure instanceof com.arte.ainew.application.support.AdmissionException
+                                    || failure instanceof IllegalArgumentException),
+                            failure -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE, failure));
         });
+    }
+
+    private <T> Mono<T> database(Operation op, Supplier<T> work) {
+        return Mono.fromCallable(() -> {
+            op.remaining();
+            var result = work.get();
+            op.remaining();
+            return result;
+        }).subscribeOn(scheduler);
+    }
+
+    private Mono<Void> require(Operation op, ExecutionContext context, boolean content) {
+        return Mono.defer(() -> authorization.require(context, content, op.remaining()));
     }
 
     @Override
     public Mono<Page> search(Query query, ExecutionContext context) {
         return execute(op -> {
+            if (query.size() > properties.limits().maxPageSize())
+                throw new IllegalArgumentException("Search page exceeds configured limit");
             var owner = ExecutionOwners.from(context);
-            boolean success = false;
-            boolean expire = false;
-            try {
-                if (query.size() > properties.limits().maxPageSize())
-                    throw new IllegalArgumentException("Search page exceeds configured limit");
-                authorization.require(context, true, op.remaining());
-                String hash = CanonicalJson.sha256(CanonicalJson.encode(Map.of("owner", SearchCursor.owner(owner), "query", query.query(), "groups", query.groupIds(), "size", query.size())));
-                SearchCursor.Page cursor;
-                if (query.cursor() == null) {
-                    op.newId = UUID.randomUUID().toString();
-                    op.lease = searchSessions.reserve(owner, op.newId, hash, query.size(), properties.index().rulesVersion(), op.remaining());
-                    op.baseNano = System.nanoTime();
-                    var retention = op.retention();
-                    long expires = op.serverNow() + retention.toMillis();
-                    var pit = searchIndex.open(retention).doOnDiscard(ConversationSearchIndex.Pit.class, this::closePit).block(op.remaining());
-                    if (pit == null) throw new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE);
-                    op.remember(owner, pit, expires);
-                    cursor = new SearchCursor.Page(op.lease.id(), op.lease.rulesVersion(), Direction.FIRST, List.of(), false);
-                } else {
-                    var hint = SearchCursor.peek(query.cursor());
-                    op.lease = searchSessions.acquire(owner, hint.session(), hash, query.size(), op.remaining());
-                    op.baseNano = System.nanoTime();
-                    op.latest = op.lease.pit();
-                    cursor = SearchCursor.verify(query.cursor(), op.lease.secret(), SearchCursor.Page.class);
-                    if (!cursor.rules().equals(op.lease.rulesVersion()))
-                        throw new SearchFailure(SearchFailure.Code.INVALID_CURSOR);
-                    if (!op.lease.rulesVersion().equals(properties.index().rulesVersion()))
-                        throw new SearchFailure(SearchFailure.Code.SEARCH_EXPIRED);
-                }
-                var page = page(op, owner, query, cursor, context);
-                op.remaining();
-                searchSessions.complete(owner, op.lease, op.remaining());
-                success = true;
-                return page;
-            } catch (SearchFailure failure) {
-                expire = failure.code() == SearchFailure.Code.SEARCH_EXPIRED;
-                throw failure;
-            } finally {
-                if (op.newId != null && !success) abortReservation(owner, op.newId, op.latest);
-                else if (expire && op.lease != null) closeSession(owner, op.lease.id());
-                else if (!success && op.lease != null) release(owner, op.lease);
-            }
+            return Mono.usingWhen(Mono.just(op),
+                    current -> require(current, context, true)
+                            .then(Mono.defer(() -> openCursor(current, owner, query)))
+                            .flatMap(cursor -> scan(current, owner, query, new CandidateScan(cursor))
+                                    .flatMap(scan -> require(current, context, true)
+                                            .then(database(current, () -> finishPage(current, owner, query, scan)))))
+                            .flatMap(page -> searchSessions.complete(owner, current.lease, current.remaining())
+                                    .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
+                                    .thenReturn(page)),
+                    current -> Mono.empty(),
+                    (current, failure) -> cleanUp(current, owner, failure),
+                    current -> cleanUp(current, owner, null));
         });
     }
 
-    private Page page(Operation op, ExecutionOwner owner, Query query, SearchCursor.Page cursor, ExecutionContext context) {
-        var visibleHits = new ArrayList<ConversationSearchIndex.Hit>();
-        List<Object> boundary = cursor.after(), first = null, last = null;
-        int examined = 0, requests = 0;
-        boolean ended = false;
-        var seen = new HashSet<String>();
-        while (visibleHits.size() < query.size() && examined < properties.limits().candidateBudget() && requests < properties.limits().maxEsRequests()) {
-            op.remaining();
-            var keepAlive = op.retention();
-            long expires = op.serverNow() + keepAlive.toMillis();
-            int take = Math.min(properties.limits().maxPageSize(), properties.limits().candidateBudget() - examined);
-            var batch = searchIndex.read(new ConversationSearchIndex.Read(owner, query.query(), query.groupIds(), op.latest, cursor.direction() == Direction.FIRST ? Direction.FORWARD : cursor.direction(), boundary, take, keepAlive)).block(op.remaining());
-            if (batch == null) throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
-            op.remember(owner, batch.pit(), expires);
+    private Mono<SearchCursor.Page> openCursor(Operation op, ExecutionOwner owner, Query query) {
+        String hash = CanonicalJson.sha256(CanonicalJson.encode(Map.of(
+                "owner", SearchCursor.owner(owner), "query", query.query(), "groups", query.groupIds(), "size", query.size())));
+        if (query.cursor() == null) {
+            op.newId = UUID.randomUUID().toString();
+            return searchSessions.reserve(owner, op.newId, hash, query.size(), properties.index().rulesVersion(), op.remaining())
+                    .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
+                    .flatMap(reserved -> {
+                        op.lease = reserved;
+                        op.baseNano = System.nanoTime();
+                        var retention = op.retention();
+                        long expires = op.serverNow() + retention.toMillis();
+                        return searchIndex.open(retention)
+                                .doOnDiscard(ConversationSearchIndex.Pit.class, pit -> closePit(pit).subscribe())
+                                .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)))
+                                .flatMap(pit -> op.remember(owner, pit, expires))
+                                .then(Mono.fromSupplier(() -> new SearchCursor.Page(op.lease.id(), op.lease.rulesVersion(),
+                                        Direction.FIRST, List.of(), false)));
+                    });
+        }
+        var hint = SearchCursor.peek(query.cursor());
+        return searchSessions.acquire(owner, hint.session(), hash, query.size(), op.remaining())
+                .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
+                .map(acquired -> {
+                    op.lease = acquired;
+                    op.baseNano = System.nanoTime();
+                    op.latest = acquired.pit();
+                    var cursor = SearchCursor.verify(query.cursor(), acquired.secret(), SearchCursor.Page.class);
+                    if (!cursor.rules().equals(acquired.rulesVersion()))
+                        throw new SearchFailure(SearchFailure.Code.INVALID_CURSOR);
+                    if (!acquired.rulesVersion().equals(properties.index().rulesVersion()))
+                        throw new SearchFailure(SearchFailure.Code.SEARCH_EXPIRED);
+                    return cursor;
+                });
+    }
+
+    /**
+     * 本次请求的顺序扫描边界与已核验候选。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 13:00 ✾
+     */
+    private static final class CandidateScan {
+        final SearchCursor.Page cursor;
+        final List<ConversationSearchIndex.Hit> visibleHits = new ArrayList<>();
+        final Set<String> seen = new HashSet<>();
+        List<Object> boundary, first, last;
+        int examined, requests;
+        boolean ended;
+
+        CandidateScan(SearchCursor.Page cursor) {
+            this.cursor = cursor;
+            this.boundary = cursor.after();
+        }
+
+        void accept(ConversationSearchIndex.Batch batch, Map<String, ConversationSearchReads.Visible> allowed,
+                    int take, int wanted) {
             requests++;
-            if (batch.hits().size() > take) throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
-            var allowed = searchReads.visible(owner, batch.hits());
-            op.remaining();
             int consumed = 0;
             for (var hit : batch.hits()) {
                 if (!seen.add(hit.entryKey())) throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
                 if (first == null) first = hit.sort();
-                last = hit.sort();
-                boundary = hit.sort();
+                last = boundary = hit.sort();
                 examined++;
                 consumed++;
-                var item = allowed.get(hit.entryKey());
-                if (item != null) visibleHits.add(hit);
-                if (visibleHits.size() == query.size()) break;
+                if (allowed.containsKey(hit.entryKey())) visibleHits.add(hit);
+                if (visibleHits.size() == wanted) break;
             }
-            if (consumed == batch.hits().size() && batch.hits().size() < take) {
-                ended = true;
-                break;
-            }
-            if (visibleHits.size() == query.size()) break;
+            ended = consumed == batch.hits().size() && consumed < take;
         }
-        // 最后再核验当前资格；撤权／归档／删除不能用请求早先的判断放行。
-        authorization.require(context, true, op.remaining());
-        var current = searchReads.visible(owner, visibleHits);
-        op.remaining();
+    }
+
+    private Mono<CandidateScan> scan(Operation op, ExecutionOwner owner, Query query, CandidateScan scan) {
+        return Mono.defer(() -> {
+            if (scan.ended || scan.visibleHits.size() >= query.size() || scan.examined >= properties.limits().candidateBudget()
+                    || scan.requests >= properties.limits().maxEsRequests()) return Mono.just(scan);
+            op.remaining();
+            var keepAlive = op.retention();
+            long expires = op.serverNow() + keepAlive.toMillis();
+            int take = Math.min(properties.limits().maxPageSize(), properties.limits().candidateBudget() - scan.examined);
+            var direction = scan.cursor.direction() == Direction.FIRST ? Direction.FORWARD : scan.cursor.direction();
+            return searchIndex.read(new ConversationSearchIndex.Read(owner, query.query(), query.groupIds(), op.latest,
+                            direction, scan.boundary, take, keepAlive))
+                    .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
+                    .flatMap(batch -> op.remember(owner, batch.pit(), expires).then(Mono.defer(() -> {
+                        if (batch.hits().size() > take) throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
+                        return database(op, () -> searchReads.visible(owner, batch.hits()))
+                                .doOnNext(allowed -> scan.accept(batch, allowed, take, query.size()));
+                    })))
+                    .then(scan(op, owner, query, scan));
+        });
+    }
+
+    private Page finishPage(Operation op, ExecutionOwner owner, Query query, CandidateScan scan) {
+        var current = searchReads.visible(owner, scan.visibleHits);
         var items = new ArrayList<Item>();
-        for (var hit : visibleHits) {
+        for (var hit : scan.visibleHits) {
             var allowed = current.get(hit.entryKey());
             if (allowed != null) items.add(item(hit, allowed));
         }
-        if (cursor.direction() == Direction.BACKWARD) Collections.reverse(items);
+        var cursor = scan.cursor;
+        boolean ended = scan.ended;
         boolean reverse = cursor.direction() == Direction.BACKWARD;
-        List<Object> consumedStart = first == null ? cursor.after() : first, consumedEnd = last == null ? cursor.after() : last;
+        if (reverse) Collections.reverse(items);
+        List<Object> consumedStart = scan.first == null ? cursor.after() : scan.first;
+        List<Object> consumedEnd = scan.last == null ? cursor.after() : scan.last;
         String same = ended ? null : token(op, reverse ? Direction.BACKWARD : Direction.FORWARD, consumedEnd, true);
-        String opposite = cursor.opposite() ? token(op, reverse ? Direction.FORWARD : Direction.BACKWARD, first == null && ended ? List.of() : consumedStart, true) : null;
+        String opposite = cursor.opposite()
+                ? token(op, reverse ? Direction.FORWARD : Direction.BACKWARD, scan.first == null && ended ? List.of() : consumedStart, true)
+                : null;
         String previous = reverse ? same : opposite, next = reverse ? opposite : same;
         String start = token(op, Direction.FIRST, List.of(), false);
         boolean partial = !ended && items.size() < query.size();
@@ -229,78 +278,81 @@ public final class DefaultConversationSearchService implements ConversationSearc
 
     @Override
     public Mono<Void> close(String id, ExecutionContext context) {
-        return execute(op -> {
-            authorization.require(context, false, op.remaining());
-            var closed = searchSessions.close(ExecutionOwners.from(context), id, op.remaining());
-            if (closed != null) closePit(closed.pit());
-            return Boolean.TRUE;
-        }).then();
+        return execute(op -> require(op, context, false)
+                .then(Mono.defer(() -> searchSessions.close(ExecutionOwners.from(context), id, op.remaining())))
+                .flatMap(closed -> closePit(closed.pit())));
     }
 
     @Override
     public Mono<AroundPage> queryTurnsAround(AroundQuery query, ExecutionContext context) {
-        return execute(op -> {
-            authorization.require(context, false, op.remaining());
-            var owner = ExecutionOwners.from(context);
-            String signing = searchSessions.historySigningKey(op.remaining());
-            SearchCursor.History history = null;
-            ConversationSearchReads.Around request;
-            if (query.historyCursor() == null)
-                request = new ConversationSearchReads.Around(query.conversationId(), query.turnId(), query.expectedVersion(), query.size(), false, null);
-            else {
-                history = SearchCursor.verify(query.historyCursor(), signing, SearchCursor.History.class);
-                if (!SearchCursor.owner(owner).equals(history.owner()) || !query.conversationId().equals(history.conversation()) || query.size() != history.size()
-                        || history.direction() == Direction.FIRST || history.sequence() < 1 || history.version() < 0)
-                    throw new SearchFailure(SearchFailure.Code.INVALID_CURSOR);
-                if (history.expiresAt() <= clock.millis()) throw new SearchFailure(SearchFailure.Code.SEARCH_EXPIRED);
-                request = new ConversationSearchReads.Around(query.conversationId(), history.turn(), history.version(), query.size(), history.direction() == Direction.BACKWARD, history.sequence());
-            }
-            var confirmed = searchReads.around(owner, request);
-            authorization.require(context, false, op.remaining());
-            searchReads.requireConversation(owner, request.conversationId(), request.version());
-            op.remaining();
-            long expires = history == null ? clock.millis() + properties.session().maxLifetime().toMillis() : history.expiresAt();
-            var first = confirmed.turns().isEmpty() ? null : confirmed.turns().getFirst();
-            var last = confirmed.turns().isEmpty() ? null : confirmed.turns().getLast();
-            String earlier = confirmed.hasEarlier() && first != null ? history(owner, query, confirmed.version(), Direction.BACKWARD, first, expires, signing) : null;
-            String later = confirmed.hasLater() && last != null ? history(owner, query, confirmed.version(), Direction.FORWARD, last, expires, signing) : null;
-            return new AroundPage(confirmed.version(), confirmed.turns(), earlier, later);
-        });
+        return execute(op -> require(op, context, false)
+                .then(Mono.defer(() -> searchSessions.historySigningKey(op.remaining())))
+                .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)))
+                .flatMap(signing -> queryAround(op, query, context, signing)));
+    }
+
+    private Mono<AroundPage> queryAround(Operation op, AroundQuery query, ExecutionContext context, String signing) {
+        var owner = ExecutionOwners.from(context);
+        var history = query.historyCursor() == null ? null
+                : SearchCursor.verify(query.historyCursor(), signing, SearchCursor.History.class);
+        ConversationSearchReads.Around request;
+        if (history == null) {
+            request = new ConversationSearchReads.Around(query.conversationId(), query.turnId(), query.expectedVersion(),
+                    query.size(), false, null);
+        } else {
+            if (!SearchCursor.owner(owner).equals(history.owner()) || !query.conversationId().equals(history.conversation())
+                    || query.size() != history.size() || history.direction() == Direction.FIRST
+                    || history.sequence() < 1 || history.version() < 0)
+                throw new SearchFailure(SearchFailure.Code.INVALID_CURSOR);
+            if (history.expiresAt() <= clock.millis()) throw new SearchFailure(SearchFailure.Code.SEARCH_EXPIRED);
+            request = new ConversationSearchReads.Around(query.conversationId(), history.turn(), history.version(), query.size(),
+                    history.direction() == Direction.BACKWARD, history.sequence());
+        }
+        return database(op, () -> searchReads.around(owner, request))
+                .flatMap(confirmed -> require(op, context, false).then(database(op, () -> {
+                    searchReads.requireConversation(owner, request.conversationId(), request.version());
+                    long expires = history == null ? clock.millis() + properties.session().maxLifetime().toMillis() : history.expiresAt();
+                    var first = confirmed.turns().isEmpty() ? null : confirmed.turns().getFirst();
+                    var last = confirmed.turns().isEmpty() ? null : confirmed.turns().getLast();
+                    String earlier = confirmed.hasEarlier() && first != null
+                            ? history(owner, query, confirmed.version(), Direction.BACKWARD, first, expires, signing) : null;
+                    String later = confirmed.hasLater() && last != null
+                            ? history(owner, query, confirmed.version(), Direction.FORWARD, last, expires, signing) : null;
+                    return new AroundPage(confirmed.version(), confirmed.turns(), earlier, later);
+                })));
     }
 
     private String history(ExecutionOwner owner, AroundQuery query, long version, Direction direction, com.arte.ainew.pojo.conversation.Turn turn, long expires, String key) {
         return SearchCursor.sign(new SearchCursor.History(SearchCursor.owner(owner), query.conversationId(), version, query.size(), direction, turn.sequence(), turn.turnId(), expires), key);
     }
 
-    private void closePit(ConversationSearchIndex.Pit pit) {
-        if (pit == null) return;
-        searchIndex.close(pit).timeout(properties.session().redisTimeout()).onErrorResume(e -> Mono.empty()).subscribe();
+    private Mono<Void> closePit(ConversationSearchIndex.Pit pit) {
+        if (pit == null) return Mono.empty();
+        return cleanup(Mono.defer(() -> searchIndex.close(pit)).timeout(properties.session().redisTimeout()));
     }
 
-    private void closeSession(ExecutionOwner owner, String id) {
-        Mono.fromRunnable(() -> {
-            try {
-                var old = searchSessions.close(owner, id, properties.session().redisTimeout());
-                if (old != null) closePit(old.pit());
-            } catch (Exception ignored) {
+    private Mono<Void> cleanUp(Operation op, ExecutionOwner owner, Throwable failure) {
+        return Mono.defer(() -> {
+            Duration timeout = properties.session().redisTimeout();
+            if (op.newId != null) {
+                return cleanup(searchSessions.cancelReservation(owner, op.newId, timeout)
+                        .flatMap(previous -> previous.pit() != null && !previous.pit().equals(op.latest)
+                                ? closePit(previous.pit()) : Mono.empty()))
+                        .then(closePit(op.latest));
             }
-        }).subscribeOn(cleanup).subscribe();
+            var lease = op.lease;
+            if (lease == null) return Mono.empty();
+            if (failure instanceof SearchFailure expired && expired.code() == SearchFailure.Code.SEARCH_EXPIRED)
+                return cleanup(searchSessions.close(owner, lease.id(), timeout).flatMap(closed -> closePit(closed.pit())));
+            return cleanup(searchSessions.release(owner, lease, timeout));
+        }).subscribeOn(cleanup);
     }
 
-    private void abortReservation(ExecutionOwner owner, String id, ConversationSearchIndex.Pit pit) {
-        try {
-            var old = searchSessions.cancelReservation(owner, id, properties.session().redisTimeout());
-            if (old != null) closePit(old.pit());
-        } catch (Exception ignored) {
-        } finally {
-            closePit(pit);
-        }
-    }
-
-    private void release(ExecutionOwner owner, SearchSession lease) {
-        try {
-            searchSessions.release(owner, lease, properties.session().redisTimeout());
-        } catch (Exception ignored) {
-        }
+    private Mono<Void> cleanup(Mono<Void> work) {
+        return work.onErrorResume(failure -> {
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                    "Search resource cleanup failed: {0}", failure.getClass().getSimpleName());
+            return Mono.empty();
+        });
     }
 }

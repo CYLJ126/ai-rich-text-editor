@@ -48,7 +48,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts) {
         this(identity, transactions, tenantStore, workspaceStore, tenantMembers, workspaceMembers, policyStore,
                 preferenceStore, receipts, outbox, audit, ids, clock, defaults, batchFacts, List.of());
@@ -57,7 +57,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts, List<WorkspaceProvisioningParticipant> provisioning) {
         this(identity, transactions, tenantStore, workspaceStore, tenantMembers, workspaceMembers, policyStore, preferenceStore,
                 receipts, outbox, audit, ids, clock, defaults, batchFacts, provisioning,
@@ -67,7 +67,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts,
                                     List<WorkspaceProvisioningParticipant> provisioning,
                                     WorkspaceBrowseBudget budget, LongSupplier nanoTime) {
@@ -79,7 +79,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts,
                                     List<WorkspaceProvisioningParticipant> provisioning,
                                     WorkspaceBrowseBudget budget, LongSupplier nanoTime,
@@ -94,7 +94,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts,
                                     List<WorkspaceProvisioningParticipant> provisioning, WorkspaceBrowseBudget budget, LongSupplier nanoTime,
                                     ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors,
@@ -108,7 +108,7 @@ public final class DefaultWorkspaceServices {
     public DefaultWorkspaceServices(IdentityProvider identity, JdbcTransactionRunner transactions,
                                     TenantStore tenantStore, WorkspaceStore workspaceStore, TenantMembershipStore tenantMembers,
                                     WorkspaceMembershipStore workspaceMembers, PolicyStore policyStore, PreferenceStore preferenceStore,
-                                    CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                    CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                     Clock clock, DefaultWorkspacePolicies defaults, WorkspaceAccessFactsStore batchFacts,
                                     List<WorkspaceProvisioningParticipant> provisioning, WorkspaceBrowseBudget budget, LongSupplier nanoTime,
                                     ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors,

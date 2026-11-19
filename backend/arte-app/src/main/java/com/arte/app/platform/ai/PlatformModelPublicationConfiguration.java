@@ -57,7 +57,7 @@ public class PlatformModelPublicationConfiguration {
                                                            IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                            TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                            PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                           CommandReceiptStore receipts, PublicOutboxStore outbox, AuditSink audit,
+                                                           CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                                            PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                                            ObjectProvider<ModelGateway> gateway, ObjectProvider<ModelSharingStore> sharing) {
         DefaultModelPublicationService service = new DefaultModelPublicationService(models, drafts, releases, templates,
@@ -85,7 +85,7 @@ public class PlatformModelPublicationConfiguration {
                                                                       ModelPublicationStore releases, ModelResourceStore models,
                                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                                       @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                                                      IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                                                      IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                                                       AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
                 authorization, tx, identity, receipts, outbox, audit, ids, clock);

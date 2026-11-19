@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Duration;
+
 /**
  * 缓存配置
  *
@@ -17,38 +19,17 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class CacheConfig {
 
-    /**
-     * 默认过期时间（秒）
-     */
-    private Long defaultExpire;
-
-    /**
-     * 最大缓存数量
-     */
-    private Integer maxSize;
-
-    /**
-     * 是否允许空值
-     */
-    private Boolean allowNullValues = true;
-
-    /**
-     * 键前缀
-     */
     private String keyPrefix;
 
-    /**
-     * 序列化器类型
-     */
-    private SerializerType serializerType = SerializerType.JSON;
+    @Builder.Default
+    private Duration defaultTtl = Duration.ofSeconds(60);
 
-    /**
-     * 缓存统计
-     */
-    private Boolean enableStats = false;
+    @Builder.Default
+    private Duration negativeTtl = Duration.ofSeconds(5);
 
-    public enum SerializerType {
-        JSON, KRYO, PROTOBUF, JDK
-    }
+    @Builder.Default
+    private Duration loadDeadline = Duration.ofSeconds(5);
+
+    private boolean cacheMissing;
+
 }
-

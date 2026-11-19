@@ -1,7 +1,5 @@
 package com.arte.core.serialize;
 
-import com.arte.core.cache.CacheConfig;
-import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.json.JsonFactoryBuilder;
@@ -9,7 +7,6 @@ import tools.jackson.core.json.JsonWriteFeature;
 import tools.jackson.core.util.JsonRecyclerPools;
 import tools.jackson.databind.DefaultTyping;
 import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -18,7 +15,6 @@ import tools.jackson.datatype.joda.JodaModule;
 
 import java.text.SimpleDateFormat;
 import java.util.TimeZone;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 缓存序列化器工厂
@@ -26,29 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * @author zhangsc
  * @since 2026/3/5 10:46
  */
-@Slf4j
 public class SerializerFactory {
-
-    private final ObjectMapper objectMapper;
-    private final ConcurrentHashMap<String, MySerializer<?>> serializerCache = new ConcurrentHashMap<>();
-
-    public SerializerFactory() {
-        this.objectMapper = buildJsonMapperWithoutTypeProperty();
-    }
-
-    @SuppressWarnings("unchecked")
-    public <T> MySerializer<T> getSerializer(CacheConfig.SerializerType type, Class<T> targetType) {
-        String key = type.name() + ":" + targetType.getName();
-
-        return (MySerializer<T>) serializerCache.computeIfAbsent(key, k -> switch (type) {
-            case JSON -> new JsonCacheSerializer<>(targetType, objectMapper);
-            case JDK -> new JdkCacheSerializer<>(targetType);
-            default -> {
-                log.warn("不支持的序列化类型：{}，将使用默认序列化器：JSON", type);
-                yield new JsonCacheSerializer<>(targetType, objectMapper);
-            }
-        });
-    }
 
     public static JsonMapper buildJsonMapperWithTypeProperty() {
         return buildJsonMapper(true, "com.arte.", true, DefaultTyping.NON_FINAL_AND_RECORDS, "@class", "yyyy-MM-dd HH:mm:ss");

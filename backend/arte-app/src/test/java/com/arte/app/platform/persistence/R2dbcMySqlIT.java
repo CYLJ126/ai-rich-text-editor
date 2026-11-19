@@ -4,7 +4,12 @@ import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
 import com.arte.app.pojo.rbac.JwtUserDto;
+import com.arte.core.cache.CacheConfig;
+import com.arte.core.cache.redis.RedissonReactiveCache;
 import com.arte.core.pojo.UserOnlineInfo;
+import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactories;
@@ -14,6 +19,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.redisson.Redisson;
+import org.redisson.config.Config;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -31,16 +38,22 @@ import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 import javax.sql.DataSource;
+import java.net.URI;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -57,6 +70,8 @@ class R2dbcMySqlIT {
     private static final String RUN = "r2-" + UUID.randomUUID().toString().substring(0, 8);
     private static final String ACTOR = RUN + "-actor";
     private static final String TARGET = RUN + "-target";
+    private static final String ROLE = RUN + "-role";
+    private static final Set<String> EVENT_IDS = ConcurrentHashMap.newKeySet();
     private static AnnotationConfigApplicationContext context;
     private static ConnectionFactory factory;
     private static DatabaseClient db;
@@ -92,6 +107,13 @@ class R2dbcMySqlIT {
         )));
         context.register(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class,
                 DataSourceConfig.class, R2dbcTransactionConfiguration.class, R2dbcRbacAccountService.class);
+        context.registerBean(PublicOutboxStore.class, () -> {
+            var store = new R2dbcPublicOutboxStore(context.getBean(DatabaseClient.class), context.getBean(PublicTransactionRunner.class));
+            return event -> {
+                EVENT_IDS.add(event.id());
+                return store.append(event);
+            };
+        });
         context.refresh();
         factory = context.getBean(ConnectionFactory.class);
         assertInstanceOf(ConnectionPool.class, factory);
@@ -116,8 +138,8 @@ class R2dbcMySqlIT {
         if (context == null) return;
         try {
             if (db != null) {
-                db.sql("DELETE FROM arte_rbac_user WHERE user_name IN (:actor, :target)")
-                        .bind("actor", ACTOR).bind("target", TARGET).then().block(DEADLINE);
+                purgeEvents().then(clearGrants()).then(db.sql("DELETE FROM arte_rbac_user WHERE user_name IN (:actor, :target)")
+                        .bind("actor", ACTOR).bind("target", TARGET).then()).block(DEADLINE);
             }
         } finally {
             context.close();
@@ -126,8 +148,99 @@ class R2dbcMySqlIT {
 
     @BeforeEach
     void resetAccounts() {
-        db.sql("UPDATE arte_rbac_user SET status = '1', update_by = :audit WHERE user_name IN (:actor, :target)")
-                .bind("audit", RUN).bind("actor", ACTOR).bind("target", TARGET).then().block(DEADLINE);
+        purgeEvents().then(clearGrants()).then(grant(ACTOR, "user_to_operation", "user:delete"))
+                .then(db.sql("UPDATE arte_rbac_user SET status = '1', update_by = :audit WHERE user_name IN (:actor, :target)")
+                        .bind("audit", RUN).bind("actor", ACTOR).bind("target", TARGET).then()).block(DEADLINE);
+    }
+
+    @Test
+    void accountInvalidationEventCommitsWithTheWriteAndDuplicateConflictsRollBack() {
+        assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET)
+                        .then(Mono.error(new IllegalStateException("abort")))).block(DEADLINE));
+        assertEquals(List.of(), storedEvents().block(DEADLINE));
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+        var events = storedEvents().block(DEADLINE);
+        assertNotNull(events);
+        assertEquals(1, events.size());
+        var event = events.getFirst();
+        assertEquals(CommandScope.GLOBAL_RBAC, event.scope());
+        assertEquals(PublicEvent.CACHE_INVALIDATE, event.eventType());
+        assertEquals(Map.of("cacheName", "userCache", "operation", "CLEAR", "cacheScope", "GLOBAL_RBAC"), event.attributes());
+        var outbox = context.getBean(PublicOutboxStore.class);
+        transactions.required(() -> outbox.append(event)).block(DEADLINE);
+        assertEquals(List.of(event), storedEvents().block(DEADLINE));
+        var conflict = new PublicEvent(event.id(), event.scope(), event.eventType(), event.schemaVersion(),
+                event.version() + 1, event.occurredAt(), event.attributes());
+        assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                outbox.append(conflict).onErrorComplete()).block(DEADLINE));
+        assertEquals(List.of(event), storedEvents().block(DEADLINE));
+    }
+
+    @Test
+    void measuresBatchRefillAmplificationAgainstActualMySqlRows() {
+        String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(redisUrl != null, "Requires the isolated R3 Redis instance");
+        String host = URI.create(redisUrl).getHost();
+        assertTrue("127.0.0.1".equals(host) || "localhost".equals(host));
+        var redisConfig = new Config();
+        redisConfig.useSingleServer().setAddress(redisUrl).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var client = Redisson.create(redisConfig);
+        var config = new CacheConfig();
+        config.setKeyPrefix(RUN);
+        var cache = new RedissonReactiveCache<>(client, "mysql-refill", String.class, Long.class, config);
+        var suffixes = IntStream.range(0, 128).mapToObj(index -> "%03d".formatted(index)).toList();
+        var names = suffixes.stream().map(suffix -> RUN + "-" + suffix).toList();
+        var calls = new AtomicInteger();
+        var misses = new AtomicInteger();
+        java.util.function.Function<java.util.Collection<String>, Mono<Map<String, Long>>> loader = keys -> {
+            calls.incrementAndGet();
+            misses.addAndGet(keys.size());
+            return db.sql("SELECT id, user_name FROM arte_rbac_user WHERE user_name IN (:names)")
+                    .bind("names", keys).map((row, metadata) ->
+                            Map.entry(row.get("user_name", String.class), row.get("id", Long.class)))
+                    .all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
+        };
+        try {
+            Flux.fromIterable(suffixes).concatMap(suffix -> insert(RUN + "-" + suffix, suffix)).then().block(DEADLINE);
+            var initial = cache.multiGet(names, loader).block(DEADLINE);
+            assertEquals(names.size(), initial.size());
+            assertEquals(initial, cache.multiGet(names, loader).block(DEADLINE));
+            assertEquals(1, calls.get());
+
+            long start = System.nanoTime();
+            assertEquals(names.size(), cache.clear().block(DEADLINE));
+            assertEquals(initial, cache.multiGet(names, loader).block(DEADLINE));
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - start).toMillis();
+            assertEquals(2, calls.get());
+            assertEquals(2 * names.size(), misses.get());
+            assertEquals(initial, cache.multiGet(names, loader).block(DEADLINE));
+            assertEquals(2, calls.get());
+            System.out.printf("R3 MySQL + Redis clear/refill: coldKeys=%d, extraDbQueries=%d, elapsedMs=%d%n",
+                    names.size(), calls.get() - 1, elapsedMillis);
+        } finally {
+            try {
+                db.sql("DELETE FROM arte_rbac_user WHERE user_name IN (:names)")
+                        .bind("names", names).then().block(DEADLINE);
+                cache.clear().block(DEADLINE);
+            } finally {
+                client.shutdown();
+            }
+        }
+    }
+
+    private static Mono<List<PublicEvent>> storedEvents() {
+        var json = new PlatformJson();
+        return Flux.fromIterable(List.copyOf(EVENT_IDS))
+                .concatMap(id -> db.sql("SELECT event FROM arte_platform_outbox WHERE id = :id")
+                        .bind("id", id).mapValue(String.class).one().map(value -> json.read(value, PublicEvent.class)))
+                .collectList();
+    }
+
+    private static Mono<Void> purgeEvents() {
+        return Flux.fromIterable(List.copyOf(EVENT_IDS))
+                .concatMap(id -> db.sql("DELETE FROM arte_platform_outbox WHERE id = :id").bind("id", id).then())
+                .then(Mono.fromRunnable(EVENT_IDS::clear));
     }
 
     @Test
@@ -224,8 +337,10 @@ class R2dbcMySqlIT {
 
     @Test
     void validatesAuthorityAndLifecycleAndCommitsStatusAndAuditBeforeEmittingSuccess() {
+        clearGrants().block(DEADLINE);
         assertThrows(AccessDeniedException.class,
-                () -> accounts.deactivate(authentication(actorCreatedAt, "user:list"), TARGET).block(DEADLINE));
+                () -> accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+        grant(ACTOR, "user_to_operation", "user:delete").block(DEADLINE);
         assertThrows(AccessDeniedException.class,
                 () -> accounts.deactivate(authentication(actorCreatedAt.minusSeconds(1), "admin"), TARGET).block(DEADLINE));
         assertEquals("1", status().block(DEADLINE));
@@ -234,6 +349,21 @@ class R2dbcMySqlIT {
                         .then(auditActor()).doOnNext(name -> assertEquals(ACTOR, name)).thenReturn(updated))
                 .block(DEADLINE));
         assertFalse(accounts.deactivate(authentication(actorCreatedAt, "admin"), RUN + "-missing").block(DEADLINE));
+    }
+
+    @Test
+    void readsCurrentRoleGrantsAndRejectsStaleSessionAuthorityWhenTheRoleIsDisabled() {
+        clearGrants().then(db.sql("""
+                        INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
+                        VALUES (:role, :role, '1', :audit, :audit)
+                        """).bind("role", ROLE).bind("audit", RUN).then())
+                .then(grant(ACTOR, "user_to_role", ROLE))
+                .then(grant(ROLE, "role_to_operation", "admin"))
+                .block(DEADLINE);
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "user:list"), TARGET).block(DEADLINE));
+        db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+        assertThrows(AccessDeniedException.class, () ->
+                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
     }
 
     @Test
@@ -285,6 +415,19 @@ class R2dbcMySqlIT {
                 VALUES (:name, '1', :mobile, :email, 'unused', :audit, :audit)
                 """).bind("name", name).bind("mobile", RUN.substring(3) + suffix)
                 .bind("email", name + "@test.invalid").bind("audit", RUN).then();
+    }
+
+    private static Mono<Void> clearGrants() {
+        return db.sql("DELETE FROM arte_rbac_relation WHERE source IN (:actor, :role)")
+                .bind("actor", ACTOR).bind("role", ROLE).then()
+                .then(db.sql("DELETE FROM arte_rbac_role WHERE role_code = :role").bind("role", ROLE).then());
+    }
+
+    private static Mono<Void> grant(String source, String type, String target) {
+        return db.sql("""
+                INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
+                VALUES (:source, :type, :target, CURRENT_TIMESTAMP)
+                """).bind("source", source).bind("type", type).bind("target", target).then();
     }
 
     private static Authentication authentication(LocalDateTime createdAt, String authority) {

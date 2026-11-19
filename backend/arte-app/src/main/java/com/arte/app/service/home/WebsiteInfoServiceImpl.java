@@ -1,7 +1,6 @@
 package com.arte.app.service.home;
 
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.collection.ConcurrentHashSet;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
@@ -16,28 +15,30 @@ import com.arte.app.service.home.website.*;
 import com.arte.core.enums.HttpRequestTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.exception.BusinessException;
-import com.arte.core.utils.LogUtil;
+import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.utils.crypto.Sm3Util;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RBucket;
-import org.redisson.api.RedissonClient;
+import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.codec.ByteArrayCodec;
+import org.redisson.codec.TypedJsonJackson3Codec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import tools.jackson.core.type.TypeReference;
 
 import java.time.Duration;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 
 /**
  * <p>
@@ -51,6 +52,14 @@ import java.util.stream.Collectors;
 @Service
 public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, WebsiteInfoDto> implements WebsiteInfoService {
 
+    private static final Duration NEWS_TTL = Duration.ofHours(9);
+    private static final Duration SITE_REFRESH_DEADLINE = Duration.ofSeconds(15);
+    private static final int SITE_CONCURRENCY = 8;
+    private static final TypedJsonJackson3Codec SITE_GROUP_CODEC = new TypedJsonJackson3Codec(
+            new TypeReference<Set<WebsiteInfoDto>>() {}, SerializerFactory.buildJsonMapperWithoutTypeProperty());
+    private static final TypedJsonJackson3Codec NEWS_LIST_CODEC = new TypedJsonJackson3Codec(
+            new TypeReference<List<NewsVo>>() {}, SerializerFactory.buildJsonMapperWithoutTypeProperty());
+
     @Value("${http.proxy.host}")
     private String proxyHost;
 
@@ -61,138 +70,109 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
     private boolean loadWhenStart;
 
     @Resource
-    private RedissonClient redissonClient;
+    private RedissonReactiveClient redis;
 
     @Resource
     private ApplicationContext applicationContext;
 
-    private final WeakHashMap<String, byte[]> logoMap = new WeakHashMap<>();
+    private final Map<String, byte[]> logoMap = Collections.synchronizedMap(new WeakHashMap<>());
 
     private final AtomicReference<byte[]> defaultLogoReference = new AtomicReference<>();
 
     private final Map<WebsiteResolveTypeEnum, NewsListParser> parserMap = new HashMap<>();
+    private Disposable startupRefresh;
 
     @Override
-    public List<WebsiteInfoDto> listByType(WebsiteInfoDto param) {
-        RBucket<Set<WebsiteInfoDto>> bucket = redissonClient.getBucket(getWebsiteTypeKey(param.getType()));
-        List<WebsiteInfoDto> result = new ArrayList<>();
-        if (bucket.isExists()) {
-            bucket.get().forEach(websiteInfo -> {
-                RBucket<List<NewsVo>> newsListBucket = redissonClient.getBucket(getNewsListKey(websiteInfo));
-                if (newsListBucket.isExists()) {
-                    websiteInfo.setNewsList(newsListBucket.get());
-                    result.add(websiteInfo);
-                }
-            });
-        }
-        result.sort(Comparator.comparing(WebsiteInfoPo::getWebsiteOrder));
-        return result;
+    public Mono<List<WebsiteInfoDto>> listByType(WebsiteInfoDto param) {
+        String type = param.getType();
+        return Mono.defer(() -> redis.<Set<WebsiteInfoDto>>getBucket(getWebsiteTypeKey(type), SITE_GROUP_CODEC).get())
+                .flatMapMany(Flux::fromIterable)
+                .flatMap(site -> redis.<List<NewsVo>>getBucket(getNewsListKey(site), NEWS_LIST_CODEC).get().map(news -> {
+                    site.setNewsList(news);
+                    return site;
+                }), SITE_CONCURRENCY)
+                .collectSortedList(Comparator.comparing(WebsiteInfoPo::getWebsiteOrder));
     }
 
     @Scheduled(cron = "0 0 0/8 * * ?")
-    public void load() {
-        CompletableFuture.runAsync(() -> {
-            LogUtil.setIdIfNull();
-            this.refreshNews();
-        });
+    public Mono<Void> load() {
+        return refreshNews().then();
     }
 
     @Override
-    public Boolean refreshNews() {
-        Duration duration = Duration.of(9, ChronoUnit.HOURS);
-        QueryWrapper<WebsiteInfoDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(WebsiteInfoPo.COL_STATUS, StatusEnum.DOING);
-        List<WebsiteInfoDto> websiteInfos = baseMapper.selectList(queryWrapper);
-        // 新闻类型分组
-        Map<String, Set<WebsiteInfoDto>> newsTabMap = new ConcurrentHashMap<>();
-        // 已加载的新闻网站 ID
-        Set<Integer> websiteIdsOfNoNews = new ConcurrentHashSet<>();
-        logoMap.clear();
+    public Mono<Boolean> refreshNews() {
+        return Mono.fromCallable(() -> {
+                    var query = new QueryWrapper<WebsiteInfoDto>().eq(WebsiteInfoPo.COL_STATUS, StatusEnum.DOING);
+                    logoMap.clear();
+                    return baseMapper.selectList(query);
+                }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(sites -> Flux.fromIterable(sites)
+                        .flatMap(this::refreshSite, SITE_CONCURRENCY)
+                        .take(SITE_REFRESH_DEADLINE)
+                        .collectMultimap(WebsiteInfoDto::getType)
+                        .flatMap(groups -> Flux.fromIterable(groups.entrySet())
+                                .concatMap(group -> redis.<Set<WebsiteInfoDto>>getBucket(getWebsiteTypeKey(group.getKey()), SITE_GROUP_CODEC)
+                                        .set(new HashSet<>(group.getValue()), NEWS_TTL), 1)
+                                .then(Mono.fromSupplier(() -> {
+                                    int loaded = groups.values().stream().mapToInt(Collection::size).sum();
+                                    log.info("新闻加载完成，分组数 {}，成功网站数 {}/{}", groups.size(), loaded, sites.size());
+                                    return true;
+                                }))));
+    }
 
-        List<CompletableFuture<Void>> futures = new ArrayList<>();
-        websiteInfos.forEach(websiteInfo -> {
-            CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
-                initialLogoImg(websiteInfo);
-                NewsListParser parser = getParser(websiteInfo.getResolveType());
-                List<NewsVo> newsList = parser.parseNews(websiteInfo);
-                if (CollUtil.isNotEmpty(newsList)) {
-                    String websiteKey = getNewsListKey(websiteInfo);
-                    newsTabMap.computeIfAbsent(websiteInfo.getType(), a -> new HashSet<>()).add(websiteInfo);
-                    RBucket<List<NewsVo>> bucket = redissonClient.getBucket(websiteKey);
-                    bucket.set(newsList, duration);
-                } else {
-                    websiteIdsOfNoNews.add(websiteInfo.getId());
-                }
-            });
-            futures.add(future);
-        });
-        // 等待所有任务完成或超时 15 秒
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                .orTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .exceptionally(ex -> {
-                    log.warn("部分网站新闻加载超时", ex);
-                    return null;
-                }).join();
-
-        newsTabMap.forEach((key, value) -> {
-            RBucket<Set<WebsiteInfoDto>> bucket = redissonClient.getBucket(getWebsiteTypeKey(key));
-            bucket.set(value, duration);
-        });
-        log.info("本次加载新闻版本【{}】个，加载新闻网站【{}】个，未加载的网站 ID 为 ({})", newsTabMap.size(), websiteInfos.size() - websiteIdsOfNoNews.size(),
-                websiteIdsOfNoNews.stream().sorted(Comparator.naturalOrder()).map(String::valueOf).collect(Collectors.joining(",")));
-        return Boolean.TRUE;
+    private Mono<WebsiteInfoDto> refreshSite(WebsiteInfoDto site) {
+        return initialLogoImg(site).then(Mono.fromCallable(() -> getParser(site.getResolveType()).parseNews(site))
+                        .subscribeOn(Schedulers.boundedElastic()))
+                .filter(CollUtil::isNotEmpty)
+                .flatMap(news -> redis.<List<NewsVo>>getBucket(getNewsListKey(site), NEWS_LIST_CODEC)
+                        .set(news, NEWS_TTL).thenReturn(site))
+                .onErrorResume(failure -> {
+                    log.warn("网站新闻刷新失败，id={}, type={}", site.getId(), failure.getClass().getSimpleName());
+                    return Mono.empty();
+                });
     }
 
     @Override
-    public byte[] getLogoImg(WebsiteInfoDto param) {
-        String logoUrl = param.getLogoUrl();
-        String logoKey = Sm3Util.digest(logoUrl);
-        if (logoMap.containsKey(logoKey)) {
-            return logoMap.get(logoKey);
-        }
-        RBucket<byte[]> bucket = redissonClient.getBucket(getWebsiteLogoKey(logoKey), ByteArrayCodec.INSTANCE);
-        if (bucket.isExists()) {
-            return bucket.get();
-        }
-        QueryWrapper<WebsiteInfoDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(WebsiteInfoPo.COL_ID, param.getId());
-        WebsiteInfoDto websiteInfo = getOne(queryWrapper);
-        if (websiteInfo == null) {
-            return new byte[0];
-        }
-        if (initialLogoImg(websiteInfo)) {
-            return logoMap.get(logoKey);
-        } else {
-            param.setLogoUrl("");
-            return defaultLogoReference.get();
-        }
+    public Mono<byte[]> getLogoImg(WebsiteInfoDto param) {
+        String logoKey = Sm3Util.digest(param.getLogoUrl());
+        return cachedLogo(logoKey).switchIfEmpty(Mono.defer(() ->
+                Mono.fromCallable(() -> getById(param.getId())).subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(site -> {
+                            param.setLogoUrl(site.getLogoUrl());
+                            return initialLogoImg(site).switchIfEmpty(Mono.fromSupplier(() -> {
+                                param.setLogoUrl("");
+                                return defaultLogoReference.get();
+                            }));
+                        })));
     }
 
-    private boolean initialLogoImg(WebsiteInfoDto websiteInfo) {
-        String logoUrl = websiteInfo.getLogoUrl();
-        String logoKey = Sm3Util.digest(logoUrl);
-        if (logoMap.containsKey(logoKey)) {
-            return true;
-        }
+    private Mono<byte[]> cachedLogo(String logoKey) {
+        return Mono.defer(() -> Mono.justOrEmpty(logoMap.get(logoKey))
+                .switchIfEmpty(Mono.defer(() ->
+                        redis.<byte[]>getBucket(getWebsiteLogoKey(logoKey), ByteArrayCodec.INSTANCE).get())));
+    }
 
-        HttpRequest httpRequest = NewsListFetcher.buildHttpRequest(HttpRequestTypeEnum.GET, logoUrl, websiteInfo.getLogoRequestHeaders(), StrUtil.EMPTY, websiteInfo.getProxy(), proxyHost, proxyPort, 10000);
-        byte[] imageBytes;
-        try (HttpResponse response = httpRequest.execute()) {
-            if (response.isOk()) {
-                imageBytes = response.bodyBytes();
-                logoMap.put(logoKey, imageBytes);
-                RBucket<byte[]> bucket = redissonClient.getBucket(getWebsiteLogoKey(logoKey), ByteArrayCodec.INSTANCE);
-                bucket.set(imageBytes);
-                return true;
-            } else {
-                log.info("ID 【{}】获取网站 logo 失败，状态码【{}】，加载默认 logo", websiteInfo.getId(), response.getStatus());
-                // 加载 static/WebsiteLogo.png 到 defaultLogoReference
-                loadDefaultLogo();
-            }
-        } catch (Exception e) {
-            log.error("ID 【{}】获取网站 logo 失败", websiteInfo.getId(), e);
+    private Mono<byte[]> initialLogoImg(WebsiteInfoDto site) {
+        return Mono.defer(() -> {
+            String logoKey = Sm3Util.digest(site.getLogoUrl());
+            return cachedLogo(logoKey).switchIfEmpty(Mono.defer(() ->
+                    Mono.fromCallable(() -> fetchLogo(site)).subscribeOn(Schedulers.boundedElastic())
+                            .flatMap(image -> redis.<byte[]>getBucket(getWebsiteLogoKey(logoKey), ByteArrayCodec.INSTANCE)
+                                    .set(image).thenReturn(image).doOnNext(saved -> logoMap.put(logoKey, saved)))));
+        });
+    }
+
+    private byte[] fetchLogo(WebsiteInfoDto site) {
+        HttpRequest request = NewsListFetcher.buildHttpRequest(HttpRequestTypeEnum.GET, site.getLogoUrl(),
+                site.getLogoRequestHeaders(), StrUtil.EMPTY, site.getProxy(), proxyHost, proxyPort, 10000);
+        try (HttpResponse response = request.execute()) {
+            if (response.isOk()) return response.bodyBytes();
+            log.info("网站 logo 获取失败，id={}, status={}", site.getId(), response.getStatus());
+        } catch (Exception failure) {
+            log.warn("网站 logo 获取失败，id={}, type={}", site.getId(), failure.getClass().getSimpleName());
         }
-        return false;
+        loadDefaultLogo();
+        return null;
     }
 
     @PostConstruct
@@ -202,8 +182,14 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
         parserMap.put(WebsiteResolveTypeEnum.STRING, applicationContext.getBean(NewsListStringParser.class));
         parserMap.put(WebsiteResolveTypeEnum.ESCAPE_STR, applicationContext.getBean(NewsListEscapeStrParser.class));
         if (loadWhenStart) {
-            load();
+            startupRefresh = load().subscribe(ignored -> {}, failure ->
+                    log.warn("启动时新闻加载失败，type={}", failure.getClass().getSimpleName()));
         }
+    }
+
+    @PreDestroy
+    private void cancelStartupRefresh() {
+        if (startupRefresh != null) startupRefresh.dispose();
     }
 
     private NewsListParser getParser(WebsiteResolveTypeEnum resolveType) {

@@ -1,5 +1,7 @@
 package com.arte.app.web.controller.rbac;
 
+import reactor.core.publisher.Mono;
+
 import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.collection.CollUtil;
@@ -71,8 +73,9 @@ public class RoleController {
 
     @PostMapping("/getRoleByCode")
     @PreAuthorize("@pcs.check('role:list')")
-    public ResultContext<RoleDto> getRoleByCode(@RequestBody RoleParam param) {
-        return ResultContext.wrap(param, roleService::getRole);
+    public Mono<ResultContext<RoleDto>> getRoleByCode(@RequestBody RoleParam param) {
+        return roleService.getDisplayByCode(param).map(ResultContext::success)
+                .defaultIfEmpty(ResultContext.success());
     }
 
     @PostMapping("/listRole")

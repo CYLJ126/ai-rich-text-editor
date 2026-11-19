@@ -74,7 +74,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                                         WorkspaceWriteGuard guards, WorkspaceStore workspaces, PolicyStore policies, AuthorizationService authorization,
                                         ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
                                         ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,
-                                        IdentityProvider identity, CommandReceiptStore receipts, PublicOutboxStore outbox,
+                                        IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                         AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.mapper = mapper;
         this.json = json;

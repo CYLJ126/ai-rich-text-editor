@@ -147,7 +147,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
                                     ObjectProvider<WorkspaceStore> workspaces, NewAiProperties infrastructure,
                                     @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
-                                    PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
+                                    JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService, Environment environment,
                                     @Qualifier("appDataSource") javax.sql.DataSource source) {
         for (String key : List.of("identity", "persistence", "workspace")) {

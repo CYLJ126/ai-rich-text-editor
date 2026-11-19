@@ -7,7 +7,7 @@ import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.JdbcOutboxStore;
 
 import java.time.Clock;
 import java.util.HashMap;
@@ -22,12 +22,12 @@ import java.util.Objects;
  */
 public final class WorkspaceMutationEffects {
 
-    private final PublicOutboxStore outbox;
+    private final JdbcOutboxStore outbox;
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
 
-    public WorkspaceMutationEffects(PublicOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+    public WorkspaceMutationEffects(JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.outbox = Objects.requireNonNull(outbox);
         this.audit = Objects.requireNonNull(audit);
         this.ids = Objects.requireNonNull(ids);
