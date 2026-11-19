@@ -15,6 +15,7 @@ import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
 import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.article.spi.ArticleDeliveryPolicy;
+import com.arte.article.spi.ArticleReadSessionExchange.SessionToken;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
@@ -132,15 +133,6 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
      * @param workspacePolicyVersion 本次预览使用的空间政策版本
      */
     public record Preview(List<DeliveredArticle> items, long tenantPolicyVersion, long workspacePolicyVersion) {
-    }
-
-    /**
-     * 验证分享密钥后签发的阅读会话。
-     *
-     * @param value 当前版本对应的业务数据
-     * @param age 会话可用时长
-     */
-    public record SessionToken(String value, Duration age) {
     }
 
     @Override
@@ -902,17 +894,17 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         return fields;
     }
 
-    private static String randomSecret() {
+    public static String randomSecret() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private static boolean validSecret(String value) {
+    public static boolean validSecret(String value) {
         return value != null && value.matches("[A-Za-z0-9_-]{43}");
     }
 
-    private static String digest(String value) {
+    public static String digest(String value) {
         return ArticleAnchors.digest(value.getBytes(StandardCharsets.US_ASCII));
     }
 }

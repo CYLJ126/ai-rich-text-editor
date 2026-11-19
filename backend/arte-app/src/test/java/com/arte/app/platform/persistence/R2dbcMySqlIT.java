@@ -17,6 +17,7 @@ import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
@@ -40,6 +41,10 @@ import com.arte.app.service.rbac.MenuServiceImpl;
 import com.arte.app.service.rbac.RbacCaches;
 import com.arte.app.service.rbac.RoleServiceImpl;
 import com.arte.app.service.rbac.UserServiceImpl;
+import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.cache.CacheConfig;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.redis.RedissonCacheManager;
@@ -54,6 +59,7 @@ import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
@@ -107,6 +113,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Currency;
 import java.util.Map;
@@ -393,6 +400,161 @@ class R2dbcMySqlIT {
     private static PublicEvent deliveryEvent(String id) {
         return new PublicEvent(id, new CommandScope(null, null), "test:delivery", 1, 0,
                 Instant.parse("2026-11-19T00:00:00Z"), Map.of());
+    }
+
+    @Test
+    void articleShareSessionUsesCurrentPolicyAndMembershipGenerationsAndCommitsOnlyTokenDigest() {
+        var scope = new Scope(RUN + "-link-tenant", RUN + "-link-space");
+        String delivery = RUN + "-link";
+        String article = RUN + "-doc";
+        String folder = RUN + "-folder";
+        String collection = RUN + "-collection";
+        String secret = ArticleDeliveryService.randomSecret();
+        var sessions = new R2dbcArticleReadSessionExchange(db, transactions);
+        Instant expires = Instant.now().truncatedTo(ChronoUnit.MICROS).plusSeconds(120);
+        try {
+            db.sql("""
+                            INSERT INTO arte_platform_tenant
+                                (id, name, type, state, created_by, version, auth_epoch, created_at, updated_at)
+                            VALUES (:tenant, 'fixture', 1, 0, 'fixture', 0, 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("tenant", scope.tenantId()).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace
+                                (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
+                            VALUES (:tenant, :workspace, 'fixture', '', 0, 'fixture', 0, 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                            """).bind("rules", new PlatformJson().write(
+                            new Rule(1, false, false, new LinkRules(Duration.ofHours(2), false, false), Set.of()))).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_document
+                                (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                                 created_by, updated_by, created_at, updated_at)
+                            VALUES (:article, :tenant, :workspace, 'ACTIVE', 'fixture', '', 1, 0,
+                                    'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_revision
+                                (tenant_id, workspace_id, article_id, revision_no, document_schema, digest_version,
+                                 converter_version, canonical_json, content_digest, metadata_snapshot, origin_kind, created_by, created_at)
+                            VALUES (:tenant, :workspace, :article, 1, 'fixture', 'fixture', 'fixture',
+                                    '{}', :digest, '{}', 'CREATE', 'fixture', UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("digest", "a".repeat(64)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_folder
+                                (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
+                            VALUES (:folder, :tenant, :workspace, 'fixture', 1, 'ACTIVE', 0,
+                                    'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("folder", folder).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
+                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("folder", folder).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_folder_membership (tenant_id, workspace_id, article_id, generation)
+                            VALUES (:tenant, :workspace, :article, 1)
+                            """).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery
+                                (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode, mode_epoch, version,
+                                 content_generation, credential_generation, secret_digest, expires_at, label, owner_id, updated_at)
+                            VALUES (:id, :tenant, :workspace, 'article-folder', :folder, 'LINK', 'ACTIVE', 'FIXED', 0, 0,
+                                    1, 2, :digest, :expires, '', 'fixture', UTC_TIMESTAMP(6))
+                            """).bind("id", delivery).bind("folder", folder).bind("digest", ArticleDeliveryService.digest(secret))
+                            .bind("expires", expires).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item
+                                (tenant_id, workspace_id, delivery_id, content_generation, article_id, revision_no,
+                                 position_no, relation_generation, revoked)
+                            VALUES (:tenant, :workspace, :id, 1, :article, 1, 0, 1, FALSE)
+                            """).bind("id", delivery).bind("article", article).then()).block(DEADLINE);
+
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, ArticleDeliveryService.randomSecret()).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
+            var session = sessions.exchange(delivery, secret).block(DEADLINE);
+            assertNotNull(session);
+            assertTrue(session.age().isPositive() && session.age().compareTo(Duration.ofSeconds(120)) <= 0);
+            assertEquals(1L, countOrganizationRows("arte_article_link_session", "token_digest", ArticleDeliveryService.digest(session.value())));
+            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+            assertEquals(2L, jdbc.queryForObject("SELECT credential_generation FROM arte_article_link_session WHERE delivery_id = ?",
+                    Long.class, delivery));
+            assertEquals(expires, jdbc.queryForObject("SELECT expires_at FROM arte_article_link_session WHERE delivery_id = ?",
+                    (row, index) -> row.getTimestamp(1).toInstant(), delivery));
+
+            scopeSql(scope, """
+                    UPDATE arte_article_folder_membership SET generation = 2
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                    """).bind("article", article).then().block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            scopeSql(scope, """
+                    INSERT INTO arte_article_collection (id, tenant_id, workspace_id, name, description, state,
+                        version, membership_version, created_by, updated_at)
+                    VALUES (:collection, :tenant, :workspace, 'fixture', '', 'ACTIVE', 0, 0, 'fixture', UTC_TIMESTAMP(6))
+                    """).bind("collection", collection).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_collection_item (tenant_id, workspace_id, collection_id, article_id,
+                                relation_generation, active_slot, sort_rank, added_by, added_at)
+                            VALUES (:tenant, :workspace, :collection, :article, 3, 1, 1, 'fixture', UTC_TIMESTAMP(6))
+                            """).bind("collection", collection).bind("article", article).then())
+                    .then(db.sql("UPDATE arte_article_delivery SET source_kind = 'collection', source_id = :source WHERE id = :id")
+                            .bind("source", collection).bind("id", delivery).then())
+                    .then(scopeSql(scope, """
+                            UPDATE arte_article_delivery_item SET relation_generation = 3
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND delivery_id = :id
+                            """).bind("id", delivery).then()).block(DEADLINE);
+            assertNotNull(sessions.exchange(delivery, secret).block(DEADLINE));
+            scopeSql(scope, """
+                    UPDATE arte_article_collection_item SET active_slot = NULL
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND collection_id = :collection
+                    """).bind("collection", collection).then().block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+
+            db.sql("UPDATE arte_article_delivery SET source_kind = 'article', source_id = :source WHERE id = :id")
+                    .bind("source", article).bind("id", delivery).then().then(scopeSql(scope, """
+                    UPDATE arte_article_delivery_item SET relation_generation = NULL
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND delivery_id = :id
+                    """).bind("id", delivery).then()).block(DEADLINE);
+            assertNotNull(sessions.exchange(delivery, secret).block(DEADLINE));
+            scopeSql(scope, """
+                    DELETE FROM arte_article_delivery_policy
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND policy_kind = 'WORKSPACE'
+                    """).then().block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            scopeSql(scope, """
+                    INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                    VALUES ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                    """).bind("rules", new PlatformJson().write(
+                    new Rule(1, false, false, new LinkRules(Duration.ofHours(2), false, false), Set.of()))).then()
+                    .then(db.sql("UPDATE arte_article_document SET access_restriction_mode = 'DENY_LIST' WHERE id = :article")
+                            .bind("article", article).then()).block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+
+            db.sql("UPDATE arte_article_document SET access_restriction_mode = 'UNRESTRICTED' WHERE id = :article")
+                    .bind("article", article).then()
+                    .then(db.sql("UPDATE arte_article_delivery SET state = 'REVOKED' WHERE id = :id")
+                            .bind("id", delivery).then()).block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            db.sql("UPDATE arte_article_delivery SET state = 'ACTIVE', expires_at = :expired WHERE id = :id")
+                    .bind("id", delivery).bind("expired", expires.minusSeconds(180)).then().block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            assertEquals(3L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
+        } finally {
+            db.sql("DELETE FROM arte_article_link_session WHERE delivery_id = :id").bind("id", delivery).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_location",
+                            "arte_article_folder_membership", "arte_article_collection_item", "arte_article_collection",
+                            "arte_article_revision", "arte_article_document", "arte_article_folder",
+                            "arte_article_delivery_policy", "arte_platform_workspace"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                    .bind("tenant", scope.tenantId()).then(), 1))
+                    .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .block(DEADLINE);
+        }
+    }
+
+    private static DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {
+        return db.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
     }
 
     @Test

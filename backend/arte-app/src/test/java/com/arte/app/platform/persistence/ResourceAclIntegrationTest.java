@@ -17,6 +17,7 @@ import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticlePrivateObjectStore;
+import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;
 import com.arte.core.api.access.AuthorizationService;
@@ -81,6 +82,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -877,6 +879,8 @@ class ResourceAclIntegrationTest {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+        context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
+                () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
         context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
         context.registerBean(DefaultResourceAccessService.class, services::resources);
         context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
@@ -1125,7 +1129,7 @@ class ResourceAclIntegrationTest {
         Delivery published = fixture.deliveries().create(alice, meta("asset-publish"), source, DeliveryKind.PUBLICATION,
                 DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
         String assetUrl = "/arte/article-public/publications/" + published.id() + "/attachments/1/" + id + "/" + attachment;
-        var mvc = MockMvcBuilders.standaloneSetup(new ArticlePublicController(fixture.deliveries())).build();
+        var mvc = MockMvcBuilders.standaloneSetup(publicArticles(fixture.deliveries())).build();
         mvc.perform(get(assetUrl).contextPath("/arte").header("Range", "bytes=0-7"))
                 .andExpect(status().isPartialContent())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "private, no-store"))
@@ -1292,7 +1296,7 @@ class ResourceAclIntegrationTest {
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
                 "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
-                            context.getBean(ArticleCapabilitiesController.class), new ArticlePublicController(fixture.deliveries()))
+                            context.getBean(ArticleCapabilitiesController.class), publicArticles(fixture.deliveries()))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC3"));
@@ -1340,9 +1344,9 @@ class ResourceAclIntegrationTest {
                     now.get().plus(Duration.ofMinutes(2)), "", List.of(new ItemSelection(id, 1, null)));
             String path = "/arte/article-public/links/" + linked.receipt().value().id();
             mvc.perform(get(path + "/content").contextPath("/arte")).andExpect(status().isNotFound());
-            var session = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"secret\":\"" + linked.secret() + "\"}"))
-                    .andExpect(status().isNoContent()).andReturn().getResponse();
+            var sessionRequest = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
+            var session = mvc.perform(asyncDispatch(sessionRequest)).andExpect(status().isNoContent()).andReturn().getResponse();
             String cookie = session.getHeader("Set-Cookie");
             assertNotNull(cookie);
             assertTrue(cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict")
@@ -1353,9 +1357,15 @@ class ResourceAclIntegrationTest {
             now.set(now.get().plus(Duration.ofMinutes(3)));
             mvc.perform(get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token)))
                     .andExpect(status().isNotFound());
-            mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andExpect(status().isNotFound());
+            var expired = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
+            mvc.perform(asyncDispatch(expired)).andExpect(status().isNotFound());
         }
+    }
+
+    private static ArticlePublicController publicArticles(ArticleDeliveryService deliveries) {
+        return new ArticlePublicController(deliveries, (id, secret) -> reactor.core.publisher.Mono.fromCallable(
+                () -> deliveries.exchange(id, secret)));
     }
 
     @Test

@@ -1,9 +1,9 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleDeliveryService;
-import com.arte.article.application.ArticleDeliveryService.SessionToken;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.core.annotations.AnonymousAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.util.HashMap;
@@ -32,11 +33,13 @@ public class ArticlePublicController {
     static final String PREFIX = "/article-public";
     private static final String COOKIE = "arte_article_read";
     private final ArticleDeliveryService deliveries;
+    private final ArticleReadSessionExchange sessions;
     private final Map<String, Integer> attempts = new HashMap<>();
     private long minute;
 
-    public ArticlePublicController(ArticleDeliveryService deliveries) {
+    public ArticlePublicController(ArticleDeliveryService deliveries, ArticleReadSessionExchange sessions) {
         this.deliveries = deliveries;
+        this.sessions = sessions;
     }
 
     /**
@@ -52,18 +55,17 @@ public class ArticlePublicController {
      */
     @AnonymousAccess
     @PostMapping("/links/{id}/session")
-    public ResponseEntity<?> exchange(@PathVariable String id, @RequestBody Secret secret, HttpServletRequest request) {
+    public Mono<ResponseEntity<?>> exchange(@PathVariable String id, @RequestBody Secret secret, HttpServletRequest request) {
         if (!attempt(request.getRemoteAddr())) {
-            return ResponseEntity.status(429).headers(ArticleBinaryResponse.privateHeaders()).build();
+            return Mono.just(ResponseEntity.status(429).headers(ArticleBinaryResponse.privateHeaders()).build());
         }
-        try {
-            SessionToken token = deliveries.exchange(id, secret.secret());
+        String path = request.getContextPath() + PREFIX + "/links/" + id + "/";
+        return sessions.exchange(id, secret.secret()).<ResponseEntity<?>>map(token -> {
             ResponseCookie cookie = ResponseCookie.from(COOKIE, token.value()).httpOnly(true).secure(true).sameSite("Strict")
-                    .maxAge(token.age()).path(request.getContextPath() + PREFIX + "/links/" + id + "/").build();
+                    .maxAge(token.age()).path(path).build();
             return ResponseEntity.noContent().headers(ArticleBinaryResponse.privateHeaders()).header(HttpHeaders.SET_COOKIE, cookie.toString()).build();
-        } catch (ArticleFailure | IllegalArgumentException exception) {
-            return unavailable();
-        }
+        }).onErrorResume(failure -> failure instanceof ArticleFailure || failure instanceof IllegalArgumentException,
+                failure -> Mono.just(unavailable()));
     }
 
     /**

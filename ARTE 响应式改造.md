@@ -1216,6 +1216,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - AI 执行状态批量读取在同一 R2DBC 只读快照内查询 Invocation、Attempt 和 Reservation；状态查询和发布模型凭据解析使用该读取端口。
   `arte_verify` 验证了与现有快照解码一致、最多 20 个 ID、归属隔离、待核对的预算状态，以及预留关联不匹配时拒绝读取。
   定向 verify 通过 135 例，包含执行组装、HTTP/SSE、隔离 Redis 和真实 MySQL。执行与预算的写入仍待迁移。
+- 匿名文章阅读会话签发使用一个 R2DBC 事务。事务锁定分享记录，核验密钥、当前策略和内容代次，提交后响应 Cookie。定向 verify
+  通过 25 例，`arte_verify` 验证单篇、目录和集合的签发，目录／集合成员失效、限制文章、撤销、到期和任一层策略缺失均拒绝，
+  以及只保存令牌摘要并沿用凭据代次。工作区、文章协作和 AI 同时开启的 Spring Boot 装配探针返回 HTTP 2xx。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis
@@ -1234,6 +1237,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
   上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
   随对应事务链迁移后复验。
+- 剩余写入的主要入口为 `DefaultWorkspaceServices` 的空间治理和成员命令、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`
+  的文章业务写入，以及 `MybatisExecutionPersistence` 的派发、终态、预算预留和结算。上述入口仍需原事务管理器，D5/D6 待验收。
 
 ### R5：ES 9 响应式检索和投影
 
