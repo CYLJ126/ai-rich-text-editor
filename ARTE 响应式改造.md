@@ -1255,10 +1255,13 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   2 项 `arte_verify` 用例通过，覆盖二次扫描、外层回滚、原 JDBC 查询读取终态及分类领取回归。其余入队和执行终态随对应业务链迁移。
 - 已持久化且结果已知的工具终态由 R2DBC 恢复。事务复核领取、过期 Attempt、结果归属及原始字节摘要，原子更新旧 Attempt 的令牌、
   Invocation、终态证据、事件与 Outbox，无需重新调用工具。55 项定向回归及 2 项 `arte_verify` 用例通过，覆盖旧租约、伪造摘要、外层回滚、
-  原账本读取兼容及排队超时回归。工具结果为 UNKNOWN 时，原终态与待核对工作项仍随同一 JDBC 事务提交。
+  原账本读取兼容及排队超时回归。
 - 派发后租约过期时，未发送的工具或模型及可能已发送的模型使用 R2DBC 写入原 Attempt 的恢复终态。保留发送事实、预算预留及必要的
   会话占用，按原取消标记区分 CANCELLED、INTERRUPTED 和 UNKNOWN。58 项定向回归和 3 项 `arte_verify` 用例通过，覆盖上述三态、
-  缺失会话资格时保留占用、原令牌隔离、回滚及预留保持。可能已发送的工具仍使用既有终态和核对工作项事务。
+  缺失会话资格时保留占用、原令牌隔离、回滚及预留保持。
+- 已存工具结果恢复及过期恢复的工具 UNKNOWN 终态使用 R2DBC。在同一事务复核原结果或其缺失，按固定工具版本及审批登记一次核对工作项，
+  采用原 Attempt 时间确定核对窗口。47 项定向回归通过，最终代码在 `arte_verify` 串行复验 5 项通过，覆盖结果存在时拒绝无结果恢复、
+  UNKNOWN 与核对工作项原子提交、回滚不产生核对工作项及原恢复状态回归。
 - 本人账户的待核对分页和历史回执使用 R2DBC 只读快照。按结构化状态筛选，保留原分页次序和最早待核对时间。29 项定向回归及
   `arte_verify` 的核对查询用例通过，覆盖分页总数、跨归属拒绝、最早待核对时间和 JDBC 确认后读取同一回执。
 - 人工账单确认、代办查询及代办回执在实际 R2DBC 事务内锁定并复核账号、两级成员、账户 ACL 和提交权限。首次确认原子保存费用、
@@ -1353,8 +1356,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类入队、模型派发准备、派发后终态与 UNKNOWN 恢复、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
+- 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，能找到 MyBatis、Druid 以及 MySQL JDBC 驱动，`DataSourceConfig` 仍装配
+  `appDataSource` 和 `JdbcTransactionManager`。移除物理池与事务桥须等剩余调用方切换，并对无 JDBC 的业务产物重新执行 5.8.1。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
   此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。

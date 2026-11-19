@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.Invocation;
@@ -14,6 +13,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -33,7 +33,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 在原 Attempt 上原子恢复已保存且结果已知的工具调用终态。
+ * 在原 Attempt 上原子恢复已保存的工具调用终态及所需核对工作项。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 18:48 ✾
@@ -47,26 +47,21 @@ public final class R2dbcToolRecovery implements ToolRecoveryStore {
     private final R2dbcBudgetSettlementService executions;
     private final R2dbcExecutionOutboxStore outbox;
     private final ExecutionRecordCodec codec;
-    private final MybatisExecutionPersistence legacy;
+    private final ObjectProvider<R2dbcToolOutcomeRegistration> reviews;
 
     public R2dbcToolRecovery(DatabaseClient database, PublicTransactionRunner transactions, R2dbcBudgetSettlementService executions,
-                             R2dbcExecutionOutboxStore outbox, ExecutionRecordCodec codec, MybatisExecutionPersistence legacy) {
+                             R2dbcExecutionOutboxStore outbox, ExecutionRecordCodec codec,
+                             ObjectProvider<R2dbcToolOutcomeRegistration> reviews) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;
         this.outbox = outbox;
         this.codec = codec;
-        this.legacy = legacy;
+        this.reviews = reviews;
     }
 
     @Override
     public Mono<StoreOutcome<Invocation>> completeStoredToolResult(CompleteStored command) {
-        if (command.terminal().state() == Invocation.State.UNKNOWN) {
-            // UNKNOWN 同时产生原工具结果核对工作项，二者沿用同一个事务。
-            return transactions.isTransactionActive().flatMap(active -> active
-                    ? Mono.error(new IllegalStateException("UNKNOWN tool recovery requires its own transaction boundary"))
-                    : legacy.completeStoredToolResult(command));
-        }
         var expected = command.invocation();
         return transactions.required(() -> executions.lockInvocation(expected.owner(), expected.invocationId())
                         .flatMap(fact -> recover(command, fact)))
@@ -121,7 +116,11 @@ public final class R2dbcToolRecovery implements ToolRecoveryStore {
                     require(result instanceof InvocationResult.Tool && fact.invocation().request().input() instanceof ToolInvocation, INVALID_STATE);
                     var value = ((InvocationResult.Tool) result).value();
                     var input = (ToolInvocation) fact.invocation().request().input();
-                    var outcome = terminal.state() == Invocation.State.SUCCEEDED ? ToolResult.Outcome.SUCCEEDED : ToolResult.Outcome.FAILED;
+                    var outcome = switch (terminal.state()) {
+                        case SUCCEEDED -> ToolResult.Outcome.SUCCEEDED;
+                        case UNKNOWN -> ToolResult.Outcome.UNKNOWN;
+                        default -> ToolResult.Outcome.FAILED;
+                    };
                     require(value.callId().equals(input.callId()) && Objects.equals(value.error(), terminal.error())
                             && value.outcome() == outcome && ref.partial() == (outcome != ToolResult.Outcome.SUCCEEDED), INVALID_STATE);
                 }).then();
@@ -140,6 +139,7 @@ public final class R2dbcToolRecovery implements ToolRecoveryStore {
                 attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), terminal.error(), attempt.createdAt(), now);
         return executions.saveAttempt(recovered).then(executions.saveInvocation(completed, fence))
                 .then(outbox.updateQueue(fact.executionId(), true))
+                .then(R2dbcToolOutcomeRegistration.registerIfUnknownTool(reviews, completed, recovered))
                 .then(executions.appendEvent(command.invocation().owner(), fact, attempt.attemptId(), terminal, "terminal", Mono.just(now)))
                 .then(writeOne(database.sql("""
                         INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count, result_snapshot, evidence_ref)

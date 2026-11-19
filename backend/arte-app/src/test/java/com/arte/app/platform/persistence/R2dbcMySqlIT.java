@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
+import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
@@ -67,6 +68,7 @@ import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
+import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
@@ -1848,7 +1850,8 @@ class R2dbcMySqlIT {
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
-        var recovery = new R2dbcExecutionRecoveryStore(db, transactions, budget, outbox, codec, legacy);
+        var recovery = new R2dbcExecutionRecoveryStore(db, transactions, budget, outbox, codec,
+                new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         String suffix = RUN + "-expiry-" + scenario;
         String execution = suffix + "-execution";
         String attemptId = suffix + "-attempt";
@@ -1951,14 +1954,20 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void aiStoredToolRecoveryChecksResultIdentityAndFencesExpiredAttempt() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aiStoredToolRecoveryChecksResultIdentityAndFencesExpiredAttempt(boolean uncertain) {
         var codec = new JacksonExecutionRecordCodec();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
-        var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, legacy);
+        var properties = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
+        var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
+        var reviewStorage = new R2dbcToolOutcomeRegistration(db, preparation, new ToolOutcomeQueryRegistry(List.of()));
+        var reviews = new StaticListableBeanFactory(Map.of("reviewStorage", reviewStorage)).getBeanProvider(R2dbcToolOutcomeRegistration.class);
+        var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, reviews);
+        var noResult = new R2dbcExecutionRecoveryStore(db, transactions, budgets, outbox, codec, reviews);
         var owner = new ExecutionOwner(RUN + "-tool-recovery-tenant", RUN + "-tool-recovery-space", RUN + "-tool-recovery-subject");
         String executionId = RUN + "-stored-tool-execution";
         String attemptId = RUN + "-stored-tool-attempt";
@@ -1969,29 +1978,44 @@ class R2dbcMySqlIT {
         var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
                 .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
         var created = now.minusSeconds(60);
+        var local = new LocalTextTools(Clock.systemUTC());
+        var toolDefinition = local.revision().tool();
+        var policy = toolDefinition.defaultPolicy();
         var scope = new ExecutionContext(executionId, RUN,
                 new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
                         owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
-                now.plusSeconds(600), null, null, RUN, RUN + "-stored-tool-command");
-        var tool = new ToolInvocation(RUN + "-stored-call", new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of()));
-        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
-                CapabilityDescriptor.Kind.TOOL, tool, new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
-        var invocation = new Invocation(request, "a".repeat(64), null, null, null, Invocation.State.RUNNING, 1,
+                created.plus(policy.timeout()), null, null, RUN, RUN + "-stored-tool-command");
+        var args = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("recovery")));
+        var input = new ToolAdmissionInput(RUN + "-tool-binding", args, null, null, null);
+        var tool = new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), scope.idempotencyKey()),
+                toolDefinition.definition(), args);
+        var config = toolDefinition.defaultConfiguration();
+        var binding = new ToolBindingResolution(new DefinitionRef("binding", input.bindingId(), "p1-" + "a".repeat(64)),
+                new DefinitionRef("binding", input.bindingId(), "r1"), owner, local.revision(), "b".repeat(64),
+                config, ToolCatalogDigests.configuration(config), policy, Set.of(), Map.of());
+        var request = new InvocationRequest<>(toolDefinition.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                tool, new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0, policy.timeout()), scope);
+        var fixed = new ToolExecutionSnapshot(input, request, binding, policy, local.definitions().schemas(), created);
+        var invocation = new Invocation(request, fixed.requestDigest(), null, null, null, Invocation.State.RUNNING, 1,
                 attemptId, null, null, created, created);
         var attempt = new Attempt(attemptId, executionId, 1, RUN + "-previous-worker", 4, now.minusSeconds(1), 1,
                 Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-request", null, Usage.unknown(), null, created, created);
-        var saved = new InvocationResult.Tool(new ToolResult(tool.callId(), ToolResult.Outcome.SUCCEEDED,
-                new StructuredValue.ObjectValue(Map.of("count", new StructuredValue.NumberValue(BigDecimal.ONE))),
-                List.of(), List.of(), ExecutionError.SideEffect.NONE, null));
+        var error = uncertain ? new ExecutionError("TOOL_RESULT_UNKNOWN", ExecutionError.Phase.DISPATCH, false,
+                ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, RUN) : null;
+        var saved = new InvocationResult.Tool(new ToolResult(tool.callId(),
+                uncertain ? ToolResult.Outcome.UNKNOWN : ToolResult.Outcome.SUCCEEDED,
+                uncertain ? null : new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.ONE))),
+                List.of(), List.of(), uncertain ? ExecutionError.SideEffect.POSSIBLE : ExecutionError.SideEffect.NONE, error));
         String result = codec.encode(saved);
-        var ref = new ResultRef(resultId, "tool-result", 1, CanonicalJson.sha256(result), false);
+        var ref = new ResultRef(resultId, "tool-result", 1, CanonicalJson.sha256(result), uncertain);
         var claim = new OutboxMessage(claimId, executionId, owner, OutboxMessage.Kind.DISPATCH, 0,
                 RUN + "-recovery-worker", 4, now.plusSeconds(600));
         var command = new ToolRecoveryStore.CompleteStored(new ExecutionCommands.Version(owner, executionId, 1), claim,
-                new ExecutionPayload.Terminal(Invocation.State.SUCCEEDED, ref, null));
+                new ExecutionPayload.Terminal(uncertain ? Invocation.State.UNKNOWN : Invocation.State.SUCCEEDED, ref, error));
         var wakeups = new AtomicInteger();
         var registration = notifier.wakeups().skip(1).subscribe(ignored -> wakeups.incrementAndGet());
         try {
+            String frozen = codec.encode(fixed);
             db.sql("""
                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                                 next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 1, 4, 0, 0, 0)
@@ -2005,18 +2029,26 @@ class R2dbcMySqlIT {
                     .then(db.sql("UPDATE arte_ai_outbox SET token = 4, worker_id = :worker, lease_until = :lease WHERE message_key = :id")
                             .bind("worker", claim.workerId()).bind("lease", claim.leaseExpiresAt().toEpochMilli()).bind("id", claimId).then())
                     .then(db.sql("""
+                            INSERT INTO arte_ai_tool_execution_snapshot (invocation_key, owner_key, binding_key, idempotency_key,
+                                submission_digest, request_digest, payload_digest, snapshot)
+                            VALUES (:id, :owner, :binding, :operation, :submission, :request, :digest, :snapshot)
+                            """).bind("id", invocationKey).bind("owner", ownerKey).bind("binding", CanonicalJson.key(input.bindingId()))
+                            .bind("operation", CanonicalJson.key(scope.idempotencyKey())).bind("submission", fixed.submissionDigest())
+                            .bind("request", fixed.requestDigest()).bind("digest", CanonicalJson.sha256(frozen)).bind("snapshot", frozen).then())
+                    .then(db.sql("""
                             INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key, result_type,
                                 schema_version, partial, payload_digest, workspace_snapshot)
-                            VALUES (:id, :owner, :invocation, :attempt, :operation, 'tool-result', 1, 0, :digest, :snapshot)
+                            VALUES (:id, :owner, :invocation, :attempt, :operation, 'tool-result', 1, :partial, :digest, :snapshot)
                             """).bind("id", resultId).bind("owner", ownerKey).bind("invocation", invocationKey)
                             .bind("attempt", CanonicalJson.key(attemptId)).bind("operation", CanonicalJson.key("tool-result"))
-                            .bind("digest", ref.contentDigest()).bind("snapshot", result).then()).block(DEADLINE);
+                            .bind("partial", uncertain ? 1 : 0).bind("digest", ref.contentDigest()).bind("snapshot", result).then()).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, noResult.stopExpired(command.invocation()).block(DEADLINE).code());
             var stale = new OutboxMessage(claimId, executionId, owner, claim.kind(), 0, claim.workerId(), 3, claim.leaseExpiresAt());
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
                     command.invocation(), stale, command.terminal())).block(DEADLINE).code());
-            var invalid = new ResultRef(resultId, ref.resultType(), 1, "e".repeat(64), false);
+            var invalid = new ResultRef(resultId, ref.resultType(), 1, "e".repeat(64), uncertain);
             assertEquals(StoreOutcome.Code.INVALID_STATE, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
-                    command.invocation(), claim, new ExecutionPayload.Terminal(Invocation.State.SUCCEEDED, invalid, null))).block(DEADLINE).code());
+                    command.invocation(), claim, new ExecutionPayload.Terminal(command.terminal().state(), invalid, error))).block(DEADLINE).code());
             var rolledBack = assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.completeStoredToolResult(command)
                     .doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
                     .then(Mono.error(new IllegalStateException("rollback stored tool recovery")))).block(DEADLINE));
@@ -2024,6 +2056,7 @@ class R2dbcMySqlIT {
             assertEquals(invocation, legacy.find(owner, executionId).block(DEADLINE));
             assertEquals(attempt, legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_check", "invocation_key", invocationKey));
             assertEquals(0, wakeups.get());
             var outcome = service.completeStoredToolResult(command).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, outcome.code());
@@ -2032,15 +2065,28 @@ class R2dbcMySqlIT {
             var recovered = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
             assertEquals(5, recovered.fencingToken());
             assertEquals(claim.workerId(), recovered.workerId());
-            assertEquals(Attempt.Dispatch.CONFIRMED, recovered.dispatch());
+            assertEquals(uncertain ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.CONFIRMED, recovered.dispatch());
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.completeStoredToolResult(command).block(DEADLINE).code());
             assertEquals(1L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            assertEquals(uncertain ? 1L : 0L, countOrganizationRows("arte_ai_tool_outcome_check", "invocation_key", invocationKey));
+            if (uncertain) {
+                var job = db.sql("""
+                        SELECT state, attempt_id, created_at, valid_until FROM arte_ai_tool_outcome_check WHERE invocation_key = :id
+                        """).bind("id", invocationKey).fetch().one().block(DEADLINE);
+                assertEquals("NEEDS_REVIEW", job.get("state"));
+                assertEquals(attemptId, job.get("attempt_id"));
+                assertEquals(recovered.updatedAt().toEpochMilli(), ((Number) job.get("created_at")).longValue());
+                assertEquals(recovered.updatedAt().plus(com.arte.ainew.pojo.tool.ToolOutcomeCheck.WINDOW).toEpochMilli(),
+                        ((Number) job.get("valid_until")).longValue());
+            }
             assertEquals(1, wakeups.get());
         } finally {
             registration.dispose();
             db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_outcome_check WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_execution_snapshot WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_result WHERE id_key = :id").bind("id", resultId).then())
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())

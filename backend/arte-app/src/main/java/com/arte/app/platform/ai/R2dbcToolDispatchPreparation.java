@@ -205,7 +205,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
     }
 
     private Mono<Void> requirePaidQuote(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
-        return toolSnapshot(command, fact).flatMap(snapshot -> {
+        return frozenSnapshot(command.invocation().owner(), fact.invocation()).flatMap(snapshot -> {
             var price = snapshot.binding().tool().tool().price();
             require(price != null && price.rate().equals(command.rate()) && price.perCall().equals(command.amount()), INVALID_STATE);
             String rateKey = key(price.rate().toString());
@@ -219,17 +219,17 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         });
     }
 
-    private Mono<ToolExecutionSnapshot> toolSnapshot(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
+    Mono<ToolExecutionSnapshot> frozenSnapshot(ExecutionOwner owner, Invocation invocation) {
         return database.sql("""
                         SELECT payload_digest, snapshot, request_digest, submission_digest, binding_key, idempotency_key
                         FROM arte_ai_tool_execution_snapshot WHERE invocation_key = :id AND owner_key = :owner
-                        """).bind("id", key(fact.executionId())).bind("owner", ownerKey(command.invocation().owner()))
+                        """).bind("id", key(invocation.request().context().executionId())).bind("owner", ownerKey(owner))
                 .map((row, metadata) -> {
                     String encoded = row.get("snapshot", String.class);
                     require(CanonicalJson.sha256(encoded).equals(row.get("payload_digest", String.class)), INVALID_STATE);
                     var snapshot = codec.decode(encoded, ToolExecutionSnapshot.class);
-                    require(snapshot.request().equals(fact.invocation().request())
-                            && snapshot.requestDigest().equals(fact.invocation().requestDigest())
+                    require(snapshot.request().equals(invocation.request())
+                            && snapshot.requestDigest().equals(invocation.requestDigest())
                             && snapshot.requestDigest().equals(row.get("request_digest", String.class))
                             && snapshot.submissionDigest().equals(row.get("submission_digest", String.class))
                             && key(snapshot.input().bindingId()).equals(row.get("binding_key", String.class))
@@ -238,16 +238,17 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)));
     }
 
-    private Mono<Void> requireApproval(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
+    Mono<ToolExecutionSnapshot> approvedSnapshot(ExecutionOwner owner, Invocation invocation) {
+        String executionId = invocation.request().context().executionId();
         return database.sql("""
                         SELECT owner_key, approval_key, state, version_no, expires_at, payload_digest, snapshot
                         FROM arte_ai_tool_approval WHERE invocation_key = :id FOR UPDATE
-                        """).bind("id", key(fact.executionId())).map((row, metadata) -> {
+                        """).bind("id", key(executionId)).map((row, metadata) -> {
                     String encoded = row.get("snapshot", String.class);
                     require(CanonicalJson.sha256(encoded).equals(row.get("payload_digest", String.class)), INVALID_STATE);
                     var approval = codec.decode(encoded, ToolApproval.class);
-                    require(approval.state() == ToolApproval.State.APPROVED && approval.invocationId().equals(fact.executionId())
-                            && approval.owner().equals(command.invocation().owner())
+                    require(approval.state() == ToolApproval.State.APPROVED && approval.invocationId().equals(executionId)
+                            && approval.owner().equals(owner)
                             && ownerKey(approval.owner()).equals(row.get("owner_key", String.class))
                             && key(approval.approvalId()).equals(row.get("approval_key", String.class))
                             && approval.state().name().equals(row.get("state", String.class))
@@ -255,17 +256,18 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                             && approval.plan().expiresAt().toEpochMilli() == row.get("expires_at", Long.class), INVALID_STATE);
                     return approval;
                 }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
-                .flatMap(approval -> toolSnapshot(command, fact).doOnNext(snapshot -> {
+                .flatMap(approval -> frozenSnapshot(owner, invocation).doOnNext(snapshot -> {
                     require(approval.subjectDigest().equals(ToolApproval.digest(snapshot, approval.plan())), INVALID_STATE);
                     approval.plan().requireMatches(snapshot);
-                })).then();
+                }));
     }
 
     private Mono<Instant> verifyStart(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
         var invocation = fact.invocation();
         require(invocation.activeAttemptId() == null && !invocation.state().terminal()
                 && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
-        var approval = invocation.state() == Invocation.State.QUEUED ? requireApproval(command, fact) : Mono.<Void>empty();
+        var approval = invocation.state() == Invocation.State.QUEUED
+                ? approvedSnapshot(command.invocation().owner(), invocation).then() : Mono.<Void>empty();
         return approval.then(requireQueueDeadline(fact))
                 .then(database.sql("""
                         SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel

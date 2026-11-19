@@ -2,7 +2,6 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
 import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -15,6 +14,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -46,26 +46,23 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
     private final R2dbcBudgetSettlementService executions;
     private final R2dbcExecutionOutboxStore outbox;
     private final ExecutionRecordCodec codec;
-    private final MybatisExecutionPersistence legacy;
+    private final ObjectProvider<R2dbcToolOutcomeRegistration> reviews;
 
     public R2dbcExecutionRecoveryStore(DatabaseClient database, PublicTransactionRunner transactions,
                                       R2dbcBudgetSettlementService executions, R2dbcExecutionOutboxStore outbox,
-                                      ExecutionRecordCodec codec, MybatisExecutionPersistence legacy) {
+                                      ExecutionRecordCodec codec, ObjectProvider<R2dbcToolOutcomeRegistration> reviews) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;
         this.outbox = outbox;
         this.codec = codec;
-        this.legacy = legacy;
+        this.reviews = reviews;
     }
 
     @Override
     public Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target) {
         return transactions.required(() -> executions.lockInvocation(target.owner(), target.invocationId())
                         .flatMap(fact -> stopExpired(target, fact)))
-                .switchIfEmpty(transactions.isTransactionActive().flatMap(active -> active
-                        ? Mono.error(new IllegalStateException("UNKNOWN tool recovery requires its own transaction boundary"))
-                        : legacy.stopExpired(target)))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
@@ -79,12 +76,22 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
                 .flatMap(attempt -> executions.databaseTime().flatMap(now -> {
                     require(!attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
                     boolean uncertain = attempt.dispatch() != Attempt.Dispatch.NOT_STARTED;
-                    // 原适配器把未知工具的终态和结果核对工作项写入同一事务。
-                    if (uncertain && invocation.request().kind() == CapabilityDescriptor.Kind.TOOL) return Mono.empty();
-                    return database.sql("SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel")
-                            .bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement()
-                            .flatMap(cancelled -> persist(target.owner(), fact, attempt, now, uncertain, cancelled));
+                    var cancellation = database.sql("""
+                                    SELECT operation_key FROM arte_ai_operation
+                                    WHERE invocation_key = :id AND operation_key = :cancel FOR UPDATE
+                                    """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY)
+                            .mapValue(String.class).one().hasElement();
+                    return requireNoStoredResult(target.owner(), invocation, attempt, uncertain)
+                            .then(cancellation).flatMap(cancelled -> persist(target.owner(), fact, attempt, now, uncertain, cancelled));
                 }));
+    }
+
+    private Mono<Void> requireNoStoredResult(ExecutionOwner owner, Invocation invocation, Attempt attempt, boolean uncertain) {
+        if (!uncertain || invocation.request().kind() != CapabilityDescriptor.Kind.TOOL) return Mono.empty();
+        String result = key(key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), attempt.invocationId(), attempt.attemptId(), "tool-result");
+        // 保存工具结果也锁定同一个 Invocation，恢复和结果提交只允许一个状态转换获胜。
+        return database.sql("SELECT id_key FROM arte_ai_result WHERE id_key = :id FOR UPDATE").bind("id", result).mapValue(String.class)
+                .one().hasElement().doOnNext(found -> require(!found, VERSION_CONFLICT)).then();
     }
 
     private Mono<StoreOutcome<Invocation>> persist(ExecutionOwner owner, R2dbcBudgetSettlementService.ExecutionFact fact,
@@ -103,6 +110,7 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
                 attempt.dispatch(), attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), error, attempt.createdAt(), now);
         return executions.saveAttempt(stopped).then(executions.saveInvocation(completed, fence))
                 .then(outbox.updateQueue(fact.executionId(), true))
+                .then(R2dbcToolOutcomeRegistration.registerIfUnknownTool(reviews, completed, stopped))
                 .then(executions.appendEvent(owner, fact, attempt.attemptId(), new ExecutionPayload.Terminal(state, null, error),
                         "terminal", Mono.just(now)))
                 .then(releaseConversation(completed)).thenReturn(StoreOutcome.applied(completed));
