@@ -1,12 +1,13 @@
 package com.arte.app.api.platform;
 
 import com.arte.core.pojo.platform.PublicEvent;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
 
 /**
- * app 内部 Outbox 租约投递接口，供 Redis 发布器使用；治理业务仍注入 core JdbcOutboxStore。
+ * Outbox 租约投递接口。领取、确认与重试各自提交后才发布结果。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
@@ -16,9 +17,9 @@ public interface OutboxDeliveryService {
     record Delivery(PublicEvent event, String leaseToken) {
     }
 
-    List<Delivery> claim(int limit, Duration lease);
+    Mono<List<Delivery>> claim(int limit, Duration lease);
 
-    boolean acknowledge(Delivery delivery);
+    Mono<Boolean> acknowledge(Delivery delivery);
 
-    boolean retry(Delivery delivery, Duration delay);
+    Mono<Boolean> retry(Delivery delivery, Duration delay);
 }

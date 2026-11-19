@@ -9,13 +9,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 /**
  * RBAC 展示读的缓存入口与尚未迁移的 JDBC 命令的失效记录。
@@ -40,8 +38,7 @@ public final class RbacCaches {
         this.cacheEnabled = persistenceEnabled && relayEnabled;
     }
 
-    public <V> Mono<V> read(CacheTypeEnum type, String key, Class<V> valueType, Supplier<V> load) {
-        Mono<V> source = Mono.fromCallable(load::get).subscribeOn(Schedulers.boundedElastic());
+    public <V> Mono<V> read(CacheTypeEnum type, String key, Class<V> valueType, Mono<V> source) {
         if (!cacheEnabled) return source;
         return Mono.defer(() -> caches.getCache(type.getCacheName(), String.class, valueType)
                 .get(key, ignored -> source));

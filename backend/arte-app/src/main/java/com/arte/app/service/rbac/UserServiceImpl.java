@@ -28,6 +28,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -38,8 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
@@ -68,6 +69,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Resource
     private RbacCaches caches;
+
+    @Resource
+    private DatabaseClient databaseClient;
 
     @Transactional(rollbackFor = Exception.class)
     @Override
@@ -123,15 +127,64 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Override
     public Mono<UserDto> getDisplayByName(String name) {
-        return Mono.fromCallable(() -> {
-                    var rows = baseMapper.selectIdentityByName(name);
-                    return rows.size() == 1 ? rows.getFirst().getUserName() : null;
-                }).subscribeOn(Schedulers.boundedElastic())
-                .flatMap(key -> caches.read(CacheTypeEnum.USER, key, UserDto.class, () -> {
-                    UserDto user = getByName(key);
-                    if (user != null) user.setPassword(null);
+        if (CharSequenceUtil.isBlank(name)) return Mono.empty();
+        return databaseClient.sql("SELECT user_name FROM arte_rbac_user WHERE user_name = :name LIMIT 2")
+                .bind("name", name).mapValue(String.class).all().collectList()
+                .filter(names -> names.size() == 1)
+                .map(List::getFirst)
+                .flatMap(key -> caches.read(CacheTypeEnum.USER, key, UserDto.class, readDisplayUser(key)));
+    }
+
+    private Mono<UserDto> readDisplayUser(String name) {
+        return databaseClient.sql("""
+                        SELECT id, user_name, status, mobile, email, description, row_version,
+                               create_by, create_time, update_by, update_time
+                        FROM arte_rbac_user WHERE user_name = :name LIMIT 2
+                        """)
+                .bind("name", name)
+                .map((row, metadata) -> {
+                    var user = new UserDto();
+                    user.setId(row.get("id", Long.class));
+                    user.setUserName(row.get("user_name", String.class));
+                    user.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
+                    user.setMobile(row.get("mobile", String.class));
+                    user.setEmail(row.get("email", String.class));
+                    user.setDescription(row.get("description", String.class));
+                    user.setRowVersion(row.get("row_version", Integer.class));
+                    user.setCreateBy(row.get("create_by", String.class));
+                    user.setCreateTime(row.get("create_time", LocalDateTime.class));
+                    user.setUpdateBy(row.get("update_by", String.class));
+                    user.setUpdateTime(row.get("update_time", LocalDateTime.class));
                     return user;
-                }));
+                }).one().flatMap(this::loadDisplayRelations);
+    }
+
+    private Mono<UserDto> loadDisplayRelations(UserDto user) {
+        return databaseClient.sql("""
+                        SELECT 'user_to_operation' AS kind, target
+                        FROM arte_rbac_relation
+                        WHERE source = :name AND binding_type = 'user_to_operation'
+                        UNION ALL
+                        SELECT 'user_to_role' AS kind, r.role_code AS target
+                        FROM arte_rbac_relation rr
+                        JOIN arte_rbac_role r ON r.role_code = rr.target
+                        WHERE rr.source = :name AND rr.binding_type = 'user_to_role' AND r.status = '1'
+                        UNION ALL
+                        SELECT 'user_to_menu' AS kind, m.menu_code AS target
+                        FROM arte_rbac_relation rr
+                        JOIN arte_rbac_menu m ON m.menu_code = rr.target
+                        WHERE rr.source = :name AND rr.binding_type = 'user_to_menu' AND m.status = 1
+                        ORDER BY kind, target
+                        """)
+                .bind("name", user.getUserName())
+                .map((row, metadata) -> Map.entry(row.get("kind", String.class), row.get("target", String.class)))
+                .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue)
+                .map(relations -> {
+                    user.setMenuOperations(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_OPERATION.getValue(), List.of())));
+                    user.setRoles(new ArrayList<>(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())));
+                    user.setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of())));
+                    return user;
+                });
     }
 
     @Override

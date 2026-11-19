@@ -1,6 +1,5 @@
 package com.arte.app.api.home;
 
-import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import reactor.core.publisher.Mono;
 
@@ -14,7 +13,7 @@ import java.util.List;
  * @author zhangsc
  * @since 2025-04-12
  */
-public interface WebsiteInfoService extends IService<WebsiteInfoDto> {
+public interface WebsiteInfoService {
 
     /**
      * 按标签类型查询归属该标签的所有网站的最新新闻列表并返回。

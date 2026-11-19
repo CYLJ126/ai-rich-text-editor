@@ -21,11 +21,12 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -41,6 +42,9 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
 
     @Resource
     private RbacCaches caches;
+
+    @Resource
+    private DatabaseClient databaseClient;
 
     @Override
     public PageView<RoleDto> selectRoles(RoleParam param) {
@@ -68,12 +72,78 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
     @Override
     public Mono<RoleDto> getDisplayByCode(RoleParam param) {
         String roleCode = param.getRoleCode();
+        Mono<RoleDto> source = readRole(param);
         if (CharSequenceUtil.isBlank(roleCode) || param.getId() != null || CharSequenceUtil.isNotBlank(param.getRoleName())
                 || param.getStatus() != null || CharSequenceUtil.isNotBlank(param.getCreateBy())
                 || param.getCreateTimeFloor() != null || param.getCreateTimeCeil() != null) {
-            return Mono.fromCallable(() -> getRole(param)).subscribeOn(Schedulers.boundedElastic());
+            return source;
         }
-        return caches.read(CacheTypeEnum.ROLE, roleCode, RoleDto.class, () -> getRoleByCode(roleCode));
+        return caches.read(CacheTypeEnum.ROLE, roleCode, RoleDto.class, source);
+    }
+
+    private Mono<RoleDto> readRole(RoleParam param) {
+        var sql = new StringBuilder("""
+                SELECT id, role_code, role_name, status, description, row_version,
+                       create_by, create_time, update_by, update_time
+                FROM arte_rbac_role WHERE 1=1
+                """);
+        var bindings = new LinkedHashMap<String, Object>();
+        if (param.getId() != null) {
+            sql.append(" AND id = :id");
+            bindings.put("id", param.getId());
+        }
+        if (CharSequenceUtil.isNotBlank(param.getRoleCode())) {
+            sql.append(" AND role_code = :roleCode");
+            bindings.put("roleCode", param.getRoleCode());
+        }
+        if (CharSequenceUtil.isNotBlank(param.getRoleName())) {
+            sql.append(" AND role_name = :roleName");
+            bindings.put("roleName", param.getRoleName());
+        }
+        if (param.getStatus() != null) {
+            sql.append(" AND status = :status");
+            bindings.put("status", param.getStatus().getValue().toString());
+        }
+        if (CharSequenceUtil.isNotBlank(param.getCreateBy())) {
+            sql.append(" AND create_by = :createBy");
+            bindings.put("createBy", param.getCreateBy());
+        }
+        if (param.getCreateTimeFloor() != null) {
+            sql.append(" AND create_time >= :createTimeFloor");
+            bindings.put("createTimeFloor", param.getCreateTimeFloor());
+        }
+        if (param.getCreateTimeCeil() != null) {
+            sql.append(" AND create_time <= :createTimeCeil");
+            bindings.put("createTimeCeil", param.getCreateTimeCeil());
+        }
+        return databaseClient.sql(sql.append(" LIMIT 2").toString()).bindValues(bindings).map((row, metadata) -> {
+            var role = new RoleDto();
+            role.setId(row.get("id", Integer.class));
+            role.setRoleCode(row.get("role_code", String.class));
+            role.setRoleName(row.get("role_name", String.class));
+            role.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
+            role.setDescription(row.get("description", String.class));
+            role.setRowVersion(row.get("row_version", Integer.class));
+            role.setCreateBy(row.get("create_by", String.class));
+            role.setCreateTime(row.get("create_time", LocalDateTime.class));
+            role.setUpdateBy(row.get("update_by", String.class));
+            role.setUpdateTime(row.get("update_time", LocalDateTime.class));
+            return role;
+        }).one().flatMap(this::loadDisplayRelations);
+    }
+
+    private Mono<RoleDto> loadDisplayRelations(RoleDto role) {
+        return databaseClient.sql("""
+                        SELECT binding_type, target FROM arte_rbac_relation
+                        WHERE source = :roleCode AND binding_type IN ('role_to_operation', 'role_to_menu')
+                        ORDER BY binding_type, target
+                        """)
+                .bind("roleCode", role.getRoleCode())
+                .map((row, metadata) -> Map.entry(row.get("binding_type", String.class), row.get("target", String.class)))
+                .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue)
+                .map(relations -> role
+                        .setMenuOperations(List.copyOf(relations.getOrDefault(RbacRelationEnum.ROLE_TO_OPERATION.getValue(), List.of())))
+                        .setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.ROLE_TO_MENU.getValue(), List.of()))));
     }
 
     @Transactional(rollbackFor = Exception.class)

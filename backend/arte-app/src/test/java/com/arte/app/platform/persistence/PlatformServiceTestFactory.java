@@ -1,9 +1,16 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
+import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
+import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import javax.sql.DataSource;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 
 /**
  * 集成测试用真实 Mapper 装配，不替代生产组件扫描。
@@ -71,8 +78,8 @@ final class PlatformServiceTestFactory {
         return new CommandReceiptStoreServiceImpl(config.platformCommandMapper(session), tx, json);
     }
 
-    PublicOutboxStoreServiceImpl outbox() {
-        return new PublicOutboxStoreServiceImpl(config.platformOutboxMapper(session), tx, json);
+    OutboxFixture outbox() {
+        return new OutboxFixture(config.platformOutboxMapper(session), tx, json);
     }
 
     AuditSinkServiceImpl audit() {
@@ -83,5 +90,52 @@ final class PlatformServiceTestFactory {
         return new WorkspaceAccessFactsStoreServiceImpl(config.platformWorkspaceMapper(session), config.platformTenantMapper(session),
                 config.platformTenantMemberMapper(session), config.platformWorkspaceMemberMapper(session), config.platformTenantPolicyMapper(session),
                 config.platformWorkspacePolicyMapper(session), config.platformWorkspacePreferenceMapper(session), json);
+    }
+
+    /**
+     * 保留既有 H2 用例的同步发件箱夹具，生产投递使用 R2DBC。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 13:31 ✾
+     */
+    static final class OutboxFixture extends PublicOutboxStoreServiceImpl {
+        private final PlatformJson json;
+
+        OutboxFixture(PlatformOutboxMapper mapper, JdbcTransactionRunner transactions, PlatformJson json) {
+            super(mapper, transactions, json);
+            this.json = json;
+        }
+
+        public List<Delivery> claim(int limit, Duration lease) {
+            tx.requireActive();
+            if (limit < 1 || limit > 100 || lease.isNegative() || lease.isZero())
+                throw new IllegalArgumentException("Invalid lease batch");
+            // 租约使用数据库时钟；提交领取事务后才由发布器访问 Redis。
+            var now = baseMapper.databaseTime();
+            var records = baseMapper.claimReady(limit).stream()
+                    .map(row -> json.read(row.getEvent(), PublicEvent.class)).toList();
+            var deliveries = new ArrayList<Delivery>();
+            for (var event : records) {
+                String token = UUID.randomUUID().toString();
+                write(() -> {
+                    int changed = baseMapper.lease(event.id(), token, now.plus(lease));
+                    if (changed != 1) throw new IllegalStateException("Outbox lease update failed");
+                    return changed;
+                });
+                deliveries.add(new Delivery(event, token));
+            }
+            return List.copyOf(deliveries);
+        }
+
+        public boolean acknowledge(Delivery delivery) {
+            return updateRecord(() -> baseMapper.acknowledge(delivery.event().id(), delivery.leaseToken()));
+        }
+
+        public boolean retry(Delivery delivery, Duration delay) {
+            if (delay.isNegative()) throw new IllegalArgumentException("Negative retry delay");
+            tx.requireActive();
+            var now = baseMapper.databaseTime();
+            return updateRecord(() -> baseMapper.retry(delivery.event().id(), delivery.leaseToken(), now.plus(delay)));
+        }
     }
 }

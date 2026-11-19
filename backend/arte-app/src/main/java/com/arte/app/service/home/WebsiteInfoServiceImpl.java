@@ -7,7 +7,6 @@ import cn.hutool.http.HttpResponse;
 import com.arte.app.api.home.WebsiteInfoService;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.common.enums.WebsiteResolveTypeEnum;
-import com.arte.app.mapper.home.WebsiteInfoMapper;
 import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.home.website.WebsiteInfoPo;
@@ -17,8 +16,7 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.exception.BusinessException;
 import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.utils.crypto.Sm3Util;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import io.r2dbc.spi.Row;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
@@ -28,6 +26,7 @@ import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.codec.TypedJsonJackson3Codec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import reactor.core.Disposable;
@@ -50,8 +49,14 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Slf4j
 @Service
-public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, WebsiteInfoDto> implements WebsiteInfoService {
+public class WebsiteInfoServiceImpl implements WebsiteInfoService {
 
+    private static final String WEBSITE_QUERY = """
+            SELECT id, name, module, type, website_order, website_status, logo_url, request_type, resolve_type,
+                   information_url, module_url, formatter, field_mapping, data_path, condition_path, condition_value,
+                   request_headers, logo_request_headers, request_body, proxy
+            FROM arte_home_website_info
+            """;
     private static final Duration NEWS_TTL = Duration.ofHours(9);
     private static final Duration SITE_REFRESH_DEADLINE = Duration.ofSeconds(15);
     private static final int SITE_CONCURRENCY = 8;
@@ -71,6 +76,9 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
 
     @Resource
     private RedissonReactiveClient redis;
+
+    @Resource
+    private DatabaseClient databaseClient;
 
     @Resource
     private ApplicationContext applicationContext;
@@ -101,11 +109,12 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
 
     @Override
     public Mono<Boolean> refreshNews() {
-        return Mono.fromCallable(() -> {
-                    var query = new QueryWrapper<WebsiteInfoDto>().eq(WebsiteInfoPo.COL_STATUS, StatusEnum.DOING);
+        return Mono.defer(() -> {
                     logoMap.clear();
-                    return baseMapper.selectList(query);
-                }).subscribeOn(Schedulers.boundedElastic())
+                    return databaseClient.sql(WEBSITE_QUERY + " WHERE website_status = :status")
+                            .bind("status", StatusEnum.DOING.getValue())
+                            .map((row, metadata) -> mapWebsite(row)).all().collectList();
+                })
                 .flatMap(sites -> Flux.fromIterable(sites)
                         .flatMap(this::refreshSite, SITE_CONCURRENCY)
                         .take(SITE_REFRESH_DEADLINE)
@@ -136,7 +145,8 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
     public Mono<byte[]> getLogoImg(WebsiteInfoDto param) {
         String logoKey = Sm3Util.digest(param.getLogoUrl());
         return cachedLogo(logoKey).switchIfEmpty(Mono.defer(() ->
-                Mono.fromCallable(() -> getById(param.getId())).subscribeOn(Schedulers.boundedElastic())
+                Mono.justOrEmpty(param.getId()).flatMap(id -> databaseClient.sql(WEBSITE_QUERY + " WHERE id = :id")
+                                .bind("id", id).map((row, metadata) -> mapWebsite(row)).one())
                         .flatMap(site -> {
                             param.setLogoUrl(site.getLogoUrl());
                             return initialLogoImg(site).switchIfEmpty(Mono.fromSupplier(() -> {
@@ -144,6 +154,36 @@ public class WebsiteInfoServiceImpl extends ServiceImpl<WebsiteInfoMapper, Websi
                                 return defaultLogoReference.get();
                             }));
                         })));
+    }
+
+    private static WebsiteInfoDto mapWebsite(Row row) {
+        var website = new WebsiteInfoDto();
+        website.setId(row.get("id", Integer.class));
+        website.setName(row.get("name", String.class));
+        website.setModule(row.get("module", String.class));
+        website.setType(row.get("type", String.class));
+        website.setWebsiteOrder(row.get("website_order", Integer.class));
+        Integer status = row.get("website_status", Integer.class);
+        if (status != null) website.setWebsiteStatus(StatusEnum.fromValue(status));
+        website.setLogoUrl(row.get("logo_url", String.class));
+        String requestType = row.get("request_type", String.class);
+        website.setRequestType(Arrays.stream(HttpRequestTypeEnum.values())
+                .filter(type -> type.getValue().equals(requestType)).findFirst().orElse(null));
+        String resolveType = row.get("resolve_type", String.class);
+        website.setResolveType(Arrays.stream(WebsiteResolveTypeEnum.values())
+                .filter(type -> type.getValue().equals(resolveType)).findFirst().orElse(null));
+        website.setInformationUrl(row.get("information_url", String.class));
+        website.setModuleUrl(row.get("module_url", String.class));
+        website.setFormatter(row.get("formatter", String.class));
+        website.setFieldMapping(row.get("field_mapping", String.class));
+        website.setDataPath(row.get("data_path", String.class));
+        website.setConditionPath(row.get("condition_path", String.class));
+        website.setConditionValue(row.get("condition_value", String.class));
+        website.setRequestHeaders(row.get("request_headers", String.class));
+        website.setLogoRequestHeaders(row.get("logo_request_headers", String.class));
+        website.setRequestBody(row.get("request_body", String.class));
+        website.setProxy(row.get("proxy", Boolean.class));
+        return website;
     }
 
     private Mono<byte[]> cachedLogo(String logoKey) {

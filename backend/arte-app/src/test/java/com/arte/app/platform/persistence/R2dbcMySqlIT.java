@@ -2,15 +2,30 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
+import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
+import com.arte.app.pojo.rbac.param.MenuOperationParam;
+import com.arte.app.pojo.rbac.param.RoleParam;
+import com.arte.app.service.home.WebsiteInfoServiceImpl;
+import com.arte.app.service.rbac.MenuOperationServiceImpl;
+import com.arte.app.service.rbac.MenuServiceImpl;
+import com.arte.app.service.rbac.RbacCaches;
+import com.arte.app.service.rbac.RoleServiceImpl;
+import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.core.cache.CacheConfig;
+import com.arte.core.cache.CacheTypeEnum;
+import com.arte.core.cache.redis.RedissonCacheManager;
 import com.arte.core.cache.redis.RedissonReactiveCache;
+import com.arte.core.enums.StatusEnum;
+import com.arte.core.enums.YesOrNoEnum;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.crypto.Sm3Util;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
@@ -20,11 +35,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
+import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.config.Config;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -33,6 +50,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -45,6 +63,7 @@ import reactor.core.scheduler.Schedulers;
 import javax.sql.DataSource;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -88,10 +107,11 @@ class R2dbcMySqlIT {
         var options = ConnectionFactoryOptions.parse(url);
         String host = options.getRequiredValue(ConnectionFactoryOptions.HOST).toString();
         assertTrue("127.0.0.1".equals(host) || "localhost".equals(host), "Use the isolated loopback instance");
-        assertEquals("arte", options.getRequiredValue(ConnectionFactoryOptions.DATABASE));
+        String database = options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString();
+        assertTrue(Set.of("arte", "arte_verify").contains(database), "Use an isolated acceptance database");
         context = new AnnotationConfigApplicationContext();
         String jdbcUrl = "jdbc:mysql://" + host + ":" + options.getRequiredValue(ConnectionFactoryOptions.PORT)
-                + "/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai";
+                + "/" + database + "?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai";
         String user = System.getenv("ARTE_R2_TEST_MYSQL_USER");
         String password = System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD");
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("testMySql", Map.of(
@@ -154,6 +174,115 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void rbacDisplayDetailsUseDatabaseClientWithExistingFiltersAndRelations() {
+        String roleCode = RUN + "-detail";
+        String activeRole = roleCode + "-2";
+        String menuCode = RUN + "-menu";
+        String otherMenuCode = menuCode + "-2";
+        var caches = new RbacCaches(null, null, null, false, false);
+        var roles = new RoleServiceImpl();
+        ReflectionTestUtils.setField(roles, "databaseClient", db);
+        ReflectionTestUtils.setField(roles, "caches", caches);
+        var operations = new MenuOperationServiceImpl();
+        ReflectionTestUtils.setField(operations, "databaseClient", db);
+        ReflectionTestUtils.setField(operations, "caches", caches);
+        var menus = new MenuServiceImpl();
+        ReflectionTestUtils.setField(menus, "databaseClient", db);
+        ReflectionTestUtils.setField(menus, "caches", caches);
+        var users = new UserServiceImpl();
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "caches", caches);
+        try {
+            db.sql("""
+                            INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by, row_version)
+                            VALUES (:code, :name, '3', :audit, :audit, 4), (:active, :active, '1', :audit, :audit, 0)
+                            """).bind("code", roleCode).bind("name", roleCode + " title")
+                    .bind("active", activeRole).bind("audit", RUN).then()
+                    .then(db.sql("""
+                                    INSERT INTO arte_rbac_menu (menu_code, menu_name, menu_url, status, show_flag, create_time)
+                                    VALUES (:first, :first, '/', 1, '0', CURRENT_TIMESTAMP),
+                                           (:second, :second, '/', 3, '1', CURRENT_TIMESTAMP)
+                                    """).bind("first", menuCode).bind("second", otherMenuCode).then())
+                    .then(grant(roleCode, "role_to_menu", menuCode))
+                    .then(grant(roleCode, "role_to_operation", menuCode + ":view"))
+                    .then(grant(roleCode, "user_to_role", "unrelated"))
+                    .then(grant(TARGET, "user_to_role", activeRole))
+                    .then(grant(TARGET, "user_to_role", roleCode))
+                    .then(grant(TARGET, "user_to_menu", menuCode))
+                    .then(grant(TARGET, "user_to_menu", otherMenuCode))
+                    .then(grant(TARGET, "user_to_operation", menuCode + ":view"))
+                    .then(db.sql("""
+                                    INSERT INTO arte_rbac_menu_operation
+                                        (menu_code, operation_code, operation_name, status, row_version, create_by, create_time)
+                                    VALUES (:first, 'view', :name, 1, 7, :audit, CURRENT_TIMESTAMP),
+                                           (:second, 'view', :name, 3, 8, :audit, CURRENT_TIMESTAMP)
+                                    """).bind("first", menuCode).bind("second", otherMenuCode)
+                            .bind("name", RUN).bind("audit", RUN).then()).block(DEADLINE);
+
+            var role = roles.getDisplayByCode(new RoleParam().setRoleCode(roleCode)).block(DEADLINE);
+            assertNotNull(role);
+            assertEquals(StatusEnum.CLOSED, role.getStatus());
+            assertEquals(4, role.getRowVersion());
+            assertEquals(List.of(menuCode), role.getMenus());
+            assertEquals(List.of(menuCode + ":view"), role.getMenuOperations());
+            var roleFilter = new RoleParam().setRoleName(roleCode + " title").setStatus(StatusEnum.CLOSED);
+            roleFilter.setId(role.getId());
+            roleFilter.setCreateBy(RUN);
+            roleFilter.setCreateTimeFloor(role.getCreateTime().minusSeconds(1));
+            roleFilter.setCreateTimeCeil(role.getCreateTime().plusSeconds(1));
+            var filteredRole = roles.getDisplayByCode(roleFilter).block(DEADLINE);
+            assertNotNull(filteredRole);
+            assertEquals(role.getId(), filteredRole.getId());
+            assertEquals(role.getCreateTime(), filteredRole.getCreateTime());
+            assertEquals(role.getMenus(), filteredRole.getMenus());
+            assertEquals(role.getMenuOperations(), filteredRole.getMenuOperations());
+            assertNull(roles.getDisplayByCode(roleFilter.setStatus(StatusEnum.DOING)).block(DEADLINE));
+
+            var operation = operations.getMenuOperation(new MenuOperationParam().setMenuCodes(Set.of(menuCode))
+                    .setOperationCode("view")).block(DEADLINE);
+            assertNotNull(operation);
+            assertEquals(StatusEnum.DOING, operation.getStatus());
+            assertEquals(7, operation.getRowVersion());
+            assertEquals(RUN, operation.getCreateBy());
+            assertNull(operation.getUpdateTime());
+            var operationFilter = new MenuOperationParam().setMenuCodes(Set.of(menuCode, otherMenuCode))
+                    .setOperationName(RUN).setOperationCode("view");
+            assertThrows(IncorrectResultSizeDataAccessException.class,
+                    () -> operations.getMenuOperation(operationFilter).block(DEADLINE));
+            assertEquals(operation.getId(), operations.getMenuOperation(operationFilter.setStatus(StatusEnum.DOING))
+                    .block(DEADLINE).getId());
+            assertNull(operations.getMenuOperation(operationFilter.setId(operation.getId()).setStatus(StatusEnum.CLOSED))
+                    .block(DEADLINE));
+
+            var menu = menus.getDisplayByCode(menuCode).block(DEADLINE);
+            assertNotNull(menu);
+            assertEquals(YesOrNoEnum.NO, menu.getShowFlag());
+            assertEquals(StatusEnum.DOING, menu.getStatus());
+            assertNull(menu.getFatherId());
+            assertNull(menus.getDisplayByCode(RUN + "-missing").block(DEADLINE));
+
+            var user = users.getDisplayByName(TARGET).block(DEADLINE);
+            assertNotNull(user);
+            assertEquals(TARGET, user.getUserName());
+            assertEquals(List.of(activeRole), user.getRoles());
+            assertEquals(List.of(menuCode), user.getMenus());
+            assertEquals(List.of(menuCode + ":view"), user.getMenuOperations());
+            assertNull(user.getPassword());
+            assertNull(users.getDisplayByName(RUN + "-missing").block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code IN (:first, :second)")
+                    .bind("first", menuCode).bind("second", otherMenuCode).then()
+                    .then(db.sql("DELETE FROM arte_rbac_relation WHERE source IN (:code, :user)")
+                            .bind("code", roleCode).bind("user", TARGET).then())
+                    .then(db.sql("DELETE FROM arte_rbac_menu WHERE menu_code IN (:first, :second)")
+                            .bind("first", menuCode).bind("second", otherMenuCode).then())
+                    .then(db.sql("DELETE FROM arte_rbac_role WHERE role_code IN (:code, :active)")
+                            .bind("code", roleCode).bind("active", activeRole).then())
+                    .block(DEADLINE);
+        }
+    }
+
+    @Test
     void accountInvalidationEventCommitsWithTheWriteAndDuplicateConflictsRollBack() {
         assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET)
@@ -175,6 +304,146 @@ class R2dbcMySqlIT {
         assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 outbox.append(conflict).onErrorComplete()).block(DEADLINE));
         assertEquals(List.of(event), storedEvents().block(DEADLINE));
+    }
+
+    @Test
+    void outboxDeliverySkipsLockedRowsAndRejectsARecoveredLeasesOldToken() {
+        var store = new R2dbcPublicOutboxStore(db, transactions);
+        assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                store.claim(1, Duration.ofSeconds(30))).block(DEADLINE));
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE available_at <= CURRENT_TIMESTAMP")
+                .mapValue(Long.class).one().block(DEADLINE), "Use an isolated database with no unrelated ready outbox rows");
+
+        var a = deliveryEvent(RUN + "-a");
+        var b = deliveryEvent(RUN + "-b");
+        var outbox = context.getBean(PublicOutboxStore.class);
+        transactions.required(() -> outbox.append(a).then(outbox.append(b))).block(DEADLINE);
+        var held = Sinks.<Boolean>one();
+        var release = Sinks.<Void>empty();
+        var rowLock = transactions.required(() -> db.sql("SELECT id FROM arte_platform_outbox WHERE id = :id FOR UPDATE")
+                .bind("id", a.id()).mapValue(String.class).one()
+                .doOnNext(id -> held.tryEmitValue(true))
+                .then(release.asMono())).toFuture();
+        try {
+            assertTrue(held.asMono().block(DEADLINE));
+            var second = store.claim(1, Duration.ofSeconds(30)).block(DEADLINE).getFirst();
+            assertEquals(b, second.event());
+            assertEquals(second.leaseToken(), db.sql("SELECT lease_token FROM arte_platform_outbox WHERE id = :id")
+                    .bind("id", b.id()).mapValue(String.class).one().block(DEADLINE));
+            assertTrue(store.retry(second, Duration.ZERO).block(DEADLINE));
+            var reclaimed = store.claim(1, Duration.ofSeconds(30)).block(DEADLINE).getFirst();
+            assertEquals(b, reclaimed.event());
+            assertNotEquals(reclaimed.leaseToken(), second.leaseToken());
+            assertFalse(store.acknowledge(second).block(DEADLINE));
+            assertFalse(store.retry(second, Duration.ZERO).block(DEADLINE));
+            assertTrue(store.acknowledge(reclaimed).block(DEADLINE));
+        } finally {
+            release.tryEmitEmpty();
+            Mono.fromFuture(rowLock).block(DEADLINE);
+        }
+        var first = store.claim(1, Duration.ofSeconds(30)).block(DEADLINE).getFirst();
+        assertEquals(a, first.event());
+        assertTrue(store.acknowledge(first).block(DEADLINE));
+        assertTrue(store.claim(1, Duration.ofSeconds(30)).block(DEADLINE).isEmpty());
+    }
+
+    private static PublicEvent deliveryEvent(String id) {
+        return new PublicEvent(id, new CommandScope(null, null), "test:delivery", 1, 0,
+                Instant.parse("2026-11-19T00:00:00Z"), Map.of());
+    }
+
+    @Test
+    void websiteLogoLookupFetchesCurrentUrlThroughR2dbcOnCacheMiss() {
+        String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(redisUrl != null, "Requires the isolated Redis instance");
+        String host = URI.create(redisUrl).getHost();
+        assertTrue("127.0.0.1".equals(host) || "localhost".equals(host));
+        var config = new Config();
+        config.useSingleServer().setAddress(redisUrl).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var redis = Redisson.create(config);
+        String name = RUN + "-website";
+        String currentUrl = "https://example.invalid/" + name + ".png";
+        var logo = redis.reactive().<byte[]>getBucket(
+                WebsiteNewsParamHandler.WEBSITE_LOGO_PREFIX + Sm3Util.digest(currentUrl), ByteArrayCodec.INSTANCE);
+        var service = new WebsiteInfoServiceImpl();
+        ReflectionTestUtils.setField(service, "redis", redis.reactive());
+        ReflectionTestUtils.setField(service, "databaseClient", db);
+        try {
+            db.sql("""
+                            INSERT INTO arte_home_website_info (name, website_status, logo_url, request_type, resolve_type, proxy)
+                            VALUES (:name, 1, :url, 'GET', 'escape', 0)
+                            """)
+                    .bind("name", name).bind("url", currentUrl).then().block(DEADLINE);
+            Integer id = db.sql("SELECT id FROM arte_home_website_info WHERE name = :name")
+                    .bind("name", name).mapValue(Integer.class).one().block(DEADLINE);
+            byte[] bytes = {3, 2, 1};
+            logo.set(bytes, Duration.ofMinutes(1)).block(DEADLINE);
+            var request = new WebsiteInfoDto();
+            request.setId(id).setLogoUrl(currentUrl + "-stale");
+            assertArrayEquals(bytes, service.getLogoImg(request).block(DEADLINE));
+            assertEquals(currentUrl, request.getLogoUrl());
+        } finally {
+            try {
+                logo.delete().block(DEADLINE);
+                db.sql("DELETE FROM arte_home_website_info WHERE name = :name")
+                        .bind("name", name).then().block(DEADLINE);
+            } finally {
+                redis.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void redisDeliveryRunsAfterMySqlClaimCommitAndRetriesAFailedClear() {
+        String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(redisUrl != null, "Requires the isolated Redis instance");
+        String host = URI.create(redisUrl).getHost();
+        assertTrue("127.0.0.1".equals(host) || "localhost".equals(host));
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE available_at <= CURRENT_TIMESTAMP")
+                .mapValue(Long.class).one().block(DEADLINE), "Requires a dedicated outbox ledger");
+        var config = new Config();
+        config.useSingleServer().setAddress(redisUrl).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var redis = Redisson.create(config);
+        var cacheConfig = new CacheConfig();
+        cacheConfig.setKeyPrefix(RUN);
+        var event = PublicEvent.cacheInvalidation(RUN + "-relay", CacheTypeEnum.USER.getCacheName(), 0,
+                Instant.parse("2026-11-19T00:00:00Z"));
+        var shouldFail = new AtomicBoolean(true);
+        var caches = new RedissonCacheManager(redis, cacheConfig) {
+            @Override
+            public Mono<Long> clear(CacheTypeEnum type) {
+                return transactions.isTransactionActive()
+                        .doOnNext(active -> assertFalse(active))
+                        .then(db.sql("SELECT state FROM arte_platform_outbox WHERE id = :id")
+                                .bind("id", event.id()).mapValue(Integer.class).one())
+                        .flatMap(state -> {
+                            assertEquals(1, state);
+                            if (shouldFail.getAndSet(false)) return Mono.error(new IllegalStateException("failure fixture"));
+                            return super.clear(type);
+                        });
+            }
+        };
+        var cache = caches.getCache(CacheTypeEnum.USER.getCacheName(), String.class);
+        var settings = new PlatformPersistenceProperties(true, 1, 8, 5, 15, 2,
+                Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ZERO, Duration.ofMinutes(1), RUN + ":", true);
+        try (var relay = new RedisOutboxPublisher(redis, new R2dbcPublicOutboxStore(db, transactions),
+                new PlatformJson(), settings, caches)) {
+            cache.put("profile", "stale").block(DEADLINE);
+            transactions.required(() -> context.getBean(PublicOutboxStore.class).append(event)).block(DEADLINE);
+            assertEquals(0, relay.drainOnce().block(DEADLINE));
+            assertEquals("stale", cache.get("profile").block(DEADLINE));
+            assertEquals(1, relay.drainOnce().block(DEADLINE));
+            assertNull(cache.get("profile").block(DEADLINE));
+            assertEquals(2, db.sql("SELECT attempts FROM arte_platform_outbox WHERE id = :id")
+                    .bind("id", event.id()).mapValue(Integer.class).one().block(DEADLINE));
+            assertEquals(0, relay.drainOnce().block(DEADLINE));
+        } finally {
+            try {
+                cache.clear().block(DEADLINE);
+            } finally {
+                redis.shutdown();
+            }
+        }
     }
 
     @Test

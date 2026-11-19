@@ -16,13 +16,16 @@ import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.MenuParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
+import com.arte.core.enums.YesOrNoEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -44,6 +47,9 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
 
     @Resource
     private RbacCaches caches;
+
+    @Resource
+    private DatabaseClient databaseClient;
 
     @Override
     public List<MenuDto> listRecursive(MenuDto param) {
@@ -121,7 +127,33 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
 
     @Override
     public Mono<MenuDto> getDisplayByCode(String menuCode) {
-        return caches.read(CacheTypeEnum.MENU, menuCode, MenuDto.class, () -> getMenuByCode(menuCode));
+        if (CharSequenceUtil.isBlank(menuCode)) return Mono.empty();
+        var source = databaseClient.sql("""
+                        SELECT id, menu_code, menu_name, icon, menu_url, father_id, order_id, status,
+                               description, show_flag, row_version, create_by, create_time, update_by, update_time
+                        FROM arte_rbac_menu WHERE menu_code = :code ORDER BY order_id LIMIT 2
+                        """)
+                .bind("code", menuCode)
+                .map((row, metadata) -> {
+                    var menu = new MenuDto();
+                    menu.setId(row.get("id", Integer.class));
+                    menu.setMenuCode(row.get("menu_code", String.class));
+                    menu.setMenuName(row.get("menu_name", String.class));
+                    menu.setIcon(row.get("icon", String.class));
+                    menu.setMenuUrl(row.get("menu_url", String.class));
+                    menu.setFatherId(row.get("father_id", Integer.class));
+                    menu.setOrderId(row.get("order_id", Integer.class));
+                    menu.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
+                    menu.setDescription(row.get("description", String.class));
+                    menu.setShowFlag(YesOrNoEnum.fromValue(Integer.parseInt(row.get("show_flag", String.class))));
+                    menu.setRowVersion(row.get("row_version", Integer.class));
+                    menu.setCreateBy(row.get("create_by", String.class));
+                    menu.setCreateTime(row.get("create_time", LocalDateTime.class));
+                    menu.setUpdateBy(row.get("update_by", String.class));
+                    menu.setUpdateTime(row.get("update_time", LocalDateTime.class));
+                    return menu;
+                }).one();
+        return caches.read(CacheTypeEnum.MENU, menuCode, MenuDto.class, source);
     }
 
     @Override

@@ -62,8 +62,7 @@ class PlatformPersistenceConfigurationTest {
                                     com.arte.core.spi.workspace.PolicyStore.class,
                                     com.arte.core.spi.workspace.WorkspaceAccessFactsStore.class,
                                     com.arte.core.spi.platform.CommandReceiptStore.class,
-                                    com.arte.core.spi.platform.JdbcOutboxStore.class,
-                                    com.arte.app.api.platform.OutboxDeliveryService.class)) {
+                                    com.arte.core.spi.platform.JdbcOutboxStore.class)) {
                                 assertEquals(1, context.getBeansOfType(spi).size(), spi.getName());
                             }
                             assertEquals(1, context.getBeansOfType(com.arte.core.spi.platform.AuditSink.class).size());

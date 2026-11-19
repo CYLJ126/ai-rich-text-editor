@@ -45,7 +45,7 @@ class PlatformPersistenceIntegrationTest {
     PreferenceStoreServiceImpl preferences;
     PolicyStoreServiceImpl policies;
     CommandReceiptStoreServiceImpl receipts;
-    PublicOutboxStoreServiceImpl outbox;
+    PlatformServiceTestFactory.OutboxFixture outbox;
     AuditSinkServiceImpl audit;
     WorkspaceAccessFactsStoreServiceImpl facts;
     DefaultWorkspaceServices services;
@@ -53,6 +53,7 @@ class PlatformPersistenceIntegrationTest {
     PlatformJson json;
     String database;
     String mysql = System.getProperty("platform.test.mysql");
+    private final String mysqlPassword = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");
 
     static class Cursors implements WorkspaceCursorStore {
         final Map<String, Cursor> values = new ConcurrentHashMap<>();
@@ -94,14 +95,14 @@ class PlatformPersistenceIntegrationTest {
                             "");
         else {
             var admin =
-                    new JdbcTemplate(new DriverManagerDataSource(mysql, "root", "platform-test"));
+                    new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword));
             admin.execute(
                     "CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
             source =
                     new DriverManagerDataSource(
                             mysql.replace("/mysql?", "/" + database + "?"),
                             "root",
-                            "platform-test");
+                            mysqlPassword);
         }
         jdbc = new JdbcTemplate(source);
         jdbc.execute(
@@ -192,7 +193,7 @@ class PlatformPersistenceIntegrationTest {
     @AfterEach
     void cleanup() {
         if (mysql != null)
-            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", "platform-test"))
+            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword))
                     .execute("DROP DATABASE " + database);
     }
 

@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.api.platform.OutboxDeliveryService;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
 import com.arte.core.cache.CacheConfig;
 import com.arte.core.cache.CacheManager;
@@ -31,6 +32,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -87,10 +89,27 @@ class RedisPlatformPersistenceIntegrationTest {
     }
 
     RedisOutboxPublisher publisher(RedissonClient redis, CacheManager caches) {
+        var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
+        // These fixture rows use H2. R2dbcMySqlIT verifies the production delivery adapter on MySQL.
+        var delivery = new OutboxDeliveryService() {
+            @Override
+            public Mono<List<Delivery>> claim(int limit, Duration lease) {
+                return executor.inTransaction(() -> fixture.outbox.claim(limit, lease));
+            }
+
+            @Override
+            public Mono<Boolean> acknowledge(Delivery delivery) {
+                return executor.inTransaction(() -> fixture.outbox.acknowledge(delivery));
+            }
+
+            @Override
+            public Mono<Boolean> retry(Delivery delivery, Duration delay) {
+                return executor.inTransaction(() -> fixture.outbox.retry(delivery, delay));
+            }
+        };
         return new RedisOutboxPublisher(
                 redis,
-                fixture.outbox,
-                new PlatformPersistenceExecutor(scheduler, fixture.tx),
+                delivery,
                 fixture.json,
                 properties,
                 caches);

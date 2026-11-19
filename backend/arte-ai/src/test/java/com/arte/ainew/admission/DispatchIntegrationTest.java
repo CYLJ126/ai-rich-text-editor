@@ -41,12 +41,14 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -64,7 +66,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * H2 MySQL 模式＋真实本地 HTTP／SSE 的完整闭环，不访问当前数据库或真实模型，不读取实际凭据。
+ * 执行与预算使用独立数据库和本地 HTTP／SSE。默认使用 H2，可显式指定本机 MySQL 以验证真实锁和提交。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 16:14 ✾
@@ -91,7 +93,8 @@ public class DispatchIntegrationTest {
     }
 
     private static final class Rig implements AutoCloseable {
-        final JdbcDataSource dataSource = new JdbcDataSource();
+        final DataSource dataSource;
+        final Runnable cleanupDatabase;
         final reactor.core.scheduler.Scheduler db = Schedulers.newBoundedElastic(8, 256, "dispatch-db-test");
         final reactor.core.scheduler.Scheduler timer = Schedulers.newSingle("dispatch-timer-test");
         final java.util.concurrent.ExecutorService httpThreads = Executors.newFixedThreadPool(4);
@@ -127,6 +130,33 @@ public class DispatchIntegrationTest {
 
         Rig(boolean insufficientBudget, NewAiExecutionProperties settings) throws Exception {
             this.settings = settings;
+            String mysqlUrl = System.getenv("ARTE_R4_AI_MYSQL_ADMIN_URL");
+            if (mysqlUrl == null) {
+                var h2 = new JdbcDataSource();
+                h2.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
+                dataSource = h2;
+                cleanupDatabase = () -> new JdbcTemplate(h2).execute("DROP ALL OBJECTS");
+            } else {
+                assertTrue(mysqlUrl.startsWith("jdbc:mysql://"), "Requires the isolated MySQL instance");
+                URI url = URI.create(mysqlUrl.substring("jdbc:".length()));
+                assertTrue("127.0.0.1".equals(url.getHost()) && "/mysql".equals(url.getPath())
+                        && url.getUserInfo() == null && url.getFragment() == null, "Requires the isolated loopback mysql database");
+                String password = System.getenv("ARTE_R4_MYSQL_ADMIN_PASSWORD");
+                assertNotNull(password, "Set the isolated MySQL admin password");
+                var admin = new JdbcTemplate(new DriverManagerDataSource(mysqlUrl, "root", password));
+                String database = "arte_r4_test_" + UUID.randomUUID().toString().replace("-", "");
+                admin.execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+                cleanupDatabase = () -> admin.execute("DROP DATABASE " + database);
+                dataSource = new DriverManagerDataSource(
+                        mysqlUrl.replaceFirst("/mysql(?=\\?|$)", "/" + database), "root", password);
+            }
+            try {
+                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+            } catch (RuntimeException exception) {
+                cleanupDatabase.run();
+                throw exception;
+            }
+            jdbc = new JdbcTemplate(dataSource);
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(httpThreads);
             server.createContext("/", exchange -> {
@@ -165,9 +195,6 @@ public class DispatchIntegrationTest {
                     base.rates(), insufficientBudget ? base.budgets().stream().map(budget ->
                     new ControlConfiguration.Budget(budget.budgetRef(), budget.owner(), AdmissionFixture.money("0.000001"), budget.rate())).toList()
                     : base.budgets());
-            dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
-            new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
-            jdbc = new JdbcTemplate(dataSource);
             fixture = new AdmissionFixture(dataSource, db, new JacksonExecutionRecordCodec(), properties,
                     () -> {
                     }, dispatchNotifier::committed);
@@ -265,9 +292,9 @@ public class DispatchIntegrationTest {
             transport.close();
             server.stop(0);
             httpThreads.shutdownNow();
-            jdbc.execute("DROP ALL OBJECTS");
             timer.dispose();
             db.dispose();
+            cleanupDatabase.run();
         }
     }
 

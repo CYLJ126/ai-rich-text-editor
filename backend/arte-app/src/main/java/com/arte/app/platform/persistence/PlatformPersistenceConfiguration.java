@@ -1,8 +1,9 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.api.platform.OutboxDeliveryService;
+import com.arte.core.cache.CacheManager;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.cache.CacheManager;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -75,11 +76,10 @@ public class PlatformPersistenceConfiguration {
             havingValue = "true")
     RedisOutboxPublisher platformOutboxPublisher(
             RedissonClient r,
-            com.arte.app.api.platform.OutboxDeliveryService o,
-            PlatformPersistenceExecutor e,
+            OutboxDeliveryService o,
             PlatformJson j,
             PlatformPersistenceProperties p,
             CacheManager caches) {
-        return new RedisOutboxPublisher(r, o, e, j, p, caches);
+        return new RedisOutboxPublisher(r, o, j, p, caches);
     }
 }

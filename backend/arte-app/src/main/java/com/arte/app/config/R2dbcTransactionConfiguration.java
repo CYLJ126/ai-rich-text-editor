@@ -36,12 +36,14 @@ public class R2dbcTransactionConfiguration {
             int jdbcPort = jdbc.getPort() < 0 ? 3306 : jdbc.getPort();
             String r2dbcPort = Objects.toString(options.getValue(ConnectionFactoryOptions.PORT), "3306");
             String r2dbcHost = Objects.toString(options.getValue(ConnectionFactoryOptions.HOST), "");
+            String jdbcPath = jdbc.getPath();
+            String r2dbcDatabase = Objects.toString(options.getValue(ConnectionFactoryOptions.DATABASE), "");
             if (!jdbcUrl.startsWith("jdbc:mysql://") || jdbc.getHost() == null
                     || !jdbc.getHost().equalsIgnoreCase(r2dbcHost)
                     || !Integer.toString(jdbcPort).equals(r2dbcPort)
-                    || !"/arte".equals(jdbc.getPath())
-                    || !"arte".equals(options.getValue(ConnectionFactoryOptions.DATABASE))) {
-                throw new IllegalStateException("R2DBC and transitional JDBC must target the same MySQL arte database");
+                    || r2dbcDatabase.isBlank()
+                    || !Objects.equals(jdbcPath, "/" + r2dbcDatabase)) {
+                throw new IllegalStateException("R2DBC and transitional JDBC must target the same MySQL database");
             }
         };
     }

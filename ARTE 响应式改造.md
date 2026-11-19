@@ -1201,6 +1201,32 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 出口：所有业务 SQL 存储均为 R2DBC，业务 JDBC 池/事务管理器及跨方式事务桥已清除，AI 矩阵通过真实数据库验收；ES、HTTP/MCP
 的最终出口分别在 R5/R6，不提前宣称端到端完成。
 
+阶段记录（2026-11-19，部分验收）
+
+- Outbox 领取、确认和重试使用 R2DBC。领取以数据库时钟和 `FOR UPDATE SKIP LOCKED` 管理租约，事务提交后才执行 Redis 操作。
+  确认与重试使用独立短事务，校验租约令牌。仍在 JDBC 事务执行的业务命令继续在原事务追加 Outbox，随命令迁移切换追加入口。
+- 用户、角色、菜单和菜单操作四类展示缓存的数据库回源使用 R2DBC。用户展示查询排除密码列，保留原有的启用角色和菜单筛选。
+  角色与菜单操作按原筛选条件执行详情查询。展示缓存的读写与失效沿用 R3 的约定。
+- 资讯站点配置查询和图标缓存未命中时的 SQL 查询切换到 R2DBC，删除该服务的 MyBatis Mapper。既有外部站点加载仍按 5.8.2 验收。
+- 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
+  和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
+  `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis
+  访问前领取事务已提交、清理失败可重试、成功后按令牌确认。
+- 同一验收库上的 Spring Boot 装配探针通过，随机本机端口的 `POST /arte-verify/auth/getPubKey` 返回 HTTP 2xx。该探针使用
+  进程内生成的 SM4 验收密钥，关闭本地向量推理、MCP 及后台轮询。
+- `DispatchIntegrationTest` 在隔离 MySQL 8.4.11 的独立临时库上使用本地 HTTP/SSE 模型端点通过 7 例。派发前取消及预留后发送前取消的外呼次数为
+  0；发送后取消和流中断保持 UNKNOWN、待核对预算和部分结果；两类租约过期恢复分别验证释放及保留预留，外呼次数均为 0；
+  终态后的结算失败恢复验证外呼 1 次、结算记录 1 条。复验使用 `ARTE_R4_AI_MYSQL_ADMIN_URL`、`ARTE_R4_MYSQL_ADMIN_PASSWORD`，
+  并通过 `-Dmaven.test.additionalClasspath` 提供项目已有的 MySQL JDBC 驱动给测试 JVM。
+- MySQL 8.4.11 上另有 7 例平台治理与工具用例通过，覆盖工具派发前取消、重启找回、同键并发幂等、人工核对审计回滚、
+  权限撤销复核和预算版本冲突。用例为 `DatabaseAiControlIntegrationTest`、`PlatformToolExecutionIntegrationTest` 和
+  `PlatformToolReviewIntegrationTest` 的相关场景。
+- 真实 DeepSeek 的 `deepseek-flash` 和 `deepseek-v4-pro` 各执行一次 Chat Completions 流式直连探针，均返回 HTTP 200、文本、
+  stop、usage 和 [DONE]。这是供应商协议探针。Arte 的模型配置、取消和计费仍按业务链路单独验收。
+- R4 出口待通过。平台工作区、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
+  上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
+  随对应事务链迁移后复验。
+
 ### R5：ES 9 响应式检索和投影
 
 - 迁移响应式 ES 客户端、PIT、查询、bulk、索引与重建。

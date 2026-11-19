@@ -29,7 +29,6 @@ public final class RedisOutboxPublisher implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(RedisOutboxPublisher.class);
     private final RedissonClient redis;
     private final OutboxDeliveryService outbox;
-    private final PlatformPersistenceExecutor executor;
     private final PlatformJson json;
     private final PlatformPersistenceProperties properties;
     private final CacheManager caches;
@@ -38,13 +37,11 @@ public final class RedisOutboxPublisher implements AutoCloseable {
     public RedisOutboxPublisher(
             RedissonClient redis,
             OutboxDeliveryService outbox,
-            PlatformPersistenceExecutor executor,
             PlatformJson json,
             PlatformPersistenceProperties properties,
             CacheManager caches) {
         this.redis = redis;
         this.outbox = outbox;
-        this.executor = executor;
         this.json = json;
         this.properties = properties;
         this.caches = caches;
@@ -56,8 +53,7 @@ public final class RedisOutboxPublisher implements AutoCloseable {
     }
 
     private Mono<Integer> publishBatch() {
-        return executor.inTransaction(
-                        () -> outbox.claim(properties.outboxBatchSize(), properties.lease()))
+        return outbox.claim(properties.outboxBatchSize(), properties.lease())
                 .flatMapMany(Flux::fromIterable)
                 .concatMap(this::deliver, 1)
                 .reduce(0, Integer::sum);
@@ -65,7 +61,7 @@ public final class RedisOutboxPublisher implements AutoCloseable {
 
     private Mono<Integer> deliver(OutboxDeliveryService.Delivery delivery) {
         return send(delivery.event())
-                .then(executor.inTransaction(() -> outbox.acknowledge(delivery)))
+                .then(Mono.defer(() -> outbox.acknowledge(delivery)))
                 .map(acknowledged -> acknowledged ? 1 : 0)
                 .onErrorResume(
                         failure -> {
@@ -73,8 +69,7 @@ public final class RedisOutboxPublisher implements AutoCloseable {
                                     "Platform event delivery deferred, eventId={}, type={}",
                                     delivery.event().id(),
                                     failure.getClass().getSimpleName());
-                            return executor.inTransaction(
-                                            () -> outbox.retry(delivery, properties.retryDelay()))
+                            return outbox.retry(delivery, properties.retryDelay())
                                     .thenReturn(0);
                         });
     }

@@ -1,7 +1,5 @@
 package com.arte.app.service.rbac;
 
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -19,10 +17,13 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import reactor.core.publisher.Mono;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -46,6 +47,9 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     @Resource
     private RbacCaches caches;
 
+    @Resource
+    private DatabaseClient databaseClient;
+
     @Override
     public PageView<MenuOperationDto> selectMenuOperations(MenuOperationParam param) {
         return this.page(param, getQueryWrapper(param));
@@ -54,11 +58,54 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     @Override
     public Mono<MenuOperationDto> getMenuOperation(MenuOperationParam param) {
         if (param.getId() != null || param.getStatus() != null || CharSequenceUtil.isNotBlank(param.getOperationName())) {
-            return Mono.fromCallable(() -> this.getOne(getQueryWrapper(param))).subscribeOn(Schedulers.boundedElastic());
+            return readMenuOperation(param);
         }
         String key = getCacheKey(param);
-        return caches.read(CacheTypeEnum.MENU_OPERATION, key, MenuOperationDto.class,
-                () -> this.getOne(getQueryWrapper(param)));
+        return caches.read(CacheTypeEnum.MENU_OPERATION, key, MenuOperationDto.class, readMenuOperation(param));
+    }
+
+    private Mono<MenuOperationDto> readMenuOperation(MenuOperationParam param) {
+        var sql = new StringBuilder("""
+                SELECT id, menu_code, operation_code, operation_name, status, description,
+                       row_version, create_by, create_time, update_by, update_time
+                FROM arte_rbac_menu_operation WHERE 1=1
+                """);
+        var bindings = new LinkedHashMap<String, Object>();
+        if (param.getId() != null) {
+            sql.append(" AND id = :id");
+            bindings.put("id", param.getId());
+        }
+        if (CollUtil.isNotEmpty(param.getMenuCodes())) {
+            sql.append(" AND menu_code IN (:menuCodes)");
+            bindings.put("menuCodes", new ArrayList<>(param.getMenuCodes()));
+        }
+        if (CharSequenceUtil.isNotBlank(param.getOperationCode())) {
+            sql.append(" AND operation_code = :operationCode");
+            bindings.put("operationCode", param.getOperationCode());
+        }
+        if (CharSequenceUtil.isNotBlank(param.getOperationName())) {
+            sql.append(" AND operation_name = :operationName");
+            bindings.put("operationName", param.getOperationName());
+        }
+        if (param.getStatus() != null) {
+            sql.append(" AND status = :status");
+            bindings.put("status", param.getStatus().getValue());
+        }
+        return databaseClient.sql(sql.append(" LIMIT 2").toString()).bindValues(bindings).map((row, metadata) -> {
+            var operation = new MenuOperationDto();
+            operation.setId(row.get("id", Integer.class));
+            operation.setMenuCode(row.get("menu_code", String.class));
+            operation.setOperationCode(row.get("operation_code", String.class));
+            operation.setOperationName(row.get("operation_name", String.class));
+            operation.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
+            operation.setDescription(row.get("description", String.class));
+            operation.setRowVersion(row.get("row_version", Integer.class));
+            operation.setCreateBy(row.get("create_by", String.class));
+            operation.setCreateTime(row.get("create_time", LocalDateTime.class));
+            operation.setUpdateBy(row.get("update_by", String.class));
+            operation.setUpdateTime(row.get("update_time", LocalDateTime.class));
+            return operation;
+        }).one();
     }
 
     @Transactional(rollbackFor = Exception.class)
