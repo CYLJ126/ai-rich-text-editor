@@ -1256,6 +1256,13 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 已持久化且结果已知的工具终态由 R2DBC 恢复。事务复核领取、过期 Attempt、结果归属及原始字节摘要，原子更新旧 Attempt 的令牌、
   Invocation、终态证据、事件与 Outbox，无需重新调用工具。55 项定向回归及 2 项 `arte_verify` 用例通过，覆盖旧租约、伪造摘要、外层回滚、
   原账本读取兼容及排队超时回归。工具结果为 UNKNOWN 时，原终态与待核对工作项仍随同一 JDBC 事务提交。
+- 本人账户的待核对分页和历史回执使用 R2DBC 只读快照。按结构化状态筛选，保留原分页次序和最早待核对时间。29 项定向回归及
+  `arte_verify` 的核对查询用例通过，覆盖分页总数、跨归属拒绝、最早待核对时间和 JDBC 确认后读取同一回执。
+  确认提交及代办查询仍依赖同库账户授权与审计事务。
+- `RegenerationReconciliationIntegrationTest` 的四项既有 HTTP 测试返回 403（期望 200）。在本人核对查询修改前的 `f981dfc6`
+  独立复跑时复现，分别为 `httpVerifiesAmountsEvidenceAuthorizationAndDurableReceipt`、
+  `managedHttpEndpointsRequireAccountPermissionAndValidateExactBillFields`、
+  `remoteReadOnlyGrantCanListButCannotConfirmAndRegenerationRequiresAKey`、`tinyBillAmountIsReturnedAsPlainDecimalString`。
 - 匿名文章阅读会话签发使用一个 R2DBC 事务。事务锁定分享记录，核验密钥、当前策略和内容代次，提交后响应 Cookie。定向 verify
   通过 25 例，`arte_verify` 验证单篇、目录和集合的签发，目录／集合成员失效、限制文章、撤销、到期和任一层策略缺失均拒绝，
   以及只保存令牌摘要并沿用凭据代次。工作区、文章协作和 AI 同时开启的 Spring Boot 装配探针返回 HTTP 2xx。

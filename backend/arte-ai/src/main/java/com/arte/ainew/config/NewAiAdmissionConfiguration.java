@@ -391,7 +391,8 @@ public class NewAiAdmissionConfiguration {
      */
     @Bean("newAiManualReconciliationService")
     com.arte.ainew.application.budget.ManualReconciliationService manualReconciliationService(
-            AdmissionAuthorization authorization, BudgetAccountQueryService accounts, MybatisExecutionPersistence executions, ObjectProvider<com.arte.ainew.spi.auth.BudgetReconciliationAccess> access) {
+            AdmissionAuthorization authorization, BudgetAccountQueryService accounts, com.arte.ainew.spi.persistence.ReconciliationStore executions,
+            ObjectProvider<com.arte.ainew.spi.auth.BudgetReconciliationAccess> access) {
         var service = new com.arte.ainew.application.budget.ManualReconciliationService(authorization, accounts, executions);
         service.accountAccess(access.getIfAvailable());
         return service;

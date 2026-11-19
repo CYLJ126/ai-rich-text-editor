@@ -12,6 +12,7 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
@@ -57,6 +58,7 @@ import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
@@ -1185,6 +1187,105 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("reservation-id", reservationId)).then())
                     .block(DEADLINE);
+        }
+    }
+
+    @Test
+    void aiReconciliationReadsOwnPendingSnapshotAndCommittedLegacyReceipt() {
+        var codec = new JacksonExecutionRecordCodec();
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy);
+        var owner = new ExecutionOwner(RUN + "-reconcile-tenant", RUN + "-reconcile-space", RUN + "-reconcile-subject");
+        var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-reconcile-outsider");
+        var principal = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String execution = RUN + "-reconcile-invocation";
+        String invocationKey = CanonicalJson.key(execution);
+        String attemptId = RUN + "-reconcile-attempt";
+        String budgetRef = RUN + "-reconcile-budget";
+        String accountKey = CanonicalJson.key(budgetRef);
+        String reservationId = RUN + "-reconcile-reservation";
+        String reservationKey = CanonicalJson.key(reservationId);
+        var rate = new DefinitionRef("rate", RUN + "-reconciliation", "1");
+        var cny = Currency.getInstance("CNY");
+        var zero = new Money(BigDecimal.ZERO, cny);
+        var quote = new Money(BigDecimal.ONE, cny);
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var start = now.minusSeconds(40);
+        var earliest = now.minusSeconds(15);
+        var scope = new ExecutionContext(execution, RUN, new ExecutionAuthorization(principal, owner.tenantId(), owner.workspaceId(),
+                Set.of("ai:invoke", "ai:budget:admin"), RUN), now.plusSeconds(600), null, budgetRef, RUN, RUN + "-reconcile-command");
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                CapabilityDescriptor.Kind.TOOL, new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
+                new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
+        var unknown = new ExecutionError("TOOL_UNKNOWN", ExecutionError.Phase.DISPATCH, false, ExecutionError.SideEffect.POSSIBLE,
+                ExecutionError.Certainty.UNKNOWN, RUN);
+        var invocation = new Invocation(request, "a".repeat(64), null, null, null, Invocation.State.UNKNOWN, 2, attemptId,
+                null, unknown, start, now.minusSeconds(20));
+        var attempt = new Attempt(attemptId, execution, 1, RUN, 4, now.minusSeconds(25), 4, Attempt.State.UNKNOWN,
+                Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", reservationId, Usage.unknown(), unknown, start, invocation.updatedAt());
+        var reservation = new BudgetReservation(reservationId, budgetRef, execution, attemptId, quote, rate,
+                BudgetReservation.State.PENDING_RECONCILIATION, 1, start, start.plusSeconds(120));
+        var account = new BudgetCommands.Account(budgetRef, owner, quote, quote, zero, rate, 1);
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, 1, 4, 0, 0, 0)
+                            """).bind("id", invocationKey).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)
+                            """).bind("id", accountKey).bind("owner", ownerKey).bind("snapshot", codec.encode(account)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :snapshot)
+                            """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", invocationKey)
+                            .bind("snapshot", codec.encode(attempt)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_reservation (id_key, account_key, invocation_key, attempt_key, workspace_snapshot)
+                            VALUES (:id, :account, :invocation, :attempt, :snapshot)
+                            """).bind("id", reservationKey).bind("account", accountKey).bind("invocation", invocationKey)
+                            .bind("attempt", CanonicalJson.key(attemptId)).bind("snapshot", codec.encode(reservation)).then())
+                    .thenMany(Flux.fromIterable(List.of(earliest.plusSeconds(10), earliest)).concatMap(at -> {
+                        var hold = new BudgetSettlement(CanonicalJson.key(at.toString()), reservationId,
+                                BudgetSettlement.State.PENDING_RECONCILIATION, attempt.usage(), null, at);
+                        String snapshot = codec.encode(hold);
+                        return db.sql("""
+                                        INSERT INTO arte_ai_settlement (reservation_key, settlement_key, digest, workspace_snapshot,
+                                            result_snapshot, evidence_kind) VALUES (:id, :key, :digest, :snapshot, :result, 'UNKNOWN_COST')
+                                        """).bind("id", reservationKey).bind("key", CanonicalJson.key(hold.settlementKey()))
+                                .bind("digest", CanonicalJson.sha256(snapshot)).bind("snapshot", snapshot).bind("result", codec.encode(reservation)).then();
+                    })).then().block(DEADLINE);
+            var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
+            assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
+            assertEquals(1L, page.total());
+            assertEquals(earliest, page.records().getFirst().pendingSince());
+            var later = store.pendingReconciliations(owner, budgetRef, 2, 1).block(DEADLINE);
+            assertEquals(1L, later.total());
+            assertTrue(later.records().isEmpty());
+            assertThrows(RuntimeException.class, () -> store.pendingReconciliations(outsider, budgetRef, 1, 1).block(DEADLINE));
+            assertThrows(IllegalArgumentException.class, () -> store.pendingReconciliations(owner, budgetRef, Long.MAX_VALUE, 100));
+
+            String receiptKey = RUN + "-manual-bill";
+            var confirm = new Reconciliation.Confirm(owner, principal, RUN, receiptKey, budgetRef, execution, invocation.version(),
+                    reservationId, reservation.version(), quote, RUN + "-invoice", "Verified invoice", true);
+            assertNull(store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
+            var settled = legacy.confirmReconciliation(confirm).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, settled.code());
+            assertEquals(settled.value(), store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
+            assertNull(store.reconciliationReceipt(outsider, execution, receiptKey).block(DEADLINE));
+            assertEquals(0L, store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE).total());
+        } finally {
+            db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_settlement WHERE reservation_key = :id").bind("id", reservationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", reservationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_price_guard WHERE rate_key = :key").bind("key", CanonicalJson.key(rate.toString())).then())
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()).block(DEADLINE);
         }
     }
 
