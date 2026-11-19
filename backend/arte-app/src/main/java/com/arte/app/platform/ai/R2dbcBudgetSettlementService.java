@@ -484,22 +484,28 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
 
     Mono<Void> appendEvent(ExecutionOwner owner, ExecutionFact fact, String attemptId, ExecutionPayload payload, String type,
                            Mono<Instant> eventTime) {
-        String invocationKey = key(fact.executionId());
         long sequence = Math.incrementExact(fact.nextSequence());
         return eventTime.flatMap(now -> {
-                    var event = new ExecutionEvent<>(1, fact.executionId(), attemptId, sequence, payload.eventKind(), now, type, 1, payload);
-                    return writeOne(database.sql("""
-                                    INSERT INTO arte_ai_event (invocation_key, sequence_no, workspace_snapshot) VALUES (:id, :sequence, :snapshot)
-                                    """).bind("id", invocationKey).bind("sequence", sequence).bind("snapshot", codec.encode(event)));
-                }).then(writeOne(database.sql("""
+            var event = new ExecutionEvent<>(1, fact.executionId(), attemptId, sequence, payload.eventKind(), now, type, 1, payload);
+            return persistEvent(owner, event, codec.encode(event));
+        });
+    }
+
+    Mono<Void> persistEvent(ExecutionOwner owner, ExecutionEvent<?> event, String encoded) {
+        String invocationKey = key(event.executionId());
+        long sequence = event.sequence();
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_event (invocation_key, sequence_no, workspace_snapshot) VALUES (:id, :sequence, :snapshot)
+                        """).bind("id", invocationKey).bind("sequence", sequence).bind("snapshot", encoded))
+                .then(writeOne(database.sql("""
                         UPDATE arte_ai_invocation SET next_sequence = :sequence WHERE id_key = :id AND next_sequence = :expected
-                        """).bind("id", invocationKey).bind("sequence", sequence).bind("expected", fact.nextSequence())))
+                        """).bind("id", invocationKey).bind("sequence", sequence).bind("expected", sequence - 1)))
                 .then(writeOne(database.sql("""
                         INSERT INTO arte_ai_outbox (message_key, invocation_key, invocation_id, owner_tenant, owner_workspace,
                             owner_subject, kind, sequence_no, worker_id, token, lease_until, delivered)
                         VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, 'EVENT', :sequence, NULL, 0, 0, 0)
-                        """).bind("key", key(fact.executionId(), "EVENT", Long.toString(sequence))).bind("invocation", invocationKey)
-                        .bind("execution", fact.executionId()).bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId())
+                        """).bind("key", key(event.executionId(), "EVENT", Long.toString(sequence))).bind("invocation", invocationKey)
+                        .bind("execution", event.executionId()).bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId())
                         .bind("subject", owner.subjectId()).bind("sequence", sequence)))
                 .then(TransactionSynchronizationManager.forCurrentTransaction().doOnNext(synchronization ->
                         synchronization.registerSynchronization(new TransactionSynchronization() {

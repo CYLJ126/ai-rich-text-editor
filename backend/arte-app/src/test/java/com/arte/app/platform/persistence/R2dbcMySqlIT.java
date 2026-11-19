@@ -11,6 +11,7 @@ import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
+import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiProperties;
@@ -45,6 +46,7 @@ import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.generation.ToolCall;
@@ -86,6 +88,7 @@ import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
@@ -1733,6 +1736,7 @@ class R2dbcMySqlIT {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var results = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var reactiveResults = new R2dbcExecutionResultStore(db, transactions, codec, budget);
+        var events = new R2dbcExecutionEventStore(db, transactions, codec, budget, attempts);
         var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budget, attempts, outbox, reactiveResults,
                 new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var owner = new ExecutionOwner(RUN + "-complete-tenant", RUN + "-complete-space", RUN + "-complete-user");
@@ -1762,6 +1766,10 @@ class R2dbcMySqlIT {
                 before ? null : attemptId, null, null, now, now);
         var attempt = new Attempt(attemptId, execution, 1, RUN, 1L, now.plusSeconds(600), 0L, Attempt.State.RUNNING,
                 Attempt.Dispatch.MAY_HAVE_EXECUTED, execution + "-remote", null, Usage.unknown(), null, now, now);
+        var guard = ExecutionCommands.Guard.from(owner, invocation, attempt);
+        var append = new ExecutionCommands.Append(guard, "first-batch", List.of(
+                new ExecutionPayload.OutputBatch(List.of(new GenerationEvent.TextDelta("已完成"))),
+                new ExecutionPayload.OutputBatch(List.of(new GenerationEvent.TextDelta("。")))));
         try {
             db.sql("""
                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
@@ -1780,7 +1788,13 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_ai_turn (id_key, conversation_key, sequence_no, workspace_snapshot)
                             VALUES (:key, :conversation, 1, :snapshot)
                             """).bind("key", turnKey).bind("conversation", conversationKey).bind("snapshot", codec.encode(turn)).then())
+                    .then(success ? db.sql("""
+                            INSERT INTO arte_ai_conversation_metadata (id_key, owner_key, conversation_id, title, active, metadata_version,
+                                pinned, title_manually_edited, auto_title_resolved, user_message_count, sort_micros, created_micros, statistics_ready)
+                            VALUES (:key, :owner, :conversation, 'fixture', TRUE, 0, FALSE, TRUE, TRUE, 1, 1, 1, TRUE)
+                            """).bind("key", conversationKey).bind("owner", ownerKey).bind("conversation", conversation.conversationId()).then() : Mono.empty())
                     .block(FIXTURE_DEADLINE);
+            if (success) assertDurableOutputBatch(events, legacy, owner, append, conversationKey);
             var state = success ? Invocation.State.SUCCEEDED : before || partial ? Invocation.State.FAILED : Invocation.State.UNKNOWN;
             var error = success ? null : new ExecutionError(partial ? "MODEL_OUTPUT_INCOMPLETE" : before ? "BEFORE_DISPATCH" : "UNKNOWN_EXECUTION",
                     partial ? ExecutionError.Phase.OUTPUT : ExecutionError.Phase.DISPATCH, false,
@@ -1816,7 +1830,7 @@ class R2dbcMySqlIT {
             var terminal = new ExecutionPayload.Terminal(state, ref, error);
             var completeBefore = before ? new ExecutionCommands.CompleteBeforeAttempt(new ExecutionCommands.Version(owner, execution, invocation.version()),
                     "model-completion", terminal) : null;
-            var complete = before ? null : new ExecutionCommands.Complete(ExecutionCommands.Guard.from(owner, invocation, attempt), "model-completion",
+            var complete = before ? null : new ExecutionCommands.Complete(guard, "model-completion",
                     terminal, Usage.unknown(), partial ? "model-result:" + ref.resultId() : null);
             if (partial) {
                 assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, completions.commitCompletion(new ExecutionCommands.Complete(complete.guard(),
@@ -1827,7 +1841,7 @@ class R2dbcMySqlIT {
                     .doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
                     .then(Mono.error(new IllegalStateException("terminal rollback")))).block(DEADLINE)).getMessage());
             assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
-            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
+            assertEquals(success ? 2L : 0L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
             assertEquals(executionKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
                     .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
             var completed = write.block(DEADLINE).value();
@@ -1837,13 +1851,21 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.REPLAYED, write.block(DEADLINE).code());
             var oldReplay = before ? legacy.commitCompletion(completeBefore) : legacy.commitCompletion(complete);
             assertEquals(StoreOutcome.Code.REPLAYED, oldReplay.block(DEADLINE).code());
-            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
-            assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
+            assertEquals(success ? 3L : 1L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
+            assertEquals(success ? 3L : 1L, countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
                     .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
             if (success) {
                 assertEquals(Attempt.Dispatch.CONFIRMED, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
                 assertEquals(execution, legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE).selectedInvocationId());
+                assertEquals(StoreOutcome.Code.INVALID_STATE, events.discardThrough(owner, execution, 2).block(DEADLINE).code());
+                db.sql("""
+                        UPDATE arte_ai_outbox SET delivered = 1 WHERE invocation_key = :id AND kind = 'EVENT' AND sequence_no <= 2
+                        """).bind("id", executionKey).then().block(DEADLINE);
+                assertEquals(new ExecutionEvent.Cursor(execution, 2), events.discardThrough(owner, execution, 2).block(DEADLINE).value());
+                assertEquals(StoreOutcome.Code.CURSOR_EXPIRED, events.replay(owner, new ExecutionEvent.Cursor(execution, 1), 4).block(DEADLINE).code());
+                assertEquals(StoreOutcome.Code.CURSOR_EXPIRED, events.appendBatch(append).block(DEADLINE).code());
+                assertEquals(3L, events.replay(owner, new ExecutionEvent.Cursor(execution, 2), 4).block(DEADLINE).value().events().getFirst().sequence());
             }
         } finally {
             Flux.fromIterable(List.of("arte_ai_result", "arte_ai_outbox", "arte_ai_event", "arte_ai_operation", "arte_ai_attempt"))
@@ -1852,8 +1874,38 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id")
                             .bind("id", CanonicalJson.key("result-payload", CanonicalJson.key(ownerKey, execution, attemptId, "generation-result"))).then())
                     .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_message_fact WHERE conversation_key = :id").bind("id", conversationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static void assertDurableOutputBatch(R2dbcExecutionEventStore events, MybatisExecutionPersistence legacy, ExecutionOwner owner,
+                                                  ExecutionCommands.Append command, String conversationKey) {
+        String execution = command.guard().invocation().invocationId();
+        String invocationKey = CanonicalJson.key(execution);
+        assertEquals("rollback model output", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                        events.appendBatch(command).doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
+                                .then(Mono.error(new IllegalStateException("rollback model output")))).block(DEADLINE)).getMessage());
+        assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+        assertEquals(0L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+        var saved = events.appendBatch(command).block(DEADLINE).value();
+        assertEquals(List.of(1L, 2L), saved.stream().map(ExecutionEvent::sequence).toList());
+        assertEquals(saved, legacy.appendBatch(command).block(DEADLINE).value());
+        assertEquals(StoreOutcome.Code.REPLAYED, events.appendBatch(command).block(DEADLINE).code());
+        assertEquals(saved, legacy.replay(owner, new ExecutionEvent.Cursor(execution, 0), 5).block(DEADLINE).value().events());
+        var page = events.replay(owner, new ExecutionEvent.Cursor(execution, 0), 1).block(DEADLINE).value();
+        assertEquals(new ExecutionEvent.Cursor(execution, 1), page.next());
+        var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
+        assertEquals(StoreOutcome.Code.OWNER_MISMATCH, events.replay(other, page.next(), 5).block(DEADLINE).code());
+        assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+        var conflict = new ExecutionCommands.Append(command.guard(), command.batchKey(),
+                List.of(new ExecutionPayload.OutputBatch(List.of(new GenerationEvent.TextDelta("changed")))));
+        assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, events.appendBatch(conflict).block(DEADLINE).code());
+        var overLimit = new ExecutionCommands.Append(command.guard(), "oversize",
+                List.of(new ExecutionPayload.OutputBatch(List.of(new GenerationEvent.TextDelta("x".repeat(4100))))));
+        assertEquals(StoreOutcome.Code.INVALID_STATE, events.appendBatch(overLimit).block(DEADLINE).code());
+        assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
     }
 
     @ParameterizedTest

@@ -23,6 +23,7 @@ import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
+import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
@@ -73,12 +74,12 @@ public class NewAiExecutionConfiguration {
                                     PublishedAiCatalog published,
                                     MybatisExecutionPersistence executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
                                     ExecutionCompletionStore completions,
-                                    ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
+                                    ExecutionEventStore events, ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     ContextSnapshotReader snapshots, ExecutionResultStore results, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
-        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, outbox, snapshots, results,
+        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
                 .executionAttempts(attempts).executionCompletions(completions);
         var store = runs.getIfAvailable();
@@ -113,11 +114,11 @@ public class NewAiExecutionConfiguration {
 
     @Bean("newAiExecutionEventService")
     ExecutionEventService events(AdmissionAuthorization authorization, MybatisExecutionPersistence executions,
-                                 ExecutionResultStore results, LocalExecutionEventNotifier notifier,
+                                 ExecutionEventStore events, ExecutionResultStore results, LocalExecutionEventNotifier notifier,
                                  @Qualifier("newAiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText,
                                  org.springframework.beans.factory.ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility,
                                  com.arte.ainew.spi.persistence.ExecutionReadStore reads) {
-        return new DefaultExecutionEventService(authorization, executions, executions, results, notifier, clock,
+        return new DefaultExecutionEventService(authorization, executions, events, results, notifier, clock,
                 budgetStatus, liveText, visibility.getIfAvailable(), reads);
     }
 
