@@ -57,5 +57,13 @@ public interface ToolInvocationAccess {
         ExecutionAuthorization authorization();
 
         void requireInCurrentTransaction();
+
+        default boolean supportsReactiveTransaction() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction() {
+            return Mono.error(new IllegalStateException("Reactive tool control authorization is required"));
+        }
     }
 }

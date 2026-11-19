@@ -9,13 +9,21 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.spi.auth.ToolInvocationAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -41,6 +49,10 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
     private final WorkspaceWriteGuard guard;
     private final Scheduler scheduler;
     private final Clock clock;
+    private PublicTransactionRunner reactiveTransactions;
+    private R2dbcRbacIdentityService reactiveIdentities;
+    private R2dbcWorkspaceAccessStore reactiveWorkspaces;
+    private R2dbcCurrentOperations reactivePermissions;
 
     public PlatformToolInvocationAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions,
                                         JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, Scheduler scheduler, Clock clock) {
@@ -50,6 +62,15 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
         this.guard = guard;
         this.scheduler = scheduler;
         this.clock = clock;
+    }
+
+    PlatformToolInvocationAccess reactive(PublicTransactionRunner runner, R2dbcRbacIdentityService currentIdentities,
+                                          R2dbcWorkspaceAccessStore currentWorkspaces, R2dbcCurrentOperations currentPermissions) {
+        reactiveTransactions = runner;
+        reactiveIdentities = currentIdentities;
+        reactiveWorkspaces = currentWorkspaces;
+        reactivePermissions = currentPermissions;
+        return this;
     }
 
     @Override
@@ -84,19 +105,45 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
         return Mono.defer(() -> {
             var remaining = Duration.between(clock.instant(), context.deadline());
             if (remaining.isNegative() || remaining.isZero()) return Mono.error(denied());
-            return Mono.fromCallable(() -> transactions.required(() -> {
-                check(owner, context, operation);
-                return (Permit) new Permit() {
-                    public ExecutionAuthorization authorization() {
-                        return context.authorization();
-                    }
-
-                    public void requireInCurrentTransaction() {
+            boolean reactive = reactiveTransactions != null && operation == Operation.CANCEL;
+            Mono<Void> check = reactive ? reactiveTransactions.required(() -> checkReactive(owner, context))
+                    : Mono.fromCallable(() -> transactions.required(() -> {
                         check(owner, context, operation);
-                    }
-                };
-            })).subscribeOn(scheduler).timeout(remaining);
+                        return true;
+                    })).subscribeOn(scheduler).then();
+            return check.<Permit>thenReturn(new Permit() {
+                public ExecutionAuthorization authorization() {
+                    return context.authorization();
+                }
+
+                public void requireInCurrentTransaction() {
+                    check(owner, context, operation);
+                }
+
+                public boolean supportsReactiveTransaction() {
+                    return reactive;
+                }
+
+                public Mono<Void> requireInReactiveTransaction() {
+                    return reactive ? checkReactive(owner, context) : Permit.super.requireInReactiveTransaction();
+                }
+            }).timeout(remaining);
         });
+    }
+
+    private Mono<Void> checkReactive(ExecutionOwner owner, ExecutionContext context) {
+        return reactiveTransactions.requireWritable().then(Mono.defer(() -> {
+            var principal = context.authorization().principal();
+            if (principal.kind() != ExecutionPrincipal.Kind.USER || !owner.equals(ExecutionOwners.from(context))
+                    || !clock.instant().isBefore(context.deadline())) return Mono.error(denied());
+            var scope = new Scope(owner.tenantId(), owner.workspaceId());
+            return reactiveIdentities.requireCurrentExecutionPrincipal(principal)
+                    .flatMap(current -> reactiveWorkspaces.currentSnapshot(current, scope))
+                    .flatMap(workspace -> DefaultRolePermissions.workspace(WORKSPACE_READ, workspace) == AccessReasonEnum.ALLOWED
+                            ? reactivePermissions.permitted(principal.subjectName(), List.of("admin", "aiTool:invoke"))
+                            : Mono.error(denied()))
+                    .<Void>flatMap(allowed -> allowed && clock.instant().isBefore(context.deadline()) ? Mono.empty() : Mono.error(denied()));
+        })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE ? failure : denied());
     }
 
     /**

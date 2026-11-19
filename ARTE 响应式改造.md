@@ -1467,6 +1467,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 普通模型聊天受理将会话占用、轮次、候选、用户消息统计及已登记聊天命令一并纳入 R2DBC 写事务。继续校验会话版本、轮次序号和替换来源，
   并保留老入口的聊天命令门禁及默认设置约束。7 项 `arte_verify` 用例覆盖独立与会话受理、命令回滚和确认、候选替换及模型终态。
   64 项受理、会话、聊天命令和装配回归通过。
+- 模型及直接工具调用的控制回执、事件、取消标记、未外发终态、Attempt 围栏、分类队列释放和会话解占用由同一 R2DBC 事务保存。
+  可能已外发时保存取消标记，后续由原执行流程收尾。直接工具取消在调用控制事务内重验当前空间与工具菜单操作权限，重放也复核。
+  7 项 `arte_verify` 用例覆盖回滚、未外发及可能已外发、跨归属拒绝、JDBC 回执互读、重复和迟到请求、撤权及聊天受理复跑。
+  154 项执行、工具审批、装配与宿主权限回归通过。启用审批的工具取消、完整停止与完成竞态仍需组合实库验收。
 
 #### R4 门禁复验
 
@@ -1483,8 +1487,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 保留 JDBC 池与事务桥的直接依赖如下。
 
-- 会话创建和部分读取、聊天命令登记及管理、准备后提交的文章 AI 动作、助手试用、工具 Run 的模型子调用和取消控制仍由
-  `NewAiAdmissionConfiguration`、`NewAiExecutionConfiguration` 等装配 JDBC 或 MyBatis。工具受理、审批决定、核对工作项执行及处置仍有 JDBC 路径。
+- 会话创建和部分读取、聊天命令登记及管理、准备后提交的文章 AI 动作、助手试用与工具 Run 的受理、子调用和控制仍由
+  `NewAiAdmissionConfiguration` 等装配 JDBC 或 MyBatis。工具受理、审批决定、核对工作项执行及处置仍有 JDBC 路径。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
   目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。

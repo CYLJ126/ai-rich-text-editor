@@ -28,6 +28,7 @@ import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
+import com.arte.ainew.spi.persistence.InvocationControlStore;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -94,9 +95,9 @@ public class NewAiExecutionConfiguration {
                                       NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                       PublishedAiCatalog published, BudgetDefinitionProvider definitions,
-                                      ObjectProvider<GenerationAdmissionStore> reactiveAdmission) {
+                                      ObjectProvider<GenerationAdmissionStore> reactiveAdmission, ObjectProvider<InvocationControlStore> reactiveControl) {
         var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets, payloads, executions, properties, clock, policies, guard, published, definitions)
-                .reactiveAdmission(reactiveAdmission.getIfAvailable());
+                .reactiveAdmission(reactiveAdmission.getIfAvailable()).reactiveControl(lookups, reactiveControl.getIfAvailable());
         return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable());
     }
 

@@ -29,7 +29,9 @@ import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
+import com.arte.ainew.spi.persistence.InvocationControlStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -64,9 +66,17 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
     private final PublishedAiCatalog published;
     private final BudgetDefinitionProvider definitions;
     private GenerationAdmissionStore reactiveAdmission;
+    private ExecutionLookupStore executionLookups;
+    private InvocationControlStore reactiveControl;
 
     public AdmissionInvocationCoordinator reactiveAdmission(GenerationAdmissionStore store) {
         this.reactiveAdmission = store;
+        return this;
+    }
+
+    public AdmissionInvocationCoordinator reactiveControl(ExecutionLookupStore lookups, InvocationControlStore store) {
+        this.executionLookups = java.util.Objects.requireNonNull(lookups);
+        this.reactiveControl = store;
         return this;
     }
 
@@ -125,6 +135,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         this.budgetService = budgets;
         this.contextSnapshotStore = snapshots;
         this.executionStore = executions;
+        this.executionLookups = executions;
         this.properties = properties;
         this.clock = clock;
         this.policies = policies;
@@ -281,13 +292,15 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
     @Override
     public Mono<ControlReceipt> control(ExecutionControlRequest request, ExecutionContext context) {
         // 按完整 owner 定位；不存在和不属于当前主体均返回 NOT_FOUND，避免泄露其他主体的调用。
-        return executionStore.find(ExecutionOwners.from(context), request.invocationId())
+        return executionLookups.find(ExecutionOwners.from(context), request.invocationId())
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                 .flatMap(invocation -> {
                     if (invocation.request().kind() != CapabilityDescriptor.Kind.TOOL) {
                         // 非工具控制保持原 INVOKE 要求；requireWrite 强制重查当前授权，不复用展示读取快照。
                         return admissionAuthorization.requireWrite(context, AdmissionAuthorization.INVOKE)
-                                .flatMap(current -> executionStore.requestControl(ExecutionOwners.from(current), request));
+                                .flatMap(current -> reactiveControl == null
+                                        ? executionStore.requestControl(ExecutionOwners.from(current), request)
+                                        : reactiveControl.requestControl(ExecutionOwners.from(current), request, Mono::empty));
                     }
 
                     // TOOL 优先使用 READ 收尾，允许关闭 AI 新调用后停止已有操作；仅 INVOKE 的原入口仍可使用。
@@ -300,8 +313,9 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             // 基础身份／空间资格通过后，另查工具 CANCEL 资格，不能仅凭 READ 取消。
                             .flatMap(current -> admissionAuthorization.toolInvocation(invocation, current, ToolInvocationAccess.Operation.CANCEL)
                                     // 在保存控制命令的同一物理事务内重验并持有公共资格锁，重放也执行。
-                                    .flatMap(permit -> executionStore.requestControl(
-                                            ExecutionOwners.from(current), request, permit::requireInCurrentTransaction)));
+                                    .flatMap(permit -> reactiveControl != null && permit.supportsReactiveTransaction()
+                                            ? reactiveControl.requestControl(ExecutionOwners.from(current), request, permit::requireInReactiveTransaction)
+                                            : executionStore.requestControl(ExecutionOwners.from(current), request, permit::requireInCurrentTransaction)));
                 })
                 .flatMap(outcome -> {
                     // APPLIED／REPLAYED 均返回耐久回执；版本、归属等存储拒绝统一转换为业务异常。

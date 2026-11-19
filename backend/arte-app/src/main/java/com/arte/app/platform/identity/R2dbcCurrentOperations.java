@@ -21,17 +21,22 @@ public final class R2dbcCurrentOperations {
     }
 
     public Mono<Boolean> permitted(String accountName, String operation) {
+        return permitted(accountName, List.of(operation));
+    }
+
+    public Mono<Boolean> permitted(String accountName, List<String> operations) {
         return relations(accountName, "user_to_operation").flatMap(direct ->
                 relations(accountName, "user_to_role").flatMap(roles -> {
-                    if (roles.isEmpty()) return Mono.just(direct.contains(operation));
+                    boolean directAccess = operations.stream().anyMatch(direct::contains);
+                    if (roles.isEmpty()) return Mono.just(directAccess);
                     return database.sql("""
                                     SELECT role_code, status FROM arte_rbac_role
                                     WHERE role_code IN (:roles) ORDER BY role_code FOR UPDATE
                                     """).bind("roles", roles)
                             .map((row, metadata) -> Map.entry(row.get("role_code", String.class), row.get("status", String.class)))
                             .all().filter(role -> "1".equals(role.getValue())).map(Map.Entry::getKey).collectList()
-                            .flatMap(active -> active.isEmpty() ? Mono.just(direct.contains(operation))
-                                    : inherited(active).map(values -> direct.contains(operation) || values.contains(operation)));
+                            .flatMap(active -> active.isEmpty() ? Mono.just(directAccess)
+                                    : inherited(active).map(values -> directAccess || operations.stream().anyMatch(values::contains)));
                 }));
     }
 

@@ -42,6 +42,8 @@ import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ControlReceipt;
+import com.arte.ainew.pojo.execution.ExecutionControlRequest;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
 import com.arte.ainew.pojo.execution.DispatchPlan;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
@@ -94,12 +96,14 @@ import com.arte.ainew.spi.persistence.ToolRecoveryStore;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
+import com.arte.ainew.spi.auth.ToolInvocationAccess;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
 import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
+import com.arte.app.platform.ai.R2dbcInvocationControlStore;
 import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
@@ -113,6 +117,7 @@ import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.ModelPublicationCredentialResolver;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
+import com.arte.app.platform.ai.PlatformToolInvocationAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
@@ -147,6 +152,7 @@ import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
 import com.arte.app.platform.identity.PlatformIdentityProperties;
@@ -154,6 +160,7 @@ import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
@@ -1991,6 +1998,124 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void toolCancellationRechecksWorkspaceAndCurrentPermissionInCallerTransaction() {
+        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
+                List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var workspaces = new R2dbcWorkspaceAccessStore(db, transactions, json, clock);
+        var access = new PlatformToolInvocationAccess(null, null, null, null, Schedulers.immediate(), clock);
+        ReflectionTestUtils.invokeMethod(access, "reactive", transactions, identities, workspaces, new R2dbcCurrentOperations(db));
+        var scope = new Scope(RUN + "-tool-stop-tenant", RUN + "-tool-stop-space");
+        var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
+        var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
+        var actor = new ExecutionContext(RUN + "-tool-stop", RUN,
+                new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:read"), RUN),
+                clock.instant().plusSeconds(120), null, null, RUN, RUN + "-tool-stop-key");
+        var revoke = db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'aiTool:invoke'")
+                .bind("actor", ACTOR).then();
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedRenameWorkspace(scope, principal.subjectId(), json)
+                        .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :actor").bind("actor", ACTOR).then())
+                        .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                        .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.CANCEL))
+                        .switchIfEmpty(Mono.error(new AssertionError("Tool cancellation permit was not issued")))
+                        .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
+                        .flatMap(permit -> permit.requireInReactiveTransaction().then(revoke)
+                                .then(permit.requireInReactiveTransaction().then(Mono.<Void>error(new AssertionError("Revoked tool permission passed")))
+                                        .onErrorResume(AccessDeniedException.class, denied -> Mono.empty())))
+                        .then(Mono.error(new IllegalStateException("rollback tool cancellation permission fixture"))))
+                .block(FIXTURE_DEADLINE));
+        assertEquals("rollback tool cancellation permission fixture", rollback.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"accepted", "attempt-created", "may-have-executed"})
+    void invocationControlCommitsCancellationReceiptEventsAndFencing(String path) {
+        var codec = new JacksonExecutionRecordCodec();
+        var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var props = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
+        var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budget, attempts, outbox,
+                new R2dbcExecutionResultStore(db, transactions, codec, budget), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
+        var control = new R2dbcInvocationControlStore(db, transactions, codec, budget, outbox, completions);
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-control-tenant", RUN + "-control-workspace", RUN + "-control-subject");
+        var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-control-other");
+        String execution = RUN + "-control-" + path;
+        String invocationKey = CanonicalJson.key(execution);
+        String attemptId = execution + "-attempt";
+        String attemptKey = CanonicalJson.key(attemptId);
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        boolean active = !path.equals("accepted");
+        boolean external = path.equals("may-have-executed");
+        var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                now.plusSeconds(600), null, null, RUN, execution);
+        var user = new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("cancel fixture")), List.of(), null);
+        var input = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                CapabilityDescriptor.Kind.GENERATION, new GenerationRequest(List.of(user), new GenerationOptions(64, null, null, List.of()),
+                List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(actor.deadline(), 1, 4096, 0, 0), actor);
+        var invocation = new Invocation(input, "a".repeat(64), null, execution + "-input", null,
+                active ? Invocation.State.RUNNING : Invocation.State.ACCEPTED, active ? 1 : 0, active ? attemptId : null, null, null, now, now);
+        var attempt = new Attempt(attemptId, execution, 1, RUN, 1, now.plusSeconds(600), 0,
+                external ? Attempt.State.RUNNING : Attempt.State.CREATED,
+                external ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.NOT_STARTED,
+                external ? execution + "-remote" : null, null, Usage.unknown(), null, now, now);
+        var request = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-key", ControlReceipt.Command.CANCEL);
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, :count, :count, 0, 0, 0)
+                            """).bind("id", invocationKey).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                    .bind("data", codec.encode(invocation)).bind("count", active ? 1 : 0).then()
+                    .then(active ? db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :data)
+                            """).bind("id", attemptKey).bind("invocation", invocationKey).bind("data", codec.encode(attempt)).then() : Mono.empty())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(StoreOutcome.Code.NOT_FOUND, control.requestControl(other, request, transactions::requireWritable).block(DEADLINE).code());
+            assertEquals("rollback control", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    control.requestControl(owner, request, transactions::requireWritable)
+                            .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                            .then(Mono.error(new IllegalStateException("rollback control")))).block(DEADLINE)).getMessage());
+            assertFalse(reads.cancellationRequested(owner, execution).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+
+            var applied = control.requestControl(owner, request, transactions::requireWritable).block(DEADLINE);
+            assertEquals(ControlReceipt.Outcome.ACCEPTED, applied.value().outcome());
+            assertTrue(reads.cancellationRequested(owner, execution).block(DEADLINE));
+            assertEquals(applied.value(), legacy.requestControl(owner, request).block(DEADLINE).value());
+            assertEquals(StoreOutcome.Code.REPLAYED, control.requestControl(owner, request, transactions::requireWritable).block(DEADLINE).code());
+            assertThrows(AccessDeniedException.class, () -> control.requestControl(owner, request,
+                    () -> Mono.error(new AccessDeniedException("revoked after cancellation"))).block(DEADLINE));
+            assertEquals(external ? Invocation.State.RUNNING : Invocation.State.CANCELLED, reads.find(owner, execution).block(DEADLINE).state());
+            assertEquals(external ? 1L : 2L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(external ? 1L : 2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            if (active) {
+                var current = reads.findAttempt(owner, execution, attemptId).block(DEADLINE);
+                assertEquals(external ? Attempt.State.RUNNING : Attempt.State.CANCELLED, current.state());
+                assertEquals(external ? 1 : 2, current.fencingToken());
+            }
+            if (!external) {
+                var late = new ExecutionControlRequest(execution + "-late", execution, "late-key", ControlReceipt.Command.CANCEL);
+                assertEquals(ControlReceipt.Outcome.ALREADY_TERMINAL, control.requestControl(owner, late, transactions::requireWritable).block(DEADLINE).value().outcome());
+            }
+        } finally {
+            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE id_key = :id").bind("id", attemptKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then()).block(FIXTURE_DEADLINE);
+        }
     }
 
     @ParameterizedTest

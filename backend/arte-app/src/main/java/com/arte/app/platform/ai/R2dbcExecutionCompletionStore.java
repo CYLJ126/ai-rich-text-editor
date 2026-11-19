@@ -150,7 +150,7 @@ public final class R2dbcExecutionCompletionStore implements ExecutionCompletionS
                 })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<Void> closePendingApproval(ExecutionOwner owner, Invocation invocation, Invocation.State terminal, Instant now) {
+    Mono<Void> closePendingApproval(ExecutionOwner owner, Invocation invocation, Invocation.State terminal, Instant now) {
         if (invocation.state() != Invocation.State.WAITING_APPROVAL) return Mono.empty();
         String id = key(invocation.request().context().executionId());
         String ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
