@@ -4,6 +4,8 @@ import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
+import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
 import com.arte.core.api.workspace.TenantGovernanceService;
@@ -40,7 +42,15 @@ final class PlatformServiceTestFactory {
 
     static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
         return context.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
-                .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class));
+                .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
+                .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
+    }
+
+    static R2dbcPersonalWorkspaceService personalWorkspaceFixture(PlatformAuthenticatedExecutor authenticated, PersonalWorkspaceService personal) {
+        var reactive = mock(R2dbcPersonalWorkspaceService.class);
+        when(reactive.initialize(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> personal.initialize(actor, call.getArgument(1))));
+        return reactive;
     }
 
     static R2dbcWorkspaceWriteService workspaceWriteFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces) {

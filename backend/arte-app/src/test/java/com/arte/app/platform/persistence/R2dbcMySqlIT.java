@@ -41,6 +41,7 @@ import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
@@ -1137,6 +1138,103 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void personalInitializationCommitsDefaultScopeAndRechecksSavedPreferenceReferences() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var clock = Clock.systemUTC();
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var extra = new Scope(RUN + "-personal-other-tenant", RUN + "-personal-other-space");
+        var failProvisioning = new AtomicBoolean(true);
+        var observed = new AtomicInteger();
+        var participant = new WorkspaceProvisioningParticipant() {
+            @Override
+            public void provision(TrustedActor actor, Scope scope, String operationId) {
+                fail("Personal initialization must use its reactive participant");
+            }
+
+            @Override
+            public Mono<Void> provisionReactive(TrustedActor actor, Scope scope, String operationId) {
+                return transactions.requireWritable().then(db.sql("""
+                        SELECT default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
+                        """).bind("subject", subject).mapValue(String.class).one()).map(id -> {
+                    assertEquals(scope.workspaceId(), id);
+                    observed.incrementAndGet();
+                    if (failProvisioning.get()) throw new IllegalStateException("fixture provision failure");
+                    return id;
+                }).then();
+            }
+        };
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock, defaults, List.of(participant));
+        var personal = new R2dbcPersonalWorkspaceService(db, transactions, identity, receipts, writes, outbox, defaults, json, ids, clock);
+        var meta = new CommandMeta(RUN + "-personal-init", RUN);
+        var personalId = db.sql("SELECT id FROM arte_platform_tenant WHERE personal_subject_id = :subject").bind("subject", subject).mapValue(String.class).one();
+        try {
+            assertEquals("fixture provision failure", assertThrows(IllegalStateException.class,
+                    () -> personal.initialize(auth, meta).block(DEADLINE)).getMessage());
+            assertEquals(1, observed.get());
+            assertNull(personalId.block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_platform_workspace_preference", "subject_id", subject));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+
+            failProvisioning.set(false);
+            var results = Mono.zip(personal.initialize(auth, meta), personal.initialize(auth, meta)).block(DEADLINE);
+            assertNotNull(results);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(results.getT1().delivery(), results.getT2().delivery()));
+            assertEquals(results.getT1().operationId(), results.getT2().operationId());
+            var initialized = results.getT1().value();
+            var scope = initialized.workspace().scope();
+            assertEquals(initialized, results.getT2().value());
+            assertEquals(scope, initialized.preference().defaultScope());
+            assertEquals(scope.tenantId(), personalId.block(DEADLINE));
+            assertEquals(2, observed.get());
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_tenant_policy policy JOIN arte_platform_personal_policy_template_head head
+                      ON policy.personal_template_version = head.version AND head.id = 1 WHERE policy.tenant_id = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_workspace_member", "tenant_id", scope.tenantId()));
+
+            seedRenameWorkspace(extra, subject, json).then(scopeSql(extra, """
+                    UPDATE arte_platform_workspace_preference SET startup_tenant_id = :tenant, startup_workspace_id = :workspace,
+                        last_tenant_id = :tenant, last_workspace_id = :workspace, favorites = :favorites, version = 1 WHERE subject_id = :subject
+                    """).bind("favorites", json.writeWorkspaceFavorites(Set.of(extra))).bind("subject", subject).then()).block(DEADLINE);
+            var withReferences = new CommandMeta(RUN + "-with-references", RUN);
+            var with = personal.initialize(auth, withReferences).block(DEADLINE);
+            assertEquals(1L, with.resultVersion());
+            assertEquals(extra, with.value().preference().startupScope());
+            assertEquals(Set.of(extra), with.value().preference().favorites());
+
+            scopeSql(extra, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> personal.initialize(auth, withReferences).block(DEADLINE)).getCode());
+            var filtered = personal.initialize(auth, new CommandMeta(RUN + "-filtered-preferences", RUN)).block(DEADLINE);
+            assertEquals(scope, filtered.value().preference().startupScope());
+            assertNull(filtered.value().preference().lastScope());
+            assertTrue(filtered.value().preference().favorites().isEmpty());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'personal:initialized'
+                    AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_platform_workspace_preference WHERE subject_id = :subject").bind("subject", subject).then()
+                    .then(personalId.flatMap(R2dbcMySqlIT::purgeWorkspaceTenantRows))
+                    .then(purgeWorkspaceTenantRows(extra.tenantId()))
+                    .then(db.sql("DELETE FROM arte_platform_command WHERE actor_id = :subject").bind("subject", subject).then())
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                    .then(purgeEvents()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void workspaceCreationCommitsOwnerInheritedPolicyAndProvisioningTogether() {
         var rules = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
@@ -1412,12 +1510,16 @@ class R2dbcMySqlIT {
     }
 
     private static Mono<Void> purgeWorkspaceTenant(String tenant, String subject) {
+        return purgeWorkspaceTenantRows(tenant)
+                .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                .then(purgeEvents());
+    }
+
+    private static Mono<Void> purgeWorkspaceTenantRows(String tenant) {
         return Flux.fromIterable(List.of("arte_platform_membership_invitation", "arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
                         "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_audit", "arte_platform_command"))
                 .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then())
-                .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", tenant).then())
-                .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
-                .then(purgeEvents());
+                .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", tenant).then());
     }
 
     private static Mono<Void> seedRenameWorkspace(Scope scope, String subject, PlatformJson json) {

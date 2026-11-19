@@ -29,7 +29,7 @@ public final class WorkspaceViewMapper {
                 subject.equals(tenant.personalSubjectId()), subject.equals(snapshot.workspace().createdBy()));
     }
 
-    static WorkspaceViews.TenantView tenant(WorkspaceAccessSupport.TenantSnapshot snapshot) {
+    public static WorkspaceViews.TenantView tenant(WorkspaceAccessSupport.TenantSnapshot snapshot) {
         Tenant tenant = snapshot.tenant();
         return new WorkspaceViews.TenantView(tenant.id(), tenant.name(), tenant.type(), tenant.state(),
                 snapshot.member().role(), tenant.version());

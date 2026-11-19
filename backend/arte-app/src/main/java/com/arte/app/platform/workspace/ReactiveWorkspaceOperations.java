@@ -21,7 +21,7 @@ import java.util.function.Supplier;
 
 /**
  * 可信会话到公共 API 的响应式适配，不实现空间领域规则。
- * 调用时复制最小会话身份。工作区创建和改名使用 R2DBC 核验身份并执行写事务。
+ * 调用时复制最小会话身份。个人空间初始化、工作区创建和改名使用 R2DBC 写事务。
  * 待迁移的操作在订阅后由有界数据库线程核验身份并执行同步调用。
  * 不读取 UserContext，不缓存权限、不自动重试或改变 operationKey。
  * 取消订阅不能保证撤销已执行的 JDBC 命令，结果不确定时按原键查询／重试。
@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 public final class ReactiveWorkspaceOperations {
 
     private final PlatformAuthenticatedExecutor authenticated;
-    private final PersonalWorkspaceService personal;
+    private final R2dbcPersonalWorkspaceService personal;
     private final WorkspaceService workspaces;
     private final WorkspacePreferenceService preferences;
     private final ScopeResolver scopes;
@@ -44,7 +44,7 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcWorkspaceWriteService writes;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                       PersonalWorkspaceService personal, WorkspaceService workspaces, WorkspacePreferenceService preferences,
+                                       R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces, WorkspacePreferenceService preferences,
                                        ScopeResolver scopes, AuthorizationService authorization, WorkspaceWriteGuard guard,
                                        CommandReceiptQueryService receipts, WorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes) {
@@ -62,7 +62,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PersonalWorkspaceView>> initializePersonal(Authentication authentication, CommandMeta meta) {
-        return call(authentication, actor -> personal.initialize(actor, meta));
+        return personal.initialize(authentication, meta);
     }
 
     public Mono<PageResult<WorkspaceViews.WorkspaceSummary>> listAccessible(Authentication authentication, PageQuery query) {

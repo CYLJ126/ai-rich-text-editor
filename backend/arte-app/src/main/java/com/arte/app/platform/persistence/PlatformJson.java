@@ -10,6 +10,7 @@ import com.arte.article.spi.ArticleDeliveryPolicy;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.workspace.TenantPolicy;
@@ -28,6 +29,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 固定模式的 Json 序列化和反序列化，无默认类型，无类名。
@@ -120,6 +122,23 @@ public final class PlatformJson {
 
     public <T> T read(String json, Class<T> type) {
         return mapper.readValue(json, type);
+    }
+
+    public String writeWorkspaceFavorites(Set<Scope> scopes) {
+        return write(new WorkspaceFavorites(scopes));
+    }
+
+    public Set<Scope> readWorkspaceFavorites(String value) {
+        return read(value, WorkspaceFavorites.class).scopes();
+    }
+
+    /**
+     * 工作区偏好使用的固定收藏 JSON 结构。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 16:48 ✾
+     */
+    private record WorkspaceFavorites(Set<Scope> scopes) {
     }
 
     public Class<?> resultType(String schema) {

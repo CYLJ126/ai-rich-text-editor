@@ -5,8 +5,6 @@ import com.arte.app.pojo.platform.*;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.*;
 
-import java.util.Set;
-
 /**
  * core 值对象和 app PO/DTO 的显式转换，保持稳定主体、完整范围和 UTC 微秒精度。
  *
@@ -16,9 +14,6 @@ import java.util.Set;
 final class PlatformRecords {
 
     private PlatformRecords() {
-    }
-
-    public record Favorites(Set<Scope> scopes) {
     }
 
     private static Scope nullable(String tenant, String space) {
@@ -145,12 +140,12 @@ final class PlatformRecords {
         row.setStartupWorkspaceId(space(v.startupScope()));
         row.setLastTenantId(tenant(v.lastScope()));
         row.setLastWorkspaceId(space(v.lastScope()));
-        row.setFavorites(json.write(new Favorites(v.favorites())));
+        row.setFavorites(json.writeWorkspaceFavorites(v.favorites()));
         row.setVersion(v.version());
         return row;
     }
 
     static WorkspacePreference preference(PlatformWorkspacePreferenceDto v, PlatformJson json) {
-        return new WorkspacePreference(v.getSubjectId(), new Scope(v.getDefaultTenantId(), v.getDefaultWorkspaceId()), nullable(v.getStartupTenantId(), v.getStartupWorkspaceId()), nullable(v.getLastTenantId(), v.getLastWorkspaceId()), json.read(v.getFavorites(), Favorites.class).scopes(), v.getVersion());
+        return new WorkspacePreference(v.getSubjectId(), new Scope(v.getDefaultTenantId(), v.getDefaultWorkspaceId()), nullable(v.getStartupTenantId(), v.getStartupWorkspaceId()), nullable(v.getLastTenantId(), v.getLastWorkspaceId()), json.readWorkspaceFavorites(v.getFavorites()), v.getVersion());
     }
 }

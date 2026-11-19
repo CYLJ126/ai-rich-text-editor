@@ -4,7 +4,6 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.core.api.workspace.ScopeResolver;
 import com.arte.core.api.workspace.WorkspacePreferenceService;
 import com.arte.core.api.workspace.WorkspaceService;
@@ -13,7 +12,6 @@ import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
-import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
@@ -33,12 +31,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ReactiveWorkspaceOperationsTest {
     private final RbacIdentityProvider identities = mock(RbacIdentityProvider.class);
-    private final PersonalWorkspaceService personal = interfaceMock(PersonalWorkspaceService.class);
     private final WorkspacePreferenceService preferences = interfaceMock(WorkspacePreferenceService.class);
     private final TrustedActor actor = new TrustedActor(new Principal("subject", PrincipalKindEnum.USER,
             PrincipalStatusEnum.ACTIVE), Instant.now());
@@ -56,7 +52,7 @@ class ReactiveWorkspaceOperationsTest {
 
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
         var executor = new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class));
-        return new ReactiveWorkspaceOperations(identities, executor, personal,
+        return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
                 interfaceMock(WorkspaceService.class), preferences, interfaceMock(ScopeResolver.class),
                 interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), interfaceMock(com.arte.core.api.workspace.WorkspacePolicyService.class),
@@ -80,11 +76,11 @@ class ReactiveWorkspaceOperationsTest {
                 return actor;
             });
             var auth = login();
-            var mono = operations(scheduler).initializePersonal(auth, new CommandMeta("key", "trace"));
-            verifyNoInteractions(identities, personal);
+            var mono = operations(scheduler).getPreference(auth);
+            verifyNoInteractions(identities, preferences);
             ((JwtUserDto) auth.getPrincipal()).userOnlineInfo().setUserName("changed").setId(2L);
             mono.block(Duration.ofSeconds(5));
-            verify(personal).initialize(eq(actor), any());
+            verify(preferences).get(actor);
         } finally {
             scheduler.dispose();
         }
@@ -109,8 +105,8 @@ class ReactiveWorkspaceOperationsTest {
         try {
             when(identities.actor(any())).thenThrow(new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, "trace"));
             assertThrows(PlatformException.class, () -> operations(scheduler)
-                    .initializePersonal(login(), new CommandMeta("key", "trace")).block(Duration.ofSeconds(5)));
-            verifyNoInteractions(personal);
+                    .getPreference(login()).block(Duration.ofSeconds(5)));
+            verifyNoInteractions(preferences);
         } finally {
             scheduler.dispose();
         }

@@ -297,7 +297,7 @@ public class PlatformWorkspaceConfiguration {
      *
      * @param identities 将认证会话映射为可信主体并核验当前身份的 RBAC 身份提供者
      * @param executor 将同步持久化调用及事务调度到数据库工作线程的执行器
-     * @param personal 个人租户及默认空间初始化服务
+     * @param personal 个人租户及默认空间的响应式初始化服务
      * @param workspaces 空间目录和基础管理服务
      * @param preferences 当前主体的空间偏好服务
      * @param scopes 空间范围验证服务
@@ -311,7 +311,7 @@ public class PlatformWorkspaceConfiguration {
      */
     @Bean
     ReactiveWorkspaceOperations reactiveWorkspaceOperations(RbacIdentityProvider identities,
-                                                            PlatformPersistenceExecutor executor, PersonalWorkspaceService personal, WorkspaceService workspaces,
+                                                            PlatformPersistenceExecutor executor, R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
                                                             WorkspacePreferenceService preferences, ScopeResolver scopes,
                                                             @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
                                                             CommandReceiptQueryService receipts, WorkspacePolicyService policies,
