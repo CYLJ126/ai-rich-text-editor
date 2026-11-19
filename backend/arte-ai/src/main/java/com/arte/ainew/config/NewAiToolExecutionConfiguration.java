@@ -88,9 +88,10 @@ public class NewAiToolExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-outcome", name = "enabled", havingValue = "true")
     com.arte.ainew.application.tool.outcome.ToolOutcomeWorker toolOutcomeWorker(MybatisToolOutcomeStore store, ToolOutcomeRecoveryStore recovery,
+                                                                                com.arte.ainew.spi.persistence.ToolOutcomeClaimStore claims,
                                                                                 com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties,
                                                                                 NewAiExecutionProperties execution, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
-        return new com.arte.ainew.application.tool.outcome.ToolOutcomeWorker(store, recovery, registry, properties, scheduler, clock, execution.workerEnabled());
+        return new com.arte.ainew.application.tool.outcome.ToolOutcomeWorker(store, recovery, claims, registry, properties, scheduler, clock, execution.workerEnabled());
     }
 
     /**

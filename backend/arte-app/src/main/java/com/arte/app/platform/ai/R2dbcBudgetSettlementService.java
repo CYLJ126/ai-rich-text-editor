@@ -227,13 +227,19 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
     }
 
     Mono<ExecutionFact> lockInvocation(ExecutionOwner owner, String executionId) {
+        return lockInvocation(executionId).doOnNext(fact ->
+                require(ExecutionOwners.from(fact.invocation().request().context()).equals(owner), OWNER_MISMATCH));
+    }
+
+    Mono<ExecutionFact> lockInvocation(String executionId) {
         return database.sql("""
-                        SELECT workspace_snapshot, next_sequence, written_bytes, next_attempt, next_fence
+                        SELECT owner_key, workspace_snapshot, next_sequence, written_bytes, next_attempt, next_fence
                         FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE
                         """)
                 .bind("id", key(executionId)).map((row, metadata) -> {
                     var invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
-                    require(ExecutionOwners.from(invocation.request().context()).equals(owner), OWNER_MISMATCH);
+                    var owner = ExecutionOwners.from(invocation.request().context());
+                    require(key(owner.tenantId(), owner.workspaceId(), owner.subjectId()).equals(row.get("owner_key", String.class)), OWNER_MISMATCH);
                     require(invocation.request().context().executionId().equals(executionId), INVALID_STATE);
                     return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class),
                             row.get("next_attempt", Integer.class), row.get("next_fence", Long.class));

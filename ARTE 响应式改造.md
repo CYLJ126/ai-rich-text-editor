@@ -1508,6 +1508,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - Run 子工具受理通过 R2DBC 读取固定方案、Schema 和回执，新的子调用提交前锁定 Run、原步骤及固定币种预算，复核停止门闩、操作身份与工具计划。
   8 项 `arte_verify` 用例覆盖子工具原子受理、同键重放、停止时整笔回滚及已受理调用的派发预留，另有 81 项 Run 存储、迁移、装配、工具及审批回归通过。
   Run 根受理、编排及根控制事务仍待迁移。
+- 工具核对 Worker 的到期领取和归属读取切换到 R2DBC。同事务锁定原调用、工作项和分类许可，递增原 Attempt 围栏；过期重领沿用原查询次数与窗口。
+  6 项 `arte_verify` 用例覆盖容量饱和、活跃租约拒绝重领、到期重领、归属隔离及回滚，12 项核对持久化与迁移回归通过。
 
 #### R4 门禁复验
 
@@ -1526,7 +1528,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 - 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作，
   以及工具 Run 的受理、子调用和控制仍使用 JDBC 或 MyBatis。文章 AI 动作受理须在同一事务复核文章权限、草稿版本与画布工作租约。
-- 核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
+- 核对证据查询与提交、人工处置仍使用 `MybatisToolOutcomeStore`。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
   目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。

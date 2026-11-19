@@ -62,12 +62,16 @@ public final class R2dbcToolOutcomeRegistration {
                     return Mono.defer(originalAttempt).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(attempt -> {
                         require(execution.equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId())
                                 && attempt.state() == Attempt.State.UNKNOWN, INVALID_STATE);
-                        return preparation.frozenSnapshot(owner, invocation).flatMap(frozen ->
-                                        (frozen.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? Mono.just(frozen)
-                                                : preparation.approvedSnapshot(owner, invocation).doOnNext(approved -> require(approved.equals(frozen), INVALID_STATE))))
-                                .flatMap(frozen -> insert(owner, attempt, frozen)).thenReturn(true);
+                        return snapshot(invocation).flatMap(frozen -> insert(owner, attempt, frozen)).thenReturn(true);
                     });
                 });
+    }
+
+    Mono<ToolExecutionSnapshot> snapshot(Invocation invocation) {
+        var owner = ExecutionOwners.from(invocation.request().context());
+        return preparation.frozenSnapshot(owner, invocation).flatMap(frozen ->
+                frozen.policy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE ? Mono.just(frozen)
+                        : preparation.approvedSnapshot(owner, invocation).doOnNext(approved -> require(approved.equals(frozen), INVALID_STATE)));
     }
 
     private Mono<Void> insert(ExecutionOwner owner, Attempt attempt, ToolExecutionSnapshot frozen) {

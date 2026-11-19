@@ -140,6 +140,35 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .flatMap(matches -> matches ? Mono.empty() : Mono.error(new DispatchSchedulingException(NODE_NOT_READY)));
     }
 
+    Mono<Boolean> claimOutcomePermit(String permit, long fence, String space, String provider, long at, long until) {
+        if (!scheduling.enabled() || scheduling.toolManifest() == null)
+            return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
+        return lockKey(key("dispatch-scheduling", "v1")).then(database.sql("""
+                        SELECT policy_digest, manifest_digest FROM arte_ai_dispatch_pool WHERE pool_key = 'default' FOR UPDATE
+                        """).map((row, metadata) -> policyDigest.equals(row.get("policy_digest", String.class))
+                        && scheduling.toolManifest().equals(row.get("manifest_digest", String.class))).one().defaultIfEmpty(false))
+                .flatMap(ready -> ready ? database.sql("""
+                                SELECT work_class, space_key, provider_key FROM arte_ai_scheduling_permit
+                                WHERE lease_until > :at AND (work_class = 'OUTCOME_CHECK' OR space_key = :space OR provider_key = :provider)
+                                FOR SHARE
+                                """).bind("at", at).bind("space", space).bind("provider", provider)
+                        .map((row, metadata) -> new DispatchClaimOrder.Permit(row.get("work_class", String.class),
+                                row.get("space_key", String.class), row.get("provider_key", String.class))).all().collectList()
+                        : Mono.error(new DispatchSchedulingException(NODE_NOT_READY)))
+                .flatMap(active -> {
+                    if (active.stream().filter(p -> "OUTCOME_CHECK".equals(p.workClass())).count() >= scheduling.cluster(WorkClass.OUTCOME_CHECK)
+                            || active.stream().filter(p -> space.equals(p.spaceKey())).count() >= scheduling.workspaceConcurrency()
+                            || active.stream().filter(p -> provider.equals(p.providerKey())).count() >= scheduling.providerConcurrency()) return Mono.just(false);
+                    return database.sql("DELETE FROM arte_ai_scheduling_permit WHERE message_key = :id AND lease_until <= :at")
+                            .bind("id", permit).bind("at", at).then()
+                            .then(R2dbcBudgetSettlementService.writeOne(database.sql("""
+                                    INSERT INTO arte_ai_scheduling_permit (message_key, token, work_class, space_key, provider_key, lease_until)
+                                    VALUES (:id, :fence, 'OUTCOME_CHECK', :space, :provider, :until)
+                                    """).bind("id", permit).bind("fence", fence).bind("space", space).bind("provider", provider).bind("until", until)))
+                            .thenReturn(true);
+                });
+    }
+
     Mono<Void> reserveGenerationQueue(Invocation invocation, DispatchPlan plan) {
         if (!scheduling.enabled()) return Mono.empty();
         if (plan == null || plan.workClass() != WorkClass.GENERATION) return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));

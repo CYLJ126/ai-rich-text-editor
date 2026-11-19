@@ -148,6 +148,10 @@ import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
 import com.arte.app.platform.ai.R2dbcToolApprovalDecisionStore;
 import com.arte.ainew.pojo.tool.ToolApprovalCommand;
 import com.arte.app.platform.ai.PlatformPaidToolAccess;
+import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
+import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
+import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
+import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRecoveryStore;
@@ -4141,6 +4145,7 @@ class R2dbcMySqlIT {
                                 .then(backfill.recoverUnknownBatch()).doOnNext(count -> assertEquals(0, count))
                                 .then(Mono.error(new IllegalStateException("rollback outcome scan")))).block(FIXTURE_DEADLINE)).getMessage());
                 assertEquals(job, readJob.block(DEADLINE));
+                verifyToolOutcomeClaims(codec, budgets, fixed, recovered);
             }
             assertEquals(1, wakeups.get());
         } finally {
@@ -4155,6 +4160,74 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then()).block(DEADLINE);
         }
+    }
+
+    private void verifyToolOutcomeClaims(JacksonExecutionRecordCodec codec, R2dbcBudgetSettlementService budgets,
+                                         ToolExecutionSnapshot snapshot, Attempt original) {
+        var owner = snapshot.binding().owner();
+        String execution = original.invocationId(), id = CanonicalJson.key(execution);
+        String operation = CanonicalJson.key("tool-outcome-fixture", execution);
+        var adapter = new ToolOutcomeQueryAdapter() {
+            public DefinitionRef tool() { return snapshot.binding().tool().tool().definition(); }
+            public boolean supports(ToolExecutionSnapshot candidate) { return snapshot.equals(candidate); }
+            public String operationKey(ToolExecutionSnapshot candidate) { return operation; }
+            public Mono<ToolOutcomeEvidence> query(ToolOutcomeCheck.Claim claim) { return Mono.just(ToolOutcomeEvidence.unknown(claim)); }
+        };
+        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+                2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "b".repeat(64));
+        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var registry = new ToolOutcomeQueryRegistry(List.of(adapter));
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
+        var registration = new R2dbcToolOutcomeRegistration(db, new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties), registry);
+        var claims = new R2dbcToolOutcomeClaimStore(db, transactions, budgets, outbox, registration, registry, properties);
+        var originalJob = claims.find(owner, execution).block(DEADLINE);
+        var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-outcome-outsider");
+        assertNull(claims.find(outsider, execution).block(DEADLINE));
+        String blocker = CanonicalJson.key("outcome-capacity-fixture", execution);
+        String permitKey = CanonicalJson.key("tool-outcome-permit", execution);
+        assertEquals("rollback outcome claim", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                db.sql("""
+                        INSERT INTO arte_ai_dispatch_pool (pool_key, policy_digest, manifest_digest) VALUES ('default', :policy, :manifest)
+                        ON DUPLICATE KEY UPDATE policy_digest = :policy, manifest_digest = :manifest
+                        """).bind("policy", CanonicalJson.key(policy.toString())).bind("manifest", policy.toolManifest()).then()
+                        .then(db.sql("""
+                                UPDATE arte_ai_tool_outcome_check SET state = 'CHECKING', next_check = 0, operation_key = :operation
+                                WHERE invocation_key = :id
+                                """).bind("id", id).bind("operation", operation).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_scheduling_permit(message_key, token, work_class, space_key, provider_key, lease_until)
+                                VALUES (:id, 1, 'OUTCOME_CHECK', :space, :provider, :until)
+                                """).bind("id", blocker).bind("space", originalJob.spaceKey()).bind("provider", originalJob.providerKey())
+                                .bind("until", originalJob.validUntil()).then())
+                        .then(claims.claim("capacity-limited", 1)).doOnNext(jobs -> assertTrue(jobs.isEmpty()))
+                        .then(db.sql("DELETE FROM arte_ai_scheduling_permit WHERE message_key = :id").bind("id", blocker).then())
+                        .then(claims.claim("r2dbc-outcome-worker", 1)).flatMap(jobs -> {
+                            assertEquals(1, jobs.size());
+                            var first = jobs.getFirst();
+                            assertEquals(original.attemptId(), first.attempt().attemptId());
+                            assertEquals(original.fencingToken() + 1, first.attempt().fencingToken());
+                            assertEquals(1, first.work().checks());
+                            assertEquals(operation, first.work().operationKey());
+                            var attempt = first.attempt();
+                            var expired = new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(),
+                                    attempt.fencingToken(), attempt.updatedAt().minusMillis(1), attempt.version(), attempt.state(), attempt.dispatch(),
+                                    attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), attempt.error(), attempt.createdAt(), attempt.updatedAt());
+                            return claims.claim("early-reclaim", 1).doOnNext(early -> assertTrue(early.isEmpty()))
+                                    .then(db.sql("UPDATE arte_ai_tool_outcome_check SET lease_until = 0 WHERE invocation_key = :id").bind("id", id).then())
+                                    .then(db.sql("UPDATE arte_ai_scheduling_permit SET lease_until = 0 WHERE message_key = :id").bind("id", permitKey).then())
+                                    .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                                            .bind("id", CanonicalJson.key(original.attemptId())).bind("snapshot", codec.encode(expired)).then())
+                                    .then(claims.claim("r2dbc-outcome-recovery", 1)).doOnNext(found -> {
+                                        assertEquals(1, found.size());
+                                        var second = found.getFirst();
+                                        assertEquals(first.checkId(), second.checkId());
+                                        assertEquals(first.work().queryDeadline(), second.work().queryDeadline());
+                                        assertEquals(first.work().fence() + 1, second.work().fence());
+                                        assertEquals(first.attempt().fencingToken() + 1, second.attempt().fencingToken());
+                                    });
+                        }).then(Mono.error(new IllegalStateException("rollback outcome claim")))).block(FIXTURE_DEADLINE)).getMessage());
+        assertEquals(originalJob, claims.find(owner, execution).block(DEADLINE));
+        assertEquals(0L, countOrganizationRows("arte_ai_scheduling_permit", "message_key", permitKey));
     }
 
     @Test
