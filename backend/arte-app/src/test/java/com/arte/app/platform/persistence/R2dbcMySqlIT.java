@@ -29,6 +29,17 @@ import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
+import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
+import com.arte.article.contract.ArticleWriting;
+import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.GrantStateEnum;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
+import com.arte.core.pojo.access.GrantTarget;
+import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceGrant;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
@@ -613,6 +624,102 @@ class R2dbcMySqlIT {
 
     private static DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {
         return db.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
+    }
+
+    @Test
+    void articleCheckpointRevalidatesAclAndContainerGenerationAndRollsBack() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var checkpoints = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), Clock.systemUTC(), true);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-checkpoint-tenant", RUN + "-checkpoint-space");
+        String article = RUN + "-checkpoint-article";
+        String folder = RUN + "-checkpoint-folder";
+        String rule = RUN + "-checkpoint-rule";
+        var target = new ArticleWriting.Target(scope, article);
+        var meta = new CommandMeta(RUN + "-checkpoint", RUN);
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article);
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var acl = new ResourceAccess(ref, owner, ResourceVisibilityEnum.EXPLICIT, 0);
+        var recipient = new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
+        Instant created = Instant.parse("2026-01-01T00:00:00Z");
+        var read = new ResourceGrant(RUN + "-checkpoint-read", ref, recipient, com.arte.core.constant.platform.PlatformActions.ARTICLE_READ,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN + "-checkpoint-create", subject, created, 0);
+        var edit = new ResourceGrant(RUN + "-checkpoint-edit", ref, recipient, com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.COLLECTION, rule, subject, created, 0);
+        String key = PlatformJson.resourceKey(ref);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                                created_by, updated_by, created_at, updated_at)
+                            VALUES (:article, :tenant, :workspace, 'ACTIVE', 'checkpoint fixture', '', 1, 1, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_revision (tenant_id, workspace_id, article_id, revision_no, document_schema, digest_version,
+                                converter_version, canonical_json, content_digest, metadata_snapshot, origin_kind, created_by, created_at)
+                            VALUES (:tenant, :workspace, :article, 1, 'fixture', 'fixture', 'fixture', '{}', :digest, '{}', 'CREATE', :subject, UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("subject", subject).bind("digest", "a".repeat(64)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_folder (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
+                            VALUES (:folder, :tenant, :workspace, 'checkpoint source', 1, 'ACTIVE', 0, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("folder", folder).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
+                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("folder", folder).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_folder_membership (tenant_id, workspace_id, article_id, generation)
+                            VALUES (:tenant, :workspace, :article, 1)
+                            """).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :article, :payload, 0)
+                            """).bind("key", key).bind("type", ref.type().value()).bind("article", article).bind("payload", json.write(acl)).then())
+                    .thenMany(Flux.just(read, edit).concatMap(grant -> db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then()))
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id,
+                                recipient_kind, recipient_value, mode, version, created_by)
+                            VALUES (:rule, :tenant, :workspace, :kind, :folder, 'SUBJECT', :subject, 'AUTOMATIC', 0, :subject)
+                            """).bind("rule", rule).bind("kind", com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER.value())
+                            .bind("folder", folder).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_share_rule_grant (grant_id, tenant_id, workspace_id, rule_id, article_id, relation_generation, enabled)
+                            VALUES (:grant, :tenant, :workspace, :rule, :article, 1, TRUE)
+                            """).bind("grant", edit.id()).bind("rule", rule).bind("article", article).then()).block(FIXTURE_DEADLINE);
+            assertThrows(com.arte.article.contract.ArticleFailure.class, () -> checkpoints.checkpoint(auth, meta, target, 2, "草稿").block(DEADLINE));
+            assertEquals("checkpoint rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    checkpoints.checkpoint(auth, meta, target, 1, "草稿").then(Mono.error(new IllegalStateException("checkpoint rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_revision_checkpoint", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            var saved = checkpoints.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE);
+            assertEquals(article, saved.value().articleId());
+            assertEquals("草稿", saved.value().name());
+            assertEquals(CommandDeliveryEnum.REPLAYED, checkpoints.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> checkpoints.checkpoint(auth, meta, target, 1, "别名").block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> checkpoints.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key").bind("key", key).then())
+                    .thenMany(Flux.fromIterable(List.of("arte_article_share_rule_grant", "arte_article_share_rule", "arte_article_revision_checkpoint",
+                            "arte_article_folder_membership", "arte_article_location", "arte_article_revision", "arte_article_document", "arte_article_folder"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
     }
 
     @Test

@@ -4,8 +4,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformResourceAclMapper;
 import com.arte.app.pojo.platform.PlatformResourceAccessDto;
 import com.arte.app.pojo.platform.PlatformResourceGrantDto;
-import com.arte.core.application.platform.DefaultCommandExecutor;
-import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceRef;
@@ -18,10 +16,12 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+
+import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
+import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 
 /**
  * ACL 原始存储
@@ -43,42 +43,9 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
         this.json = json;
     }
 
-    private static String key(ResourceRef ref) {
-        return DefaultCommandExecutor.digest(List.of(ref.tenantId(), ref.type().value(), ref.resourceId()));
-    }
-
-    private String sourceKey(ResourceGrant g) {
-        var fields = new ArrayList<String>();
-        fields.add(key(g.resource()));
-        fields.add(g.action().value());
-        fields.add(g.source().name());
-        fields.add(g.sourceOperationId());
-        switch (g.target()) {
-            case GrantTarget.Subject s -> {
-                fields.add("SUBJECT");
-                fields.add(s.subjectId());
-                fields.add(s.scope().tenantId());
-                fields.add(s.scope().workspaceId());
-                fields.add(Long.toString(s.membershipGeneration()));
-            }
-            case GrantTarget.SpaceRole s -> {
-                fields.add("SPACE_ROLE");
-                fields.add(s.scope().tenantId());
-                fields.add(s.scope().workspaceId());
-                fields.add(s.role().name());
-            }
-            case GrantTarget.Space s -> {
-                fields.add("WORKSPACE");
-                fields.add(s.scope().tenantId());
-                fields.add(s.scope().workspaceId());
-            }
-        }
-        return DefaultCommandExecutor.digest(fields);
-    }
-
     private ResourceAccess decode(PlatformResourceAccessDto row, ResourceRef ref) {
         var value = json.read(row.getPayload(), ResourceAccess.class);
-        if (!value.resource().equals(ref) || !row.getResourceKey().equals(key(ref)) || !row.getTenantId().equals(ref.tenantId())
+        if (!value.resource().equals(ref) || !row.getResourceKey().equals(resourceKey(ref)) || !row.getTenantId().equals(ref.tenantId())
                 || !row.getResourceType().equals(ref.type().value()) || !row.getResourceId().equals(ref.resourceId())
                 || !Objects.equals(row.getWorkspaceId(), value.ownership().workspaceId()) || row.getAclVersion() != value.aclVersion())
             throw new IllegalStateException("ACL identity collision or corrupt envelope");
@@ -87,15 +54,15 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
 
     private ResourceGrant decode(PlatformResourceGrantDto row, ResourceRef ref) {
         var value = json.read(row.getPayload(), ResourceGrant.class);
-        if (!value.resource().equals(ref) || !row.getResourceKey().equals(key(ref)) || !row.getId().equals(value.id())
-                || !row.getSourceIdentityDigest().equals(sourceKey(value)) || row.getVersion() != value.version())
+        if (!value.resource().equals(ref) || !row.getResourceKey().equals(resourceKey(ref)) || !row.getId().equals(value.id())
+                || !row.getSourceIdentityDigest().equals(resourceGrantSourceKey(value)) || row.getVersion() != value.version())
             throw new IllegalStateException("Grant identity collision or corrupt envelope");
         return value;
     }
 
     private PlatformResourceAccessDto encode(ResourceAccess value) {
         var row = new PlatformResourceAccessDto();
-        row.setResourceKey(key(value.resource()));
+        row.setResourceKey(resourceKey(value.resource()));
         row.setTenantId(value.resource().tenantId());
         row.setResourceType(value.resource().type().value());
         row.setResourceId(value.resource().resourceId());
@@ -108,8 +75,8 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
     private PlatformResourceGrantDto encode(ResourceGrant value) {
         var row = new PlatformResourceGrantDto();
         row.setId(value.id());
-        row.setResourceKey(key(value.resource()));
-        row.setSourceIdentityDigest(sourceKey(value));
+        row.setResourceKey(resourceKey(value.resource()));
+        row.setSourceIdentityDigest(resourceGrantSourceKey(value));
         row.setPayload(json.write(value));
         row.setVersion(value.version());
         return row;
@@ -122,13 +89,13 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
 
     @Override
     public Optional<ResourceAccess> findAccess(ResourceRef ref) {
-        return Optional.ofNullable(baseMapper.access(key(ref), false)).map(row -> decode(row, ref));
+        return Optional.ofNullable(baseMapper.access(resourceKey(ref), false)).map(row -> decode(row, ref));
     }
 
     @Override
     public Optional<ResourceAccess> lockAccess(ResourceRef ref) {
         gate(ref);
-        return Optional.ofNullable(baseMapper.access(key(ref), true)).map(row -> decode(row, ref));
+        return Optional.ofNullable(baseMapper.access(resourceKey(ref), true)).map(row -> decode(row, ref));
     }
 
     @Override
@@ -163,23 +130,23 @@ public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<Platform
 
     private PageResult<ResourceGrant> page(ResourceRef ref, PageQuery query, boolean current) {
         // 当前读计数不能使用 RR 普通 COUNT 的旧快照；锁定有界主键集合后计数。
-        long count = current ? baseMapper.currentGrantIds(key(ref)).size() : baseMapper.countGrants(key(ref));
+        long count = current ? baseMapper.currentGrantIds(resourceKey(ref)).size() : baseMapper.countGrants(resourceKey(ref));
         if (count > 10000) {
             throw new IllegalStateException("ACL grant scan budget exceeded");
         }
-        List<PlatformResourceGrantDto> rows = baseMapper.grants(key(ref), query.size(), Math.multiplyExact(query.current() - 1, query.size()), current);
+        List<PlatformResourceGrantDto> rows = baseMapper.grants(resourceKey(ref), query.size(), Math.multiplyExact(query.current() - 1, query.size()), current);
         return new PageResult<>(query.current(), query.size(), count, rows.stream().map(row -> decode(row, ref)).toList());
     }
 
     @Override
     public Optional<ResourceGrant> findGrant(ResourceRef ref, String id) {
-        return Optional.ofNullable(baseMapper.grant(key(ref), id, false)).map(row -> decode(row, ref));
+        return Optional.ofNullable(baseMapper.grant(resourceKey(ref), id, false)).map(row -> decode(row, ref));
     }
 
     @Override
     public Optional<ResourceGrant> findCurrentGrant(ResourceRef ref, String id) {
         gate(ref);
-        return Optional.ofNullable(baseMapper.grant(key(ref), id, true)).map(row -> decode(row, ref));
+        return Optional.ofNullable(baseMapper.grant(resourceKey(ref), id, true)).map(row -> decode(row, ref));
     }
 
     @Override

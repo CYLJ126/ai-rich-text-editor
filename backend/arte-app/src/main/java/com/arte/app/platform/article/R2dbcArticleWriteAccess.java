@@ -1,0 +1,232 @@
+package com.arte.app.platform.article;
+
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.access.ArticleResourceStates;
+import com.arte.article.contract.ArticleOrganization.ShareMode;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.application.access.ResourceAclSupport;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceDescriptor;
+import com.arte.core.pojo.access.ResourceGrant;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.Principal;
+import org.springframework.r2dbc.core.DatabaseClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+
+import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
+import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
+
+/**
+ * 在文章写入事务内锁定工作区、文章身份、ACL 及生效的容器共享来源。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 17:45 ✾
+ */
+final class R2dbcArticleWriteAccess {
+    private static final int MAX_GRANTS = 10000;
+
+    private final DatabaseClient database;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final PlatformJson json;
+    private final Clock clock;
+    private final boolean organizationEnabled;
+
+    R2dbcArticleWriteAccess(DatabaseClient database, R2dbcWorkspaceAccessStore workspaces, PlatformJson json,
+                           Clock clock, boolean organizationEnabled) {
+        this.database = database;
+        this.workspaces = workspaces;
+        this.json = json;
+        this.clock = clock;
+        this.organizationEnabled = organizationEnabled;
+    }
+
+    Mono<Void> requireReadAndEdit(Principal principal, Target target) {
+        var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> head(target, resource).flatMap(head ->
+                access(head.descriptor()).flatMap(acl -> grants(resource).flatMap(records ->
+                        requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
+                                .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT)))))))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    private Mono<Head> head(Target target, ResourceRef resource) {
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, target.scope().tenantId(), target.scope().workspaceId());
+        return scope(target, """
+                SELECT state, version, created_by, access_restriction_mode FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                """).map((row, metadata) -> new Head(new ResourceDescriptor(resource, ownership,
+                row.get("state", String.class), row.get("version", Long.class), row.get("created_by", String.class)),
+                row.get("access_restriction_mode", String.class))).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private Mono<ResourceAccess> access(ResourceDescriptor descriptor) {
+        var ref = descriptor.resource();
+        return database.sql("""
+                SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
+                """).bind("key", resourceKey(ref)).map((row, metadata) -> {
+            var acl = json.read(row.get("payload", String.class), ResourceAccess.class);
+            if (!acl.resource().equals(ref) || !acl.ownership().equals(descriptor.ownership())
+                    || !resourceKey(ref).equals(row.get("resource_key", String.class))
+                    || !ref.tenantId().equals(row.get("tenant_id", String.class))
+                    || !ref.type().value().equals(row.get("resource_type", String.class))
+                    || !ref.resourceId().equals(row.get("resource_id", String.class))
+                    || !Objects.equals(acl.ownership().workspaceId(), row.get("workspace_id", String.class))
+                    || acl.aclVersion() != row.get("acl_version", Long.class)) {
+                throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            }
+            return acl;
+        }).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private Mono<List<ResourceGrant>> grants(ResourceRef ref) {
+        String key = resourceKey(ref);
+        return database.sql("""
+                SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
+                WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
+                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> {
+            var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
+            if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
+                    || !grant.id().equals(row.get("id", String.class))
+                    || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))
+                    || grant.version() != row.get("version", Long.class)) {
+                throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            }
+            return grant;
+        }).all().collectList().flatMap(records -> records.size() <= MAX_GRANTS ? Mono.just(records)
+                : Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,
+                                     ResourceAccess acl, List<ResourceGrant> grants, Action action) {
+        var policy = ResourceAclSupport.policy(action, snapshot, false);
+        if (policy != AccessReasonEnum.ALLOWED) {
+            return Mono.error(rejected(policy == AccessReasonEnum.LIFECYCLE_DENIED
+                    ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.POLICY_DENIED));
+        }
+        return Flux.fromIterable(grants)
+                .filter(grant -> action.equals(grant.action()) && ResourceAclSupport.matches(grant, acl, snapshot, clock.instant()))
+                .concatMap(grant -> sourceAllows(principal, target, snapshot, grant)).any(Boolean::booleanValue).flatMap(allowed -> {
+                    if (!allowed || ArticleResourceStates.restrict(head.descriptor(), action) != AccessReasonEnum.ALLOWED) {
+                        return Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED));
+                    }
+                    return restrictionAllows(principal, target, head.restriction()).flatMap(permitted -> permitted ? Mono.empty()
+                            : Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED)));
+                });
+    }
+
+    private Mono<Boolean> restrictionAllows(Principal principal, Target target, String restriction) {
+        if ("UNRESTRICTED".equals(restriction)) return Mono.just(true);
+        if (!organizationEnabled || !List.of("ALLOW_LIST", "DENY_LIST").contains(restriction)) return Mono.just(false);
+        return scope(target, """
+                SELECT subject_id FROM arte_article_access_restriction_subject
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject FOR UPDATE
+                """).bind("subject", principal.subjectId()).mapValue(String.class).one().hasElement()
+                .map(listed -> listed == "ALLOW_LIST".equals(restriction));
+    }
+
+    private Mono<Boolean> sourceAllows(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceGrant grant) {
+        if (grant.source() != GrantSourceEnum.COLLECTION) return Mono.just(true);
+        var kind = grant.target().kind();
+        if (!organizationEnabled || !snapshot.policy().rules().shareTargetKinds().contains(kind)
+                || !snapshot.tenant().policy().rules().shareTargetKinds().contains(kind)) return Mono.just(false);
+        return scope(target, """
+                SELECT rule.mode, rule.expires_at, rule.container_kind, rule.container_id, source.relation_generation
+                FROM arte_article_share_rule rule
+                JOIN arte_article_share_rule_grant source
+                  ON source.tenant_id = rule.tenant_id AND source.workspace_id = rule.workspace_id AND source.rule_id = rule.id
+                WHERE rule.tenant_id = :tenant AND rule.workspace_id = :space AND rule.id = :rule
+                  AND source.grant_id = :grant AND source.article_id = :article AND source.enabled = TRUE FOR UPDATE
+                """).bind("rule", grant.sourceOperationId()).bind("grant", grant.id()).map((row, metadata) ->
+                new Share(ShareMode.valueOf(row.get("mode", String.class)), row.get("expires_at", Instant.class),
+                        row.get("container_kind", String.class), row.get("container_id", String.class),
+                        row.get("relation_generation", Long.class))).one()
+                .filter(rule -> rule.mode() != ShareMode.REVOKED && (rule.expiresAt() == null || clock.instant().isBefore(rule.expiresAt())))
+                .flatMap(rule -> database.sql("""
+                        SELECT rule_id FROM arte_article_share_rule_exclusion
+                        WHERE rule_id = :rule AND article_id IN ('', :article) AND subject_id IN ('', :subject)
+                        LIMIT 1 FOR UPDATE
+                        """).bind("rule", grant.sourceOperationId()).bind("article", target.articleId()).bind("subject", principal.subjectId())
+                        .mapValue(String.class).one().hasElement().flatMap(excluded -> excluded ? Mono.just(false)
+                                : rule.mode() == ShareMode.FIXED ? Mono.just(true) : currentRelation(target, rule)))
+                .defaultIfEmpty(false);
+    }
+
+    private Mono<Boolean> currentRelation(Target target, Share share) {
+        if (ARTICLE_FOLDER.value().equals(share.kind())) {
+            return scope(target, """
+                    SELECT COALESCE(membership.generation, 0) AS generation
+                    FROM arte_article_folder folder
+                    JOIN arte_article_location location ON location.tenant_id = folder.tenant_id AND location.workspace_id = folder.workspace_id
+                      AND location.folder_id = folder.id
+                    LEFT JOIN arte_article_folder_membership membership ON membership.tenant_id = location.tenant_id
+                      AND membership.workspace_id = location.workspace_id AND membership.article_id = location.article_id
+                    WHERE folder.tenant_id = :tenant AND folder.workspace_id = :space AND folder.id = :container
+                      AND folder.state = 'ACTIVE' AND location.article_id = :article FOR UPDATE
+                    """).bind("container", share.container())
+                    .map((row, metadata) -> row.get("generation", Long.class) == share.generation()).one().defaultIfEmpty(false);
+        }
+        if (!COLLECTION.value().equals(share.kind())) return Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        return scope(target, """
+                SELECT relation.relation_generation
+                FROM arte_article_collection collection
+                JOIN arte_article_collection_item relation ON relation.tenant_id = collection.tenant_id
+                  AND relation.workspace_id = collection.workspace_id AND relation.collection_id = collection.id
+                WHERE collection.tenant_id = :tenant AND collection.workspace_id = :space AND collection.id = :container
+                  AND collection.state = 'ACTIVE' AND relation.article_id = :article AND relation.active_slot = 1 FOR UPDATE
+                """).bind("container", share.container())
+                .map((row, metadata) -> row.get("relation_generation", Long.class) == share.generation()).one().defaultIfEmpty(false);
+    }
+
+    private DatabaseClient.GenericExecuteSpec scope(Target target, String sql) {
+        return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
+    }
+
+    private static PlatformException unavailable(Throwable failure) {
+        var error = rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        error.initCause(failure);
+        return error;
+    }
+
+    private static PlatformException rejected(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "article-writing");
+    }
+
+    /**
+     * 锁定的文章及访问名单模式。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 17:45 ✾
+     */
+    private record Head(ResourceDescriptor descriptor, String restriction) {
+    }
+
+    /**
+     * 当前容器共享规则及授权绑定的成员代次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 17:45 ✾
+     */
+    private record Share(ShareMode mode, Instant expiresAt, String kind, String container, long generation) {
+    }
+}

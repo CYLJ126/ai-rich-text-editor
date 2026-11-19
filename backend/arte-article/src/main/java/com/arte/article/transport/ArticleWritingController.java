@@ -9,13 +9,16 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
@@ -40,6 +43,7 @@ public class ArticleWritingController {
     private final ArticleWritingService service;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
+    private final ArticleRevisionCommands revisions;
     private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(256).maxNumberLength(128).build())
@@ -49,10 +53,12 @@ public class ArticleWritingController {
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
 
-    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, JdbcTransactionRunner tx) {
+    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, JdbcTransactionRunner tx,
+                                    ArticleRevisionCommands revisions) {
         this.service = service;
         this.actors = actors;
         this.tx = tx;
+        this.revisions = revisions;
     }
 
     /**
@@ -156,9 +162,9 @@ public class ArticleWritingController {
 
     /** 为固定修订创建命名检查点。 */
     @PostMapping("/revisions/checkpoint")
-    public ResultContext<?> checkpoint(@RequestHeader("Idempotency-Key") String key, @RequestBody CheckpointInput body) {
-        CommandMeta command = meta(key);
-        return mutate(actor -> service.checkpoint(actor, command, body.target(), required(body.revisionNo()), body.name()));
+    public Mono<ResultContext<?>> checkpoint(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                             @RequestBody CheckpointInput body) {
+        return revisions.checkpoint(authentication, meta(key), body.target(), required(body.revisionNo()), body.name()).map(ResultContext::success);
     }
 
     /** 基于当前正式修订创建私有草稿。 */

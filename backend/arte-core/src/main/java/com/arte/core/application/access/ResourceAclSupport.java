@@ -15,6 +15,7 @@ import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.ResourceGrantStore;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.*;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
@@ -27,7 +28,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 17:50 ✾
  */
-final class ResourceAclSupport {
+public final class ResourceAclSupport {
 
     static final String VISIBILITY_SOURCE = "visibility:";
     private final ResourceGrantStore store;
@@ -149,7 +150,7 @@ final class ResourceAclSupport {
         AccessReasonEnum reason = policy(request.action(), snapshot, archivedReduction);
         if (reason == AccessReasonEnum.ALLOWED) {
             boolean allowed = grants(request.resource(), current).stream()
-                    .anyMatch(g -> g.action().equals(request.action()) && matches(g, access, snapshot)
+                    .anyMatch(g -> g.action().equals(request.action()) && matches(g, access, snapshot, clock.instant())
                             && sourceAllows(request, g, snapshot, current));
             reason = allowed ? domain(actor, request, descriptor, snapshot, current) : AccessReasonEnum.ACTION_NOT_GRANTED;
         }
@@ -181,10 +182,11 @@ final class ResourceAclSupport {
      * @param grant    待检查的单条授权记录。
      * @param access   资源 ACL 根，提供归属及访问模式。
      * @param snapshot 当前主体及其有效成员关系的空间事实。
+     * @param now 当前判断时间。
      * @return 授权状态、期限、模式及目标均满足时为 true；动作匹配由调用方另行检查。
      */
-    private boolean matches(ResourceGrant grant, ResourceAccess access, WorkspaceAccessSupport.WorkspaceSnapshot snapshot) {
-        if (grant.state() != GrantStateEnum.ACTIVE || grant.expiresAt() != null && !clock.instant().isBefore(grant.expiresAt())) {
+    public static boolean matches(ResourceGrant grant, ResourceAccess access, WorkspaceAccessSupport.WorkspaceSnapshot snapshot, Instant now) {
+        if (grant.state() != GrantStateEnum.ACTIVE || grant.expiresAt() != null && !now.isBefore(grant.expiresAt())) {
             return false;
         }
         if (grant.sourceOperationId().startsWith(VISIBILITY_SOURCE) && access.visibility() != ResourceVisibilityEnum.SPACE_SHARED) {
@@ -234,7 +236,7 @@ final class ResourceAclSupport {
      * @param snapshot 当前空间状态、成员角色及两级政策事实。
      * @return 公共限制满足时返回 ALLOWED，否则返回相应的生命周期或政策拒绝原因。
      */
-    private AccessReasonEnum policy(Action action, WorkspaceAccessSupport.WorkspaceSnapshot snapshot, boolean reducing) {
+    public static AccessReasonEnum policy(Action action, WorkspaceAccessSupport.WorkspaceSnapshot snapshot, boolean reducing) {
         boolean archivedReduction = snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED
                 && (reducing || action.equals(ARTICLE_WITHDRAW) || action.equals(ARTICLE_LINK_REVOKE));
         if ((snapshot.workspace().state() == WorkspaceStateEnum.ARCHIVED || snapshot.workspace().state() == WorkspaceStateEnum.CLOSING)

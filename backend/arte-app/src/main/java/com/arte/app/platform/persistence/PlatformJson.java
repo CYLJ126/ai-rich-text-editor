@@ -7,6 +7,10 @@ import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleCollectionService;
 import com.arte.article.contract.*;
 import com.arte.article.spi.ArticleDeliveryPolicy;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.pojo.access.GrantTarget;
+import com.arte.core.pojo.access.ResourceGrant;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -25,8 +29,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -122,6 +128,39 @@ public final class PlatformJson {
 
     public <T> T read(String json, Class<T> type) {
         return mapper.readValue(json, type);
+    }
+
+    public static String resourceKey(ResourceRef ref) {
+        return DefaultCommandExecutor.digest(List.of(ref.tenantId(), ref.type().value(), ref.resourceId()));
+    }
+
+    public static String resourceGrantSourceKey(ResourceGrant g) {
+        var fields = new ArrayList<String>();
+        fields.add(resourceKey(g.resource()));
+        fields.add(g.action().value());
+        fields.add(g.source().name());
+        fields.add(g.sourceOperationId());
+        switch (g.target()) {
+            case GrantTarget.Subject s -> {
+                fields.add("SUBJECT");
+                fields.add(s.subjectId());
+                fields.add(s.scope().tenantId());
+                fields.add(s.scope().workspaceId());
+                fields.add(Long.toString(s.membershipGeneration()));
+            }
+            case GrantTarget.SpaceRole s -> {
+                fields.add("SPACE_ROLE");
+                fields.add(s.scope().tenantId());
+                fields.add(s.scope().workspaceId());
+                fields.add(s.role().name());
+            }
+            case GrantTarget.Space s -> {
+                fields.add("WORKSPACE");
+                fields.add(s.scope().tenantId());
+                fields.add(s.scope().workspaceId());
+            }
+        }
+        return DefaultCommandExecutor.digest(fields);
     }
 
     public String writeWorkspaceFavorites(Set<Scope> scopes) {
