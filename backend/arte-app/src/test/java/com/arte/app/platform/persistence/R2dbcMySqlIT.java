@@ -3,6 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
@@ -13,6 +14,7 @@ import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.Attempt;
@@ -1331,9 +1333,9 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var properties = newAiExecutionProperties();
-        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, legacy, properties);
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
+        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, codec, properties);
         var service = new R2dbcToolDispatchPreparation(db, transactions, codec, nativeOutbox, budgets, properties);
         String suffix = RUN + "-prepare-" + scenario;
         var owner = new ExecutionOwner(suffix + "-tenant", suffix + "-space", suffix + "-subject");
@@ -1561,7 +1563,7 @@ class R2dbcMySqlIT {
     void aiEventOutboxSharesClaimFencingWithJdbcAndCommitsOnlyValidAcknowledgments() {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class),
                 new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
-        var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, legacy, newAiExecutionProperties());
+        var nativeOutbox = aiOutbox(newAiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-event-tenant", RUN + "-event-workspace", RUN + "-event-subject");
         String execution = RUN + "-event-execution";
         String eventKey = CanonicalJson.key(execution, "EVENT", "1");
@@ -1631,6 +1633,134 @@ class R2dbcMySqlIT {
         return new NewAiExecutionProperties(true, false, 0, null, null, null, null);
     }
 
+    private static R2dbcExecutionOutboxStore aiOutbox(NewAiExecutionProperties properties) {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        return new R2dbcExecutionOutboxStore(db, transactions, budgets, codec, properties);
+    }
+
+    @Test
+    void aiExpiredQueueFencesKnownAttemptsAndReleasesCapacityAndConversationAtomically() {
+        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+                2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
+        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var owner = new ExecutionOwner(RUN + "-expire-tenant", RUN + "-expire-space", RUN + "-expire-actor");
+        var outbox = aiOutbox(properties);
+        var codec = new JacksonExecutionRecordCodec();
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        String first = RUN + "-expire-initial";
+        String second = RUN + "-expire-retry";
+        String attemptId = RUN + "-expire-attempt";
+        String conversationId = RUN + "-expire-conversation";
+        String activeId = CanonicalJson.key(first);
+        String conversationKey = CanonicalJson.key(conversationId);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var workspaces = List.of(first, second);
+        var spaceKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId());
+        var subjectKey = CanonicalJson.key(owner.tenantId(), owner.subjectId());
+        var counters = List.of(CanonicalJson.key("queue-count", "global"), CanonicalJson.key("queue-count", "class", "TOOL_SHORT"),
+                CanonicalJson.key("queue-count", "space", spaceKey), CanonicalJson.key("queue-count", "subject", subjectKey));
+        assertEquals(0L, db.sql("""
+                SELECT COUNT(*) FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND delivered = 0 AND queue_pending = 1 AND queue_deadline <= :now
+                """).bind("now", now.toEpochMilli()).mapValue(Long.class).one().block(DEADLINE));
+        var originalCounters = db.sql("SELECT counter_key, reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys)")
+                .bind("keys", counters).map((row, metadata) ->
+                        Map.entry(row.get("counter_key", String.class), row.get("reservations", Long.class)))
+                .all().collectMap(Map.Entry::getKey, Map.Entry::getValue).block(DEADLINE);
+        var before = now.minusSeconds(30);
+        var error = new ExecutionError("SAFE_REJECTED", ExecutionError.Phase.DISPATCH, true, ExecutionError.SideEffect.NONE,
+                ExecutionError.Certainty.KNOWN, RUN);
+        var attempt = new Attempt(attemptId, second, 1, RUN, 3, now.minusSeconds(1), 1, Attempt.State.FAILED,
+                Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-safe-rejection", null, Usage.unknown(), error, before, before);
+        var conversation = new Conversation(conversationId, owner, "Queue timeout", 1,
+                null, List.of(), Conversation.State.ACTIVE, before, before);
+        try {
+            Flux.fromIterable(workspaces).concatMap(execution -> {
+                boolean initial = first.equals(execution);
+                var scope = new ExecutionContext(execution, RUN,
+                        new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                                owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                        now.plusSeconds(600), null, null, RUN, execution);
+                var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                        CapabilityDescriptor.Kind.TOOL, new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"),
+                        new StructuredValue.ObjectValue(Map.of())), new ExecutionOptions(scope.deadline(), 2, 4096, 0, 0), scope);
+                var invocation = new Invocation(request, "a".repeat(64),
+                        initial ? new Invocation.ConversationLink(conversationId, 1, RUN + "-turn") : null, null, null,
+                        initial ? Invocation.State.ACCEPTED : Invocation.State.QUEUED, initial ? 0 : 2, initial ? null : attemptId,
+                        null, null, before, before);
+                String key = CanonicalJson.key(execution);
+                String messageId = CanonicalJson.key(execution, "DISPATCH", "0");
+                return db.sql("""
+                                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                    next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, :attempts, :fence, 0, 0, 0)
+                                """).bind("id", key).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation))
+                        .bind("attempts", initial ? 0 : 1).bind("fence", initial ? 0 : 3).then()
+                        .then(seedAiOutboxNotification(owner, execution, messageId, OutboxMessage.Kind.DISPATCH))
+                        .then(db.sql("""
+                                UPDATE arte_ai_outbox SET work_class = 'TOOL_SHORT', space_key = :space, subject_key = :subject,
+                                    queue_pending = 1, queue_reserved = 1, queue_deadline = :deadline WHERE message_key = :id
+                                """).bind("space", spaceKey).bind("subject", subjectKey)
+                                .bind("deadline", now.minusSeconds(10).toEpochMilli()).bind("id", messageId).then());
+            }).then(db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTE', :snapshot)
+                            """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", CanonicalJson.key(second))
+                    .bind("snapshot", codec.encode(attempt)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, active_invocation, active_kind, workspace_snapshot)
+                            VALUES (:key, :owner, 1, :active, 'INVOCATION', :snapshot)
+                            """).bind("key", conversationKey).bind("owner", ownerKey).bind("active", activeId)
+                            .bind("snapshot", codec.encode(conversation)).then())
+                    .thenMany(Flux.fromIterable(counters).concatMap(counter -> db.sql("""
+                            INSERT INTO arte_ai_queue_capacity (counter_key, reservations) VALUES (:key, 2)
+                            ON DUPLICATE KEY UPDATE reservations = reservations + 2
+                            """).bind("key", counter).then()))
+                    .then().block(DEADLINE);
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> outbox.expireQueued(2)
+                    .doOnNext(count -> assertEquals(2, count)).then(Mono.error(new IllegalStateException("rollback queue expiry")))).block(DEADLINE));
+            assertEquals("rollback queue expiry", rollback.getMessage());
+            assertEquals(Invocation.State.ACCEPTED, legacy.find(owner, first).block(DEADLINE).state());
+            assertEquals(attempt, legacy.findAttempt(owner, second, attemptId).block(DEADLINE));
+            assertEquals(0, countOrganizationRows("arte_ai_event", "invocation_key", activeId));
+            assertEquals(activeId, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
+                    .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(2, outbox.expireQueued(2).block(DEADLINE));
+            assertEquals(0, outbox.expireQueued(2).block(DEADLINE));
+            for (String execution : workspaces) {
+                var ended = legacy.find(owner, execution).block(DEADLINE);
+                assertEquals(Invocation.State.TIMED_OUT, ended.state());
+                assertEquals("DISPATCH_QUEUE_TIMEOUT", ended.error().code());
+                String key = CanonicalJson.key(execution);
+                assertEquals(1, countOrganizationRows("arte_ai_event", "invocation_key", key));
+                assertEquals(2, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
+            }
+            var expired = legacy.findAttempt(owner, second, attemptId).block(DEADLINE);
+            assertEquals(4L, expired.fencingToken());
+            assertEquals(Attempt.State.TIMED_OUT, expired.state());
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
+                    .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
+            for (String counter : counters) {
+                assertEquals(originalCounters.getOrDefault(counter, 0L),
+                        db.sql("SELECT reservations FROM arte_ai_queue_capacity WHERE counter_key = :key")
+                                .bind("key", counter).mapValue(Long.class).one().block(DEADLINE));
+            }
+        } finally {
+            var keys = workspaces.stream().map(CanonicalJson::key).toList();
+            db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key IN (:keys)").bind("keys", keys).then()
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key IN (:keys)").bind("keys", keys).then())
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key IN (:keys)").bind("keys", keys).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key IN (:keys)").bind("keys", keys).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then())
+                    .thenMany(Flux.fromIterable(counters).concatMap(counter -> originalCounters.containsKey(counter)
+                            ? db.sql("UPDATE arte_ai_queue_capacity SET reservations = :value WHERE counter_key = :key")
+                            .bind("value", originalCounters.get(counter)).bind("key", counter).then()
+                            : db.sql("DELETE FROM arte_ai_queue_capacity WHERE counter_key = :key").bind("key", counter).then()))
+                    .then().block(DEADLINE);
+        }
+    }
+
     @Test
     void aiClassifiedDispatchSharesCapacityCursorAndFencingAcrossAdapters() {
         String manifest = "a".repeat(64);
@@ -1639,7 +1769,7 @@ class R2dbcMySqlIT {
         var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic(),
                 () -> {}, () -> {}, policy, true);
-        var nativeStore = new R2dbcExecutionOutboxStore(db, transactions, legacy, properties);
+        var nativeStore = aiOutbox(properties);
         var kind = OutboxMessage.WorkClass.GENERATION;
         var spaces = java.util.stream.IntStream.range(0, 3).mapToObj(index -> new ExecutionOwner(RUN + "-classified",
                         RUN + "-classified-" + index, RUN + "-classifier"))
@@ -1722,7 +1852,7 @@ class R2dbcMySqlIT {
     @Test
     void aiOrdinaryDispatchSharesFencingAndUpdatesFixedWindowAndPermitAtomically() {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, legacy, newAiExecutionProperties());
+        var outbox = aiOutbox(newAiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-dispatch-tenant", RUN + "-dispatch-space", RUN + "-dispatch-user");
         String firstExecution = RUN + "-dispatch-1";
         String secondExecution = RUN + "-dispatch-2";

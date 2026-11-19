@@ -310,38 +310,9 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                         """).bind("id", invocationKey).bind("number", number).bind("fence", fence).bind("snapshot", codec.encode(running))))
                 .then(budgets.appendEvent(command.invocation().owner(), fact, attempt.attemptId(),
                         new ExecutionPayload.Status(Invocation.State.RUNNING), "status", Mono.just(at)))
-                .then(startQueue(fact.executionId(), invocationKey))
+                .then(outbox.updateQueue(fact.executionId(), false))
                 .thenReturn(new StartedAttempt(new R2dbcBudgetSettlementService.ExecutionFact(running, Math.incrementExact(fact.nextSequence()),
                         fact.writtenBytes(), number, fence), attempt));
-    }
-
-    private Mono<Void> startQueue(String executionId, String invocationKey) {
-        if (!properties.scheduling().enabled()) return Mono.empty();
-        return database.sql("""
-                        SELECT work_class, space_key, subject_key, queue_reserved FROM arte_ai_outbox WHERE message_key = :id
-                        """).bind("id", key(executionId, "DISPATCH", "0")).map((row, metadata) ->
-                        row.get("queue_reserved", Integer.class) == 0 ? List.<String>of() : List.of(
-                                key("queue-count", "global"), key("queue-count", "class", row.get("work_class", String.class)),
-                                key("queue-count", "space", row.get("space_key", String.class)),
-                                key("queue-count", "subject", row.get("subject_key", String.class))))
-                .one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
-                .flatMap(keys -> {
-                    if (keys.isEmpty()) return Mono.empty();
-                    return database.sql("""
-                                    SELECT reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys)
-                                    ORDER BY counter_key FOR UPDATE
-                                    """).bind("keys", keys).mapValue(Long.class).all().collectList()
-                            .flatMap(counts -> {
-                                require(counts.size() == keys.size() && counts.stream().allMatch(count -> count > 0), INVALID_STATE);
-                                return database.sql("""
-                                                UPDATE arte_ai_queue_capacity SET reservations = reservations - 1
-                                                WHERE reservations > 0 AND counter_key IN (:keys)
-                                                """).bind("keys", keys).fetch().rowsUpdated()
-                                        .doOnNext(updated -> require(updated == keys.size(), INVALID_STATE)).then();
-                            });
-                }).then(database.sql("""
-                        UPDATE arte_ai_outbox SET queue_pending = 0, queue_reserved = 0 WHERE invocation_key = :id AND kind = 'DISPATCH'
-                        """).bind("id", invocationKey).then());
     }
 
     private Mono<StoreOutcome<PreparedDispatch>> markDispatch(Command command, StartedAttempt running,
@@ -356,8 +327,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                     attempt.fencingToken(), attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()), Attempt.State.RUNNING,
                     Attempt.Dispatch.MAY_HAVE_EXECUTED, key(attempt.attemptId(), "remote-request"), attempt.budgetReservationId(),
                     attempt.usage(), null, attempt.createdAt(), now);
-            return writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
-                    .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(dispatched)))
+            return budgets.saveAttempt(dispatched)
                     .thenReturn(StoreOutcome.applied(new PreparedDispatch(invocation, dispatched, true, command.billingPlan().mode())));
         });
     }

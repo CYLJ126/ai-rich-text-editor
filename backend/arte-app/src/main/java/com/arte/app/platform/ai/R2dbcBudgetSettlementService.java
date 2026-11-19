@@ -161,8 +161,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .onErrorMap(DuplicateKeyException.class, failure -> rejected(IDEMPOTENCY_CONFLICT))
                 .then(Mono.defer(() -> balance == null ? Mono.empty() : reserveRunBalance(balance, fact, attempt, reservation)))
                 .then(saveAccount(updatedAccount))
-                .then(writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
-                        .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(updatedAttempt))))
+                .then(saveAttempt(updatedAttempt))
                 .then(appendBudgetEvent(account.owner(), fact, reservation, updatedAccount.version(), Mono.just(reservedAt)))
                 .thenReturn(reservation);
     }
@@ -235,6 +234,15 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                     return new ExecutionFact(invocation, row.get("next_sequence", Long.class), row.get("written_bytes", Long.class),
                             row.get("next_attempt", Integer.class), row.get("next_fence", Long.class));
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
+    }
+
+    Mono<Attempt> lockAttempt(String attemptId) {
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE", key(attemptId), Attempt.class);
+    }
+
+    Mono<Void> saveAttempt(Attempt attempt) {
+        return writeOne(database.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                .bind("id", key(attempt.attemptId())).bind("snapshot", codec.encode(attempt)));
     }
 
     Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {

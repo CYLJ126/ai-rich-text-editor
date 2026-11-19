@@ -3,11 +3,14 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.application.execution.DispatchClaimOrder;
 import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiExecutionProperties.DispatchLimits;
 import com.arte.ainew.config.NewAiSchedulingProperties;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionPayload;
+import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.OutboxMessage;
 import com.arte.ainew.pojo.execution.OutboxMessage.WorkClass;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -15,6 +18,7 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.DispatchLimitStore;
 import com.arte.ainew.spi.persistence.DispatchSchedulingStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
@@ -39,6 +43,9 @@ import static com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 使用 R2DBC 领取和确认执行消息，管理分类调度和固定窗口限流许可。
@@ -52,15 +59,17 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore, DispatchSchedulingStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
-    private final MybatisExecutionPersistence dispatch;
+    private final R2dbcBudgetSettlementService executions;
+    private final ExecutionRecordCodec codec;
     private final NewAiSchedulingProperties scheduling;
     private final String policyDigest;
 
     public R2dbcExecutionOutboxStore(DatabaseClient database, PublicTransactionRunner transactions,
-                                     MybatisExecutionPersistence dispatch, NewAiExecutionProperties properties) {
+                                     R2dbcBudgetSettlementService executions, ExecutionRecordCodec codec, NewAiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
-        this.dispatch = dispatch;
+        this.executions = executions;
+        this.codec = codec;
         this.scheduling = properties.scheduling();
         this.policyDigest = CanonicalJson.key(scheduling.toString());
     }
@@ -176,7 +185,104 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     @Override
     public Mono<Integer> expireQueued(int limit) {
         ContractChecks.range(limit, "limit", 1, 256);
-        return scheduling.enabled() ? dispatch.expireQueued(limit) : Mono.just(0);
+        if (!scheduling.enabled()) return Mono.just(0);
+        return databaseTime().flatMapMany(now -> database.sql("""
+                        SELECT message_key, invocation_id, owner_tenant, owner_workspace, owner_subject FROM arte_ai_outbox
+                        WHERE kind = 'DISPATCH' AND delivered = 0 AND queue_pending = 1 AND queue_deadline <= :now
+                        ORDER BY queue_deadline, message_key LIMIT :limit
+                        """).bind("now", now).bind("limit", limit)
+                .map((row, metadata) -> new ExpiringDispatch(row.get("message_key", String.class),
+                        row.get("invocation_id", String.class), owner(row))).all().collectList().flatMapMany(Flux::fromIterable))
+                .concatMap(candidate -> transactions.required(() -> expireQueued(candidate))
+                        .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, rejected -> {
+                            if (rejected.code == NOT_FOUND || rejected.code == StoreOutcome.Code.OWNER_MISMATCH) return Mono.empty();
+                            return Mono.error(rejected);
+                        }).thenReturn(candidate))
+                .count().map(Math::toIntExact);
+    }
+
+    private Mono<Void> expireQueued(ExpiringDispatch candidate) {
+        return executions.lockInvocation(candidate.owner(), candidate.executionId()).flatMap(fact -> {
+            var invocation = fact.invocation();
+            if (invocation.state().terminal()) return Mono.empty();
+            return database.sql("""
+                            SELECT queue_deadline FROM arte_ai_outbox WHERE message_key = :id AND invocation_key = :invocation
+                              AND kind = 'DISPATCH' AND queue_pending = 1 FOR UPDATE
+                            """).bind("id", candidate.messageId()).bind("invocation", key(candidate.executionId()))
+                    .mapValue(Long.class).one().flatMap(deadline -> executions.databaseTime()
+                            .filter(now -> deadline <= now.toEpochMilli()).flatMap(now -> {
+                                if (invocation.activeAttemptId() == null) return timeOut(candidate.owner(), fact, null, now);
+                                if (invocation.state() != Invocation.State.QUEUED) return Mono.empty();
+                                return executions.lockAttempt(invocation.activeAttemptId())
+                                        .filter(attempt -> attempt.invocationId().equals(candidate.executionId())
+                                                && (attempt.dispatch() == Attempt.Dispatch.NOT_STARTED || safelyRejected(attempt)))
+                                        .flatMap(attempt -> timeOut(candidate.owner(), fact, attempt, now));
+                            }));
+        });
+    }
+
+    private Mono<Void> timeOut(ExecutionOwner owner, R2dbcBudgetSettlementService.ExecutionFact fact, Attempt attempt, Instant now) {
+        var invocation = fact.invocation();
+        var error = new ExecutionError("DISPATCH_QUEUE_TIMEOUT", ExecutionError.Phase.DISPATCH, false, ExecutionError.SideEffect.NONE,
+                ExecutionError.Certainty.KNOWN, invocation.request().context().traceId());
+        var completed = new Invocation(invocation.request(), invocation.requestDigest(), invocation.conversation(), invocation.contextSnapshotId(),
+                invocation.replacesInvocationId(), Invocation.State.TIMED_OUT, Math.incrementExact(invocation.version()),
+                invocation.activeAttemptId(), null, error, invocation.acceptedAt(), now);
+        long nextFence = attempt == null ? fact.nextFence() : Math.incrementExact(fact.nextFence());
+        String invocationKey = key(fact.executionId());
+        Mono<Void> updateAttempt = attempt == null ? Mono.empty() : executions.saveAttempt(new Attempt(attempt.attemptId(), attempt.invocationId(),
+                attempt.attemptNumber(), attempt.workerId(), nextFence, attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()),
+                Attempt.State.TIMED_OUT, attempt.dispatch(), attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(),
+                error, attempt.createdAt(), now));
+        Mono<Void> releaseConversation = invocation.conversation() == null || invocation.request().context().parentExecutionId() != null
+                ? Mono.empty() : database.sql("""
+                        UPDATE arte_ai_conversation SET active_invocation = NULL WHERE id_key = :id
+                          AND active_invocation = :invocation AND active_kind = 'INVOCATION'
+                        """).bind("id", key(invocation.conversation().conversationId())).bind("invocation", invocationKey).then();
+        return updateAttempt.then(writeOne(database.sql("""
+                        UPDATE arte_ai_invocation SET next_fence = :fence, workspace_snapshot = :snapshot WHERE id_key = :id
+                        """).bind("id", invocationKey).bind("fence", nextFence).bind("snapshot", codec.encode(completed))))
+                .then(updateQueue(fact.executionId(), true))
+                .then(executions.appendEvent(owner, fact, invocation.activeAttemptId(),
+                        new ExecutionPayload.Terminal(Invocation.State.TIMED_OUT, null, error), "terminal", Mono.just(now)))
+                .then(releaseConversation);
+    }
+
+    private static boolean safelyRejected(Attempt attempt) {
+        return (attempt.state() == Attempt.State.FAILED || attempt.state() == Attempt.State.INTERRUPTED
+                || attempt.state() == Attempt.State.CANCELLED || attempt.state() == Attempt.State.TIMED_OUT)
+                && attempt.error() != null && attempt.error().certainty() == ExecutionError.Certainty.KNOWN
+                && attempt.error().sideEffect() == ExecutionError.SideEffect.NONE;
+    }
+
+    Mono<Void> updateQueue(String executionId, boolean finished) {
+        if (!scheduling.enabled()) return Mono.empty();
+        return database.sql("""
+                        SELECT work_class, space_key, subject_key, queue_reserved FROM arte_ai_outbox WHERE message_key = :id FOR UPDATE
+                        """).bind("id", key(executionId, "DISPATCH", "0")).map((row, metadata) ->
+                        row.get("queue_reserved", Integer.class) == 0 ? List.<String>of() : List.of(
+                                key("queue-count", "global"), key("queue-count", "class", row.get("work_class", String.class)),
+                                key("queue-count", "space", row.get("space_key", String.class)),
+                                key("queue-count", "subject", row.get("subject_key", String.class))))
+                .one().flatMap(keys -> {
+                    if (keys.isEmpty()) return Mono.empty();
+                    return database.sql("""
+                                    SELECT reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys)
+                                    ORDER BY counter_key FOR UPDATE
+                                    """).bind("keys", keys).mapValue(Long.class).all().collectList()
+                            .flatMap(counts -> {
+                                require(counts.size() == keys.size() && counts.stream().allMatch(count -> count > 0), INVALID_STATE);
+                                return database.sql("""
+                                                UPDATE arte_ai_queue_capacity SET reservations = reservations - 1
+                                                WHERE reservations > 0 AND counter_key IN (:keys)
+                                                """).bind("keys", keys).fetch().rowsUpdated()
+                                        .doOnNext(updated -> require(updated == keys.size(), INVALID_STATE)).then();
+                            });
+                }).then(database.sql("""
+                        UPDATE arte_ai_outbox SET queue_pending = 0, queue_reserved = 0,
+                            finished = CASE WHEN :finished = 1 THEN 1 ELSE finished END
+                        WHERE invocation_key = :id AND kind = 'DISPATCH'
+                        """).bind("id", key(executionId)).bind("finished", finished ? 1 : 0).then());
     }
 
     @Override
@@ -386,6 +492,15 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                     && ContentDigests.key(message.executionId()).equals(invocationKey) && message.owner().equals(owner)
                     && message.kind().name().equals(kind) && message.eventSequence() == sequence;
         }
+    }
+
+    /**
+     * 一次扫描定位的超时候选，写入前重新锁定调用和派发消息。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 18:44 ✾
+     */
+    private record ExpiringDispatch(String messageId, String executionId, ExecutionOwner owner) {
     }
 
     /**

@@ -1249,8 +1249,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   覆盖跨适配器领取与确认、重复申请、并发限流、续租、回滚及旧 token 拒绝。
 - 分类派发 Worker 通过 R2DBC 领取和核验租约，沿用配置指纹、数据库时钟、类别及空间／供应商容量、空间轮转和 fencing token。
   Outbox 租约、分类许可和轮转游标原子写入，核验、续租、延后和确认同时约束 Outbox 与许可。80 个定向回归和 3 个
-  `arte_verify` 用例通过，覆盖与既有 JDBC Worker 相互接续、回滚、旧 token 拒绝及已终态消息的清理。入队占位及释放随业务状态
-  事务迁移，排队超时的 Invocation、Attempt 和事件写入随终态链迁移。
+  `arte_verify` 用例通过，覆盖与既有 JDBC Worker 相互接续、回滚、旧 token 拒绝及已终态消息的清理。
+- 分类队列超时由 R2DBC Worker 写入终态。锁定原调用和消息后再次比较数据库时钟，只结束从未派发的调用或具备已知无副作用证据的
+  排队重试。终态、在途 Attempt 的 fencing、队列容量释放、会话占用、事件和 Outbox 随同一事务提交。122 项定向回归及
+  2 项 `arte_verify` 用例通过，覆盖二次扫描、外层回滚、原 JDBC 查询读取终态及分类领取回归。其余入队和执行终态随对应业务链迁移。
 - 匿名文章阅读会话签发使用一个 R2DBC 事务。事务锁定分享记录，核验密钥、当前策略和内容代次，提交后响应 Cookie。定向 verify
   通过 25 例，`arte_verify` 验证单篇、目录和集合的签发，目录／集合成员失效、限制文章、撤销、到期和任一层策略缺失均拒绝，
   以及只保存令牌摘要并沿用凭据代次。工作区、文章协作和 AI 同时开启的 Spring Boot 装配探针返回 HTTP 2xx。
@@ -1333,7 +1335,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   随对应事务链迁移后复验。
 - 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
   草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
-  AI 分类入队与终态释放、模型派发准备、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  AI 分类入队、模型派发准备、派发后终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
