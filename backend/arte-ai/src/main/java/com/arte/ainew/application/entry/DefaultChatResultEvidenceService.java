@@ -21,6 +21,9 @@ import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -41,6 +44,9 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
     private final AdmissionAuthorization authorization;
     private final MybatisExecutionPersistence executions;
     private final MybatisPayloadPersistence payloads;
+    private ExecutionLookupStore lookups;
+    private ContextSnapshotReader snapshots;
+    private ExecutionResultStore results;
     private final ToolChatRunStore runs;
     private final ConversationContentVisibility visibility;
 
@@ -57,8 +63,18 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         this.authorization = authorization;
         this.executions = executions;
         this.payloads = payloads;
+        this.lookups = executions;
+        this.snapshots = payloads;
+        this.results = payloads;
         this.runs = runs;
         this.visibility = visibility;
+    }
+
+    public DefaultChatResultEvidenceService executionReads(ExecutionLookupStore lookups, ContextSnapshotReader snapshots, ExecutionResultStore results) {
+        this.lookups = java.util.Objects.requireNonNull(lookups);
+        this.snapshots = java.util.Objects.requireNonNull(snapshots);
+        this.results = java.util.Objects.requireNonNull(results);
+        return this;
     }
 
     @Override
@@ -77,14 +93,14 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
     }
 
     private Mono<Evidence> invocation(Query query, ExecutionOwner owner, ExecutionContext context) {
-        return executions.find(owner, query.candidate().executionId()).filter(value -> matches(value, query))
+        return lookups.find(owner, query.candidate().executionId()).filter(value -> matches(value, query))
                 .switchIfEmpty(Mono.error(unavailable())).flatMap(value -> visible(value, owner)
                         .then(authorization.readInvocation(value, context))
-                        .then(payloads.find(owner, value.contextSnapshotId()))
+                        .then(snapshots.findSnapshot(owner, value.contextSnapshotId()))
                         .switchIfEmpty(Mono.error(unavailable())).flatMap(snapshot -> {
                             TextInputs.requireActualSnapshot(value, snapshot);
-                            return ChatLineageAccess.requireTools(snapshot.lineage(), context, executions, authorization)
-                                    .then(payloads.find(owner, query.candidate().executionId(), value.result()))
+                            return ChatLineageAccess.requireTools(snapshot.lineage(), context, lookups, authorization)
+                                    .then(results.find(owner, query.candidate().executionId(), value.result()))
                                     .switchIfEmpty(Mono.error(unavailable()))
                                     .flatMap(result -> visible(value, owner).then(authorization.readInvocation(value, context))
                                             .thenReturn(evidence(query, value, snapshot, result)));
@@ -108,14 +124,14 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
                     var link = records.getT1().getT1();
                     var run = records.getT1().getT2();
                     var snapshot = records.getT2().initialContext();
-                    return executions.find(owner, link.finalInvocationId()).filter(finalCall -> id.equals(finalCall.request().context().parentExecutionId())
+                    return lookups.find(owner, link.finalInvocationId()).filter(finalCall -> id.equals(finalCall.request().context().parentExecutionId())
                                     && finalCall.state() == Invocation.State.SUCCEEDED && run.result().equals(finalCall.result()))
                             .switchIfEmpty(Mono.error(unavailable()))
                             .flatMap(finalCall -> authorization.readInvocation(finalCall, context))
-                            .flatMap(finalCall -> ChatLineageAccess.requireTools(snapshot.lineage(), context, executions, authorization)
-                                    .then(ChatLineageAccess.run(id, snapshot.lineage(), snapshot.sources(), context, runs, executions, payloads, authorization)))
+                            .flatMap(finalCall -> ChatLineageAccess.requireTools(snapshot.lineage(), context, lookups, authorization)
+                                    .then(ChatLineageAccess.run(id, snapshot.lineage(), snapshot.sources(), context, runs, lookups, results, authorization)))
                             .flatMap(lineage -> authorization.resourceContexts().authorize(lineage.sources(), Purpose.REPLAY, context)
-                                    .then(payloads.find(owner, link.finalInvocationId(), run.result()))
+                                    .then(results.find(owner, link.finalInvocationId(), run.result()))
                                     .switchIfEmpty(Mono.error(unavailable()))
                                     .map(result -> new Evidence(query, run.result(), run.version(), text(result), lineage.sources(),
                                             snapshot.truncations(), lineage.lineage(), Adoption.TOOL_RESTRICTED, snapshot.assistant(),

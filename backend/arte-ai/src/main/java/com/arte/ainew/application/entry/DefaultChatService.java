@@ -27,7 +27,9 @@ import com.arte.ainew.pojo.execution.InvocationRequest;
 import com.arte.ainew.pojo.execution.InvocationSubmission;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.spi.persistence.ConversationStateStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +59,8 @@ public final class DefaultChatService implements ChatService {
     private final InvocationCoordinator invocationCoordinator;
     private final Clock clock;
     private final ExecutionStore executionStore;
+    private ExecutionLookupStore lookups;
+    private GenerationAdmissionStore admissions;
     private final ConversationStateStore states;
     private final NewAiProperties properties;
 
@@ -70,8 +74,20 @@ public final class DefaultChatService implements ChatService {
         this.invocationCoordinator = invocationCoordinator;
         this.clock = clock;
         this.executionStore = executionStore;
+        this.lookups = executionStore;
         this.states = states;
         this.properties = properties;
+    }
+
+    public DefaultChatService executionReads(ExecutionLookupStore lookups, GenerationAdmissionStore admissions) {
+        this.lookups = Objects.requireNonNull(lookups);
+        this.admissions = admissions;
+        return this;
+    }
+
+    private Mono<Invocation> findAccepted(ExecutionOwner owner, String capabilityId, String idempotencyKey) {
+        return admissions == null ? executionStore.findAccepted(owner, capabilityId, idempotencyKey)
+                : admissions.findAccepted(owner, capabilityId, idempotencyKey);
     }
 
     @Override
@@ -148,7 +164,7 @@ public final class DefaultChatService implements ChatService {
     @Override
     public Mono<AcceptedExecution> regenerate(EntryRequests.Regenerate request, ExecutionContext context) {
         return authorization.requireWrite(context, AdmissionAuthorization.INVOKE).flatMap(current ->
-                executionStore.find(ExecutionOwners.from(current), request.originalInvocationId())
+                lookups.find(ExecutionOwners.from(current), request.originalInvocationId())
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                         .flatMap(original -> {
                             if (original.conversation() == null || !(original.request().input() instanceof GenerationRequest)) {
@@ -163,7 +179,7 @@ public final class DefaultChatService implements ChatService {
                             return conversationsService.find(link.conversationId(), renewed).flatMap(conversation ->
                                     conversationsService.turn(link.conversationId(), link.turnId(), renewed).flatMap(turn ->
                                             authorization.require(renewed, AdmissionAuthorization.READ).flatMap(read ->
-                                                    executionStore.findAccepted(owner, original.request().capability().id(), renewed.idempotencyKey())
+                                                    findAccepted(owner, original.request().capability().id(), renewed.idempotencyKey())
                                                             // 已受理同键先确认原操作，不因后来新增问题、源快照到期／删除或模型停用重建调用。
                                                             .flatMap(accepted -> authorization.readInvocation(accepted, read).map(value -> regenerationReceipt(request, original, value)))
                                                             .switchIfEmpty(Mono.defer(() -> regenerateNew(request, read, original, conversation, turn))))));

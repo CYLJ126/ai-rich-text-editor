@@ -34,6 +34,8 @@ import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ConversationStateStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
@@ -370,12 +372,14 @@ public class NewAiAdmissionConfiguration {
     TextContextService contextService(AdmissionAuthorization authorization, BindingManager bindings,
                                   ContextSnapshotReader snapshots, ExecutionResultStore results,
                                   NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
-                                  ConversationService conversations, MybatisExecutionPersistence executions,
+                                  ConversationService conversations, MybatisExecutionPersistence executions, ExecutionLookupStore lookups,
+                                      ObjectProvider<GenerationAdmissionStore> admissions,
                                       ObjectProvider<ToolChatRunStore> runs, AiExecutionPolicyProvider policies,
                                       ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
                                       com.arte.ainew.api.entry.ChatResultEvidenceService chatResults) {
         return new TextContextService(authorization, bindings, snapshots, properties.limits(), clock,
-                new ChatHistoryLoader(conversations, authorization, executions, snapshots, results, runs.getIfAvailable()), policies)
+                new ChatHistoryLoader(conversations, authorization, executions, snapshots, results, runs.getIfAvailable())
+                        .executionReads(lookups, admissions.getIfAvailable()), policies)
                 .assistants(assistants.getIfAvailable()).chatResults(chatResults);
     }
 
@@ -424,17 +428,20 @@ public class NewAiAdmissionConfiguration {
     @Bean
     com.arte.ainew.api.entry.ChatResultEvidenceService chatResultEvidenceService(ConversationService conversations,
                                                                                  AdmissionAuthorization authorization, MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                                                                 ExecutionLookupStore lookups, ContextSnapshotReader snapshots, ExecutionResultStore results,
                                                                                  ObjectProvider<ToolChatRunStore> runs,
                                                                                  ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility) {
         return new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(conversations, authorization, executions,
-                payloads, runs.getIfAvailable(), visibility.getIfAvailable());
+                payloads, runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results);
     }
 
     @Bean("newAiChatService")
     DefaultChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
                             ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock,
-                            MybatisExecutionPersistence executions, ConversationStateStore states, NewAiProperties properties) {
-        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, states, properties);
+                            MybatisExecutionPersistence executions, ConversationStateStore states, NewAiProperties properties,
+                            ExecutionLookupStore lookups, ObjectProvider<GenerationAdmissionStore> admissions) {
+        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, states, properties)
+                .executionReads(lookups, admissions.getIfAvailable());
     }
 
     @Bean(initMethod = "verifySchema")

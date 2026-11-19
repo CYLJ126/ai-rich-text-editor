@@ -199,7 +199,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             || snapshot.expiresAt().isAfter(snapshot.createdAt().plus(policy.snapshotRetention()))) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
                     }
-                    return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), request.context(), executionStore, admissionAuthorization)
+                    return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), request.context(), executionLookups, admissionAuthorization)
                             .then(admissionAuthorization.resourceContexts().verifyForAdmission(snapshot, request.context()))
                             .then(budgetService.account(owner, request.context().budgetRef()))
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_INITIALIZED)))

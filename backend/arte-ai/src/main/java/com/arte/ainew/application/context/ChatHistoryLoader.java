@@ -25,7 +25,9 @@ import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageParam;
@@ -93,6 +95,8 @@ public final class ChatHistoryLoader {
     private final ConversationService conversationService;
     private final AdmissionAuthorization admissionAuthorization;
     private final ExecutionStore executionStore;
+    private ExecutionLookupStore lookups;
+    private GenerationAdmissionStore admissions;
     private final ContextSnapshotReader contextSnapshotStore;
     private final ExecutionResultStore executionResultStore;
 
@@ -110,8 +114,20 @@ public final class ChatHistoryLoader {
         this.conversationService = conversationService;
         this.admissionAuthorization = admissionAuthorization;
         this.executionStore = executionStore;
+        this.lookups = executionStore;
         this.contextSnapshotStore = contextSnapshotStore;
         this.executionResultStore = executionResultStore;
+    }
+
+    public ChatHistoryLoader executionReads(ExecutionLookupStore lookups, GenerationAdmissionStore admissions) {
+        this.lookups = java.util.Objects.requireNonNull(lookups);
+        this.admissions = admissions;
+        return this;
+    }
+
+    private Mono<Invocation> findAccepted(ExecutionOwner owner, String capabilityId, String idempotencyKey) {
+        return admissions == null ? executionStore.findAccepted(owner, capabilityId, idempotencyKey)
+                : admissions.findAccepted(owner, capabilityId, idempotencyKey);
     }
 
     /**
@@ -161,7 +177,7 @@ public final class ChatHistoryLoader {
         return conversationService.find(selection.conversationId(), executionContext).flatMap(conversation ->
                 // 先按主体归属、能力 ID 和幂等键查找原受理记录，再决定是否检查当前会话版本。
                 // 原调用受理后会话版本可能已推进，重放必须优先恢复原输入历史。
-                executionStore.findAccepted(owner, capabilityId, executionContext.idempotencyKey()).flatMap(originalInvocation -> {
+                findAccepted(owner, capabilityId, executionContext.idempotencyKey()).flatMap(originalInvocation -> {
                     if (originalInvocation.conversation() == null
                             || !originalInvocation.conversation().conversationId().equals(selection.conversationId())
                             || originalInvocation.conversation().conversationVersion() != selection.conversationVersion()) {
@@ -182,7 +198,7 @@ public final class ChatHistoryLoader {
                                         contextSnapshot.history(), contextSnapshot.assistant(), contextSnapshot.historySources(), contextSnapshot.lineage());
                                 // 无历史时不需要额外的历史读取权限；有历史时，即使是幂等重放也重新校验 ai:read。
                                 return admissionAuthorization.resourceContexts().authorize(contextSnapshot.sources(), Purpose.HISTORY, executionContext)
-                                        .then(ChatLineageAccess.requireTools(loaded.lineage(), executionContext, executionStore, admissionAuthorization))
+                                        .then(ChatLineageAccess.requireTools(loaded.lineage(), executionContext, lookups, admissionAuthorization))
                                         .then(loaded.messages().isEmpty() ? Mono.just(loaded)
                                                 : admissionAuthorization.require(executionContext, AdmissionAuthorization.READ).thenReturn(loaded));
                             });
@@ -235,7 +251,7 @@ public final class ChatHistoryLoader {
                                     var actual = retained.isEmpty() ? null : new ContextRequest.HistorySelection(selection.conversationId(),
                                             selection.conversationVersion(), retained.stream().map(turn -> turn.turn().turnId()).toList(), selection.maxTurns());
                                     return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, currentContext)
-                                            .then(ChatLineageAccess.requireTools(proof, currentContext, executionStore, admissionAuthorization))
+                                            .then(ChatLineageAccess.requireTools(proof, currentContext, lookups, admissionAuthorization))
                                             .thenReturn(new Loaded(List.copyOf(messages), actual, null, sources, proof));
                                 });
                     });
@@ -264,7 +280,7 @@ public final class ChatHistoryLoader {
             return completedRun(turn, owner, candidate.executionId(), mode, current);
         }
         String id = candidate.executionId();
-        return executionStore.find(owner, id).switchIfEmpty(Mono.error(new IllegalStateException("History invocation is missing")))
+        return lookups.find(owner, id).switchIfEmpty(Mono.error(new IllegalStateException("History invocation is missing")))
                 .flatMap(invocation -> {
                     // 候选 Invocation 必须同时关联目标会话和目标 Turn，不能仅凭列表中的 ID 信任其来源。
                     if (!invocation.request().context().executionId().equals(id)
@@ -347,7 +363,7 @@ public final class ChatHistoryLoader {
                     if (link.finalInvocationId() == null || run.result() == null || run.result().partial()) {
                         return Mono.error(new IllegalStateException("Successful Run final answer is missing"));
                     }
-                    return executionStore.find(owner, link.finalInvocationId())
+                    return lookups.find(owner, link.finalInvocationId())
                             .switchIfEmpty(Mono.error(new IllegalStateException("Run final model is missing"))).flatMap(child -> {
                                 if (!id.equals(child.request().context().parentExecutionId()) || child.conversation() != null
                                         || child.state() != Invocation.State.SUCCEEDED || !run.result().equals(child.result())) {
@@ -374,7 +390,7 @@ public final class ChatHistoryLoader {
         var candidate = AnswerCandidate.run(runId);
         return runs.snapshot(owner, runId).flatMap(snapshot -> {
             var source = snapshot.initialContext();
-            return ChatLineageAccess.run(runId, source.lineage(), source.sources(), current, runs, executionStore,
+            return ChatLineageAccess.run(runId, source.lineage(), source.sources(), current, runs, lookups,
                             executionResultStore, admissionAuthorization)
                     .map(evidence -> withEvidence(found, candidate, result, evidence.sources(), evidence.lineage().unknown(),
                             evidence.lineage().tools(), evidence.lineage().truncated(), true));
@@ -384,7 +400,7 @@ public final class ChatHistoryLoader {
     private Mono<Completed> checkExclusion(Completed item, ContextRequest.HistoryMode mode, ExecutionContext current) {
         if (mode != ContextRequest.HistoryMode.EXCLUDE_MANAGED || item.managedOrUnknown() || item.tools().isEmpty())
             return Mono.just(item);
-        return ChatLineageAccess.requireTools(new ChatLineage(List.of(), 0, false, item.tools()), current, executionStore, admissionAuthorization)
+        return ChatLineageAccess.requireTools(new ChatLineage(List.of(), 0, false, item.tools()), current, lookups, admissionAuthorization)
                 .thenReturn(item).onErrorResume(org.springframework.security.access.AccessDeniedException.class,
                         denied -> Mono.just(new Completed(item.turn(), null, List.of())));
     }
