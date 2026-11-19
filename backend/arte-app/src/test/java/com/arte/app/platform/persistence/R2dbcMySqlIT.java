@@ -66,6 +66,7 @@ import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
+import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolRecovery;
 import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
@@ -1297,6 +1298,81 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", reservationKey).then()
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE id_key = :id").bind("id", attemptKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .block(DEADLINE);
+        }
+    }
+
+    @Test
+    void modelAttemptCreationBindsVersionFencingAndRetryEvidence() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var props = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
+        var service = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-model-start-tenant", RUN + "-model-start-space", RUN + "-model-start-user");
+        String id = RUN + "-model-start";
+        String attemptId = RUN + "-model-attempt-1";
+        String retryId = RUN + "-model-attempt-2";
+        String key = CanonicalJson.key(id);
+        Instant now = Instant.now();
+        var executionContext = new ExecutionContext(id, RUN, new ExecutionAuthorization(
+                new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(),
+                Set.of("ai:invoke"), RUN), now.plusSeconds(600), null, RUN + "-model-budget", RUN, RUN + "-model-operation");
+        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
+                CapabilityDescriptor.Kind.GENERATION, new GenerationRequest(List.of(new ChatMessage("user", ChatMessage.Role.USER,
+                List.of(new ChatMessage.Text("model attempt evidence")), List.of(), null)), new GenerationOptions(64, null, null, List.of()),
+                List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(executionContext.deadline(), 2, 4096, 0, 0), executionContext);
+        var accepted = new Invocation(request, "1".repeat(64), null, RUN + "-model-context", null,
+                Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+        var create = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 0), attemptId, RUN, Duration.ofMinutes(1));
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 0, 0, 0, 0, 0)
+                            """).bind("id", key).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                    .bind("data", codec.encode(accepted)).then().block(DEADLINE);
+            assertEquals("model attempt rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createAttempt(create).doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                            .then(Mono.error(new IllegalStateException("model attempt rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", key));
+            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            var started = service.createAttempt(create).block(DEADLINE).value();
+            assertEquals(Attempt.Dispatch.NOT_STARTED, started.dispatch());
+            assertEquals(1L, started.fencingToken());
+            assertEquals(started, legacy.findAttempt(owner, id, attemptId).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.createAttempt(create).block(DEADLINE).code());
+            var queued = new Invocation(request, accepted.requestDigest(), null, accepted.contextSnapshotId(), null,
+                    Invocation.State.QUEUED, 2, attemptId, null, null, accepted.acceptedAt(), started.updatedAt());
+            var possible = new ExecutionError("MODEL_RETRY_UNSAFE", ExecutionError.Phase.DISPATCH, true,
+                    ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.KNOWN, RUN);
+            var rejected = new Attempt(attemptId, id, 1, RUN, 1, started.leaseExpiresAt(), 2, Attempt.State.FAILED,
+                    Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(), possible, started.createdAt(), started.updatedAt());
+            db.sql("UPDATE arte_ai_invocation SET workspace_snapshot = :value WHERE id_key = :id")
+                    .bind("value", codec.encode(queued)).bind("id", key).then()
+                    .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
+                            .bind("value", codec.encode(rejected)).bind("id", CanonicalJson.key(attemptId)).then()).block(DEADLINE);
+            var retry = new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(owner, id, 2), retryId, RUN, Duration.ofMinutes(1));
+            assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED, service.createAttempt(retry).block(DEADLINE).code());
+            var safe = new ExecutionError("MODEL_RETRY_SAFE", ExecutionError.Phase.DISPATCH, true,
+                    ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, RUN);
+            var retryable = new Attempt(attemptId, id, 1, RUN, 1, started.leaseExpiresAt(), 3, Attempt.State.FAILED,
+                    Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(), safe, started.createdAt(), started.updatedAt());
+            db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :value WHERE id_key = :id")
+                    .bind("value", codec.encode(retryable)).bind("id", CanonicalJson.key(attemptId)).then().block(DEADLINE);
+            var retried = service.createAttempt(retry).block(DEADLINE).value();
+            assertEquals(2, retried.attemptNumber());
+            assertEquals(2L, retried.fencingToken());
+            assertEquals(Attempt.Dispatch.NOT_STARTED, retried.dispatch());
+            assertEquals(2L, countOrganizationRows("arte_ai_event", "invocation_key", key));
+            assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
+        } finally {
+            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", key).then()
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:keys)")
+                            .bind("keys", List.of(CanonicalJson.key("attempt-id", attemptId), CanonicalJson.key("attempt-id", retryId))).then())
                     .block(DEADLINE);
         }
     }

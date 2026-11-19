@@ -67,6 +67,7 @@ public final class GenerationDispatcher {
     private final AiExecutionPolicyProvider policies;
     private final ExecutionStore executionStore;
     private ExecutionLookupStore lookups;
+    private ExecutionAttemptStore attempts;
     private ExecutionRecoveryStore expiredExecutions;
     private final ExecutionEventStore executionEventStore;
     private final ExecutionOutboxStore executionOutboxStore;
@@ -98,6 +99,11 @@ public final class GenerationDispatcher {
         return this;
     }
 
+    public GenerationDispatcher executionAttempts(ExecutionAttemptStore store) {
+        this.attempts = Objects.requireNonNull(store);
+        return this;
+    }
+
     /**
      * 生产装配显式提供控制面端口，不创建或探测固定配置兼容门面。
      */
@@ -116,6 +122,7 @@ public final class GenerationDispatcher {
         this.policies = Objects.requireNonNull(policies);
         this.executionStore = executionStore;
         this.lookups = executionStore;
+        this.attempts = executionStore;
         this.expiredExecutions = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionOutboxStore = executionOutboxStore;
@@ -268,7 +275,7 @@ public final class GenerationDispatcher {
                             .then(invocation.activeAttemptId() == null ? Mono.just(1)
                                     : lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
                                     .map(previous -> previous.attemptNumber() + 1))
-                            .flatMap(number -> executionStore.createAttempt(new ExecutionCommands.CreateAttempt(version(invocation),
+                            .flatMap(number -> attempts.createAttempt(new ExecutionCommands.CreateAttempt(version(invocation),
                                     CanonicalJson.key(message.invocationId(), "attempt-" + number), message.workerId(), newAiExecutionProperties.attemptLease())))
                             .flatMap(GenerationDispatcher::applied)
                             .flatMap(attempt -> new Session(invocation, message, prepared, attempt, timing.withAttempt(attempt.attemptId())).run());

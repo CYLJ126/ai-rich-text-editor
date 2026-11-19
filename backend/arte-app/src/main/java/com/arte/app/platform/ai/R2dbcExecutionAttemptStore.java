@@ -1,0 +1,155 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.config.NewAiExecutionProperties;
+import com.arte.ainew.common.execution.ExecutionError;
+import com.arte.ainew.pojo.budget.BudgetReservation;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
+import com.arte.ainew.pojo.execution.ExecutionPayload;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.execution.Usage;
+import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Instant;
+
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+
+/**
+ * 模型和工具共享的尝试分配、序号、fencing 及耐久运行状态写入。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 21:30 ✾
+ */
+@Component
+@Primary
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
+    private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
+
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final ExecutionRecordCodec codec;
+    private final R2dbcExecutionOutboxStore outbox;
+    private final R2dbcBudgetSettlementService budgets;
+    private final NewAiExecutionProperties properties;
+
+    public R2dbcExecutionAttemptStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                     R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets, NewAiExecutionProperties properties) {
+        this.database = database;
+        this.transactions = transactions;
+        this.codec = codec;
+        this.outbox = outbox;
+        this.budgets = budgets;
+        this.properties = properties;
+    }
+
+    @Override
+    public Mono<StoreOutcome<Attempt>> createAttempt(CreateAttempt command) {
+        return transactions.required(() -> budgets.lockInvocation(command.invocation().owner(), command.invocation().invocationId())
+                        .flatMap(fact -> verifyGeneration(command, fact).flatMap(at -> start(command, fact, at))))
+                .map(started -> StoreOutcome.applied(started.attempt()))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {
+        var invocation = fact.invocation();
+        require(invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION && invocation.request().context().parentExecutionId() == null
+                && !invocation.state().terminal() && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
+        require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
+        return requireQueueDeadline(fact)
+                .then(database.sql("""
+                        SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel
+                        """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY)
+                        .mapValue(String.class).one().hasElement())
+                .flatMap(cancelled -> {
+                    require(!cancelled, INVALID_STATE);
+                    return verifyPrevious(fact).then(budgets.databaseTime());
+                }).doOnNext(now -> require(invocation.request().options().deadline().isAfter(now), INVALID_STATE));
+    }
+
+    Mono<Void> requireQueueDeadline(ExecutionFact fact) {
+        if (!properties.scheduling().enabled()) return Mono.empty();
+        return database.sql("SELECT queue_deadline FROM arte_ai_outbox WHERE message_key = :id")
+                .bind("id", key(fact.executionId(), "DISPATCH", "0")).mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                .flatMap(deadline -> budgets.databaseTime().doOnNext(now -> require(deadline > now.toEpochMilli(), INVALID_STATE))).then();
+    }
+
+    private Mono<Void> verifyPrevious(ExecutionFact fact) {
+        var invocation = fact.invocation();
+        if (invocation.activeAttemptId() == null) return Mono.empty();
+        return budgets.lockAttempt(invocation.activeAttemptId()).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(previous -> {
+            require(fact.executionId().equals(previous.invocationId()) && invocation.activeAttemptId().equals(previous.attemptId())
+                    && (previous.state() == Attempt.State.FAILED || previous.state() == Attempt.State.TIMED_OUT
+                    || previous.state() == Attempt.State.INTERRUPTED), INVALID_STATE);
+            var error = previous.error();
+            require(error != null && error.retryable() && error.certainty() == ExecutionError.Certainty.KNOWN
+                    && (previous.dispatch() == Attempt.Dispatch.NOT_STARTED || error.sideEffect() == ExecutionError.SideEffect.NONE),
+                    RECONCILIATION_REQUIRED);
+            if (invocation.state() != Invocation.State.QUEUED) return Mono.empty();
+            require(error.sideEffect() == ExecutionError.SideEffect.NONE && fact.writtenBytes() == 0, RECONCILIATION_REQUIRED);
+            if (previous.budgetReservationId() == null) return Mono.empty();
+            return database.sql("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE")
+                    .bind("id", key(previous.budgetReservationId())).mapValue(String.class).one()
+                    .switchIfEmpty(Mono.error(() -> rejected(RECONCILIATION_REQUIRED)))
+                    .map(payload -> codec.decode(payload, BudgetReservation.class)).doOnNext(reservation ->
+                            require(reservation.state() == BudgetReservation.State.RELEASED && reservation.attemptId().equals(previous.attemptId())
+                                    && reservation.invocationId().equals(fact.executionId()), RECONCILIATION_REQUIRED)).then();
+        });
+    }
+
+    Mono<StartedAttempt> start(CreateAttempt command, ExecutionFact fact, Instant at) {
+        int number = Math.incrementExact(fact.nextAttempt());
+        long fence = Math.incrementExact(fact.nextFence());
+        var before = fact.invocation();
+        require(number <= before.request().options().maxAttempts(), INVALID_STATE);
+        var attempt = new Attempt(command.attemptId(), fact.executionId(), number, command.workerId(), fence,
+                at.plus(command.lease()), 0, Attempt.State.CREATED, Attempt.Dispatch.NOT_STARTED, null, null,
+                Usage.unknown(), null, at, at);
+        var running = new Invocation(before.request(), before.requestDigest(), before.conversation(), before.contextSnapshotId(),
+                before.replacesInvocationId(), Invocation.State.RUNNING, Math.incrementExact(before.version()),
+                attempt.attemptId(), null, null, before.acceptedAt(), at);
+        String invocationKey = key(fact.executionId());
+        return transactions.requireWritable().then(database.sql("""
+                        INSERT INTO arte_ai_lock (lock_key) VALUES (:key) ON DUPLICATE KEY UPDATE lock_key = lock_key
+                        """).bind("key", key("attempt-id", attempt.attemptId())).then())
+                .then(writeOne(database.sql("""
+                        INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                        VALUES (:id, :invocation, :number, 'EXECUTE', :snapshot)
+                        """).bind("id", key(attempt.attemptId())).bind("invocation", invocationKey).bind("number", number)
+                        .bind("snapshot", codec.encode(attempt))).onErrorMap(DuplicateKeyException.class, failure -> rejected(IDEMPOTENCY_CONFLICT)))
+                .then(writeOne(database.sql("""
+                        UPDATE arte_ai_invocation SET next_attempt = :number, next_fence = :fence, workspace_snapshot = :snapshot
+                        WHERE id_key = :id
+                        """).bind("id", invocationKey).bind("number", number).bind("fence", fence).bind("snapshot", codec.encode(running))))
+                .then(budgets.appendEvent(command.invocation().owner(), fact, attempt.attemptId(),
+                        new ExecutionPayload.Status(Invocation.State.RUNNING), "status", Mono.just(at)))
+                .then(outbox.updateQueue(fact.executionId(), false))
+                .thenReturn(new StartedAttempt(new ExecutionFact(running, Math.incrementExact(fact.nextSequence()),
+                        fact.writtenBytes(), number, fence), attempt));
+    }
+
+    /**
+     * 同一事务内刚创建的尝试及更新后的调用事实。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 21:30 ✾
+     */
+    record StartedAttempt(ExecutionFact fact, Attempt attempt) {
+    }
+}

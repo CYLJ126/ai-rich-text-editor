@@ -7,10 +7,8 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
@@ -24,11 +22,11 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.app.platform.ai.R2dbcExecutionAttemptStore.StartedAttempt;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -41,7 +39,6 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 在同一响应式事务内准备工具的执行尝试、调用账户与父 Run 报价预留以及派发标记。
@@ -60,7 +57,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
     private final ExecutionRecordCodec codec;
     private final R2dbcExecutionOutboxStore outbox;
     private final R2dbcBudgetSettlementService budgets;
-    private final NewAiExecutionProperties properties;
+    private final R2dbcExecutionAttemptStore attempts;
 
     public R2dbcToolDispatchPreparation(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                         R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets,
@@ -70,7 +67,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         this.codec = codec;
         this.outbox = outbox;
         this.budgets = budgets;
-        this.properties = properties;
+        this.attempts = new R2dbcExecutionAttemptStore(database, transactions, codec, outbox, budgets, properties);
     }
 
     @Override
@@ -105,7 +102,8 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                     return requirePaidQuote(command, fact);
                 })
                 .then(Mono.defer(() -> verifyStart(command, fact)))
-                .flatMap(at -> createAttempt(command, fact, at))
+                .flatMap(at -> attempts.start(new ExecutionCommands.CreateAttempt(command.invocation(), command.attemptId(),
+                        command.claim().workerId(), command.attemptLease()), fact, at))
                 .flatMap(running -> {
                     if (free) return markDispatch(command, running, null);
                     var attempt = running.attempt();
@@ -268,7 +266,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
         var approval = invocation.state() == Invocation.State.QUEUED
                 ? approvedSnapshot(command.invocation().owner(), invocation).then() : Mono.<Void>empty();
-        return approval.then(requireQueueDeadline(fact))
+        return approval.then(attempts.requireQueueDeadline(fact))
                 .then(database.sql("""
                         SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel
                         """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement())
@@ -276,45 +274,6 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                     require(!cancelled && invocation.request().options().deadline().isAfter(now), INVALID_STATE);
                     return now;
                 }));
-    }
-
-    private Mono<Void> requireQueueDeadline(R2dbcBudgetSettlementService.ExecutionFact fact) {
-        if (!properties.scheduling().enabled()) return Mono.empty();
-        return database.sql("SELECT queue_deadline FROM arte_ai_outbox WHERE message_key = :id")
-                .bind("id", key(fact.executionId(), "DISPATCH", "0")).mapValue(Long.class).one()
-                .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
-                .flatMap(deadline -> budgets.databaseTime().doOnNext(now -> require(deadline > now.toEpochMilli(), INVALID_STATE))).then();
-    }
-
-    private Mono<StartedAttempt> createAttempt(Command command, R2dbcBudgetSettlementService.ExecutionFact fact, Instant at) {
-        int number = Math.incrementExact(fact.nextAttempt());
-        long fence = Math.incrementExact(fact.nextFence());
-        var before = fact.invocation();
-        require(number <= before.request().options().maxAttempts(), INVALID_STATE);
-        var attempt = new Attempt(command.attemptId(), fact.executionId(), number, command.claim().workerId(), fence,
-                at.plus(command.attemptLease()), 0, Attempt.State.CREATED, Attempt.Dispatch.NOT_STARTED, null, null,
-                Usage.unknown(), null, at, at);
-        var running = new Invocation(before.request(), before.requestDigest(), before.conversation(), before.contextSnapshotId(),
-                before.replacesInvocationId(), Invocation.State.RUNNING, Math.incrementExact(before.version()),
-                attempt.attemptId(), null, null, before.acceptedAt(), at);
-        String invocationKey = key(fact.executionId());
-        return database.sql("""
-                        INSERT INTO arte_ai_lock (lock_key) VALUES (:key) ON DUPLICATE KEY UPDATE lock_key = lock_key
-                        """).bind("key", key("attempt-id", attempt.attemptId())).then()
-                .then(writeOne(database.sql("""
-                        INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
-                        VALUES (:id, :invocation, :number, 'EXECUTE', :snapshot)
-                        """).bind("id", key(attempt.attemptId())).bind("invocation", invocationKey).bind("number", number)
-                        .bind("snapshot", codec.encode(attempt))).onErrorMap(DuplicateKeyException.class, failure -> rejected(IDEMPOTENCY_CONFLICT)))
-                .then(writeOne(database.sql("""
-                        UPDATE arte_ai_invocation SET next_attempt = :number, next_fence = :fence, workspace_snapshot = :snapshot
-                        WHERE id_key = :id
-                        """).bind("id", invocationKey).bind("number", number).bind("fence", fence).bind("snapshot", codec.encode(running))))
-                .then(budgets.appendEvent(command.invocation().owner(), fact, attempt.attemptId(),
-                        new ExecutionPayload.Status(Invocation.State.RUNNING), "status", Mono.just(at)))
-                .then(outbox.updateQueue(fact.executionId(), false))
-                .thenReturn(new StartedAttempt(new R2dbcBudgetSettlementService.ExecutionFact(running, Math.incrementExact(fact.nextSequence()),
-                        fact.writtenBytes(), number, fence), attempt));
     }
 
     private Mono<StoreOutcome<PreparedDispatch>> markDispatch(Command command, StartedAttempt running,
@@ -340,15 +299,6 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
 
     private static String ownerKey(ExecutionOwner owner) {
         return key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
-    }
-
-    /**
-     * 同一写事务内新建的运行状态及执行尝试。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/19 18:21 ✾
-     */
-    private record StartedAttempt(R2dbcBudgetSettlementService.ExecutionFact fact, Attempt attempt) {
     }
 
     /**

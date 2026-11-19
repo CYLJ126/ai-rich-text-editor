@@ -19,7 +19,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:40 ✾
  **/
-public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupStore {
+public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupStore, ExecutionAttemptStore {
     /**
      * 原子提交幂等记录、Invocation、可选 Turn／会话 CAS、首事件和派发 Outbox；成功才可返回 Accepted。
      */
@@ -66,8 +66,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupS
      * 耐久取消事实，不依赖通知、进程内对象或事件保留窗口。
      */
     Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
-
-    Mono<StoreOutcome<Attempt>> createAttempt(ExecutionCommands.CreateAttempt command);
 
     Mono<StoreOutcome<Attempt>> acquireLease(ExecutionCommands.AcquireLease command);
 

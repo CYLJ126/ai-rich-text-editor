@@ -21,6 +21,7 @@ import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
@@ -67,13 +68,14 @@ public class NewAiExecutionConfiguration {
     @ConditionalOnBean(ModelGateway.class)
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
-                                    MybatisExecutionPersistence executions, ExecutionLookupStore lookups, ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
+                                    MybatisExecutionPersistence executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
+                                    ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     MybatisPayloadPersistence payloads, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, executions, outbox, payloads, payloads,
-                budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups);
+                budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups).executionAttempts(attempts);
         var store = runs.getIfAvailable();
         return store == null ? dispatcher : dispatcher.toolChats(store);
     }
