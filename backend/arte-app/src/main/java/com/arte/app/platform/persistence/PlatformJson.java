@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.pojo.platform.PlatformCommandDto;
@@ -132,6 +133,14 @@ public final class PlatformJson {
 
     public static String resourceKey(ResourceRef ref) {
         return DefaultCommandExecutor.digest(List.of(ref.tenantId(), ref.type().value(), ref.resourceId()));
+    }
+
+    public static String modelVersionDigest(ModelResourceVersion version) {
+        var publication = version.publication();
+        return DefaultCommandExecutor.digest(Arrays.asList(resourceKey(version.resource()), publication.contentDigest(), publication.source().name(),
+                publication.catalogRevision() == null ? null : publication.catalogRevision().toString(), publication.releaseRef(),
+                publication.planRef() == null ? null : com.arte.core.serialize.CanonicalJson.encode(publication.planRef()),
+                publication.credentialKind() == null ? null : publication.credentialKind().name(), version.linkedBy(), version.linkedAt().toString()));
     }
 
     public static String resourceGrantSourceKey(ResourceGrant g) {

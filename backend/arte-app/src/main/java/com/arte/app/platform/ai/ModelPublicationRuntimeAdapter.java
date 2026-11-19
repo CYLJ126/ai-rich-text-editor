@@ -63,6 +63,10 @@ public final class ModelPublicationRuntimeAdapter implements ModelPublicationRun
     public ModelResourceVersion version(ModelPublications.Release release, boolean current) {
         ModelResourceVersion version = (current ? models.findCurrentBinding(release.scope().tenantId(), release.binding())
                 : models.findBinding(release.scope().tenantId(), release.binding())).orElseThrow(() -> DefaultModelPublicationService.error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        return requireVersion(release, version);
+    }
+
+    static ModelResourceVersion requireVersion(ModelPublications.Release release, ModelResourceVersion version) {
         if (!version.resource().equals(release.resource()) || version.publication().source() != ModelPublication.Source.RESOURCE
                 || !version.publication().binding().definition().equals(release.binding())
                 || !Objects.equals(version.publication().planRef(), release.planRef()) || version.publication().credentialKind() != release.credentialKind()

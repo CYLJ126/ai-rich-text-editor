@@ -95,20 +95,13 @@ public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<Platform
         return modelResource;
     }
 
-    private static String snapshotDigest(ModelResourceVersion v) {
-        ModelPublication modelPublication = v.publication();
-        return DefaultCommandExecutor.digest(Arrays.asList(resourceKey(v.resource()), modelPublication.contentDigest(), modelPublication.source().name(),
-                modelPublication.catalogRevision() == null ? null : modelPublication.catalogRevision().toString(), modelPublication.releaseRef(), modelPublication.planRef() == null ? null : com.arte.core.serialize.CanonicalJson.encode(modelPublication.planRef()),
-                modelPublication.credentialKind() == null ? null : modelPublication.credentialKind().name(), v.linkedBy(), v.linkedAt().toString()));
-    }
-
     private ModelResourceVersion decode(PlatformModelVersionDto row, String tenant, DefinitionRef binding) {
         ModelResourceVersion modelResourceVersion = json.read(row.getPayload(), ModelResourceVersion.class);
         if (!modelResourceVersion.resource().tenantId().equals(tenant) || !modelResourceVersion.publication().binding().definition().equals(binding)
                 || !row.getBindingKey().equals(bindingKey(tenant, binding)) || !row.getTenantId().equals(tenant)
                 || !row.getBindingId().equals(binding.id()) || !row.getBindingVersion().equals(binding.version())
                 || !row.getResourceKey().equals(resourceKey(modelResourceVersion.resource()))
-                || !snapshotDigest(modelResourceVersion).equals(row.getSnapshotDigest())) {
+                || !PlatformJson.modelVersionDigest(modelResourceVersion).equals(row.getSnapshotDigest())) {
             throw conflict();
         }
         return modelResourceVersion;
@@ -203,7 +196,7 @@ public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<Platform
         row.setTenantId(v.resource().tenantId());
         row.setBindingId(binding.id());
         row.setBindingVersion(binding.version());
-        row.setSnapshotDigest(snapshotDigest(v));
+        row.setSnapshotDigest(PlatformJson.modelVersionDigest(v));
         row.setPayload(json.write(v));
         return insertRecord(() -> baseMapper.insertVersion(row));
     }

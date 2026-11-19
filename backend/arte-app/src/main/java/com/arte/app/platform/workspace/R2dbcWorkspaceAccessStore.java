@@ -63,6 +63,13 @@ public final class R2dbcWorkspaceAccessStore {
         return lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked, true));
     }
 
+    /**
+     * 取得模型管理范围的治理锁。共享模型的实际权限仍由执行空间核验。
+     */
+    public Mono<Void> lockGovernanceScope(Principal principal, Scope scope) {
+        return lock(principal, scope).then();
+    }
+
     Mono<LockedWorkspace> lock(Principal principal, Scope scope) {
         String subject = principal.subjectId();
         return transactions.requireWritable()

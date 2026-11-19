@@ -72,6 +72,10 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
 
     @Override
     public String digest(ConnectionDefinition connection) {
+        return templateDigest(connection);
+    }
+
+    public static String templateDigest(ConnectionDefinition connection) {
         return DefaultCommandExecutor.digest(List.of(connection.definition().id(), connection.definition().version(),
                 connection.providerId(), connection.protocol().id(), connection.protocol().version(),
                 connection.endpoint().toASCIIString(), connection.state().name(), connection.connectTimeout().toString(),
