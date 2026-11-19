@@ -15,4 +15,7 @@ public interface ExecutionLookupStore {
     Mono<Invocation> find(ExecutionOwner owner, String invocationId);
 
     Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId);
+
+    /** 从耐久记录读取取消事实，缺失或不属于当前归属时返回 false。 */
+    Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
 }

@@ -62,11 +62,6 @@ public interface ExecutionStore extends ExecutionRecoveryStore, ExecutionLookupS
         return Mono.error(new UnsupportedOperationException("Atomic control authorization is required"));
     }
 
-    /**
-     * 耐久取消事实，不依赖通知、进程内对象或事件保留窗口。
-     */
-    Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
-
     Mono<StoreOutcome<Attempt>> acquireLease(ExecutionCommands.AcquireLease command);
 
     Mono<StoreOutcome<Attempt>> markDispatch(ExecutionCommands.Dispatch command);

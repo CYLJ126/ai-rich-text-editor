@@ -485,7 +485,7 @@ public final class GenerationDispatcher {
             var interval = newAiExecutionProperties.pollInterval().compareTo(Duration.ofSeconds(1)) > 0
                     ? Duration.ofSeconds(1) : newAiExecutionProperties.pollInterval();
             var cancellations = Flux.interval(interval).concatMap(ignored ->
-                    completed.get() ? Mono.empty() : executionStore.cancellationRequested(message.owner(), message.invocationId())
+                    completed.get() ? Mono.empty() : lookups.cancellationRequested(message.owner(), message.invocationId())
                             .doOnNext(requested -> {
                                 if (requested) prepared.runtime().cancellation().cancel("USER_CANCELLED");
                             }).then(), 1).then();

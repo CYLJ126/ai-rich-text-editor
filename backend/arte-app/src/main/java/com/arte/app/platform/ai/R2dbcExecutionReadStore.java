@@ -84,6 +84,21 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
     }
 
     @Override
+    public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId) {
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(invocationId, "invocationId");
+        return database.sql("""
+                        SELECT i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
+                        LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
+                        WHERE i.id_key = :invocation AND i.owner_key = :owner
+                        """).bind("cancel", CanonicalJson.key("control-cancel-requested", "v1"))
+                .bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                    currentInvocation(row.get("workspace_snapshot", String.class), owner, invocationId);
+                    return row.get("operation_key", String.class) != null;
+                }).one().defaultIfEmpty(false);
+    }
+
+    @Override
     public Mono<ContextSnapshot> findSnapshot(ExecutionOwner owner, String snapshotId) {
         Objects.requireNonNull(owner, "owner");
         ContractChecks.id(snapshotId, "snapshotId");

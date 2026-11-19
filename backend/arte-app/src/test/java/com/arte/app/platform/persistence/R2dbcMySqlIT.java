@@ -1287,6 +1287,16 @@ class R2dbcMySqlIT {
             assertNull(reads.find(stranger, executionId).block(DEADLINE));
             assertNull(reads.findAttempt(stranger, executionId, attemptId).block(DEADLINE));
             assertNull(reads.findAttempt(owner, RUN + "-other", attemptId).block(DEADLINE));
+            assertFalse(reads.cancellationRequested(owner, executionId).block(DEADLINE));
+            db.sql("""
+                            INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count, result_snapshot)
+                            VALUES (:id, :cancel, :digest, 0, 0, NULL)
+                            """).bind("id", invocationKey).bind("cancel", CanonicalJson.key("control-cancel-requested", "v1"))
+                    .bind("digest", "1".repeat(64)).then().block(DEADLINE);
+            assertTrue(legacy.cancellationRequested(owner, executionId).block(DEADLINE));
+            assertTrue(reads.cancellationRequested(owner, executionId).block(DEADLINE));
+            assertFalse(reads.cancellationRequested(stranger, executionId).block(DEADLINE));
+            assertFalse(reads.cancellationRequested(owner, RUN + "-missing").block(DEADLINE));
             assertThrows(IllegalArgumentException.class, () -> reads.snapshots(owner, java.util.Collections.nCopies(21, executionId)));
 
             var mismatched = new BudgetReservation(reservationId, reservation.budgetRef(), RUN + "-other", attemptId,
@@ -1295,7 +1305,8 @@ class R2dbcMySqlIT {
                     .bind("snapshot", codec.encode(mismatched)).bind("id", reservationKey).then().block(DEADLINE);
             assertThrows(IllegalStateException.class, () -> reads.snapshots(owner, batch).block(DEADLINE));
         } finally {
-            db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", reservationKey).then()
+            db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", reservationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE id_key = :id").bind("id", attemptKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .block(DEADLINE);
