@@ -27,6 +27,7 @@ import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -89,11 +90,13 @@ public class NewAiExecutionConfiguration {
     @Bean("newAiInvocationCoordinator")
     InvocationCoordinator coordinator(ObjectProvider<GenerationDispatcher> dispatcher, ObjectProvider<ToolDispatcher> tools,
                                       AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                      MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, ExecutionLookupStore lookups,
+                                      MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, ExecutionLookupStore lookups, BudgetService budgets,
                                       NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                      PublishedAiCatalog published, BudgetDefinitionProvider definitions) {
-        var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, executions, payloads, executions, properties, clock, policies, guard, published, definitions);
+                                      PublishedAiCatalog published, BudgetDefinitionProvider definitions,
+                                      ObjectProvider<GenerationAdmissionStore> reactiveAdmission) {
+        var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets, payloads, executions, properties, clock, policies, guard, published, definitions)
+                .reactiveAdmission(reactiveAdmission.getIfAvailable());
         return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable());
     }
 

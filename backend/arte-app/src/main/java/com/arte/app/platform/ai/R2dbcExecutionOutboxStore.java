@@ -4,11 +4,13 @@ import com.arte.ainew.application.execution.DispatchClaimOrder;
 import com.arte.ainew.application.execution.DispatchSchedulingException;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionError;
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiExecutionProperties.DispatchLimits;
 import com.arte.ainew.config.NewAiSchedulingProperties;
 import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.DispatchPlan;
 import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.OutboxMessage;
@@ -32,11 +34,15 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
 import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.NODE_NOT_READY;
+import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.PLAN_REQUIRED;
+import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.QUEUE_FULL;
+import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.UNAVAILABLE;
 import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
@@ -132,6 +138,58 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                         INSERT INTO arte_ai_dispatch_pool (pool_key, policy_digest, manifest_digest) VALUES ('default', :policy, :manifest)
                         """).bind("policy", policyDigest).bind("manifest", manifest).then().thenReturn(true)))
                 .flatMap(matches -> matches ? Mono.empty() : Mono.error(new DispatchSchedulingException(NODE_NOT_READY)));
+    }
+
+    Mono<Void> reserveGenerationQueue(Invocation invocation, DispatchPlan plan) {
+        if (!scheduling.enabled()) return Mono.empty();
+        if (plan == null || plan.workClass() != WorkClass.GENERATION) return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));
+        var owner = ExecutionOwners.from(invocation.request().context());
+        var keys = queueKeys(plan.workClass().name(), key(owner.tenantId(), owner.workspaceId()), key(owner.tenantId(), owner.subjectId()));
+        var limits = List.of(scheduling.maxQueued(), scheduling.queue(plan.workClass()), scheduling.workspaceQueued(), scheduling.subjectQueued());
+        return lockKey(key("dispatch-scheduling", "v1")).then(requirePool())
+                .then(database.sql("""
+                        SELECT counter_key, reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys) ORDER BY counter_key FOR UPDATE
+                        """).bind("keys", keys).map((row, metadata) -> Map.entry(row.get("counter_key", String.class), row.get("reservations", Long.class)))
+                        .all().collectMap(Map.Entry::getKey, Map.Entry::getValue))
+                .flatMap(counts -> {
+                    for (int i = 0; i < keys.size(); i++) {
+                        if (counts.getOrDefault(keys.get(i), 0L) >= limits.get(i)) return Mono.error(new DispatchSchedulingException(QUEUE_FULL));
+                    }
+                    return Flux.fromIterable(keys.stream().filter(key -> !counts.containsKey(key)).sorted().toList())
+                            .concatMap(key -> R2dbcBudgetSettlementService.writeOne(database.sql("""
+                                    INSERT INTO arte_ai_queue_capacity(counter_key, reservations) VALUES (:key, 0)
+                                    """).bind("key", key))).then()
+                            .then(database.sql("""
+                                    UPDATE arte_ai_queue_capacity SET reservations = reservations + 1 WHERE counter_key IN (:keys)
+                                    """).bind("keys", keys).fetch().rowsUpdated().doOnNext(changed -> {
+                                if (changed != keys.size()) throw new IllegalStateException("Queue capacity facts are missing");
+                            }).then());
+                }).onErrorMap(org.springframework.dao.DataAccessException.class, failure -> new DispatchSchedulingException(UNAVAILABLE, failure));
+    }
+
+    Mono<Void> insertGenerationDispatch(Invocation invocation, DispatchPlan plan) {
+        var request = invocation.request();
+        var owner = ExecutionOwners.from(request.context());
+        String execution = request.context().executionId();
+        String message = key(execution, "DISPATCH", "0");
+        Mono<Void> insert = R2dbcBudgetSettlementService.writeOne(database.sql("""
+                INSERT INTO arte_ai_outbox (message_key, invocation_key, invocation_id, owner_tenant, owner_workspace,
+                    owner_subject, kind, sequence_no, worker_id, token, lease_until, delivered)
+                VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, 'DISPATCH', 0, NULL, 0, 0, 0)
+                """).bind("key", message).bind("invocation", key(execution)).bind("execution", execution)
+                .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId()));
+        if (!scheduling.enabled()) return insert;
+        return insert.then(R2dbcBudgetSettlementService.writeOne(database.sql("""
+                UPDATE arte_ai_outbox SET work_class = 'GENERATION', provider_key = :provider, space_key = :space, subject_key = :subject,
+                    queued_at = :queued, queue_deadline = :deadline, queue_pending = 1, queue_reserved = 1 WHERE message_key = :id
+                """).bind("id", message).bind("provider", key(plan.providerKey())).bind("space", key(owner.tenantId(), owner.workspaceId()))
+                .bind("subject", key(owner.tenantId(), owner.subjectId())).bind("queued", invocation.acceptedAt().toEpochMilli())
+                .bind("deadline", request.options().deadline().toEpochMilli())));
+    }
+
+    private static List<String> queueKeys(String type, String space, String subject) {
+        return List.of(key("queue-count", "global"), key("queue-count", "class", type),
+                key("queue-count", "space", space), key("queue-count", "subject", subject));
     }
 
     private Mono<List<DispatchClaimOrder.Candidate>> ready(WorkClass type, long now) {
@@ -256,10 +314,8 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
         return database.sql("""
                         SELECT work_class, space_key, subject_key, queue_reserved FROM arte_ai_outbox WHERE message_key = :id FOR UPDATE
                         """).bind("id", key(executionId, "DISPATCH", "0")).map((row, metadata) ->
-                        row.get("queue_reserved", Integer.class) == 0 ? List.<String>of() : List.of(
-                                key("queue-count", "global"), key("queue-count", "class", row.get("work_class", String.class)),
-                                key("queue-count", "space", row.get("space_key", String.class)),
-                                key("queue-count", "subject", row.get("subject_key", String.class))))
+                        row.get("queue_reserved", Integer.class) == 0 ? List.<String>of() : queueKeys(
+                                row.get("work_class", String.class), row.get("space_key", String.class), row.get("subject_key", String.class)))
                 .one().flatMap(keys -> {
                     if (keys.isEmpty()) return Mono.empty();
                     return database.sql("""
@@ -398,7 +454,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
         return kind == DISPATCH && scheduling.enabled();
     }
 
-    private Mono<Void> lockKey(String key) {
+    Mono<Void> lockKey(String key) {
         return database.sql("INSERT INTO arte_ai_lock(lock_key) VALUES (:key) ON DUPLICATE KEY UPDATE lock_key = lock_key")
                 .bind("key", key).then();
     }

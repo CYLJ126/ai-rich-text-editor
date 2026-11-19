@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.TextInputs;
@@ -39,6 +40,7 @@ import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
+import com.arte.ainew.pojo.execution.DispatchPlan;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
@@ -94,6 +96,7 @@ import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
+import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
 import com.arte.app.platform.ai.R2dbcExecutionEventStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
@@ -1061,6 +1064,8 @@ class R2dbcMySqlIT {
                         """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", invocationKey).bind("data", codec.encode(attempt)).then())
                 .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
                         .bind("id", CanonicalJson.key(account.budgetRef())).bind("owner", ownerKey).bind("data", codec.encode(account)).then())
+                .then(nativeGuard.require(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
+                        AiAdmissionAuthorizationGuard.Boundary.ADMISSION), entitlement))
                 .then(budgets.reserve(new BudgetCommands.Reserve(ExecutionCommands.Guard.from(owner, invocation, attempt),
                         RUN + "-native-dispatch-hold", quote, rate.definition(), Duration.ofMinutes(1))))
                 .doOnNext(reserved -> assertEquals(StoreOutcome.Code.APPLIED, reserved.code()))
@@ -1823,6 +1828,82 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("context-payload", key)).then())
                     .block(DEADLINE);
+        }
+    }
+
+    @Test
+    void generationAdmissionCommitsSnapshotReceiptEventsAndDispatchAtomically() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var dispatch = new LocalDispatchNotifier();
+        var store = new R2dbcGenerationAdmissionStore(db, transactions, codec, new R2dbcContextSnapshotStore(db, transactions, codec),
+                budget, new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties()), dispatch);
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-admit-tenant", RUN + "-admit-space", RUN + "-admit-user");
+        String execution = RUN + "-native-accept";
+        String invocationKey = CanonicalJson.key(execution);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                now.plusSeconds(600), null, null, RUN, RUN + "-accept-key");
+        var messages = List.of(new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("atomic input")), List.of(), null));
+        var capability = new DefinitionRef("capability", RUN, "1");
+        var binding = new DefinitionRef("binding", RUN, "1");
+        var request = new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION,
+                new GenerationRequest(messages, new GenerationOptions(64, null, null, List.of()), List.of(), new GenerationRequest.TextOutput()),
+                new ExecutionOptions(actor.deadline(), 1, 4096, 0, 0), actor);
+        var snapshot = new ContextSnapshot(execution + "-input", null, binding, messages, List.of(),
+                new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER,
+                List.of(), TextInputs.contentDigest(messages), now, now.plusSeconds(600));
+        var candidate = new Invocation(request, "1".repeat(64), null, snapshot.snapshotId(), null, Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+        var plan = new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider");
+        var command = new ExecutionCommands.Accept(candidate, null, plan);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String scope = CanonicalJson.key(ownerKey, capability.id());
+        String snapshotKey = CanonicalJson.key(ownerKey, snapshot.snapshotId());
+        var commits = new java.util.concurrent.atomic.AtomicInteger();
+        var subscriber = dispatch.commits().subscribe(ignored -> commits.incrementAndGet());
+        try {
+            assertThrows(AccessDeniedException.class, () -> store.accept(command, snapshot,
+                    () -> Mono.error(new AccessDeniedException("revoked during admission"))).block(DEADLINE));
+            assertEquals("rollback generation admission", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    store.accept(command, snapshot, transactions::requireWritable)
+                            .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                            .then(reads.findSnapshot(owner, snapshot.snapshotId())
+                                    .switchIfEmpty(Mono.error(new AssertionError("Input snapshot missing in acceptance transaction"))))
+                            .then(Mono.error(new IllegalStateException("rollback generation admission")))).block(DEADLINE)).getMessage());
+            assertEquals(0, commits.get());
+            assertNull(store.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", invocationKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+
+            var saved = store.accept(command, snapshot, transactions::requireWritable).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, saved.code());
+            assertEquals(saved.value(), legacy.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(snapshot, reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
+            assertEquals(List.of("DISPATCH", "EVENT"), db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id ORDER BY kind")
+                    .bind("id", invocationKey).mapValue(String.class).all().collectList().block(DEADLINE));
+            assertEquals(StoreOutcome.Code.REPLAYED, store.accept(command, snapshot, transactions::requireWritable).block(DEADLINE).code());
+            var conflicting = new Invocation(request, "2".repeat(64), null, snapshot.snapshotId(), null,
+                    Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, store.accept(new ExecutionCommands.Accept(conflicting, null, plan),
+                    snapshot, transactions::requireWritable).block(DEADLINE).code());
+            assertEquals(1, commits.get());
+        } finally {
+            subscriber.dispose();
+            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_acceptance WHERE scope_key = :id").bind("id", scope).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id").bind("id", snapshotKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:keys)").bind("keys", List.of(
+                            CanonicalJson.key("acceptance", scope, CanonicalJson.key(actor.idempotencyKey())),
+                            CanonicalJson.key("invocation-id", execution), CanonicalJson.key("context-payload", snapshotKey))).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

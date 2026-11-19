@@ -29,8 +29,10 @@ import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
@@ -61,6 +63,12 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
     private final AiAdmissionAuthorizationGuard guard;
     private final PublishedAiCatalog published;
     private final BudgetDefinitionProvider definitions;
+    private GenerationAdmissionStore reactiveAdmission;
+
+    public AdmissionInvocationCoordinator reactiveAdmission(GenerationAdmissionStore store) {
+        this.reactiveAdmission = store;
+        return this;
+    }
 
     @Override
     public Mono<AcceptedExecution> submit(InvocationSubmission<?> submission) {
@@ -157,7 +165,10 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         }
         var digest = AdmissionDigests.submission(submission);
         var owner = ExecutionOwners.from(request.context());
-        return executionStore.findAccepted(owner, request.capability().id(), request.context().idempotencyKey())
+        var accepted = reactiveAdmission == null
+                ? executionStore.findAccepted(owner, request.capability().id(), request.context().idempotencyKey())
+                : reactiveAdmission.findAccepted(owner, request.capability().id(), request.context().idempotencyKey());
+        return accepted
                 .flatMap(original -> {
                     if (!original.requestDigest().equals(digest)) {
                         log.warn("AI admission idempotency conflict, requestedInvocationId={}, originalInvocationId={}, traceId={}",
@@ -181,55 +192,62 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             .then(admissionAuthorization.resourceContexts().verifyForAdmission(snapshot, request.context()))
                             .then(budgetService.account(owner, request.context().budgetRef()))
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_INITIALIZED)))
-                            .flatMap(account -> definitions.resolve(request.context().budgetRef(), request.context(), BudgetDefinitionProvider.Operation.EXECUTE).flatMap(definition -> {
+                            .flatMap(account -> definitions.resolve(request.context().budgetRef(), request.context(), BudgetDefinitionProvider.Operation.EXECUTE).map(definition -> {
                                 if (!account.budgetRef().equals(request.context().budgetRef())
                                         || !account.owner().equals(owner)
                                         || !account.rateVersion().equals(binding.rate())
                                         || !account.limit().currency().equals(definition.limit().currency())) {
                                     throw new AdmissionException(ResultCodeEnum.AI_BUDGET_CONFIGURATION_CONFLICT);
                                 }
-                                return snapshot.sources().isEmpty() ? contextSnapshotStore.put(owner, snapshot)
-                                        : Mono.just(com.arte.ainew.pojo.execution.StoreOutcome.applied(snapshot));
+                                return definition;
                             }))
-                            .flatMap(saved -> {
-                                if (!saved.successful()) {
-                                    throw AdmissionException.fromStoreRejection(saved.code());
-                                }
-                                var candidate = new Invocation(request, digest, submission.conversation(), saved.value().snapshotId(), submission.replacesInvocationId(),
+                            .flatMap(ignored -> {
+                                var candidate = new Invocation(request, digest, submission.conversation(), snapshot.snapshotId(), submission.replacesInvocationId(),
                                         Invocation.State.ACCEPTED, 0, null, null, null, now, now);
                                 return published.connection(binding.connection(), request.context()).flatMap(connection -> {
                                     var command = new ExecutionCommands.Accept(candidate, turn, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, connection.providerId()));
                                     return guard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION))
-                                            .flatMap(permit -> {
-                                                if (snapshot.sources().isEmpty()) {
-                                                    return executionStore.accept(command, () -> permit.requireInCurrentTransaction(candidate.request()));
-                                                }
-                                                return executionStore.accept(command, () -> {
-                                                    permit.requireInCurrentTransaction(candidate.request());
-                                                    admissionAuthorization.resourceContexts().requireInCurrentTransaction(
-                                                            snapshot.sources().stream().map(SourceRef::resource).toList(),
-                                                            Purpose.ADMISSION, request.context());
-                                                }, () -> {
-                                                    if (claim != null) claim.run();
-                                                    var stored = contextSnapshotStore.putInCurrentTransaction(owner, snapshot);
-                                                    if (!stored.successful()) {
-                                                        throw AdmissionException.fromStoreRejection(stored.code());
-                                                    }
-                                                });
-                                            });
+                                            .flatMap(permit -> accept(command, snapshot, owner, permit, claim));
                                 });
                             })
-                            .map(accepted -> {
-                                if (!accepted.successful()) {
-                                    throw AdmissionException.fromStoreRejection(accepted.code());
+                            .map(stored -> {
+                                if (!stored.successful()) {
+                                    throw AdmissionException.fromStoreRejection(stored.code());
                                 }
-                                var value = accepted.value();
+                                var value = stored.value();
                                 log.info("AI admission committed, invocationId={}, traceId={}, snapshotId={}, conversationId={}, outcome={}, state={}",
                                         value.request().context().executionId(), request.context().traceId(), value.contextSnapshotId(),
-                                        value.conversation() == null ? null : value.conversation().conversationId(), accepted.code(), value.state());
-                                return receipt(accepted.value());
+                                        value.conversation() == null ? null : value.conversation().conversationId(), stored.code(), value.state());
+                                return receipt(value);
                             });
                 }));
+    }
+
+    private Mono<StoreOutcome<Invocation>> accept(ExecutionCommands.Accept command, ContextSnapshot snapshot, ExecutionOwner owner,
+                                                  AiAdmissionAuthorizationGuard.Permit permit, Runnable claim) {
+        var invocation = command.invocation();
+        var request = invocation.request();
+        var context = request.context();
+        var refs = snapshot.sources().stream().map(SourceRef::resource).toList();
+        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && claim == null
+                && invocation.conversation() == null && context.parentExecutionId() == null) {
+            return reactiveAdmission.accept(command, snapshot, () -> permit.requireInReactiveTransaction(request)
+                    .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context)));
+        }
+        if (refs.isEmpty()) {
+            return contextSnapshotStore.put(owner, snapshot).flatMap(saved -> {
+                if (!saved.successful()) throw AdmissionException.fromStoreRejection(saved.code());
+                return executionStore.accept(command, () -> permit.requireInCurrentTransaction(request));
+            });
+        }
+        return executionStore.accept(command, () -> {
+            permit.requireInCurrentTransaction(request);
+            admissionAuthorization.resourceContexts().requireInCurrentTransaction(refs, Purpose.ADMISSION, context);
+        }, () -> {
+            if (claim != null) claim.run();
+            var stored = contextSnapshotStore.putInCurrentTransaction(owner, snapshot);
+            if (!stored.successful()) throw AdmissionException.fromStoreRejection(stored.code());
+        });
     }
 
     private static AcceptedExecution receipt(Invocation value) {

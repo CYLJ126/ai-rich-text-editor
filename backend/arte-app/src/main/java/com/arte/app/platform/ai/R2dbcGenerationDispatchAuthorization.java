@@ -68,7 +68,8 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
         return Mono.defer(() -> {
             var request = check.request();
             var context = request.context();
-            if (check.boundary() != Boundary.DISPATCH || check.snapshot() == null || expected.source() != AiEntitlement.Source.DATABASE
+            if ((check.boundary() != Boundary.DISPATCH && check.boundary() != Boundary.ADMISSION)
+                    || check.snapshot() == null || expected.source() != AiEntitlement.Source.DATABASE
                     || expected.modelAccess() == null || !expected.executionOwner().equals(ExecutionOwners.from(context))
                     || !check.binding().equals(expected.binding()) || !context.releaseRef().equals(expected.releaseRef())
                     || !properties.releaseRef().equals(context.releaseRef())) return Mono.error(unavailable());

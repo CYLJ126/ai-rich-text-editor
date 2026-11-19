@@ -66,7 +66,7 @@ public interface AiAdmissionAuthorizationGuard {
     Mono<Permit> authorize(Check check);
 
     /**
-     * 宿主在派发标记的实际响应式事务内重查模型、预算和关联资格。
+     * 宿主在受理或派发的实际响应式事务内重查模型、预算和关联资格。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 22:15 ✾
@@ -82,6 +82,10 @@ public interface AiAdmissionAuthorizationGuard {
         void requireInCurrentTransaction(InvocationRequest<?> actual);
 
         default boolean supportsReactiveDispatch() {
+            return false;
+        }
+
+        default boolean supportsReactiveAdmission() {
             return false;
         }
 

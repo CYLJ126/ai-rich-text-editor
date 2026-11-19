@@ -134,12 +134,18 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                                     }
 
                                     @Override
+                                    public boolean supportsReactiveAdmission() {
+                                        return check.boundary() == Boundary.ADMISSION && reactiveDispatch != null
+                                                && entitlement.source() == AiEntitlement.Source.DATABASE && entitlement.modelAccess() != null;
+                                    }
+
+                                    @Override
                                     public Mono<Void> requireInReactiveTransaction(InvocationRequest<?> actual) {
                                         return Mono.defer(() -> {
                                             if (!check.request().equals(actual)) {
                                                 return Mono.error(new AccessDeniedException("Admission permit request mismatch"));
                                             }
-                                            return supportsReactiveDispatch() ? reactiveDispatch.require(check, entitlement)
+                                            return supportsReactiveDispatch() || supportsReactiveAdmission() ? reactiveDispatch.require(check, entitlement)
                                                     : Permit.super.requireInReactiveTransaction(actual);
                                         });
                                     }
