@@ -1534,8 +1534,9 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void aiBudgetReservationPreservesFencingReplayAndAtomicLedgerWithLegacyReaders() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aiBudgetReservationPreservesFencingReplayAndAtomicLedgerWithLegacyReaders(boolean generation) {
         var codec = new JacksonExecutionRecordCodec();
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var notifier = new LocalExecutionEventNotifier();
@@ -1559,11 +1560,16 @@ class R2dbcMySqlIT {
                 new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
                         owner.tenantId(), owner.workspaceId(), Set.of("ai:read"), RUN), now.plusSeconds(600),
                 null, budgetRef, RUN, RUN + "-reserve-operation");
-        var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"),
-                new DefinitionRef("binding", RUN, "1"), CapabilityDescriptor.Kind.TOOL,
-                new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
-                new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0), scope);
-        var invocation = new Invocation(request, "1".repeat(64), null, null, null,
+        var capability = new DefinitionRef("capability", RUN, "1");
+        var binding = new DefinitionRef("binding", RUN, "1");
+        var options = new ExecutionOptions(scope.deadline(), 1, 4096, 0, 0);
+        var request = generation ? new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION,
+                new GenerationRequest(List.of(new ChatMessage("user", ChatMessage.Role.USER,
+                        List.of(new ChatMessage.Text("reservation dispatch")), List.of(), null)), new GenerationOptions(64, null, null, List.of()),
+                        List.of(), new GenerationRequest.TextOutput()), options, scope)
+                : new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.TOOL,
+                        new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())), options, scope);
+        var invocation = new Invocation(request, "1".repeat(64), null, generation ? RUN + "-reserve-input" : null, null,
                 Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
         var attempt = new Attempt(attemptId, executionId, 1, RUN, 1, now.plusSeconds(600), 0,
                 Attempt.State.RUNNING, Attempt.Dispatch.NOT_STARTED, null, null, Usage.unknown(), null, now, now);
@@ -1585,6 +1591,13 @@ class R2dbcMySqlIT {
                     .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
                             .bind("id", accountKey).bind("owner", ownerKey).bind("data", codec.encode(account)).then()).block(DEADLINE);
 
+            var props = newAiExecutionProperties();
+            var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec,
+                    new R2dbcExecutionOutboxStore(db, transactions, service, props), service, props);
+            if (generation) {
+                assertEquals(StoreOutcome.Code.INSUFFICIENT_BUDGET, attempts.markGenerationDispatch(
+                        new ExecutionCommands.Dispatch(guard, RUN + "-remote"), transactions::requireWritable).block(DEADLINE).code());
+            }
             var stale = new ExecutionCommands.Guard(guard.invocation(), attemptId, 0, RUN, 2);
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.reserve(new BudgetCommands.Reserve(stale, reservationId,
                     quote, rate, retention)).block(DEADLINE).code());
@@ -1620,6 +1633,9 @@ class R2dbcMySqlIT {
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(1, wakeups.get());
+            if (generation) {
+                assertModelDispatchTransaction(attempts, legacy, owner, invocation, attempt, updatedAttempt);
+            }
         } finally {
             subscription.dispose();
             db.sql("DELETE FROM arte_ai_reservation WHERE invocation_key = :id").bind("id", invocationKey).then()
@@ -1631,6 +1647,40 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", CanonicalJson.key("reservation-id", reservationId)).then())
                     .block(DEADLINE);
         }
+    }
+
+    private static void assertModelDispatchTransaction(R2dbcExecutionAttemptStore attempts, MybatisExecutionPersistence legacy,
+                                                       ExecutionOwner owner, Invocation invocation, Attempt beforeReserve, Attempt held) {
+        String invocationId = invocation.request().context().executionId();
+        String invocationKey = CanonicalJson.key(invocationId);
+        var stale = new ExecutionCommands.Dispatch(ExecutionCommands.Guard.from(owner, invocation, beforeReserve), RUN + "-remote");
+        var command = new ExecutionCommands.Dispatch(ExecutionCommands.Guard.from(owner, invocation, held), RUN + "-remote");
+        assertEquals(StoreOutcome.Code.VERSION_CONFLICT, attempts.markGenerationDispatch(stale, transactions::requireWritable).block(DEADLINE).code());
+        assertThrows(AccessDeniedException.class, () -> attempts.markGenerationDispatch(command, () -> transactions.requireWritable()
+                .then(Mono.error(new AccessDeniedException("revoked before dispatch")))).block(DEADLINE));
+        assertEquals(held, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        String cancel = CanonicalJson.key("control-cancel-requested", "v1");
+        var cancellation = db.sql("""
+                INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count)
+                VALUES (:execution, :cancel, :digest, 1, 0)
+                """).bind("execution", invocationKey).bind("cancel", cancel).bind("digest", "1".repeat(64)).then();
+        // Marker reads a cancellation visible only to the same physical transaction.
+        assertEquals(StoreOutcome.Code.INVALID_STATE, attempts.markGenerationDispatch(command, () -> cancellation).block(DEADLINE).code());
+        assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
+        assertEquals("marker rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                attempts.markGenerationDispatch(command, transactions::requireWritable)
+                        .doOnNext(value -> assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, value.value().dispatch()))
+                        .then(Mono.error(new IllegalStateException("marker rollback")))).block(DEADLINE)).getMessage());
+        assertEquals(held, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        var dispatched = attempts.markGenerationDispatch(command, transactions::requireWritable).block(DEADLINE).value();
+        assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, dispatched.dispatch());
+        assertEquals(command.remoteRequestId(), dispatched.remoteRequestId());
+        assertEquals(held.budgetReservationId(), dispatched.budgetReservationId());
+        assertEquals(held.fencingToken(), dispatched.fencingToken());
+        assertEquals(held.version() + 1, dispatched.version());
+        assertEquals(dispatched, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        var duplicate = new ExecutionCommands.Dispatch(ExecutionCommands.Guard.from(owner, invocation, dispatched), command.remoteRequestId());
+        assertEquals(StoreOutcome.Code.INVALID_STATE, attempts.markGenerationDispatch(duplicate, transactions::requireWritable).block(DEADLINE).code());
     }
 
     @ParameterizedTest

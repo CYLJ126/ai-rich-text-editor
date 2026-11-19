@@ -8,6 +8,7 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
+import com.arte.ainew.pojo.execution.ExecutionCommands.Dispatch;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
 import com.arte.ainew.pojo.execution.ExecutionCommands.FailAttempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Version;
@@ -30,6 +31,8 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.time.Duration;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
@@ -73,6 +76,56 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore {
                         .flatMap(fact -> verifyGeneration(command, fact).flatMap(at -> start(command, fact, at))))
                 .map(started -> StoreOutcome.applied(started.attempt()))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    /**
+     * 当前资格先于执行状态加锁。只有标记写入的事务提交后，调用方才可开始外发。
+     */
+    public Mono<StoreOutcome<Attempt>> markGenerationDispatch(Dispatch command, Supplier<Mono<Void>> authorization) {
+        Objects.requireNonNull(authorization, "authorization");
+        var guard = command.guard();
+        var target = guard.invocation();
+        return transactions.required(() -> Mono.defer(authorization)
+                        .then(budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
+                            var request = fact.invocation().request();
+                            require(request.kind() == CapabilityDescriptor.Kind.GENERATION
+                                    && request.context().parentExecutionId() == null, INVALID_STATE);
+                            return guardedAttempt(fact, guard).flatMap(attempt ->
+                                    markGenerationDispatchLocked(command, fact, attempt));
+                        }))).map(StoreOutcome::applied)
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Attempt> markGenerationDispatchLocked(Dispatch command, ExecutionFact fact, Attempt attempt) {
+        var request = fact.invocation().request();
+        var cancelled = database.sql("""
+                SELECT operation_key FROM arte_ai_operation
+                WHERE invocation_key = :id AND operation_key = :cancel FOR UPDATE
+                """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement();
+        var purpose = database.sql("SELECT purpose FROM arte_ai_attempt WHERE id_key = :attempt FOR UPDATE")
+                .bind("attempt", key(attempt.attemptId())).mapValue(String.class).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)));
+        var reservation = request.context().budgetRef() == null || attempt.budgetReservationId() == null
+                ? Mono.<BudgetReservation>empty() : database.sql("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE")
+                        .bind("id", key(attempt.budgetReservationId())).mapValue(String.class).one()
+                        .map(data -> codec.decode(data, BudgetReservation.class));
+        return cancelled.flatMap(cancelRequested -> purpose.flatMap(leasePurpose ->
+                reservation.singleOptional().flatMap(held -> budgets.databaseTime().flatMap(now -> {
+                    require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                    require(!cancelRequested && !fact.invocation().state().terminal() && request.options().deadline().isAfter(now), INVALID_STATE);
+                    require("EXECUTE".equals(leasePurpose) && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED && running(attempt), INVALID_STATE);
+                    if (request.context().budgetRef() != null) {
+                        var value = held.orElseThrow(() -> rejected(INSUFFICIENT_BUDGET));
+                        require(value.reservationId().equals(attempt.budgetReservationId())
+                                && value.attemptId().equals(attempt.attemptId()) && value.invocationId().equals(fact.executionId())
+                                && value.budgetRef().equals(request.context().budgetRef()), INVALID_STATE);
+                        require(value.state() == BudgetReservation.State.RESERVED && value.expiresAt().isAfter(now), INSUFFICIENT_BUDGET);
+                    }
+                    var dispatched = new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(),
+                            attempt.fencingToken(), attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()), Attempt.State.RUNNING,
+                            Attempt.Dispatch.MAY_HAVE_EXECUTED, command.remoteRequestId(), attempt.budgetReservationId(),
+                            attempt.usage(), null, attempt.createdAt(), now);
+                    return budgets.saveAttempt(dispatched).thenReturn(dispatched);
+                }))));
     }
 
     @Override
