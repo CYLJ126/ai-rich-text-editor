@@ -98,8 +98,8 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean("newAiInvocationBudgetStatusResolver")
-    InvocationBudgetStatusResolver budgetStatus(MybatisExecutionPersistence executions) {
-        return new InvocationBudgetStatusResolver(executions, executions);
+    InvocationBudgetStatusResolver budgetStatus(MybatisExecutionPersistence executions, BudgetService budgets) {
+        return new InvocationBudgetStatusResolver(executions, budgets);
     }
 
     @Bean("newAiExecutionEventService")

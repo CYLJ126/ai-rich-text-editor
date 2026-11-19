@@ -159,6 +159,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class R2dbcMySqlIT {
 
     private static final Duration DEADLINE = Duration.ofSeconds(15);
+    private static final Duration FIXTURE_DEADLINE = Duration.ofSeconds(Long.getLong("arte.reactive.it.fixture-timeout-seconds", 15));
     private static final String RUN = "r2-" + UUID.randomUUID().toString().substring(0, 8);
     private static final String ACTOR = RUN + "-actor";
     private static final String TARGET = RUN + "-target";
@@ -217,9 +218,9 @@ class R2dbcMySqlIT {
         assertSame(factory, db.getConnectionFactory());
         transactions = context.getBean(PublicTransactionRunner.class);
         accounts = context.getBean(R2dbcRbacAccountService.class);
-        insert(ACTOR, "1").then(insert(TARGET, "2")).block(DEADLINE);
+        insert(ACTOR, "1").then(insert(TARGET, "2")).block(FIXTURE_DEADLINE);
         actorId = db.sql("SELECT id FROM arte_rbac_user WHERE user_name = :name").bind("name", ACTOR)
-                .mapValue(Long.class).one().block(DEADLINE);
+                .mapValue(Long.class).one().block(FIXTURE_DEADLINE);
         // The existing servlet login obtains the account birth fingerprint via JDBC/MyBatis.
         var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
         actorCreatedAt = jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id = ?",
@@ -232,7 +233,7 @@ class R2dbcMySqlIT {
         try {
             if (db != null) {
                 purgeEvents().then(clearGrants()).then(db.sql("DELETE FROM arte_rbac_user WHERE user_name IN (:actor, :target)")
-                        .bind("actor", ACTOR).bind("target", TARGET).then()).block(DEADLINE);
+                        .bind("actor", ACTOR).bind("target", TARGET).then()).block(FIXTURE_DEADLINE);
             }
         } finally {
             context.close();
@@ -243,7 +244,7 @@ class R2dbcMySqlIT {
     void resetAccounts() {
         purgeEvents().then(clearGrants()).then(grant(ACTOR, "user_to_operation", "user:delete"))
                 .then(db.sql("UPDATE arte_rbac_user SET status = '1', update_by = :audit WHERE user_name IN (:actor, :target)")
-                        .bind("audit", RUN).bind("actor", ACTOR).bind("target", TARGET).then()).block(DEADLINE);
+                        .bind("audit", RUN).bind("actor", ACTOR).bind("target", TARGET).then()).block(FIXTURE_DEADLINE);
     }
 
     @Test
@@ -800,12 +801,21 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.REPLAYED), Set.of(pending.getT1().code(), pending.getT2().code()));
             assertEquals(BudgetReservation.State.PENDING_RECONCILIATION, pending.getT1().value().state());
             assertEquals(account, legacy.account(owner, budget).block(deadline));
+            assertEquals(account, settlements.account(owner, budget).block(deadline));
+            assertEquals(pending.getT1().value(), settlements.reservation(owner, reservation).block(deadline));
+            assertNull(settlements.finalSettlement(owner, reservation).block(deadline));
+            var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-owner");
+            assertNull(settlements.account(outsider, budget).block(deadline));
+            assertNull(settlements.reservation(outsider, reservation).block(deadline));
             assertEquals(1, wakeups.get());
 
             var finalBill = new BudgetSettlement("final", reservation, BudgetSettlement.State.SETTLED, Usage.unknown(), charge, now.plusSeconds(1));
             var finalCommand = new BudgetCommands.Settle(owner, 1, finalBill, BudgetCommands.Evidence.PROVIDER_BILL, "verified-bill");
             assertThrows(IllegalStateException.class, () -> transactions.required(() -> settlements.settle(finalCommand)
                     .doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
+                    .then(settlements.finalSettlement(owner, reservation))
+                    .switchIfEmpty(Mono.error(new AssertionError("Expected to read the settlement in its own transaction")))
+                    .doOnNext(value -> assertEquals(finalBill, value))
                     .then(Mono.error(new IllegalStateException("rollback settlement fixture")))).block(deadline));
             assertEquals(account, legacy.account(owner, budget).block(deadline));
             assertEquals(1, wakeups.get());
@@ -817,6 +827,9 @@ class R2dbcMySqlIT {
             assertEquals(zero, updated.held());
             assertEquals(charge, updated.charged());
             assertEquals(finalBill, legacy.finalSettlement(owner, reservation).block(deadline));
+            assertEquals(updated, settlements.account(owner, budget).block(deadline));
+            assertEquals(finalBill, settlements.finalSettlement(owner, reservation).block(deadline));
+            assertNull(settlements.finalSettlement(outsider, reservation).block(deadline));
             assertEquals(2L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_settlement", "reservation_key", reservationKey));

@@ -5,6 +5,7 @@ import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
@@ -34,13 +35,15 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 
 /**
- * 自动预算结算的 R2DBC 实现，原子更新账户、运行预算、预留、耐久事件及 Outbox。
+ * 通过 R2DBC 查询预算快照，并原子结算账户、运行预算、预留、耐久事件及 Outbox。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 16:32 ✾
@@ -72,17 +75,44 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
 
     @Override
     public Mono<BudgetCommands.Account> account(ExecutionOwner owner, String budgetRef) {
-        return budgets.account(owner, budgetRef);
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(budgetRef, "budgetRef");
+        return read(() -> snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id", key(budgetRef), BudgetCommands.Account.class)
+                .filter(account -> account.owner().equals(owner) && account.budgetRef().equals(budgetRef)));
     }
 
     @Override
     public Mono<BudgetReservation> reservation(ExecutionOwner owner, String reservationId) {
-        return budgets.reservation(owner, reservationId);
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(reservationId, "reservationId");
+        return read(() -> ownedReservation(owner, reservationId));
     }
 
     @Override
     public Mono<BudgetSettlement> finalSettlement(ExecutionOwner owner, String reservationId) {
-        return budgets.finalSettlement(owner, reservationId);
+        Objects.requireNonNull(owner, "owner");
+        ContractChecks.id(reservationId, "reservationId");
+        return read(() -> ownedReservation(owner, reservationId)
+                .filter(reservation -> reservation.state() == BudgetReservation.State.SETTLED || reservation.state() == BudgetReservation.State.RELEASED)
+                .flatMap(reservation -> database.sql("SELECT workspace_snapshot FROM arte_ai_settlement WHERE reservation_key = :id")
+                        .bind("id", key(reservationId)).mapValue(String.class).all()
+                        .map(bytes -> codec.decode(bytes, BudgetSettlement.class))
+                        .filter(settlement -> settlement.state() != BudgetSettlement.State.PENDING_RECONCILIATION).next()
+                        .switchIfEmpty(Mono.error(() -> new NoSuchElementException("Final budget settlement is missing")))));
+    }
+
+    private Mono<BudgetReservation> ownedReservation(ExecutionOwner owner, String id) {
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id", key(id), BudgetReservation.class)
+                .filter(reservation -> reservation.reservationId().equals(id))
+                .flatMap(reservation -> snapshot("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :id",
+                                key(reservation.invocationId()), Invocation.class)
+                        .filter(invocation -> invocation.request().context().executionId().equals(reservation.invocationId())
+                                && ExecutionOwners.from(invocation.request().context()).equals(owner))
+                        .map(invocation -> reservation));
+    }
+
+    private <T> Mono<T> read(Supplier<Mono<T>> work) {
+        return transactions.isTransactionActive().flatMap(active -> active ? Mono.defer(work) : transactions.readOnly(work));
     }
 
     @Override

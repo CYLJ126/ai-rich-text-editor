@@ -1222,6 +1222,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 生成和付费工具的自动预算结算使用 R2DBC。保持同库锁序、结算键去重和预留版本 CAS，原子保存账户、Run 预算、分配与预留、结算事实、
   耐久事件及 Outbox，提交后唤醒发布器。定向 verify 通过 13 例。`arte_verify` 覆盖欠缺证据时拒绝释放、未知费用保持预留、并发同键只写
   一次、外层回滚后不唤醒、实际超额记账及阻断、Run 分配同步和既有 JDBC 账本查询的兼容。预留与派发准备、人工核对及其他执行状态事务仍待迁移。
+- 自动结算使用的 `BudgetService` 账户、预留和最终账单查询使用 R2DBC。独立查询使用同库只读快照，调用方已有 R2DBC 事务时读取该事务的
+  当前视图。装配及结构检查通过 12 例。`arte_verify` 的预算用例通过，覆盖跨归属查询返回空、待核对时无最终账单、事务内读取尚未提交的结算及
+  回滚后读取结果。首次运行在验收账号播种触发 15 秒等待上限，独立复验使用 `-Darte.reactive.it.fixture-timeout-seconds=45`。
 - AI 执行与工具聊天的 `EVENT`、`RUN_EVENT` 通知 Outbox 使用 R2DBC 领取、核验、续租、延后和确认。领取沿用数据库时钟、锁键和
   fencing token，通知在领取事务提交后发送。`arte_verify` 验证了与现有 JDBC 消费者并发只领取一次、续租互认、错误归属和旧 token 拒绝、
   延后、租约到期重领及确认回滚与重放。定向 verify 通过 80 例，其中真实 MySQL 21 例，包含隔离 Redis 上的 HTTP/SSE 测试。
@@ -1246,7 +1249,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - `POST /workspace/createWorkspace` 使用 R2DBC。在同一事务复核租户创建资格，保存空间、负责人和继承策略，递增租户版本与授权代次，
   执行响应式初始化并原子保存审计、Outbox 与回执。`arte_verify` 验证普通成员需租户策略允许、并发同键只创建一次、同键异参拒绝、
   初始化失败整体回滚及成员撤销后拒绝重放。定向 verify 通过 121 例，其中 `R2dbcMySqlIT` 22 例。首次合并运行在本机 TLS 握手后
-  触发测试连接获取超时，复验通过 `-Darte.reactive.it.acquire-timeout=12s` 调整测试夹具期限，生产配置保持原值。
+  触发测试连接获取超时，复验使用测试夹具参数 `-Darte.reactive.it.acquire-timeout=12s`。
 - `POST /workspace/leaveWorkspace` 使用 R2DBC 原子撤销成员资格和待处理邀请，并更新工作区版本和授权代次、写入审计、Outbox 与回执。
   定向 verify 通过 122 例。`arte_verify` 验证负责人拒绝退出、归档空间允许普通成员退出、同键并发只提交一次、重新加入后拒绝旧回执，
   以及外层事务失败时的回滚。其他成员治理命令按各自事务边界迁移。
@@ -1270,8 +1273,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
   上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
   随对应事务链迁移后复验。
-- 剩余写入的主要入口为 `DefaultWorkspaceServices` 的空间治理和成员命令、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`
-  的文章业务写入，以及 `MybatisExecutionPersistence` 的派发、终态、预算预留和结算。上述入口仍需原事务管理器，D5/D6 待验收。
+- 剩余写入包括个人空间初始化、空间生命周期及成员邀请发出、接受、撤销、角色切换、移除和负责人交接，主要入口为 `DefaultWorkspaceServices`
+  的各治理服务。文章正文、修订、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
+  AI 分类调度、派发准备与预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
+  D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
   此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。
