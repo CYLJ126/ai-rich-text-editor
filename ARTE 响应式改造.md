@@ -1281,6 +1281,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   同一事务提交审计、Outbox 和回执。已有回执仍需当前管理资格，目标成员状态或版本变化后拒绝重放。
   平台定向回归 73 例通过，`arte_verify` 通过成员代次、权限和版本保护、审计和 Outbox 落库、外层回滚、有效及失效回执的实库用例。
   实库使用 180 秒操作等待与 120 秒夹具等待参数。
+- 租户和工作区的成员移除与负责人交接入口使用 R2DBC。交接在同一事务内降级原负责人、提升接任者并更新授权代次。
+  租户移除保护仍拥有空间的成员，成功移除时原子撤销名下空间资格及待处理邀请。工作区移除仅撤销本空间资格和邀请。
+  平台定向回归 73 例通过，`arte_verify` 合并复跑 4 例通过，覆盖交接回滚、移除保护和级联撤销，以及角色、邀请接受、退出的相关回归。
 - 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC
   和 R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis
@@ -1299,8 +1302,8 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
   上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
   随对应事务链迁移后复验。
-- 剩余写入包括空间生命周期及成员移除和负责人交接，主要入口为 `DefaultWorkspaceServices`
-  的各治理服务。文章正文、修订、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
+- 剩余写入包括空间生命周期等 `DefaultWorkspaceServices` 的工作区治理入口。
+  文章正文、修订、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
   AI 分类调度、派发准备与预算预留、终态与恢复、人工核对仍经 `MybatisExecutionPersistence` 及相关事务门控。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 本轮将 7 个已有的 AI 派发场景加入合并复跑时，在隔离 MySQL 8.4 上等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待；

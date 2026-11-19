@@ -385,7 +385,7 @@ public class MembershipGovernanceController {
         TenantCommands.RemoveTenantMember command = new TenantCommands.RemoveTenantMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedTenantVersion());
-        return call(auth, locale, actor -> service.removeMember(actor, command));
+        return membershipManagement.removeTenant(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/removeWorkspaceMember")
@@ -394,7 +394,7 @@ public class MembershipGovernanceController {
         WorkspaceCommands.RemoveMember command = new WorkspaceCommands.RemoveMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedWorkspaceVersion());
-        return call(auth, locale, actor -> service.removeMember(actor, command));
+        return membershipManagement.removeWorkspace(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/leaveWorkspace")
@@ -411,7 +411,7 @@ public class MembershipGovernanceController {
         TenantCommands.TransferTenantOwner command = new TenantCommands.TransferTenantOwner(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.targetMemberId(), request.expectedOwnerMemberVersion(),
                 request.expectedTargetMemberVersion(), request.expectedTenantVersion());
-        return call(auth, locale, actor -> service.transferOwner(actor, command));
+        return membershipManagement.transferTenant(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/transferWorkspaceOwner")
@@ -420,6 +420,6 @@ public class MembershipGovernanceController {
         WorkspaceCommands.TransferOwner command = new WorkspaceCommands.TransferOwner(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.targetMemberId(), request.expectedOwnerMemberVersion(),
                 request.expectedTargetMemberVersion(), request.expectedWorkspaceVersion());
-        return call(auth, locale, actor -> service.transferOwner(actor, command));
+        return membershipManagement.transferWorkspace(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 }

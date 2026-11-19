@@ -54,6 +54,8 @@ import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
+import com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember;
+import com.arte.core.pojo.workspace.WorkspaceCommands.TransferOwner;
 import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
 import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
@@ -1389,6 +1391,103 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void ownershipTransfersAndMembershipRemovalsPreserveScopeAndAtomicity() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var clock = Clock.systemUTC();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock,
+                DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var service = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var nextAuth = authenticationFor(TARGET);
+        String owner = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String next = transactions.required(() -> identity.requireCurrentActor(nextAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-transfer-tenant", RUN + "-transfer-space");
+        String other = RUN + "-transfer-other";
+        String ownerTenantMember = scope.tenantId() + "-tm";
+        String ownerWorkspaceMember = RUN + "-rename-wm";
+        String nextTenantMember = RUN + "-transfer-tm";
+        String nextWorkspaceMember = RUN + "-transfer-wm";
+        var tenant = new TenantCommands.TransferTenantOwner(new CommandMeta(RUN + "-tenant-transfer", RUN), scope.tenantId(), nextTenantMember, 0, 0, 0);
+        var workspace = new TransferOwner(new CommandMeta(RUN + "-space-transfer", RUN), scope, nextWorkspaceMember, 0, 0, 0);
+        var removeTenant = new TenantCommands.RemoveTenantMember(new CommandMeta(RUN + "-remove-tenant-member", RUN), scope.tenantId(), ownerTenantMember, 1, 1);
+        var removeSpace = new RemoveMember(new CommandMeta(RUN + "-remove-space-member", RUN), scope, ownerWorkspaceMember, 1, 1);
+        try {
+            seedRenameWorkspace(scope, owner, json).then(db.sql("""
+                    INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                    VALUES (:id, :tenant, :subject, 2, 0, 0, 0)
+                    """).bind("id", nextTenantMember).bind("tenant", scope.tenantId()).bind("subject", next).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
+                            SELECT tenant_id, :other, 'separate workspace', description, state, :creator, version, auth_epoch, created_at, updated_at
+                            FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
+                            """).bind("other", other).bind("creator", next).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                                workspace_created_at, role, state, generation, version)
+                            SELECT :nextId, tenant_id, id, :next, :nextDigest, created_at, 2, 0, 0, 0
+                            FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :space
+                            UNION ALL
+                            SELECT :oldId, tenant_id, id, :owner, :ownerDigest, created_at, 2, 0, 2, 2
+                            FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :other
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("other", other)
+                            .bind("nextId", nextWorkspaceMember).bind("next", next).bind("nextDigest", ContentDigests.sha256(next))
+                            .bind("oldId", RUN + "-other-wm").bind("owner", owner).bind("ownerDigest", ContentDigests.sha256(owner)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, version)
+                            VALUES (:tenantInvite, :tenant, NULL, :owner, :next, 2, 0, '2030-01-01', 0),
+                                   (:spaceInvite, :tenant, :workspace, :owner, :next, 2, 0, '2030-01-01', 0),
+                                   (:otherInvite, :tenant, :other, :owner, :next, 2, 0, '2030-01-01', 0)
+                            """).bind("tenantInvite", RUN + "-tenant-transfer-invite").bind("spaceInvite", RUN + "-space-transfer-invite")
+                            .bind("otherInvite", RUN + "-other-transfer-invite").bind("other", other).bind("owner", owner).bind("next", next).then())
+                    .block(FIXTURE_DEADLINE);
+            var transferredTenant = service.transferTenant(auth, tenant).block(DEADLINE);
+            assertEquals(TenantRoleEnum.ADMIN, transferredTenant.value().currentRole());
+            assertEquals(1L, transferredTenant.resultVersion());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.removeTenant(nextAuth, removeTenant).block(DEADLINE)).getCode());
+
+            assertEquals("rollback owner transfer", assertThrows(IllegalStateException.class,
+                    () -> transactions.required(() -> service.transferWorkspace(auth, workspace)
+                            .then(Mono.error(new IllegalStateException("rollback owner transfer")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            var transferredSpace = service.transferWorkspace(auth, workspace).block(DEADLINE);
+            assertEquals(WorkspaceRoleEnum.ADMIN, transferredSpace.value().currentRole());
+            assertEquals(1L, transferredSpace.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.transferWorkspace(auth, workspace).block(DEADLINE).delivery());
+
+            var removedSpace = service.removeWorkspace(nextAuth, removeSpace).block(DEADLINE);
+            assertEquals(2L, removedSpace.resultVersion());
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_membership_invitation WHERE tenant_id = :tenant AND state = 0
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            var removedTenant = service.removeTenant(nextAuth, removeTenant).block(DEADLINE);
+            assertEquals(2L, removedTenant.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.removeTenant(nextAuth, removeTenant).block(DEADLINE).delivery());
+            assertEquals(3L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_membership_invitation WHERE tenant_id = :tenant AND state = 2 AND version = 1
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :other
+                      AND subject_id = :owner AND state = 1 AND version = 3 AND generation = 2
+                    """).bind("tenant", scope.tenantId()).bind("other", other).bind("owner", owner).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_tenant_member WHERE id = :id AND state = 1 AND version = 2
+                    """).bind("id", ownerTenantMember).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(4L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), owner)
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", next).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

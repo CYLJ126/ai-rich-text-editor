@@ -483,6 +483,28 @@ public final class R2dbcWorkspaceWriteService {
                 PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class)), row.get("version", Long.class))).one();
     }
 
+    Mono<Void> revokeTenantAccess(String tenant, String subject) {
+        var owned = database.sql("""
+                SELECT workspace_id FROM arte_platform_workspace_member
+                WHERE tenant_id = :tenant AND subject_id = :subject AND state = 0 AND role = 0
+                ORDER BY workspace_id LIMIT 1 FOR UPDATE
+                """).bind("tenant", tenant).bind("subject", subject).mapValue(String.class).one();
+        return owned.hasElement().flatMap(exists -> exists ? Mono.error(membershipDenied()) : database.sql("""
+                UPDATE arte_platform_workspace_member SET state = 1, version = version + 1
+                WHERE tenant_id = :tenant AND subject_id = :subject AND state = 0 AND role <> 0
+                """).bind("tenant", tenant).bind("subject", subject).then());
+    }
+
+    Mono<Void> revokeInvitations(CommandScope scope, String subject) {
+        var update = database.sql("""
+                        UPDATE arte_platform_membership_invitation SET state = :revoked, version = version + 1
+                        WHERE tenant_id = :tenant AND target_subject_id = :subject AND state = :pending
+                        """ + (scope.workspaceId() == null ? "" : " AND workspace_id = :workspace"))
+                .bind("revoked", InvitationStateEnum.REVOKED.getValue()).bind("pending", InvitationStateEnum.PENDING.getValue())
+                .bind("tenant", scope.tenantId()).bind("subject", subject);
+        return (scope.workspaceId() == null ? update : update.bind("workspace", scope.workspaceId())).then();
+    }
+
     Mono<Void> bump(Tenant tenant, CommandMeta meta) {
         return writeOne(database.sql("""
                 UPDATE arte_platform_tenant SET version = :version, auth_epoch = :epoch, updated_at = :time
@@ -584,18 +606,13 @@ public final class R2dbcWorkspaceWriteService {
                         """).bind("revoked", MembershipStateEnum.REVOKED.getValue()).bind("version", version)
                 .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", member.id())
                 .bind("expected", member.version());
-        var invitations = database.sql("""
-                        UPDATE arte_platform_membership_invitation SET state = :revoked, version = version + 1
-                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND target_subject_id = :subject AND state = :pending
-                        """).bind("revoked", InvitationStateEnum.REVOKED.getValue()).bind("pending", InvitationStateEnum.PENDING.getValue())
-                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", member.subjectId());
         var bump = database.sql("""
                         UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
                         WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
                         """).bind("version", Math.incrementExact(workspace.version())).bind("epoch", Math.incrementExact(workspace.authEpoch()))
                 .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
                 .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("expected", workspace.version());
-        return writeOne(revoke, command.meta()).then(invitations.then()).then(writeOne(bump, command.meta()))
+        return writeOne(revoke, command.meta()).then(revokeInvitations(identity.scope(), member.subjectId())).then(writeOne(bump, command.meta()))
                 .then(effects.append(member.subjectId(), identity.scope(), LEAVE, operation, version, Map.of("recordId", member.id())))
                 .then(Mono.defer(() -> save(identity, digest, command.meta(), operation, accepted,
                         DefaultMembershipGovernanceService.VOID, null, version)));

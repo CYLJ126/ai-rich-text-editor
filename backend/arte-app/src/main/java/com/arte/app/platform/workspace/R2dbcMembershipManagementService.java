@@ -9,6 +9,7 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
@@ -35,6 +36,8 @@ import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspaceViews.MemberView;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantMemberView;
+import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -52,7 +55,9 @@ import java.util.Map;
 
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_OWNER_TRANSFER;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TRANSFER;
 
 /**
  * 在同一 R2DBC 事务中复核租户和工作区成员治理权限，提交成员、授权代次和幂等回执。
@@ -65,6 +70,13 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_M
 public final class R2dbcMembershipManagementService {
     private static final String TENANT_ROLE = "tenant:member:role";
     private static final String WORKSPACE_ROLE = "workspace:member:role";
+    private static final String TENANT_REMOVE = "tenant:member:remove";
+    private static final String WORKSPACE_REMOVE = "workspace:member:remove";
+    private static final String TENANT_TRANSFER = "tenant:member:transfer";
+    private static final String WORKSPACE_TRANSFER = "workspace:member:transfer";
+    private static final String VOID = DefaultMembershipGovernanceService.VOID;
+    private static final String TENANT_VIEW = "tenant:view:v1";
+    private static final String WORKSPACE_VIEW = "workspace:view:v1";
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -110,9 +122,8 @@ public final class R2dbcMembershipManagementService {
                             return Mono.error(conflict());
                         }
                         var issuer = manager.member();
-                        if (issuer.id().equals(member.id()) || member.role() == TenantRoleEnum.OWNER || member.role() == TenantRoleEnum.GUEST
-                                || command.role() == TenantRoleEnum.GUEST
-                                || (member.role() == TenantRoleEnum.ADMIN || command.role() == TenantRoleEnum.ADMIN) && issuer.role() != TenantRoleEnum.OWNER) {
+                        if (protectedTarget(issuer, member) || member.role() == TenantRoleEnum.GUEST || command.role() == TenantRoleEnum.GUEST
+                                || command.role() == TenantRoleEnum.ADMIN && issuer.role() != TenantRoleEnum.OWNER) {
                             return Mono.error(denied());
                         }
                         requireActive(pair);
@@ -130,8 +141,7 @@ public final class R2dbcMembershipManagementService {
         return transactions.required(() -> actor.flatMap(pair -> {
             var principal = pair.current().actor().principal();
             var identity = new CommandIdentity(principal.subjectId(), range, WORKSPACE_ROLE, meta.operationKey());
-            return access.currentSnapshot(principal, scope).flatMap(manager -> {
-                if (DefaultRolePermissions.workspace(WORKSPACE_MEMBER_MANAGE, manager) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
+            return workspaceManager(principal, scope).flatMap(manager -> {
                 return workspaceTarget(scope, pair.relatedSubject(), command.memberId()).flatMap(member ->
                         receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
                             if (saved.isPresent()) {
@@ -144,8 +154,7 @@ public final class R2dbcMembershipManagementService {
                                 return Mono.error(conflict());
                             }
                             var issuer = manager.member();
-                            if (issuer.id().equals(member.id()) || member.role() == WorkspaceRoleEnum.OWNER
-                                    || (member.role() == WorkspaceRoleEnum.ADMIN || command.role() == WorkspaceRoleEnum.ADMIN) && issuer.role() != WorkspaceRoleEnum.OWNER) {
+                            if (protectedTarget(issuer, member) || command.role() == WorkspaceRoleEnum.ADMIN && issuer.role() != WorkspaceRoleEnum.OWNER) {
                                 return Mono.error(denied());
                             }
                             requireActive(pair);
@@ -157,37 +166,202 @@ public final class R2dbcMembershipManagementService {
         }));
     }
 
+    public Mono<CommandReceipt<Void>> removeTenant(Authentication auth, TenantCommands.RemoveTenantMember command) {
+        String tenant = command.tenantId();
+        var scope = new CommandScope(tenant, null);
+        var actor = identities.requireCurrentActor(auth, subject -> target(scope, command.memberId()).defaultIfEmpty(subject));
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(command.memberId(), Long.toString(command.expectedMemberVersion()),
+                Long.toString(command.expectedTenantVersion())));
+        return transactions.required(() -> actor.flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, TENANT_REMOVE, meta.operationKey());
+            return tenantManager(principal, tenant).flatMap(manager -> tenantTarget(tenant, pair.relatedSubject(), command.memberId())
+                    .flatMap(member -> receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
+                        if (saved.isPresent()) return replayRemoval(saved.get(), digest, meta);
+                        if (member.state() != MembershipStateEnum.ACTIVE) return Mono.error(missing());
+                        if (member.version() != command.expectedMemberVersion() || manager.tenant().version() != command.expectedTenantVersion()) {
+                            return Mono.error(conflict());
+                        }
+                        if (protectedTarget(manager.member(), member)) return Mono.error(denied());
+                        long version = Math.incrementExact(manager.tenant().version());
+                        Instant accepted = PlatformTimes.businessNow(clock);
+                        String operation = ids.nextId();
+                        return writes.revokeTenantAccess(tenant, member.subjectId()).then(writes.revokeInvitations(scope, member.subjectId()))
+                                .then(replace(member, member.role(), MembershipStateEnum.REVOKED, meta))
+                                .then(writes.bump(manager.tenant(), meta))
+                                .then(this.<Void>finish(identity, digest, meta, operation, accepted, member.id(), VOID, null, version));
+                    })));
+        }));
+    }
+
+    public Mono<CommandReceipt<Void>> removeWorkspace(Authentication auth, WorkspaceCommands.RemoveMember command) {
+        var scope = command.scope();
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var actor = identities.requireCurrentActor(auth, subject -> target(range, command.memberId()).defaultIfEmpty(subject));
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(command.memberId(), Long.toString(command.expectedMemberVersion()),
+                Long.toString(command.expectedWorkspaceVersion())));
+        return transactions.required(() -> actor.flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, WORKSPACE_REMOVE, meta.operationKey());
+            return workspaceManager(principal, scope).flatMap(manager -> workspaceTarget(scope, pair.relatedSubject(), command.memberId())
+                    .flatMap(member -> receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
+                        if (saved.isPresent()) return replayRemoval(saved.get(), digest, meta);
+                        if (member.state() != MembershipStateEnum.ACTIVE) return Mono.error(missing());
+                        if (member.version() != command.expectedMemberVersion() || manager.workspace().version() != command.expectedWorkspaceVersion()) {
+                            return Mono.error(conflict());
+                        }
+                        if (protectedTarget(manager.member(), member)) return Mono.error(denied());
+                        long version = Math.incrementExact(member.version());
+                        Instant accepted = PlatformTimes.businessNow(clock);
+                        String operation = ids.nextId();
+                        return replace(member, member.role(), MembershipStateEnum.REVOKED, meta)
+                                .then(writes.revokeInvitations(range, member.subjectId()))
+                                .then(writes.bump(manager.workspace(), meta))
+                                .then(this.<Void>finish(identity, digest, meta, operation, accepted, member.id(), VOID, null, version));
+                    })));
+        }));
+    }
+
+    public Mono<CommandReceipt<TenantView>> transferTenant(Authentication auth, TenantCommands.TransferTenantOwner command) {
+        String tenant = command.tenantId();
+        var scope = new CommandScope(tenant, null);
+        var actor = identities.requireCurrentActor(auth, subject -> target(scope, command.targetMemberId()).defaultIfEmpty(subject));
+        var meta = command.meta();
+        String digest = transferDigest(command.targetMemberId(), command.expectedOwnerMemberVersion(), command.expectedTargetMemberVersion(),
+                command.expectedTenantVersion());
+        return transactions.required(() -> actor.flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, TENANT_TRANSFER, meta.operationKey());
+            return tenantManager(principal, tenant).flatMap(manager -> tenantTarget(tenant, pair.relatedSubject(), command.targetMemberId())
+                    .flatMap(member -> receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
+                        if (saved.isPresent()) {
+                            var stored = saved.get();
+                            var value = receiptValue(stored, digest, TENANT_VIEW, TenantView.class, meta);
+                            return tenant.equals(value.id()) && value.version() == stored.receipt().resultVersion()
+                                    ? replay(stored, value) : Mono.error(denied());
+                        }
+                        if (DefaultRolePermissions.tenant(TENANT_OWNER_TRANSFER, manager) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
+                        if (member.state() != MembershipStateEnum.ACTIVE) return Mono.error(missing());
+                        var owner = manager.member();
+                        if (owner.version() != command.expectedOwnerMemberVersion() || member.version() != command.expectedTargetMemberVersion()
+                                || manager.tenant().version() != command.expectedTenantVersion()) return Mono.error(conflict());
+                        if (member.role() != TenantRoleEnum.ADMIN && member.role() != TenantRoleEnum.MEMBER) return Mono.error(denied());
+                        requireActive(pair);
+                        var current = manager.tenant();
+                        long version = Math.incrementExact(current.version());
+                        var result = new TenantView(tenant, current.name(), current.type(), current.state(), TenantRoleEnum.ADMIN, version);
+                        Instant accepted = PlatformTimes.businessNow(clock);
+                        String operation = ids.nextId();
+                        return replace(owner, TenantRoleEnum.ADMIN, MembershipStateEnum.ACTIVE, meta)
+                                .then(replace(member, TenantRoleEnum.OWNER, MembershipStateEnum.ACTIVE, meta))
+                                .then(writes.bump(current, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(), TENANT_VIEW, result, version));
+                    })));
+        }));
+    }
+
+    public Mono<CommandReceipt<WorkspaceView>> transferWorkspace(Authentication auth, WorkspaceCommands.TransferOwner command) {
+        var scope = command.scope();
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var actor = identities.requireCurrentActor(auth, subject -> target(range, command.targetMemberId()).defaultIfEmpty(subject));
+        var meta = command.meta();
+        String digest = transferDigest(command.targetMemberId(), command.expectedOwnerMemberVersion(), command.expectedTargetMemberVersion(),
+                command.expectedWorkspaceVersion());
+        return transactions.required(() -> actor.flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, WORKSPACE_TRANSFER, meta.operationKey());
+            return workspaceManager(principal, scope).flatMap(manager -> workspaceTarget(scope, pair.relatedSubject(), command.targetMemberId())
+                    .flatMap(member -> receipts.findCurrent(identity).singleOptional().flatMap(saved -> {
+                        if (saved.isPresent()) {
+                            var stored = saved.get();
+                            var value = receiptValue(stored, digest, WORKSPACE_VIEW, WorkspaceView.class, meta);
+                            return scope.equals(value.scope()) && value.version() == stored.receipt().resultVersion()
+                                    ? replay(stored, value) : Mono.error(denied());
+                        }
+                        return requireWorkspaceTransfer(manager).then(Mono.defer(() -> applyWorkspaceTransfer(command, identity, digest, manager, member, pair)));
+                    })));
+        }));
+    }
+
+    private Mono<CommandReceipt<WorkspaceView>> applyWorkspaceTransfer(WorkspaceCommands.TransferOwner command, CommandIdentity identity, String digest,
+                                                                       WorkspaceSnapshot manager, WorkspaceMembership member, PairedActor pair) {
+        if (member.state() != MembershipStateEnum.ACTIVE) return Mono.error(missing());
+        var current = manager.workspace();
+        var owner = manager.member();
+        if (owner.version() != command.expectedOwnerMemberVersion() || member.version() != command.expectedTargetMemberVersion()
+                || current.version() != command.expectedWorkspaceVersion()) return Mono.error(conflict());
+        if (member.role() != WorkspaceRoleEnum.ADMIN && member.role() != WorkspaceRoleEnum.MEMBER) return Mono.error(denied());
+        requireActive(pair);
+        var meta = command.meta();
+        long version = Math.incrementExact(current.version());
+        var result = new WorkspaceView(current.scope(), current.name(), current.description(), current.state(), WorkspaceRoleEnum.ADMIN, version);
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        return access.lockTenantMember(current.scope().tenantId(), member.subjectId())
+                .filter(parent -> parent.state() == MembershipStateEnum.ACTIVE).switchIfEmpty(Mono.error(R2dbcMembershipManagementService::denied))
+                .then(replace(owner, WorkspaceRoleEnum.ADMIN, MembershipStateEnum.ACTIVE, meta))
+                .then(replace(member, WorkspaceRoleEnum.OWNER, MembershipStateEnum.ACTIVE, meta))
+                .then(writes.bump(current, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(), WORKSPACE_VIEW, result, version));
+    }
+
+    private Mono<Void> requireWorkspaceTransfer(WorkspaceSnapshot manager) {
+        var tenant = manager.tenant().tenant();
+        // 默认范围在个人租户创建时绑定，偏好更新不修改默认范围，也无需反向锁定持有者的偏好行。
+        Mono<Void> protectDefault = tenant.type() != TenantTypeEnum.PERSONAL ? Mono.empty() : database.sql("""
+                SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
+                """).bind("subject", tenant.personalSubjectId())
+                .map((row, metadata) -> new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))).one()
+                .switchIfEmpty(Mono.error(R2dbcMembershipManagementService::unavailable)).flatMap(defaultScope -> {
+                    if (!tenant.id().equals(defaultScope.tenantId())) return Mono.error(unavailable());
+                    return defaultScope.equals(manager.workspace().scope())
+                            ? Mono.error(new PlatformException(PlatformErrorCodeEnum.POLICY_DENIED, "membership")) : Mono.empty();
+                });
+        return protectDefault.then(Mono.defer(() -> switch (DefaultRolePermissions.workspace(WORKSPACE_OWNER_TRANSFER, manager)) {
+            case ALLOWED -> Mono.empty();
+            case LIFECYCLE_DENIED -> Mono.error(new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "membership"));
+            default -> Mono.error(denied());
+        }));
+    }
+
     private Mono<CommandReceipt<TenantMemberView>> applyTenantRole(CommandIdentity identity, String digest, TenantCommands.ChangeTenantMemberRole command,
                                                                   Tenant tenant, TenantMembership member) {
         var meta = command.meta();
         long version = Math.incrementExact(member.version());
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        var update = database.sql("""
-                UPDATE arte_platform_tenant_member SET role = :role, version = :version
-                WHERE tenant_id = :tenant AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
-                """).bind("role", command.role().getValue()).bind("version", version).bind("tenant", tenant.id())
-                .bind("subject", member.subjectId()).bind("id", member.id()).bind("expected", member.version());
         var value = new TenantMemberView(member.id(), member.subjectId(), command.role(), member.state(), version);
-        return writeOne(update, meta).then(writes.bump(tenant, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(),
+        return replace(member, command.role(), MembershipStateEnum.ACTIVE, meta).then(writes.bump(tenant, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(),
                 DefaultMembershipGovernanceService.TENANT_MEMBER, value, version));
     }
 
     private Mono<CommandReceipt<MemberView>> applyWorkspaceRole(CommandIdentity identity, String digest, WorkspaceCommands.ChangeMemberRole command,
                                                                 Workspace workspace, WorkspaceMembership member) {
-        var scope = workspace.scope();
         var meta = command.meta();
         long version = Math.incrementExact(member.version());
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        var update = database.sql("""
-                UPDATE arte_platform_workspace_member SET role = :role, version = :version
-                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
-                """).bind("role", command.role().getValue()).bind("version", version).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                .bind("subject", member.subjectId()).bind("id", member.id()).bind("expected", member.version());
         var value = new MemberView(member.id(), member.subjectId(), command.role(), member.state(), version);
-        return writeOne(update, meta).then(writes.bump(workspace, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(),
+        return replace(member, command.role(), MembershipStateEnum.ACTIVE, meta).then(writes.bump(workspace, meta)).then(finish(identity, digest, meta, operation, accepted, member.id(),
                 DefaultMembershipGovernanceService.SPACE_MEMBER, value, version));
+    }
+
+    private Mono<Void> replace(TenantMembership member, TenantRoleEnum role, MembershipStateEnum state, CommandMeta meta) {
+        return writeOne(database.sql("""
+                UPDATE arte_platform_tenant_member SET role = :role, state = :state, version = :version
+                WHERE tenant_id = :tenant AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
+                """).bind("role", role.getValue()).bind("state", state.getValue()).bind("version", Math.incrementExact(member.version()))
+                .bind("tenant", member.tenantId()).bind("subject", member.subjectId()).bind("id", member.id()).bind("expected", member.version()), meta);
+    }
+
+    private Mono<Void> replace(WorkspaceMembership member, WorkspaceRoleEnum role, MembershipStateEnum state, CommandMeta meta) {
+        var scope = member.scope();
+        return writeOne(database.sql("""
+                UPDATE arte_platform_workspace_member SET role = :role, state = :state, version = :version
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
+                """).bind("role", role.getValue()).bind("state", state.getValue()).bind("version", Math.incrementExact(member.version()))
+                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", member.subjectId())
+                .bind("id", member.id()).bind("expected", member.version()), meta);
     }
 
     private Mono<TenantSnapshot> tenantManager(Principal principal, String tenant) {
@@ -195,6 +369,12 @@ public final class R2dbcMembershipManagementService {
                 .flatMap(member -> access.tenantSnapshot(principal, tenant, current, member)))
                 .flatMap(snapshot -> snapshot.tenant().type() == TenantTypeEnum.ORGANIZATION
                         && DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
+                        ? Mono.just(snapshot) : Mono.error(denied()));
+    }
+
+    private Mono<WorkspaceSnapshot> workspaceManager(Principal principal, Scope scope) {
+        return access.currentSnapshot(principal, scope).flatMap(snapshot ->
+                DefaultRolePermissions.workspace(WORKSPACE_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
                         ? Mono.just(snapshot) : Mono.error(denied()));
     }
 
@@ -225,14 +405,36 @@ public final class R2dbcMembershipManagementService {
     }
 
     private static <T> Mono<CommandReceipt<T>> replayRole(StoredCommandReceipt stored, String digest, String schema, T member, long version, CommandMeta meta) {
-        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        checkReceipt(stored, digest, schema, meta);
         var receipt = stored.receipt();
-        if (!schema.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.value() == null) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
-        }
+        if (receipt.value() == null) return Mono.error(unavailable());
         if (!member.equals(receipt.value()) || version != receipt.resultVersion()) return Mono.error(denied());
+        return replay(stored, member);
+    }
+
+    private static Mono<CommandReceipt<Void>> replayRemoval(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        checkReceipt(stored, digest, VOID, meta);
+        return stored.receipt().value() == null ? replay(stored, null) : Mono.error(unavailable());
+    }
+
+    private static <T> T receiptValue(StoredCommandReceipt stored, String digest, String schema, Class<T> type, CommandMeta meta) {
+        checkReceipt(stored, digest, schema, meta);
+        if (!type.isInstance(stored.receipt().value())) throw unavailable();
+        return type.cast(stored.receipt().value());
+    }
+
+    private static void checkReceipt(StoredCommandReceipt stored, String digest, String schema, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) throw new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId());
+        var receipt = stored.receipt();
+        if (!schema.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED) {
+            throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId());
+        }
+    }
+
+    private static <T> Mono<CommandReceipt<T>> replay(StoredCommandReceipt stored, T value) {
+        var receipt = stored.receipt();
         return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
-                member, version, receipt.acceptedAt(), receipt.completedAt()));
+                value, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }
 
     private static void requireActive(PairedActor pair) {
@@ -241,6 +443,20 @@ public final class R2dbcMembershipManagementService {
 
     private static String roleDigest(String id, long version, long parent, Enum<?> role) {
         return DefaultCommandExecutor.digest(List.of(id, Long.toString(version), Long.toString(parent), role.name()));
+    }
+
+    private static String transferDigest(String id, long owner, long target, long parent) {
+        return DefaultCommandExecutor.digest(List.of(id, Long.toString(owner), Long.toString(target), Long.toString(parent)));
+    }
+
+    private static boolean protectedTarget(TenantMembership actor, TenantMembership target) {
+        return actor.id().equals(target.id()) || target.role() == TenantRoleEnum.OWNER
+                || target.role() == TenantRoleEnum.ADMIN && actor.role() != TenantRoleEnum.OWNER;
+    }
+
+    private static boolean protectedTarget(WorkspaceMembership actor, WorkspaceMembership target) {
+        return actor.id().equals(target.id()) || target.role() == WorkspaceRoleEnum.OWNER
+                || target.role() == WorkspaceRoleEnum.ADMIN && actor.role() != WorkspaceRoleEnum.OWNER;
     }
 
     private static TenantMemberView tenantView(TenantMembership member) {
@@ -261,5 +477,9 @@ public final class R2dbcMembershipManagementService {
 
     private static PlatformException conflict() {
         return new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "membership");
+    }
+
+    private static PlatformException unavailable() {
+        return new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "membership");
     }
 }

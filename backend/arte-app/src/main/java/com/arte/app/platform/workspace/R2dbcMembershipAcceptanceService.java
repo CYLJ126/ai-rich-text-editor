@@ -217,20 +217,8 @@ public final class R2dbcMembershipAcceptanceService {
                 WHERE tenant_id = :tenant AND subject_id = :subject AND id = :id AND version = :expected AND generation <= :generation
                 """).bind("tenant", tenant).bind("subject", subject).bind("id", next.id()).bind("role", role.getValue())
                 .bind("generation", next.generation()).bind("version", next.version()).bind("expected", old.version());
-        var cleared = active(old) ? Mono.<Void>empty() : revokeStaleWorkspaceAccess(tenant, subject);
+        var cleared = active(old) ? Mono.<Void>empty() : writes.revokeTenantAccess(tenant, subject);
         return cleared.then(writeOne(update, meta)).thenReturn(next);
-    }
-
-    private Mono<Void> revokeStaleWorkspaceAccess(String tenant, String subject) {
-        var owned = database.sql("""
-                SELECT workspace_id FROM arte_platform_workspace_member
-                WHERE tenant_id = :tenant AND subject_id = :subject AND state = 0 AND role = 0
-                ORDER BY workspace_id LIMIT 1 FOR UPDATE
-                """).bind("tenant", tenant).bind("subject", subject).mapValue(String.class).one();
-        return owned.hasElement().flatMap(exists -> exists ? Mono.error(denied()) : database.sql("""
-                UPDATE arte_platform_workspace_member SET state = 1, version = version + 1
-                WHERE tenant_id = :tenant AND subject_id = :subject AND state = 0 AND role <> 0
-                """).bind("tenant", tenant).bind("subject", subject).then());
     }
 
     private Mono<WorkspaceMembership> joinWorkspace(Workspace workspace, String subject, WorkspaceRoleEnum role, WorkspaceMembership old,

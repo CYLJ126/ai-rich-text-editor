@@ -134,6 +134,18 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                             call.<com.arte.core.pojo.workspace.TenantCommands.ChangeTenantMemberRole>getArgument(1))));
             when(management.changeWorkspaceRole(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.changeRole(actor, call.getArgument(1))));
+            when(management.removeTenant(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.removeMember(actor,
+                            call.<com.arte.core.pojo.workspace.TenantCommands.RemoveTenantMember>getArgument(1))));
+            when(management.removeWorkspace(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.removeMember(actor,
+                            call.<com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember>getArgument(1))));
+            when(management.transferTenant(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.transferOwner(actor,
+                            call.<com.arte.core.pojo.workspace.TenantCommands.TransferTenantOwner>getArgument(1))));
+            when(management.transferWorkspace(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.transferOwner(actor,
+                            call.<com.arte.core.pojo.workspace.WorkspaceCommands.TransferOwner>getArgument(1))));
             return management;
         }
 
