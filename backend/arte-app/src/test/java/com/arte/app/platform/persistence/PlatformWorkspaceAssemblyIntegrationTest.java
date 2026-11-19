@@ -19,6 +19,7 @@ import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
+import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
@@ -61,7 +62,10 @@ import java.util.*;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 实际生产配置、组件扫描和 Mapper；默认 H2，也可沿用隔离 MySQL 参数运行。
@@ -78,8 +82,12 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     static class Stores {
         @Bean
         R2dbcWorkspaceWriteService workspaceWriteFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
-                                                           WorkspaceService workspaces) {
-            return PlatformServiceTestFactory.workspaceWriteFixture(new PlatformAuthenticatedExecutor(identity, executor), workspaces);
+                                                           WorkspaceService workspaces, DefaultMembershipGovernanceService members) {
+            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces);
+            when(writes.leave(nullable(Authentication.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.leave(actor, call.getArgument(1))));
+            return writes;
         }
 
         @Bean

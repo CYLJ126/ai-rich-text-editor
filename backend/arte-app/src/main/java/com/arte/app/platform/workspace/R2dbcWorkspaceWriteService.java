@@ -9,6 +9,7 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
+import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.application.workspace.WorkspaceViewMapper;
@@ -16,6 +17,7 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
@@ -30,6 +32,7 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -55,7 +58,7 @@ import java.util.function.Function;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
 /**
- * 工作区创建和改名事务，提交前复核权限并保存审计、Outbox 和幂等回执。
+ * 工作区创建、改名和退出事务，提交前复核权限并保存审计、Outbox 和幂等回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:51 ✾
@@ -65,6 +68,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 public final class R2dbcWorkspaceWriteService {
     private static final String CREATE = "workspace:create";
     private static final String RENAME = "workspace:rename";
+    private static final String LEAVE = "workspace:member:leave";
     private static final String SCHEMA = "workspace:view:v1";
 
     private final DatabaseClient database;
@@ -161,7 +165,82 @@ public final class R2dbcWorkspaceWriteService {
                 .then(effects.append(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), "workspace:created", operation, 0,
                         Map.of("tenantEpoch", Long.toString(tenantEpoch), "workspaceEpoch", "0")))
                 .then(currentSnapshot(actor.principal(), scope))
-                .flatMap(changed -> save(identity, digest, meta, operation, accepted, changed, 0));
+                .flatMap(changed -> save(identity, digest, meta, operation, accepted, SCHEMA, WorkspaceViewMapper.workspace(changed), 0));
+    }
+
+    public Mono<CommandReceipt<Void>> leave(Authentication authentication, LeaveWorkspace command) {
+        var actor = identities.requireCurrentActor(authentication);
+        var scope = command.scope();
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(command.expectedMemberVersion()),
+                Long.toString(command.expectedWorkspaceVersion())));
+        return transactions.required(() -> actor.flatMap(current -> {
+            Principal principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, LEAVE, meta.operationKey());
+            return access.lock(principal, scope).flatMap(locked -> receipts.findCurrent(identity)
+                    .flatMap(saved -> replayLeave(saved, command, digest, principal, locked))
+                    .switchIfEmpty(Mono.defer(() -> membershipSnapshot(principal, scope, locked)
+                            .flatMap(snapshot -> leave(command, identity, digest, snapshot)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Void>> replayLeave(StoredCommandReceipt saved, LeaveWorkspace command, String digest,
+                                                  Principal principal, R2dbcWorkspaceAccessStore.LockedWorkspace locked) {
+        if (!saved.requestDigest().equals(digest)) {
+            return Mono.error(error(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, command.meta()));
+        }
+        var receipt = saved.receipt();
+        long version = Math.incrementExact(command.expectedMemberVersion());
+        if (!DefaultMembershipGovernanceService.VOID.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || receipt.value() != null || receipt.resultVersion() != version) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, command.meta()));
+        }
+        return access.tenantSnapshot(principal, command.scope().tenantId(), locked.tenant(), locked.tenantMember())
+                .then(Mono.defer(() -> {
+                    var member = locked.member().orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "membership"));
+                    if (member.state() != MembershipStateEnum.REVOKED || member.version() != version) {
+                        return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "membership"));
+                    }
+                    return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                            null, version, receipt.acceptedAt(), receipt.completedAt()));
+                }));
+    }
+
+    private Mono<CommandReceipt<Void>> leave(LeaveWorkspace command, CommandIdentity identity, String digest, WorkspaceSnapshot snapshot) {
+        var workspace = snapshot.workspace();
+        var member = snapshot.member();
+        if (workspace.version() != command.expectedWorkspaceVersion() || member.version() != command.expectedMemberVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "membership"));
+        }
+        if (member.role() == WorkspaceRoleEnum.OWNER) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "membership"));
+        }
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var scope = command.scope();
+        long version = Math.incrementExact(member.version());
+        var revoke = database.sql("""
+                        UPDATE arte_platform_workspace_member SET state = :revoked, version = :version
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id AND version = :expected
+                        """).bind("revoked", MembershipStateEnum.REVOKED.getValue()).bind("version", version)
+                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", member.id())
+                .bind("expected", member.version());
+        var invitations = database.sql("""
+                        UPDATE arte_platform_membership_invitation SET state = :revoked, version = version + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND target_subject_id = :subject AND state = :pending
+                        """).bind("revoked", InvitationStateEnum.REVOKED.getValue()).bind("pending", InvitationStateEnum.PENDING.getValue())
+                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", member.subjectId());
+        var bump = database.sql("""
+                        UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
+                        WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
+                        """).bind("version", Math.incrementExact(workspace.version())).bind("epoch", Math.incrementExact(workspace.authEpoch()))
+                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
+                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("expected", workspace.version());
+        return writeOne(revoke, command.meta()).then(invitations.then()).then(writeOne(bump, command.meta()))
+                .then(effects.append(member.subjectId(), identity.scope(), LEAVE, operation, version, Map.of("recordId", member.id())))
+                .then(Mono.defer(() -> save(identity, digest, command.meta(), operation, accepted,
+                        DefaultMembershipGovernanceService.VOID, null, version)));
     }
 
     public Mono<CommandReceipt<WorkspaceView>> rename(Authentication authentication, RenameWorkspace command) {
@@ -174,9 +253,7 @@ public final class R2dbcWorkspaceWriteService {
             var principal = current.actor().principal();
             var identity = new CommandIdentity(principal.subjectId(), commandScope, RENAME, command.meta().operationKey());
             return access.lock(principal, scope).flatMap(locked -> {
-                Mono<WorkspaceSnapshot> snapshot = access.snapshot(principal, scope, locked)
-                        .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING
-                                ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
+                Mono<WorkspaceSnapshot> snapshot = membershipSnapshot(principal, scope, locked);
                 return receipts.findCurrent(identity)
                         .flatMap(saved -> replay(saved, command.meta(), digest, commandScope, ignored -> snapshot))
                         .switchIfEmpty(Mono.defer(() -> snapshot.flatMap(value -> apply(command, identity, digest, value))));
@@ -201,7 +278,11 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     private Mono<WorkspaceSnapshot> currentSnapshot(Principal principal, Scope scope) {
-        return access.lock(principal, scope).flatMap(locked -> access.snapshot(principal, scope, locked))
+        return access.lock(principal, scope).flatMap(locked -> membershipSnapshot(principal, scope, locked));
+    }
+
+    private Mono<WorkspaceSnapshot> membershipSnapshot(Principal principal, Scope scope, R2dbcWorkspaceAccessStore.LockedWorkspace locked) {
+        return access.snapshot(principal, scope, locked)
                 .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING
                         ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
     }
@@ -236,15 +317,16 @@ public final class R2dbcWorkspaceWriteService {
                 .then(Mono.defer(() -> {
                     var changed = WorkspaceAccessSupport.validateWorkspaceSnapshot(snapshot.tenant(), updated.scope(), updated,
                             snapshot.member(), snapshot::policy, false, clock);
-                    return save(identity, digest, command.meta(), operation, accepted, changed, updated.version());
+                    return save(identity, digest, command.meta(), operation, accepted, SCHEMA,
+                            WorkspaceViewMapper.workspace(changed), updated.version());
                 }));
     }
 
-    private Mono<CommandReceipt<WorkspaceView>> save(CommandIdentity identity, String digest, CommandMeta meta,
-                                                     String operation, Instant accepted, WorkspaceSnapshot changed, long version) {
+    private <T> Mono<CommandReceipt<T>> save(CommandIdentity identity, String digest, CommandMeta meta,
+                                             String operation, Instant accepted, String schema, T value, long version) {
         var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
-                WorkspaceViewMapper.workspace(changed), version, accepted, PlatformTimes.notBefore(clock, accepted));
-        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, SCHEMA, receipt, 0))
+                value, version, accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, schema, receipt, 0))
                 .filter(Boolean::booleanValue)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, meta)))
                 .thenReturn(receipt);

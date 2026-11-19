@@ -36,6 +36,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
@@ -966,6 +967,66 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void workspaceLeaveRevokesPendingInvitationsAndReplaysOnlyWhileMembershipRemainsRevoked() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var service = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
+                DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-leave-tenant", RUN + "-leave-space");
+        var command = new LeaveWorkspace(new CommandMeta(RUN + "-leave", RUN), scope, 0, 0);
+        String invitation = RUN + "-leave-invitation";
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.leave(auth, command).block(DEADLINE)).getCode());
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace SET state = 1 WHERE tenant_id = :tenant AND id = :workspace").then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role,
+                                state, expires_at, version) VALUES (:id, :tenant, :workspace, :subject, :subject, 2, 0, '2030-01-01', 0)
+                            """).bind("id", invitation).bind("subject", subject).then()).block(DEADLINE);
+            var invitationState = db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
+                    .bind("id", invitation).mapValue(Integer.class).one();
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.leave(auth, command)
+                    .then(Mono.error(new IllegalStateException("rollback after leave")))).block(DEADLINE));
+            assertEquals(0, invitationState.block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var concurrent = Mono.zip(service.leave(auth, command), service.leave(auth, command)).block(DEADLINE);
+            var first = concurrent.getT1();
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(first.delivery(), concurrent.getT2().delivery()));
+            assertEquals(first.operationId(), concurrent.getT2().operationId());
+            assertEquals(1L, first.resultVersion());
+            assertEquals(2, invitationState.block(DEADLINE));
+            var persisted = scopeSql(scope, """
+                    SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
+                    FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
+                      ON member.tenant_id = space.tenant_id AND member.workspace_id = space.id
+                    WHERE space.tenant_id = :tenant AND space.id = :workspace
+                    """).fetch().one().block(DEADLINE);
+            assertEquals(Map.of("version", 1L, "auth_epoch", 5L, "state", 1, "member_version", 1L, "generation", 0L), persisted);
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:member:leave'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET state = 0, version = 2, generation = 1
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace
+                    """).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> service.leave(auth, command).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
     void workspaceRenameReauthorizesReplayAndCommitsOrRollsBackAllWrites() {
         var rules = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
@@ -1032,7 +1093,7 @@ class R2dbcMySqlIT {
     }
 
     private static Mono<Void> purgeWorkspaceTenant(String tenant, String subject) {
-        return Flux.fromIterable(List.of("arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
+        return Flux.fromIterable(List.of("arte_platform_membership_invitation", "arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
                         "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_audit", "arte_platform_command"))
                 .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then())
                 .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", tenant).then())

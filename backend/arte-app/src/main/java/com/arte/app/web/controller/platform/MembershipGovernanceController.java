@@ -3,6 +3,7 @@ package com.arte.app.web.controller.platform;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
@@ -57,11 +58,12 @@ public class MembershipGovernanceController {
     private final WorkspaceStore workspaces;
     private final InvitationStore invitations;
     private final TenantInvitationStore tenantInvitations;
+    private final R2dbcWorkspaceWriteService workspaceWrites;
 
     public MembershipGovernanceController(DefaultMembershipGovernanceService service, RbacIdentityProvider identities,
                                           PlatformPersistenceExecutor persistence, TenantStore tenants, WorkspaceStore workspaces,
                                           InvitationStore invitations,
-                                          TenantInvitationStore tenantInvitations) {
+                                          TenantInvitationStore tenantInvitations, R2dbcWorkspaceWriteService workspaceWrites) {
         this.service = service;
         this.executor = new PlatformAuthenticatedExecutor(identities, persistence);
         this.identities = identities;
@@ -69,6 +71,7 @@ public class MembershipGovernanceController {
         this.workspaces = workspaces;
         this.invitations = invitations;
         this.tenantInvitations = tenantInvitations;
+        this.workspaceWrites = workspaceWrites;
     }
 
     public record Target(@NotBlank @Size(max = 256) String tenantId, Scope scope) implements StrictPlatformRequest {
@@ -390,7 +393,7 @@ public class MembershipGovernanceController {
                                                                     @Valid @RequestBody Leave request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         WorkspaceCommands.LeaveWorkspace command = new WorkspaceCommands.LeaveWorkspace(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.expectedMemberVersion(), request.expectedWorkspaceVersion());
-        return call(auth, locale, actor -> service.leave(actor, command));
+        return workspaceWrites.leave(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/transferTenantOwner")
