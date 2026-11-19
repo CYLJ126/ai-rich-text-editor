@@ -3,10 +3,12 @@ package com.arte.app.platform.persistence;
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcTenantCreationService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
 import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
+import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -36,8 +38,16 @@ final class PlatformServiceTestFactory {
     private final PlatformJson json;
     private final WorkspaceCursorStore cursors;
 
-    static ApplicationContextRunner withTenantCreationDependencies(ApplicationContextRunner context) {
-        return context.withBean(R2dbcTenantCreationService.class, () -> mock(R2dbcTenantCreationService.class));
+    static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
+        return context.withBean(R2dbcTenantCreationService.class, () -> mock(R2dbcTenantCreationService.class))
+                .withBean(R2dbcWorkspaceRenameService.class, () -> mock(R2dbcWorkspaceRenameService.class));
+    }
+
+    static R2dbcWorkspaceRenameService workspaceRenameFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces) {
+        var renames = mock(R2dbcWorkspaceRenameService.class);
+        when(renames.rename(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> workspaces.rename(actor, call.getArgument(1))));
+        return renames;
     }
 
     static R2dbcTenantCreationService tenantCreationFixture(PlatformAuthenticatedExecutor authenticated,

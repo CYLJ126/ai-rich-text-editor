@@ -199,6 +199,11 @@ public final class WorkspaceAccessSupport {
 
     private TenantSnapshot tenantSnapshot(Principal principal, String tenantId, Tenant tenant,
                                           TenantMembership member, Supplier<TenantPolicy> policyRead, boolean formalOnly) {
+        return validateTenantSnapshot(principal, tenantId, tenant, member, policyRead, formalOnly);
+    }
+
+    public static TenantSnapshot validateTenantSnapshot(Principal principal, String tenantId, Tenant tenant,
+                                                        TenantMembership member, Supplier<TenantPolicy> policyRead, boolean formalOnly) {
         if (!tenant.id().equals(tenantId) || !member.tenantId().equals(tenantId)
                 || !member.subjectId().equals(principal.subjectId())) {
             throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
@@ -299,6 +304,12 @@ public final class WorkspaceAccessSupport {
 
     private WorkspaceSnapshot workspaceSnapshot(TenantSnapshot tenant, Scope scope, Workspace workspace,
                                                 WorkspaceMembership member, Supplier<WorkspacePolicy> policyRead, boolean reconciliation) {
+        return validateWorkspaceSnapshot(tenant, scope, workspace, member, policyRead, reconciliation, clock);
+    }
+
+    public static WorkspaceSnapshot validateWorkspaceSnapshot(TenantSnapshot tenant, Scope scope, Workspace workspace,
+                                                              WorkspaceMembership member, Supplier<WorkspacePolicy> policyRead,
+                                                              boolean reconciliation, Clock clock) {
         if (!workspace.scope().equals(scope) || !member.scope().equals(scope)
                 || !member.subjectId().equals(tenant.principal().subjectId())) {
             throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);

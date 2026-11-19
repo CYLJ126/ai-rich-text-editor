@@ -21,7 +21,8 @@ import java.util.function.Supplier;
 
 /**
  * 可信会话到公共 API 的响应式适配，不实现空间领域规则。
- * 调用时复制最小会话身份；订阅后在有界数据库线程核验当前身份并执行完整同步调用。
+ * 调用时复制最小会话身份。工作区改名使用 R2DBC 核验身份并执行写事务。
+ * 待迁移的操作在订阅后由有界数据库线程核验身份并执行同步调用。
  * 不读取 UserContext，不缓存权限、不自动重试或改变 operationKey。
  * 取消订阅不能保证撤销已执行的 JDBC 命令，结果不确定时按原键查询／重试。
  *
@@ -40,12 +41,13 @@ public final class ReactiveWorkspaceOperations {
     private final CommandReceiptQueryService receipts;
     private final WorkspacePolicyService policies;
     private final WorkspaceDirectoryBrowser browser;
+    private final R2dbcWorkspaceRenameService renameService;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                        PersonalWorkspaceService personal, WorkspaceService workspaces, WorkspacePreferenceService preferences,
                                        ScopeResolver scopes, AuthorizationService authorization, WorkspaceWriteGuard guard,
                                        CommandReceiptQueryService receipts, WorkspacePolicyService policies,
-                                       WorkspaceDirectoryBrowser browser) {
+                                       WorkspaceDirectoryBrowser browser, R2dbcWorkspaceRenameService renameService) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
         this.workspaces = workspaces;
@@ -56,6 +58,7 @@ public final class ReactiveWorkspaceOperations {
         this.receipts = receipts;
         this.policies = policies;
         this.browser = browser;
+        this.renameService = renameService;
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PersonalWorkspaceView>> initializePersonal(Authentication authentication, CommandMeta meta) {
@@ -83,7 +86,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<CommandReceipt<WorkspaceViews.WorkspaceView>> rename(Authentication authentication, WorkspaceCommands.RenameWorkspace command) {
-        return call(authentication, actor -> workspaces.rename(actor, command));
+        return renameService.rename(authentication, command);
     }
 
     public Mono<WorkspaceViews.PreferenceView> getPreference(Authentication authentication) {

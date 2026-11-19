@@ -428,7 +428,7 @@ class ModelResourceIntegrationTest {
 
     @Test
     void productionAssemblyHasOneModelProviderAndNoAuthorizationCycle() {
-        var runner = PlatformServiceTestFactory.withTenantCreationDependencies(
+        var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, PlatformModelResourceConfiguration.class, PlatformMybatisConfiguration.class, ModelProperties.class)
                 .withPropertyValues("arte.ai-new.enabled=true", "arte.ai-new.release-ref=release-v1", "arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")

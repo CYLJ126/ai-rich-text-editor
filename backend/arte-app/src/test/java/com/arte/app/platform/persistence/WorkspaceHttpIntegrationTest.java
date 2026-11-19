@@ -73,16 +73,17 @@ class WorkspaceHttpIntegrationTest {
         scheduler = Schedulers.newBoundedElastic(2, 16, "workspace-http");
         var services = fixture.services;
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
+        var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         operations = new ReactiveWorkspaceOperations(identities, executor,
                 services.personal(), services.workspaces(), services.preferences(), services.scopes(), services.authorization(), services.writeGuard(), services.receiptQueries(), services.policies(),
-                new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor));
+                new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor),
+                PlatformServiceTestFactory.workspaceRenameFixture(authenticated, services.workspaces()));
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAspect(new WebAspect());
         var accessProxy = new AspectJProxyFactory(new WorkspaceAccessController(operations));
         accessProxy.setProxyTargetClass(true);
         accessProxy.addAspect(new WebAspect());
-        var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         var creation = PlatformServiceTestFactory.tenantCreationFixture(authenticated, services.tenantQueries(), services.tenantGovernance());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
                 new ReactiveTenantQueries(identities, executor, services.tenantQueries(),

@@ -143,7 +143,7 @@ class DatabaseAiControlIntegrationTest {
     }
 
     ApplicationContextRunner context(DataSource source) {
-        return PlatformServiceTestFactory.withTenantCreationDependencies(new ApplicationContextRunner())
+        return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, DatabaseAiControlService.class, Stores.class, NewAiAdmissionConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",

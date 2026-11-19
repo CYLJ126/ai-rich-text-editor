@@ -61,7 +61,8 @@ class ReactiveWorkspaceOperationsTest {
                 interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), interfaceMock(com.arte.core.api.workspace.WorkspacePolicyService.class),
                 new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class),
-                        interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class), executor));
+                        interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class), executor),
+                mock(R2dbcWorkspaceRenameService.class));
     }
 
     @Test

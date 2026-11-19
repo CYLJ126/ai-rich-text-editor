@@ -307,6 +307,7 @@ public class PlatformWorkspaceConfiguration {
      * @param receipts 命令回执查询服务
      * @param policies 租户及空间政策服务
      * @param browser 公开游标与核心目录浏览之间的适配器
+     * @param renameService 工作区改名的响应式事务
      * @return 空间公共服务的响应式调用入口
      */
     @Bean
@@ -315,8 +316,10 @@ public class PlatformWorkspaceConfiguration {
                                                             WorkspacePreferenceService preferences, ScopeResolver scopes,
                                                             @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
                                                             CommandReceiptQueryService receipts, WorkspacePolicyService policies,
-                                                            WorkspaceDirectoryBrowser browser) {
-        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, preferences, scopes, authorization, guard, receipts, policies, browser);
+                                                            WorkspaceDirectoryBrowser browser,
+                                                            R2dbcWorkspaceRenameService renameService) {
+        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, preferences, scopes, authorization, guard, receipts, policies, browser,
+                renameService);
     }
 
     /**

@@ -11,12 +11,12 @@ import com.arte.core.pojo.workspace.WorkspaceViews;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/09 22:35 ✾
  */
-final class WorkspaceViewMapper {
+public final class WorkspaceViewMapper {
 
     private WorkspaceViewMapper() {
     }
 
-    static WorkspaceViews.WorkspaceView workspace(WorkspaceAccessSupport.WorkspaceSnapshot workspaceSnapshot) {
+    public static WorkspaceViews.WorkspaceView workspace(WorkspaceAccessSupport.WorkspaceSnapshot workspaceSnapshot) {
         Workspace workspace = workspaceSnapshot.workspace();
         return new WorkspaceViews.WorkspaceView(workspace.scope(), workspace.name(), workspace.description(),
                 workspace.state(), workspaceSnapshot.member().role(), workspace.version(), identity(workspaceSnapshot));

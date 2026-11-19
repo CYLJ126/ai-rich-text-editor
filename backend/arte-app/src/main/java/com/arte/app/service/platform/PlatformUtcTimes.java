@@ -26,7 +26,7 @@ public final class PlatformUtcTimes {
         return utc;
     }
 
-    static Instant decode(LocalDateTime value) {
+    public static Instant decode(LocalDateTime value) {
         var instant = Objects.requireNonNull(value, "UTC time").toInstant(ZoneOffset.UTC);
         encode(instant);
         return instant;

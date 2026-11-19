@@ -18,7 +18,6 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
@@ -62,7 +61,7 @@ public final class R2dbcTenantCreationService {
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
-    private final PublicOutboxStore outbox;
+    private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -86,7 +85,7 @@ public final class R2dbcTenantCreationService {
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
-        this.outbox = outbox;
+        this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.json = json;
         this.ids = ids;
         this.clock = clock;
@@ -205,7 +204,8 @@ public final class R2dbcTenantCreationService {
                 .bind("creation", policy.membersMayCreateWorkspace()).bind("schema", policy.policySchemaVersion())
                 .bind("preset", policy.rolePresetVersion());
         return insertOne(tenantInsert).then(insertOne(memberInsert)).then(insertOne(policyInsert))
-                .then(Mono.defer(() -> effects(tenant, subject, operation)))
+                .then(effects.append(subject, new CommandScope(tenant, null), CREATED, operation, 0,
+                        Map.of("organizationTemplateVersion", Long.toString(template.version()))))
                 .then(Mono.defer(() -> {
                     var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
                             new TenantView(tenant, command.name(), TenantTypeEnum.ORGANIZATION, TenantStateEnum.ACTIVE,
@@ -216,19 +216,6 @@ public final class R2dbcTenantCreationService {
                                     new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, command.meta().traceId())))
                             .thenReturn(receipt);
                 }));
-    }
-
-    private Mono<Void> effects(String tenant, String subject, String operation) {
-        var observed = PlatformTimes.businessNow(clock);
-        var event = new PublicEvent(ids.nextId(), new CommandScope(tenant, null), CREATED, 1, 0, observed,
-                Map.of("operationId", operation, "organizationTemplateVersion", Long.toString(template.version())));
-        return outbox.append(event).then(insertOne(database.sql("""
-                        INSERT INTO arte_platform_audit
-                            (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
-                        VALUES (:id, :subject, :tenant, NULL, :action, :operation, '', :sec, :nano)
-                        """)
-                .bind("id", ids.nextId()).bind("subject", subject).bind("tenant", tenant).bind("action", CREATED)
-                .bind("operation", operation).bind("sec", observed.getEpochSecond()).bind("nano", observed.getNano())));
     }
 
     private Mono<Void> requirePermission(String accountName) {

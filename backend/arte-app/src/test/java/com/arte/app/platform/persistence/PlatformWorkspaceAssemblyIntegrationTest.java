@@ -9,6 +9,7 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantCreationService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceRenameService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
 import com.arte.app.web.controller.platform.MembershipGovernanceController;
@@ -16,6 +17,7 @@ import com.arte.app.web.controller.platform.TenantDirectoryController;
 import com.arte.app.web.controller.platform.WorkspaceController;
 import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
+import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
@@ -74,6 +76,12 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
     static class Stores {
+        @Bean
+        R2dbcWorkspaceRenameService workspaceRenameFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                                                           WorkspaceService workspaces) {
+            return PlatformServiceTestFactory.workspaceRenameFixture(new PlatformAuthenticatedExecutor(identity, executor), workspaces);
+        }
+
         @Bean
         R2dbcTenantCreationService tenantCreationFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                          TenantQueryService queries,
