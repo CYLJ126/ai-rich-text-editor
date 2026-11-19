@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
@@ -19,6 +20,7 @@ import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
@@ -63,6 +65,8 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.AiControlData;
+import com.arte.app.platform.ai.R2dbcModelDispatchControl;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
@@ -789,6 +793,70 @@ class R2dbcMySqlIT {
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    @Test
+    void modelDispatchReadsCurrentBudgetRulesAndDefinitionsInCallerTransaction() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
+        var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
+        var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
+        var scope = new Scope(RUN + "-rule-tenant", RUN + "-rule-space");
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
+        var rate = new DefinitionRef("rate", RUN + "-dispatch", "1");
+        var money = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var budget = new ControlConfiguration.Budget(RUN + "-dispatch-budget", owner, money, rate);
+        var actor = new ExecutionContext(RUN + "-rule-dispatch", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
+                Set.of("ai:invoke"), RUN), Instant.now().plusSeconds(600), null, budget.budgetRef(), RUN, RUN + "-dispatch-key");
+        var settings = new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0);
+        var rules = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rate, money)), 0);
+        var revoked = new AiControlData.BudgetRules(scope, List.of(), 1);
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(),
+                List.of(new ControlConfiguration.Rate(rate, money, money, null)), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()));
+        assertThrows(IllegalStateException.class, () -> control.requireBudget(actor, rate).block(DEADLINE));
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedRenameWorkspace(scope, principal.subjectId(), json)
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                                VALUES (:tenant, :workspace, :settings, 0)
+                                """).bind("settings", json.write(settings)).then())
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
+                                VALUES (:tenant, :workspace, :rules, 0)
+                                """).bind("rules", json.write(rules)).then())
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_budget_definition (budget_ref, tenant_id, workspace_id, subject_id, payload, version)
+                                VALUES (:budget, :tenant, :workspace, :subject, :payload, 0)
+                                """).bind("budget", budget.budgetRef()).bind("subject", principal.subjectId()).bind("payload", json.write(budget)).then())
+                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR UPDATE").mapValue(Long.class).one())
+                        .flatMap(previous -> db.sql("SELECT COALESCE(MAX(version), 0) + 1 FROM arte_ai_control_revision").mapValue(Long.class).one())
+                        .flatMap(next -> db.sql("""
+                                INSERT INTO arte_ai_control_revision (version, payload, published_by, published_at)
+                                VALUES (:version, :catalog, :subject, UTC_TIMESTAMP(6))
+                                """).bind("version", next).bind("catalog", json.write(catalog)).bind("subject", principal.subjectId()).then()
+                                .then(db.sql("UPDATE arte_ai_control_head SET version = :version WHERE id = 1").bind("version", next).then()))
+                        .then(control.requireBudget(actor, rate).doOnNext(found -> {
+                            assertEquals(budget.budgetRef(), found.budgetRef());
+                            assertEquals(rate, found.rate());
+                            assertEquals(owner, found.owner());
+                            assertEquals(money, found.limit());
+                        }).switchIfEmpty(Mono.error(new AssertionError("Expected an active budget definition"))))
+                        .then(scopeSql(scope, """
+                                UPDATE arte_ai_workspace_budget_rule SET payload = :rules, version = 1
+                                WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                """).bind("rules", json.write(revoked)).then())
+                        .then(control.requireBudget(actor, rate)
+                                .flatMap(found -> Mono.error(new AssertionError("Revoked budget remains executable")))
+                                .onErrorResume(AdmissionException.class, denied -> {
+                                    assertEquals(com.arte.core.enums.ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE, denied.getResultCode());
+                                    return Mono.error(new IllegalStateException("rollback budget authority fixture"));
+                                }))).block(FIXTURE_DEADLINE));
+        assertEquals("rollback budget authority fixture", rollback.getMessage());
+        assertEquals(0L, countOrganizationRows("arte_ai_workspace_budget_rule", "tenant_id", scope.tenantId()));
     }
 
     @Test

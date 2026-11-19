@@ -1,0 +1,178 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.pojo.budget.BudgetDefinition;
+import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Set;
+
+import static com.arte.ainew.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
+import static com.arte.ainew.application.auth.AdmissionAuthorization.CONVERSATION;
+import static com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE;
+import static com.arte.ainew.application.auth.AdmissionAuthorization.READ;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
+
+/**
+ * 在模型派发写事务中锁定当前执行主体、工作区 AI 设置、预算定义、精确费率规则与审核目录指针。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 22:06 ✾
+ */
+@Component
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+public final class R2dbcModelDispatchControl {
+    private static final Set<String> EXECUTION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN);
+
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcCurrentOperations operations;
+    private final PlatformJson json;
+    private final Clock clock;
+
+    public R2dbcModelDispatchControl(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                    PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.operations = new R2dbcCurrentOperations(database);
+        this.json = json;
+        this.clock = clock;
+    }
+
+    public Mono<BudgetDefinition> requireBudget(ExecutionContext context, DefinitionRef expectedRate) {
+        return lock(context).map(facts -> facts.requireBudget(context, expectedRate));
+    }
+
+    Mono<LockedControl> lock(ExecutionContext context) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            var authority = context.authorization();
+            if (!authority.scopes().contains(INVOKE) || !EXECUTION_SCOPES.containsAll(authority.scopes())) {
+                return Mono.error(denied());
+            }
+            var scope = new Scope(authority.tenantId(), authority.workspaceId());
+            return identities.requireCurrentExecutionPrincipal(authority.principal())
+                    .flatMap(principal -> workspaces.currentSnapshot(principal, scope)
+                            .flatMap(snapshot -> lock(context, principal, snapshot, scope)));
+        })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                ? failure : new AccessDeniedException("Workspace AI access denied", failure));
+    }
+
+    private Mono<LockedControl> lock(ExecutionContext context, Principal principal, WorkspaceSnapshot snapshot, Scope scope) {
+        if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
+        Mono<Void> administration = context.authorization().scopes().contains(BUDGET_ADMIN)
+                ? operations.permitted(context.authorization().principal().subjectName(), BUDGET_ADMIN)
+                        .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied()))
+                : Mono.empty();
+        return administration.then(workspaceConfiguration(scope))
+                .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context))
+                        .flatMap(definitions -> catalog().flatMap(catalog -> budgetRules(scope)
+                                .map(rules -> new LockedControl(principal, snapshot, settings, rules, catalog, definitions)))))
+                .doOnNext(ignored -> {
+                    if (!clock.instant().isBefore(context.deadline())) throw new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED);
+                });
+    }
+
+    private Mono<AiControlData.WorkspaceConfiguration> workspaceConfiguration(Scope scope) {
+        return scope(scope, """
+                SELECT payload, version FROM arte_ai_workspace_configuration
+                WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
+                """).map((row, metadata) -> {
+            var settings = json.read(row.get("payload", String.class), AiControlData.WorkspaceConfiguration.class);
+            if (!scope.equals(settings.scope()) || settings.version() != row.get("version", Long.class)) throw unavailable();
+            if (!settings.enabled()) throw denied();
+            return settings;
+        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
+    }
+
+    private Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner) {
+        return scope(scope, """
+                SELECT budget_ref, payload FROM arte_ai_budget_definition
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject ORDER BY budget_ref FOR UPDATE
+                """).bind("subject", owner.subjectId()).map((row, metadata) -> {
+            var budget = json.read(row.get("payload", String.class), ControlConfiguration.Budget.class);
+            if (!owner.equals(budget.owner()) || !budget.budgetRef().equals(row.get("budget_ref", String.class))) throw unavailable();
+            return budget;
+        }).all().collectList().map(List::copyOf);
+    }
+
+    private Mono<AiControlData.BudgetRules> budgetRules(Scope scope) {
+        return scope(scope, """
+                SELECT payload, version FROM arte_ai_workspace_budget_rule
+                WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
+                """).map((row, metadata) -> {
+            var rules = json.read(row.get("payload", String.class), AiControlData.BudgetRules.class);
+            if (!scope.equals(rules.scope()) || rules.version() != row.get("version", Long.class)) throw unavailable();
+            return rules;
+        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
+    }
+
+    private Mono<AiControlData.Catalog> catalog() {
+        return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR SHARE").mapValue(Long.class).one()
+                .filter(revision -> revision > 0)
+                .flatMap(revision -> database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :revision")
+                        .bind("revision", revision).mapValue(String.class).one().map(payload -> json.read(payload, AiControlData.Catalog.class)))
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
+    }
+
+    private DatabaseClient.GenericExecuteSpec scope(Scope scope, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
+    }
+
+    private static AccessDeniedException denied() {
+        return new AccessDeniedException("Workspace AI access denied");
+    }
+
+    private static PlatformException unavailable() {
+        return new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "database-ai-authority");
+    }
+
+    /**
+     * 本次派发事务锁定的工作区及预算控制事实。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 22:06 ✾
+     */
+    record LockedControl(Principal principal, WorkspaceSnapshot workspace, AiControlData.WorkspaceConfiguration settings,
+                         AiControlData.BudgetRules rules, AiControlData.Catalog catalog, List<ControlConfiguration.Budget> definitions) {
+
+        BudgetDefinition requireBudget(ExecutionContext context, DefinitionRef expectedRate) {
+            var budget = definitions.stream().filter(definition -> definition.budgetRef().equals(context.budgetRef())
+                            && rules.rules().stream().anyMatch(rule -> rule.rate().equals(definition.rate()) && rule.limit().amount().signum() > 0))
+                    .findFirst().orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE));
+            if (!budget.rate().equals(expectedRate) || !budget.owner().equals(ExecutionOwners.from(context))
+                    || catalog.rates().stream().noneMatch(rate -> rate.definition().equals(expectedRate) && rate.currency().equals(budget.limit().currency()))) {
+                throw new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH);
+            }
+            return new BudgetDefinition(budget.budgetRef(), budget.owner(), budget.limit(), budget.rate());
+        }
+    }
+}
