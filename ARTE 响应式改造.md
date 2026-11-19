@@ -1380,7 +1380,10 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 文章私有草稿提交的 HTTP 写入使用 R2DBC。正式修订、草稿状态、附件与画布引用、投影、审计、Outbox 和回执在同一事务保存。
   正文和元数据均无变化时沿用正式修订，仅结束草稿并写回执。57 项文章 ACL 回归通过，2 项旧升级用例缺少专用 MySQL 参数并跳过。
   2 项 `arte_verify` 用例通过，覆盖原正式写入、继承草稿独有引用、外层回滚、原键重放及无变化提交。
-- 画布组合写入、附件、目录、集合、交付及文章内部调用方仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
+- Draw.io 与思维导图画布草稿的 HTTP 保存使用 R2DBC。校验当前文章读写权限、草稿归属、分支、编辑实例、插入位置及草稿版本，
+  同事务保存源数据及回执。画布应用和 ACL 回归 58 项通过，2 项旧升级用例跳过。1 项 `arte_verify` 用例覆盖 Draw.io 草稿创建、重放、
+  更新回滚和旧版本冲突，复验文章正文与草稿写入。
+- 手绘白板草稿、画布提交与复制、附件、目录、集合、交付及文章内部调用方仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
   AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，能找到 MyBatis、Druid 以及 MySQL JDBC 驱动，`DataSourceConfig` 仍装配

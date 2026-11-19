@@ -271,10 +271,7 @@ public final class ArticleCanvasService {
                 original.editorInstance(), original.canvasDraftId(), original.canvasDraftVersion(), data);
         var pages = ArticleCanvasSource.validate(input.data());
         Target target = input.target();
-        return commands.execute(actor, target.scope(), meta, SAVE_DRAFT, ArticleCanvas.DRAFT_RESULT, DraftReceipt.class,
-                Arrays.asList(target.articleId(), JSON.writeValueAsString(input.branch()), JSON.writeValueAsString(input.targetNode()),
-                        input.editorInstance(), input.canvasDraftId(), Long.toString(input.canvasDraftVersion()),
-                        input.data().canvasType(), input.data().title(), input.data().sourceDigest(), Integer.toString(input.data().coverPage())),
+        return commands.execute(actor, target.scope(), meta, SAVE_DRAFT, ArticleCanvas.DRAFT_RESULT, DraftReceipt.class, draftDigestFields(input),
                 editGates(target), receipt -> readBranch(actor, target, input.branch()), operation -> {
                     var branchDraft = readBranch(actor, target, input.branch());
                     var now = commands.now();
@@ -309,6 +306,18 @@ public final class ArticleCanvasService {
                     }
                     return new Result<>(new DraftReceipt(id, next, input.data().sourceDigest(), now, canonical.equals(originalData.source()) ? null : canonical), next);
                 });
+    }
+
+    /** 画布草稿的幂等摘要沿用固定字段和 JSON 编码。 */
+    public static List<String> draftDigestFields(SaveDraft input) {
+        return Arrays.asList(input.articleId(), JSON.writeValueAsString(input.branch()), JSON.writeValueAsString(input.targetNode()),
+                input.editorInstance(), input.canvasDraftId(), Long.toString(input.canvasDraftVersion()),
+                input.data().canvasType(), input.data().title(), input.data().sourceDigest(), Integer.toString(input.data().coverPage()));
+    }
+
+    /** 校验画布的纯源数据并返回原始页列表，不访问数据库或附件字节。 */
+    public static List<String> validateDraftSource(Source source) {
+        return ArticleCanvasSource.validate(source);
     }
 
     public void validateSource(TrustedActor actor, Target target, Branch branch, Source source) {

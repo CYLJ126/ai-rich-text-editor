@@ -118,6 +118,10 @@ public final class ArticleCanvasDocument {
         return List.copyOf(bindings);
     }
 
+    public static String positionPathDigest(DocumentInput current, Position position) {
+        return positionPathDigest(parse(current), position);
+    }
+
     static String positionPathDigest(JsonNode current, Position position) {
         if ("INSERT_EMPTY".equals(position.kind())) {
             if (!empty(current)) throw new ArticleFailure(CANVAS_TARGET_MISSING);

@@ -95,8 +95,8 @@ class ArticleWritingConfiguration {
     }
 
     @Bean
-    ArticleCanvasController articleCanvasController(ArticleCanvasService service, ArticleActorResolver actors) {
-        return new ArticleCanvasController(service, actors);
+    ArticleCanvasController articleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
+        return new ArticleCanvasController(service, actors, revisions);
     }
 
     @Bean

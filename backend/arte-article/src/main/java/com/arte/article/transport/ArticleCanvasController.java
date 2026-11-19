@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.contract.ArticleCanvas.*;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleFailure;
@@ -12,6 +13,8 @@ import com.arte.core.pojo.platform.Scope;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
@@ -37,10 +40,12 @@ public class ArticleCanvasController {
     private static final int MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
     private final ArticleCanvasService service;
     private final ArticleActorResolver actors;
+    private final ArticleRevisionCommands revisions;
 
-    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors) {
+    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
         this.service = service;
         this.actors = actors;
+        this.revisions = revisions;
     }
 
     @PostMapping("/get")
@@ -49,8 +54,11 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/drafts/save")
-    public ResultContext<?> saveDraft(@RequestHeader("Idempotency-Key") String key, @RequestBody SaveDraft input) {
-        return ResultContext.success(service.saveDraft(actors.currentActor(), meta(key), input));
+    public Mono<ResultContext<?>> saveDraft(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody SaveDraft input) {
+        if ("whiteboard".equals(input.data().canvasType())) {
+            return Mono.just(ResultContext.success(service.saveDraft(actors.currentActor(), meta(key), input)));
+        }
+        return revisions.saveCanvasDraft(authentication, meta(key), input).map(ResultContext::success);
     }
 
     public record SourceValidation(Scope scope, String articleId, Branch branch, Source data) {

@@ -5,9 +5,12 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
+import com.arte.article.application.ArticleCanvasDocument;
+import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -71,6 +74,8 @@ import java.util.Objects;
 import java.util.function.BiFunction;
 
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
@@ -102,6 +107,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
     private final Clock clock;
+    private final boolean canvasEnabled;
 
     public R2dbcArticleRevisionCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, PlatformJson json, PlatformIdGenerator ids, PublicOutboxStore outbox,
@@ -109,7 +115,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                        @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
                                        @Value("${arte.article.collaboration.enabled:false}") boolean collaborationEnabled,
                                        @Value("${arte.article.search.enabled:false}") boolean searchEnabled,
-                                       @Value("${arte.article.search.elasticsearch.enabled:false}") boolean elasticsearchEnabled) {
+                                       @Value("${arte.article.search.elasticsearch.enabled:false}") boolean elasticsearchEnabled,
+                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -124,6 +131,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.json = json;
         this.ids = ids;
         this.clock = clock;
+        this.canvasEnabled = canvasEnabled;
     }
 
     @Override
@@ -441,6 +449,117 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         long next = Math.incrementExact(expected);
         ArticleContracts.version(next);
         return next;
+    }
+
+    @Override
+    public Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> saveCanvasDraft(Authentication authentication, CommandMeta meta,
+                                                                           ArticleCanvas.SaveDraft input) {
+        if (!canvasEnabled || "whiteboard".equals(input.data().canvasType())) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var pages = ArticleCanvasService.validateDraftSource(input.data());
+        String digest = DefaultCommandExecutor.digest(ArticleCanvasService.draftDigestFields(input));
+        var target = input.target();
+        var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.SAVE_DRAFT, meta.operationKey());
+            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayCanvasDraft(stored, digest, meta)
+                            .flatMap(value -> editableBranch(input, principal.subjectId()).thenReturn(value)))
+                    .switchIfEmpty(Mono.defer(() -> editableBranch(input, principal.subjectId()).flatMap(branch ->
+                            applyCanvasDraft(target, input, principal.subjectId(), pages, branch, identity, digest, meta)))));
+        }));
+    }
+
+    private Mono<java.util.Optional<Draft>> editableBranch(ArticleCanvas.SaveDraft input, String subject) {
+        if (input.branch().draftId() == null) return Mono.just(java.util.Optional.empty());
+        return ownDraft(input.target(), input.branch().draftId(), subject).filter(draft -> "EDITING".equals(draft.draft().state()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).singleOptional();
+    }
+
+    private Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> applyCanvasDraft(Target target, ArticleCanvas.SaveDraft input, String subject,
+            List<String> pages, java.util.Optional<Draft> branch, CommandIdentity identity, String digest, CommandMeta meta) {
+        String operation = ids.nextId();
+        Instant now = PlatformTimes.businessNow(clock);
+        long expected = input.canvasDraftVersion();
+        var source = input.data();
+        Mono<ArticleCanvas.DraftReceipt> change;
+        if (input.canvasDraftId() == null) {
+            if (expected != 0) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+            Mono<DocumentInput> document;
+            if (branch.isPresent()) {
+                var draft = branch.orElseThrow();
+                if (draft.draft().draftRevision() != input.branch().revisionNo()) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+                document = Mono.just(draft.document());
+            } else {
+                document = revision(target, input.branch().revisionNo()).map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
+            }
+            change = document.flatMap(contents -> {
+                String path = ArticleCanvasDocument.positionPathDigest(contents, input.targetNode());
+                return written(scoped(target, """
+                                INSERT INTO arte_article_canvas_draft
+                                (id, tenant_id, workspace_id, article_id, subject_id, branch_id, editor_instance, target_node,
+                                 target_path_digest, base_revision, draft_version, canvas_type, title, source_data, source_digest, pages, cover_page, updated_at)
+                                VALUES (:id, :tenant, :space, :article, :subject, :branch, :editor, :position,
+                                        :path, :base, 1, :type, :title, :source, :digest, :pages, :cover, :now)
+                                """).bind("id", operation).bind("subject", subject).bind("branch", input.branch().key())
+                        .bind("editor", input.editorInstance()).bind("position", json.write(input.targetNode())).bind("path", path)
+                        .bind("base", input.branch().revisionNo()).bind("type", source.canvasType()).bind("title", source.title())
+                        .bind("source", source.source()).bind("digest", source.sourceDigest()).bind("pages", json.write(pages))
+                        .bind("cover", source.coverPage()).bind("now", now), meta)
+                        .thenReturn(new ArticleCanvas.DraftReceipt(operation, 1, source.sourceDigest(), now));
+            });
+        } else {
+            String id = input.canvasDraftId();
+            change = currentCanvasDraft(target, subject, input).flatMap(draft -> {
+                if (draft.version() != expected || draft.baseRevision() != input.branch().revisionNo() || !draft.editor().equals(input.editorInstance())
+                        || !draft.position().equals(input.targetNode()) || !draft.source().canvasType().equals(source.canvasType()))
+                    return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+                if (branch.isPresent() && !ArticleCanvasDocument.positionPathDigest(branch.orElseThrow().document(), input.targetNode()).equals(draft.path()))
+                    return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
+                if (draft.source().equals(source)) return Mono.just(new ArticleCanvas.DraftReceipt(id, expected, source.sourceDigest(), now));
+                long next = nextDraftRevision(expected);
+                return changeDraft(database.sql("""
+                                UPDATE arte_article_canvas_draft SET title = :title, source_data = :source, source_digest = :digest, pages = :pages,
+                                    cover_page = :cover, draft_version = draft_version + 1, updated_at = :now WHERE id = :id AND draft_version = :expected
+                                """).bind("id", id).bind("expected", expected).bind("title", source.title()).bind("source", source.source())
+                        .bind("digest", source.sourceDigest()).bind("pages", json.write(pages)).bind("cover", source.coverPage()).bind("now", now))
+                        .thenReturn(new ArticleCanvas.DraftReceipt(id, next, source.sourceDigest(), now));
+            });
+        }
+        return change.flatMap(value -> save(identity, digest, meta, operation, now, ArticleCanvas.DRAFT_RESULT, value, value.canvasDraftVersion()));
+    }
+
+    private Mono<CanvasDraft> currentCanvasDraft(Target target, String subject, ArticleCanvas.SaveDraft input) {
+        return scoped(target, """
+                        SELECT draft_version, base_revision, editor_instance, target_node, target_path_digest, canvas_type,
+                               title, source_data, source_digest, cover_page FROM arte_article_canvas_draft
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
+                          AND branch_id = :branch FOR UPDATE
+                        """).bind("id", input.canvasDraftId()).bind("subject", subject).bind("branch", input.branch().key())
+                .map((row, metadata) -> new CanvasDraft(row.get("draft_version", Long.class), row.get("base_revision", Long.class),
+                        row.get("editor_instance", String.class), json.read(row.get("target_node", String.class), ArticleCanvas.Position.class),
+                        row.get("target_path_digest", String.class), new ArticleCanvas.Source(row.get("canvas_type", String.class),
+                        row.get("title", String.class), row.get("source_data", String.class), row.get("source_digest", String.class), row.get("cover_page", Integer.class))))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
+    }
+
+    private static Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> replayCanvasDraft(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!ArticleCanvas.DRAFT_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ArticleCanvas.DraftReceipt value) || value.canvasDraftVersion() != receipt.resultVersion())
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        return replayed(stored, value);
+    }
+
+    /**
+     * 工作区和文章门控后锁定的画布草稿快照。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/19 20:49 ✾
+     */
+    private record CanvasDraft(long version, long baseRevision, String editor, ArticleCanvas.Position position,
+                               String path, ArticleCanvas.Source source) {
     }
 
     private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,
