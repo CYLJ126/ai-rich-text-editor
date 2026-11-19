@@ -13,12 +13,14 @@ import com.arte.ainew.pojo.execution.ExecutionPayload.Terminal;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -36,7 +38,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 用 R2DBC 原子提交模型终态、耐久事件、回执和会话占用变更。
+ * 用 R2DBC 原子提交模型与工具终态、耐久事件、回执和会话占用变更。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 22:23 ✾
@@ -44,22 +46,27 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcGenerationCompletionStore implements ExecutionCompletionStore {
+public final class R2dbcExecutionCompletionStore implements ExecutionCompletionStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final R2dbcBudgetSettlementService executions;
     private final R2dbcExecutionAttemptStore attempts;
     private final R2dbcExecutionOutboxStore outbox;
+    private final R2dbcExecutionResultStore results;
+    private final ObjectProvider<R2dbcToolOutcomeRegistration> reviews;
 
-    public R2dbcGenerationCompletionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                          R2dbcBudgetSettlementService executions, R2dbcExecutionAttemptStore attempts, R2dbcExecutionOutboxStore outbox) {
+    public R2dbcExecutionCompletionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                         R2dbcBudgetSettlementService executions, R2dbcExecutionAttemptStore attempts, R2dbcExecutionOutboxStore outbox,
+                                         R2dbcExecutionResultStore results, ObjectProvider<R2dbcToolOutcomeRegistration> reviews) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.executions = executions;
         this.attempts = attempts;
         this.outbox = outbox;
+        this.results = results;
+        this.reviews = reviews;
     }
 
     @Override
@@ -83,10 +90,13 @@ public final class R2dbcGenerationCompletionStore implements ExecutionCompletion
                     var dispatched = attempt.dispatch() != Attempt.Dispatch.NOT_STARTED;
                     require(terminal.state() != Invocation.State.SUCCEEDED || dispatched && attempt.state() == Attempt.State.RUNNING, INVALID_STATE);
                     require(terminal.state() != Invocation.State.UNKNOWN || dispatched, INVALID_STATE);
-                    return verifyResult(command, fact, attempt).then(Mono.defer(() -> {
+                    var owner = command.guard().invocation().owner();
+                    var tool = invocation.request().kind() == CapabilityDescriptor.Kind.TOOL
+                            ? results.requireToolResult(owner, invocation, attempt, terminal) : Mono.<Void>empty();
+                    return verifyResult(command, fact, attempt).then(tool).then(Mono.defer(() -> {
                         var completed = completed(invocation, terminal, attempt.attemptId(), now);
                         var finalAttempt = terminalAttempt(attempt, command, now);
-                        return executions.saveAttempt(finalAttempt).then(persist(command.guard().invocation().owner(), fact, completed, terminal, now))
+                        return executions.saveAttempt(finalAttempt).then(persist(owner, fact, completed, terminal, now, finalAttempt))
                                 .then(writeReceipt(fact, completed, operation, digest, command.evidenceRef()))
                                 .then(selectCandidate(completed, now)).thenReturn(StoreOutcome.applied(completed));
                     }));
@@ -100,11 +110,11 @@ public final class R2dbcGenerationCompletionStore implements ExecutionCompletion
         return complete(command.invocation(), fact -> replay(fact, operation, digest).switchIfEmpty(Mono.defer(() -> {
             var invocation = fact.invocation();
             require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
-            require(invocation.activeAttemptId() == null && invocation.state() != Invocation.State.WAITING_APPROVAL
-                    && invocation.state().canTransitionTo(command.terminal().state()), INVALID_STATE);
+            require(invocation.activeAttemptId() == null && invocation.state().canTransitionTo(command.terminal().state()), INVALID_STATE);
             return executions.databaseTime().flatMap(now -> {
                 var completed = completed(invocation, command.terminal(), null, now);
-                return persist(command.invocation().owner(), fact, completed, command.terminal(), now)
+                return closePendingApproval(command.invocation().owner(), invocation, completed.state(), now)
+                        .then(persist(command.invocation().owner(), fact, completed, command.terminal(), now, null))
                         .then(writeReceipt(fact, completed, operation, digest, null)).thenReturn(StoreOutcome.applied(completed));
             });
         })));
@@ -126,7 +136,7 @@ public final class R2dbcGenerationCompletionStore implements ExecutionCompletion
                                 RECONCILIATION_REQUIRED);
                         return executions.databaseTime().flatMap(now -> {
                             var completed = completed(invocation, terminal, attempt.attemptId(), now);
-                            return persist(target.owner(), fact, completed, terminal, now).thenReturn(StoreOutcome.applied(completed));
+                            return persist(target.owner(), fact, completed, terminal, now, null).thenReturn(StoreOutcome.applied(completed));
                         });
                     });
         });
@@ -134,9 +144,39 @@ public final class R2dbcGenerationCompletionStore implements ExecutionCompletion
 
     private Mono<StoreOutcome<Invocation>> complete(Version target, Function<ExecutionFact, Mono<StoreOutcome<Invocation>>> work) {
         return transactions.required(() -> executions.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
-                    require(fact.invocation().request().kind() == CapabilityDescriptor.Kind.GENERATION, INVALID_STATE);
+                    var kind = fact.invocation().request().kind();
+                    require(kind == CapabilityDescriptor.Kind.GENERATION || kind == CapabilityDescriptor.Kind.TOOL, INVALID_STATE);
                     return work.apply(fact);
                 })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Void> closePendingApproval(ExecutionOwner owner, Invocation invocation, Invocation.State terminal, Instant now) {
+        if (invocation.state() != Invocation.State.WAITING_APPROVAL) return Mono.empty();
+        String id = key(invocation.request().context().executionId());
+        String ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        return database.sql("""
+                SELECT owner_key, approval_key, state, version_no, expires_at, payload_digest, snapshot
+                FROM arte_ai_tool_approval WHERE invocation_key = :id FOR UPDATE
+                """).bind("id", id).map((row, metadata) -> {
+            var approval = executions.decode(row.get("snapshot", String.class), row.get("payload_digest", String.class), ToolApproval.class);
+            if (!id.equals(key(approval.invocationId())) || !owner.equals(approval.owner()) || !ownerKey.equals(row.get("owner_key", String.class))
+                    || !key(approval.approvalId()).equals(row.get("approval_key", String.class)) || !approval.state().name().equals(row.get("state", String.class))
+                    || approval.version() != row.get("version_no", Long.class) || approval.plan().expiresAt().toEpochMilli() != row.get("expires_at", Long.class)) {
+                throw new IllegalStateException("Approval snapshot projections mismatch");
+            }
+            return approval;
+        }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).flatMap(approval -> {
+            if (approval.state() != ToolApproval.State.PENDING) return Mono.empty();
+            var next = approval.decided(terminal == Invocation.State.TIMED_OUT ? ToolApproval.State.EXPIRED : ToolApproval.State.CANCELLED, null, now);
+            String snapshot = CanonicalJson.normalize(codec.encode(next));
+            return database.sql("""
+                            UPDATE arte_ai_tool_approval SET state = :state, version_no = :version, payload_digest = :digest, snapshot = :snapshot
+                            WHERE invocation_key = :id AND state = 'PENDING' AND version_no = :expected
+                            """).bind("state", next.state().name()).bind("version", next.version()).bind("digest", CanonicalJson.sha256(snapshot))
+                    .bind("snapshot", snapshot).bind("id", id).bind("expected", approval.version()).fetch().rowsUpdated()
+                    .doOnNext(rows -> require(rows == 1L, VERSION_CONFLICT))
+                    .then(database.sql("UPDATE arte_ai_tool_approval_audience SET pending = 0 WHERE invocation_key = :id AND pending = 1").bind("id", id).then());
+        });
     }
 
     private Mono<Void> verifyResult(Complete command, ExecutionFact fact, Attempt attempt) {
@@ -189,8 +229,10 @@ public final class R2dbcGenerationCompletionStore implements ExecutionCompletion
         return writeOne(evidence == null ? statement.bindNull("evidence", String.class) : statement.bind("evidence", evidence));
     }
 
-    private Mono<Void> persist(ExecutionOwner owner, ExecutionFact fact, Invocation completed, Terminal terminal, Instant now) {
+    private Mono<Void> persist(ExecutionOwner owner, ExecutionFact fact, Invocation completed, Terminal terminal, Instant now, Attempt attempt) {
+        var register = attempt == null ? Mono.<Void>empty() : R2dbcToolOutcomeRegistration.registerIfUnknownTool(reviews, completed, attempt);
         return executions.saveInvocation(completed, fact.nextFence()).then(outbox.updateQueue(fact.executionId(), true))
+                .then(register)
                 .then(executions.appendEvent(owner, fact, completed.activeAttemptId(), terminal, "terminal", Mono.just(now)))
                 .then(executions.releaseUnblockedConversation(completed));
     }

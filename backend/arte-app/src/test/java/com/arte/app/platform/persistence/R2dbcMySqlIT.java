@@ -93,7 +93,7 @@ import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl;
 import com.arte.app.platform.ai.R2dbcModelDispatchEligibility;
 import com.arte.app.platform.ai.R2dbcGenerationDispatchAuthorization;
-import com.arte.app.platform.ai.R2dbcGenerationCompletionStore;
+import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
@@ -1730,10 +1730,11 @@ class R2dbcMySqlIT {
         var props = newAiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
-        var completions = new R2dbcGenerationCompletionStore(db, transactions, codec, budget, attempts, outbox);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var results = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var reactiveResults = new R2dbcExecutionResultStore(db, transactions, codec, budget);
+        var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budget, attempts, outbox, reactiveResults,
+                new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var owner = new ExecutionOwner(RUN + "-complete-tenant", RUN + "-complete-space", RUN + "-complete-user");
         String execution = RUN + "-complete-" + path;
         String executionKey = CanonicalJson.key(execution);
@@ -2877,8 +2878,8 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aiStoredToolRecoveryChecksResultIdentityAndFencesExpiredAttempt(boolean uncertain) {
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void aiToolCompletionAndRecoveryCheckResultIdentityAndFencing(boolean uncertain, boolean ordinary) {
         var codec = new JacksonExecutionRecordCodec();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
@@ -2888,9 +2889,11 @@ class R2dbcMySqlIT {
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
         var reviewStorage = new R2dbcToolOutcomeRegistration(db, preparation, new ToolOutcomeQueryRegistry(List.of()));
         var reviews = new StaticListableBeanFactory(Map.of("reviewStorage", reviewStorage)).getBeanProvider(R2dbcToolOutcomeRegistration.class);
-        var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, reviews);
-        var noResult = new R2dbcExecutionRecoveryStore(db, transactions, budgets, outbox, codec, reviews);
         var resultStore = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
+        var service = new R2dbcToolRecovery(db, transactions, budgets, outbox, codec, resultStore, reviews);
+        var noResult = new R2dbcExecutionRecoveryStore(db, transactions, budgets, outbox, codec, reviews);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, properties);
+        var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox, resultStore, reviews);
         var owner = new ExecutionOwner(RUN + "-tool-recovery-tenant", RUN + "-tool-recovery-space", RUN + "-tool-recovery-subject");
         String executionId = RUN + "-stored-tool-execution";
         String attemptId = RUN + "-stored-tool-attempt";
@@ -2900,7 +2903,7 @@ class R2dbcMySqlIT {
         String resultId = CanonicalJson.key(ownerKey, executionId, attemptId, "tool-result");
         var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
                 .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
-        var created = now.minusSeconds(60);
+        var created = now.minusSeconds(ordinary ? 1 : 60);
         var local = new LocalTextTools(Clock.systemUTC());
         var toolDefinition = local.revision().tool();
         var policy = toolDefinition.defaultPolicy();
@@ -2921,7 +2924,7 @@ class R2dbcMySqlIT {
         var fixed = new ToolExecutionSnapshot(input, request, binding, policy, local.definitions().schemas(), created);
         var invocation = new Invocation(request, fixed.requestDigest(), null, null, null, Invocation.State.RUNNING, 1,
                 attemptId, null, null, created, created);
-        var attempt = new Attempt(attemptId, executionId, 1, RUN + "-previous-worker", 4, now.minusSeconds(1), 1,
+        var attempt = new Attempt(attemptId, executionId, 1, RUN + "-previous-worker", 4, ordinary ? now.plusSeconds(90) : now.minusSeconds(1), 1,
                 Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-request", null, Usage.unknown(), null, created, created);
         var error = uncertain ? new ExecutionError("TOOL_RESULT_UNKNOWN", ExecutionError.Phase.DISPATCH, false,
                 ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, RUN) : null;
@@ -2965,17 +2968,30 @@ class R2dbcMySqlIT {
                             """).bind("id", resultId).bind("owner", ownerKey).bind("invocation", invocationKey)
                             .bind("attempt", CanonicalJson.key(attemptId)).bind("operation", CanonicalJson.key("tool-result"))
                             .bind("partial", uncertain ? 1 : 0).bind("digest", ref.contentDigest()).bind("snapshot", result).then()).block(DEADLINE);
-            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, noResult.stopExpired(command.invocation()).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.LEASE_LOST, resultStore.put(owner, executionId, attemptId, "new-tool-result", saved).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.REPLAYED, resultStore.put(owner, executionId, attemptId, "tool-result", saved).block(DEADLINE).code());
             assertEquals(saved, resultStore.find(owner, executionId, ref).block(DEADLINE));
-            var stale = new OutboxMessage(claimId, executionId, owner, claim.kind(), 0, claim.workerId(), 3, claim.leaseExpiresAt());
-            assertEquals(StoreOutcome.Code.LEASE_LOST, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
-                    command.invocation(), stale, command.terminal())).block(DEADLINE).code());
             var invalid = new ResultRef(resultId, ref.resultType(), 1, "e".repeat(64), uncertain);
-            assertEquals(StoreOutcome.Code.INVALID_STATE, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
-                    command.invocation(), claim, new ExecutionPayload.Terminal(command.terminal().state(), invalid, error))).block(DEADLINE).code());
-            var rolledBack = assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.completeStoredToolResult(command)
+            var withoutProof = new ExecutionPayload.Terminal(command.terminal().state(), invalid, error);
+            Mono<StoreOutcome<Invocation>> completion;
+            if (ordinary) {
+                var guard = ExecutionCommands.Guard.from(owner, invocation, attempt);
+                var stale = new ExecutionCommands.Guard(guard.invocation(), attemptId, attempt.version(), attempt.workerId(), 3);
+                assertEquals(StoreOutcome.Code.LEASE_LOST, completions.commitCompletion(new ExecutionCommands.Complete(stale,
+                        "tool-completion", command.terminal(), Usage.unknown(), null)).block(DEADLINE).code());
+                assertEquals(StoreOutcome.Code.INVALID_STATE, completions.commitCompletion(new ExecutionCommands.Complete(guard,
+                        "tool-completion", withoutProof, Usage.unknown(), null)).block(DEADLINE).code());
+                completion = completions.commitCompletion(new ExecutionCommands.Complete(guard, "tool-completion", command.terminal(), Usage.unknown(), null));
+            } else {
+                assertEquals(StoreOutcome.Code.VERSION_CONFLICT, noResult.stopExpired(command.invocation()).block(DEADLINE).code());
+                assertEquals(StoreOutcome.Code.LEASE_LOST, resultStore.put(owner, executionId, attemptId, "new-tool-result", saved).block(DEADLINE).code());
+                var stale = new OutboxMessage(claimId, executionId, owner, claim.kind(), 0, claim.workerId(), 3, claim.leaseExpiresAt());
+                assertEquals(StoreOutcome.Code.LEASE_LOST, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
+                        command.invocation(), stale, command.terminal())).block(DEADLINE).code());
+                assertEquals(StoreOutcome.Code.INVALID_STATE, service.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(
+                        command.invocation(), claim, withoutProof)).block(DEADLINE).code());
+                completion = service.completeStoredToolResult(command);
+            }
+            var rolledBack = assertThrows(IllegalStateException.class, () -> transactions.required(() -> completion
                     .doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
                     .then(Mono.error(new IllegalStateException("rollback stored tool recovery")))).block(DEADLINE));
             assertEquals("rollback stored tool recovery", rolledBack.getMessage());
@@ -2984,15 +3000,15 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_check", "invocation_key", invocationKey));
             assertEquals(0, wakeups.get());
-            var outcome = service.completeStoredToolResult(command).block(DEADLINE);
+            var outcome = completion.block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, outcome.code());
             assertEquals(ref, outcome.value().result());
             assertEquals(outcome.value(), legacy.find(owner, executionId).block(DEADLINE));
             var recovered = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
-            assertEquals(5, recovered.fencingToken());
-            assertEquals(claim.workerId(), recovered.workerId());
+            assertEquals(ordinary ? 4L : 5L, recovered.fencingToken());
+            assertEquals(ordinary ? attempt.workerId() : claim.workerId(), recovered.workerId());
             assertEquals(uncertain ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.CONFIRMED, recovered.dispatch());
-            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.completeStoredToolResult(command).block(DEADLINE).code());
+            assertEquals(ordinary ? StoreOutcome.Code.REPLAYED : StoreOutcome.Code.VERSION_CONFLICT, completion.block(DEADLINE).code());
             assertEquals(1L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));

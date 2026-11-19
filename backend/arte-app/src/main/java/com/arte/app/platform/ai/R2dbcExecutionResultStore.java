@@ -3,10 +3,13 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
+import com.arte.ainew.pojo.execution.ExecutionPayload.Terminal;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.ResultRef;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolInvocation;
+import com.arte.ainew.pojo.tool.ToolResult;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
@@ -125,6 +128,29 @@ public final class R2dbcExecutionResultStore implements ExecutionResultStore {
             var reference = row.reference();
             return new StagedResult(reference, verified(row, reference));
         });
+    }
+
+    Mono<Void> requireToolResult(ExecutionOwner owner, Invocation invocation, Attempt attempt, Terminal terminal) {
+        var ref = terminal.result();
+        if (ref == null) return Mono.empty();
+        if (!"tool-result".equals(ref.resultType()) || ref.schemaVersion() != 1) return Mono.error(rejected(INVALID_STATE));
+        String invocationKey = key(invocation.request().context().executionId());
+        return findPayload(ref.resultId()).filter(row -> ownerKey(owner).equals(row.ownerKey())
+                        && invocationKey.equals(row.invocationKey()) && key(attempt.attemptId()).equals(row.attemptKey())
+                        && ref.equals(row.reference()))
+                .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                .map(row -> verified(row, ref)).doOnNext(result -> {
+                    require(result instanceof InvocationResult.Tool && invocation.request().input() instanceof ToolInvocation, INVALID_STATE);
+                    var value = ((InvocationResult.Tool) result).value();
+                    var input = (ToolInvocation) invocation.request().input();
+                    var outcome = switch (terminal.state()) {
+                        case SUCCEEDED -> ToolResult.Outcome.SUCCEEDED;
+                        case UNKNOWN -> ToolResult.Outcome.UNKNOWN;
+                        default -> ToolResult.Outcome.FAILED;
+                    };
+                    require(value.callId().equals(input.callId()) && Objects.equals(value.error(), terminal.error())
+                            && value.outcome() == outcome && ref.partial() == (outcome != ToolResult.Outcome.SUCCEEDED), INVALID_STATE);
+                }).then();
     }
 
     @Override

@@ -51,7 +51,6 @@ import static com.arte.ainew.application.support.ToolObservation.Stage.*;
 @Slf4j
 public final class ToolDispatcher {
 
-    private final ExecutionStore executions;
     private final ExecutionOutboxStore outbox;
     private final DispatchPreparationStore preparation;
     private final ToolAdmissionStore snapshots;
@@ -66,6 +65,9 @@ public final class ToolDispatcher {
     private com.arte.ainew.application.tool.billing.ToolBillingService billing;
     private ToolRecoveryStore recovery;
     private ExecutionRecoveryStore expiredExecutions;
+    private ExecutionLookupStore lookups;
+    private ExecutionAttemptStore attempts;
+    private ExecutionCompletionStore completions;
 
     public ToolDispatcher paid(com.arte.ainew.application.tool.billing.ToolBillingService service) {
         this.billing = service;
@@ -82,6 +84,13 @@ public final class ToolDispatcher {
         return this;
     }
 
+    public ToolDispatcher executionStores(ExecutionLookupStore lookups, ExecutionAttemptStore attempts, ExecutionCompletionStore completions) {
+        this.lookups = Objects.requireNonNull(lookups);
+        this.attempts = Objects.requireNonNull(attempts);
+        this.completions = Objects.requireNonNull(completions);
+        return this;
+    }
+
     private Mono<Void> settle(Invocation invocation) {
         return billing == null ? Mono.empty() : billing.settle(invocation);
     }
@@ -93,7 +102,7 @@ public final class ToolDispatcher {
                           ToolAdmissionStore snapshots, ToolBindingService bindings, ToolAdmissionAccess access,
                           ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
                           Scheduler scheduler, Clock clock, Duration attemptLease) {
-        this.executions = Objects.requireNonNull(executions);
+        executionStores(executions, executions, executions);
         this.expiredExecutions = executions;
         this.recovery = executions instanceof ToolRecoveryStore store ? store : null;
         this.outbox = Objects.requireNonNull(outbox);
@@ -152,7 +161,7 @@ public final class ToolDispatcher {
      * 不复核新调用资格或当前绑定启用状态，关闭工具／撤权也不能阻断系统保存已发生的事实。
      */
     private Mono<Void> recover(OutboxMessage message, Invocation invocation) {
-        return executions.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
+        return lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
                 .switchIfEmpty(Mono.error(new IllegalStateException("Tool attempt is missing")))
                 .flatMap(attempt -> {
                     if (attempt.leaseExpiresAt().isAfter(clock.instant()))
@@ -196,7 +205,7 @@ public final class ToolDispatcher {
     private Mono<Prepared> preflight(Invocation invocation, ExecutionRuntimeContext runtime) {
         return Mono.defer(() -> {
             require(clock.instant().isBefore(runtime.execution().deadline()), ResultCodeEnum.AI_DEADLINE_EXCEEDED);
-            return executions.cancellationRequested(ExecutionOwners.from(runtime.execution()), runtime.execution().executionId())
+            return lookups.cancellationRequested(ExecutionOwners.from(runtime.execution()), runtime.execution().executionId())
                     .switchIfEmpty(Mono.error(new IllegalStateException("Tool cancellation facts are missing")))
                     .flatMap(cancelled -> {
                         if (cancelled || runtime.cancellation().isCancelled())
@@ -267,7 +276,7 @@ public final class ToolDispatcher {
         var error = new ExecutionError(code, rejected instanceof AccessDeniedException ? ExecutionError.Phase.AUTHORIZATION
                 : ExecutionError.Phase.ADMISSION, false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN,
                 invocation.request().context().traceId());
-        return ToolObservation.mono(TERMINAL_COMMIT, invocation.request().context(), () -> committed(executions.commitCompletion(new ExecutionCommands.CompleteBeforeAttempt(version(invocation), "tool-preflight",
+        return ToolObservation.mono(TERMINAL_COMMIT, invocation.request().context(), () -> committed(completions.commitCompletion(new ExecutionCommands.CompleteBeforeAttempt(version(invocation), "tool-preflight",
                 new ExecutionPayload.Terminal(state, null, error))))).then();
     }
 
@@ -321,15 +330,15 @@ public final class ToolDispatcher {
                         return Mono.just(unknown("TOOL_OUTPUT_INVALID"));
                     }).flatMap(this::finish);
             // 准备后再读一次耐久停止意图；数据库故障不能被网关异常转换为已完成并 ACK。
-            var work = executions.cancellationRequested(message.owner(), message.invocationId())
+            var work = lookups.cancellationRequested(message.owner(), message.invocationId())
                     .switchIfEmpty(Mono.error(new IllegalStateException("Tool cancellation facts are missing")))
                     .flatMap(requested -> requested ? finish(notInvoked("TOOL_CANCELLED")) : invoke);
             // 慢数据库下合并定时提醒，保持查询串行；interval 缺少需求会溢出并取消主执行链。
             var heartbeat = Flux.interval(attemptLease.dividedBy(3)).onBackpressureLatest().concatMap(ignored -> completed.get() ? Mono.empty()
                     : load(message).flatMap(invocation -> invocation.state().terminal() ? Mono.empty()
-                    : guarded(guard -> executions.renewLease(guard, attemptLease), 3).then()), 1).then();
+                    : guarded(guard -> attempts.renewLease(guard, attemptLease), 3).then()), 1).then();
             var cancellations = Flux.interval(Duration.ofMillis(200)).onBackpressureLatest().concatMap(ignored -> completed.get() ? Mono.empty()
-                    : executions.cancellationRequested(message.owner(), message.invocationId())
+                    : lookups.cancellationRequested(message.owner(), message.invocationId())
                     .switchIfEmpty(Mono.error(new IllegalStateException("Tool cancellation facts are missing")))
                     .doOnNext(requested -> {
                         if (requested) prepared.runtime().cancellation().cancel("USER_CANCELLED");
@@ -384,7 +393,7 @@ public final class ToolDispatcher {
                     .map(Optional::of);
             return saved.flatMap(reference -> {
                 var state = terminalState(result);
-                return ToolObservation.mono(TERMINAL_COMMIT, prepared.runtime().execution(), () -> guarded(guard -> executions.commitCompletion(new ExecutionCommands.Complete(guard,
+                return ToolObservation.mono(TERMINAL_COMMIT, prepared.runtime().execution(), () -> guarded(guard -> completions.commitCompletion(new ExecutionCommands.Complete(guard,
                                 CanonicalJson.key(claimed.attemptId(), "tool-completion"), new ExecutionPayload.Terminal(state, reference.orElse(null), result.error()),
                                 Usage.unknown(), null)), 3))
                         .flatMap(value -> settle(value).thenReturn(value))
@@ -400,7 +409,7 @@ public final class ToolDispatcher {
          * 每次写入读取最新 Guard；只重试版本竞争，绝不重新订阅业务网关。
          */
         private <T> Mono<T> guarded(Function<ExecutionCommands.Guard, Mono<StoreOutcome<T>>> operation, int remaining) {
-            return load(message).flatMap(invocation -> executions.findAttempt(message.owner(), message.invocationId(), claimed.attemptId())
+            return load(message).flatMap(invocation -> lookups.findAttempt(message.owner(), message.invocationId(), claimed.attemptId())
                     .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND))).flatMap(current -> {
                         require(current.workerId().equals(claimed.workerId()) && current.fencingToken() == claimed.fencingToken(), ResultCodeEnum.AI_LEASE_LOST);
                         return operation.apply(ExecutionCommands.Guard.from(message.owner(), invocation, current))
@@ -411,7 +420,7 @@ public final class ToolDispatcher {
     }
 
     private Mono<Invocation> load(OutboxMessage message) {
-        return executions.find(message.owner(), message.invocationId()).switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
+        return lookups.find(message.owner(), message.invocationId()).switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
     }
 
     private static ExecutionCommands.Version version(Invocation invocation) {
