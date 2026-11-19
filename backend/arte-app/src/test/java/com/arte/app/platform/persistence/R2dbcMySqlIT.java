@@ -2189,6 +2189,8 @@ class R2dbcMySqlIT {
         var wakeup = new LocalDispatchNotifier();
         var store = new R2dbcToolApprovalDecisionStore(db, transactions, codec, budgets, approvals,
                 new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props), bindings, outbox, completion, wakeup);
+        var admission = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec),
+                bindings, approvals, budgets, outbox, wakeup, scheduler, Clock.systemUTC());
         var owner = binding.owner();
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var tool = binding.tool().tool();
@@ -2207,7 +2209,25 @@ class R2dbcMySqlIT {
         var notifications = new AtomicInteger();
         var listener = wakeup.commits().subscribe(ignored -> notifications.incrementAndGet());
         try {
-            assertEquals(StoreOutcome.Code.APPLIED, legacyAdmission.awaitApproval(snapshot, pending, ignored -> {}).block(DEADLINE).code());
+            assertEquals("rollback waiting admission", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    admission.awaitApproval(snapshot, pending, ignored -> transactions.requireWritable())
+                            .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
+                            .then(approvals.inbox(owner, null, 5)).doOnNext(inbox -> assertEquals(List.of(approval), inbox.records()))
+                            .then(Mono.error(new IllegalStateException("rollback waiting admission")))).block(DEADLINE)).getMessage());
+            assertNull(approvals.find(owner, execution).block(DEADLINE));
+            var accepted = admission.awaitApproval(snapshot, pending, ignored -> transactions.requireWritable()).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, accepted.code());
+            assertEquals(Invocation.State.WAITING_APPROVAL, accepted.value().invocation().state());
+            assertEquals(accepted.value(), legacyAdmission.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.REPLAYED,
+                    admission.awaitApproval(snapshot, pending, ignored -> transactions.requireWritable()).block(DEADLINE).code());
+            var differentWindow = new ToolApproval.Plan(pending.mode(), pending.approverSubjectIds(), pending.expiresAt().minusSeconds(1), pending.executionMargin());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
+                    admission.awaitApproval(snapshot, differentWindow, ignored -> transactions.requireWritable()).block(DEADLINE).code());
+            assertThrows(AccessDeniedException.class, () -> admission.awaitApproval(snapshot, pending,
+                    ignored -> Mono.error(new AccessDeniedException("approval plan authorization revoked"))).block(DEADLINE));
+            assertEquals(List.of("EVENT", "EVENT"), db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id ORDER BY sequence_no")
+                    .bind("id", id).mapValue(String.class).all().collectList().block(DEADLINE));
             for (var decision : ToolApprovalCommand.Decision.values()) {
                 var command = new ToolApprovalCommand(owner, execution, approval.approvalId(), 0, approval.subjectDigest(), decision, execution);
                 boolean approved = decision == ToolApprovalCommand.Decision.APPROVE;
@@ -2266,7 +2286,8 @@ class R2dbcMySqlIT {
         var subscriptions = new AtomicInteger();
         var observer = dispatch.commits().subscribe(ignored -> subscriptions.incrementAndGet());
         var store = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec), bindings,
-                budgets, new R2dbcExecutionOutboxStore(db, transactions, budgets, properties), dispatch, Schedulers.boundedElastic(), Clock.systemUTC());
+                new R2dbcToolApprovalReadStore(db, codec), budgets, new R2dbcExecutionOutboxStore(db, transactions, budgets, properties),
+                dispatch, Schedulers.boundedElastic(), Clock.systemUTC());
         var owner = binding.owner();
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         String execution = RUN + "-native-tool-admission";

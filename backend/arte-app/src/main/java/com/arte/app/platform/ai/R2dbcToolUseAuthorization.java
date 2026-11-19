@@ -2,6 +2,9 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionAuthorization;
+import com.arte.ainew.pojo.tool.ToolApproval;
+import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -20,10 +23,13 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
@@ -59,11 +65,7 @@ public final class R2dbcToolUseAuthorization {
     }
 
     Mono<Set<String>> authorize(ExecutionContext context, DefinitionRef tool, Set<String> required) {
-        return Mono.defer(() -> {
-            var remaining = java.time.Duration.between(clock.instant(), context.deadline());
-            if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());
-            return transactions.required(() -> require(context, tool, required)).timeout(remaining);
-        });
+        return beforeDeadline(context, () -> require(context, tool, required));
     }
 
     Mono<Set<String>> require(ExecutionContext context, DefinitionRef tool, Set<String> required) {
@@ -109,10 +111,38 @@ public final class R2dbcToolUseAuthorization {
     }
 
     Mono<Void> checkApproval(ExecutionContext context, boolean requester, boolean deciding, Set<String> required) {
+        return beforeDeadline(context, () -> requireApproval(context, requester, deciding, required));
+    }
+
+    Mono<Void> checkApprovalPlan(ExecutionContext context, ToolExecutionSnapshot snapshot, ToolApproval.Plan plan) {
+        return beforeDeadline(context, () -> requireApprovalPlan(context, snapshot, plan));
+    }
+
+    Mono<Void> requireApprovalPlan(ExecutionContext context, ToolExecutionSnapshot snapshot, ToolApproval.Plan plan) {
+        var subjects = new TreeSet<>(plan.approverSubjectIds());
+        var requester = context.authorization().principal();
+        subjects.add(requester.subjectId());
+        var tool = snapshot.binding().tool().tool();
+        return transactions.requireWritable().then(Flux.fromIterable(subjects)
+                .concatMap(identities::requireCurrentExecutionActor).collectList())
+                .flatMap(locked -> require(context, tool.definition(), tool.risk().requiredScopes())
+                        .thenMany(Flux.fromIterable(locked)).filter(actor -> !requester.subjectId().equals(actor.actor().principal().subjectId()))
+                        .concatMap(actor -> {
+                            var owner = snapshot.binding().owner();
+                            var authorization = new ExecutionAuthorization(ExecutionPrincipal.from(actor.actor().principal(), actor.accountName()),
+                                    owner.tenantId(), owner.workspaceId(), Set.of(AdmissionAuthorization.READ), "tool-approval-policy");
+                            var reviewer = new ExecutionContext(context.executionId(), context.traceId(), authorization, context.deadline(),
+                                    null, null, context.releaseRef(), context.idempotencyKey());
+                            return requireApproval(reviewer, false, false, Set.of(AdmissionAuthorization.READ));
+                        }).then())
+                .onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
+    }
+
+    private <T> Mono<T> beforeDeadline(ExecutionContext context, Supplier<Mono<T>> work) {
         return Mono.defer(() -> {
             var remaining = java.time.Duration.between(clock.instant(), context.deadline());
             if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());
-            return transactions.required(() -> requireApproval(context, requester, deciding, required)).timeout(remaining);
+            return transactions.required(work).timeout(remaining);
         });
     }
 

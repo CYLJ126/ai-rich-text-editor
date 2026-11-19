@@ -151,6 +151,10 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
         return new DispatchPlan(workClass, provider);
     }
 
+    Mono<Void> requireToolSchedulingEnabled() {
+        return scheduling.enabled() ? Mono.empty() : Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
+    }
+
     Mono<Void> reserveToolQueue(Invocation invocation, DispatchPlan plan) {
         if (!scheduling.enabled() || scheduling.toolManifest() == null) return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
         if (plan == null || plan.workClass() != WorkClass.TOOL_SHORT && plan.workClass() != WorkClass.TOOL_LONG)

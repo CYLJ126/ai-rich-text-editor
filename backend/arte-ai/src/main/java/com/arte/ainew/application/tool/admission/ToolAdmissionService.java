@@ -335,11 +335,18 @@ public final class ToolAdmissionService {
                     ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
         };
         return ToolObservation.mono(ADMISSION_COMMIT, snapshot.request().context(), () -> {
-                    if (reactiveStore != null && permit.approval().plan() == null && permit.permit().supportsReactiveTransaction()
+                    var prepared = permit.approval();
+                    if (reactiveStore != null && permit.permit().supportsReactiveTransaction()
+                            && (prepared.plan() == null || prepared.permit().supportsReactiveTransaction())
                             && snapshot.request().context().parentExecutionId() == null && snapshot.binding().tool().tool().price() == null) {
-                        return reactiveStore.accept(snapshot, actual -> permit.permit().requireInReactiveTransaction(actual)
-                                .then(Mono.fromRunnable(() -> require(expectedPlanDigest == null
-                                        || expectedPlanDigest.equals(ToolApprovalPolicy.previewDigest(actual, null)), ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT))));
+                        java.util.function.Function<ToolExecutionSnapshot, Mono<Void>> current = actual ->
+                                (prepared.plan() == null ? Mono.<Void>empty() : prepared.permit().requireInReactiveTransaction(actual, prepared.plan()))
+                                        .then(Mono.defer(() -> permit.permit().requireInReactiveTransaction(actual)))
+                                        .then(Mono.fromRunnable(() -> require(expectedPlanDigest == null
+                                                || expectedPlanDigest.equals(ToolApprovalPolicy.previewDigest(actual, prepared.plan())),
+                                                ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT)));
+                        return prepared.plan() == null ? reactiveStore.accept(snapshot, current)
+                                : reactiveStore.awaitApproval(snapshot, prepared.plan(), current);
                     }
                     return permit.approval().plan() == null ? store.accept(snapshot, authorization)
                             : store.awaitApproval(snapshot, permit.approval().plan(), authorization);

@@ -1499,6 +1499,9 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 - 工具审批决定及审批详情的宿主资格复核切换到 R2DBC。按调用、审批及当前资格的既有顺序锁读，批准原子落库状态、待办、事件和分类派发，
   拒绝复用无 Attempt 的终态事务。5 项 `arte_verify` 用例覆盖 JDBC 待审批记录的批准、拒绝和回滚，拒绝并发同键重放、权限撤销及审批到期处理。
   60 项审批、宿主权限和装配回归通过。真实工具外发及过期与批准的压力竞态随 R4 组合验收复验。
+- 免费工具的待审批受理通过 R2DBC 原子保存待审批调用、固定方案、审批人与待办、受理和待审批事件。审批期间不占用分类队列。
+  宿主按稳定主体顺序锁定请求人与审批人，再复核当前空间权限。5 项 `arte_verify` 用例覆盖本人确认待办、JDBC 读取新回执、窗口冲突、重放撤权、
+  回滚及后续批准和拒绝，90 项审批、工具执行、宿主权限和装配回归通过。独立审批从 HTTP 受理至真实工具完成的组合场景仍待验收。
 
 #### R4 门禁复验
 
@@ -1517,7 +1520,7 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
 
 - 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作，
   以及工具 Run 的受理、子调用和控制仍使用 JDBC 或 MyBatis。文章 AI 动作受理须在同一事务复核文章权限、草稿版本与画布工作租约。
-- 带审批、付费及 Run 子调用的工具受理仍依赖 JDBC。核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
+- 付费及 Run 子调用的工具受理仍依赖 JDBC。核对工作项领取、证据提交与人工处置仍使用 `MybatisToolOutcomeStore`。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
 - `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
   目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。

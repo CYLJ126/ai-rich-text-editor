@@ -126,17 +126,25 @@ public final class R2dbcRbacIdentityService {
     }
 
     private Mono<Principal> lockRelated(String subject) {
-        return lockRelated(subject, null);
+        return lockBoundAccount(subject, null, (binding, account) -> RbacIdentityProvider.principal(binding.identity(), account));
     }
 
     public Mono<Principal> requireCurrentExecutionPrincipal(ExecutionPrincipal expected) {
         return transactions.requireWritable().then(Mono.defer(() -> expected.kind() == ExecutionPrincipal.Kind.USER
-                        ? lockRelated(expected.subjectId(), expected.subjectName()) : Mono.empty()))
+                        ? lockBoundAccount(expected.subjectId(), expected.subjectName(), (binding, account) ->
+                                RbacIdentityProvider.principal(binding.identity(), account)) : Mono.empty()))
                 .filter(principal -> expected.sameIdentityAs(principal) && principal.status() == PrincipalStatusEnum.ACTIVE)
                 .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution principal is no longer active")));
     }
 
-    private Mono<Principal> lockRelated(String subject, String accountName) {
+    /** 以稳定主体锁定已绑定的启用账户，返回锁内读取的名称供当前审批资格校验。 */
+    public Mono<CurrentActor> requireCurrentExecutionActor(String subject) {
+        return transactions.requireWritable().then(lockBoundAccount(subject, null, (binding, account) -> actor(binding.identity(), account)))
+                .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution actor is no longer active")));
+    }
+
+    private <T> Mono<T> lockBoundAccount(String subject, String accountName,
+                                         java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
         return database.sql("""
                         SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
                         """).bind("subject", subject).bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
@@ -147,7 +155,7 @@ public final class R2dbcRbacIdentityService {
                     if (!subject.equals(binding.identity().subjectId())) {
                         throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
                     }
-                    return RbacIdentityProvider.principal(binding.identity(), account);
+                    return map.apply(binding, account);
                 }));
     }
 

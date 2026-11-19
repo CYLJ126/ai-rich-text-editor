@@ -22,6 +22,14 @@ public interface ToolApprovalAccess {
 
     interface PlanPermit {
         void requireInCurrentTransaction(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan);
+
+        default boolean supportsReactiveTransaction() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan) {
+            return Mono.error(new UnsupportedOperationException("Reactive approval plan authorization unavailable"));
+        }
     }
 
     interface Permit {

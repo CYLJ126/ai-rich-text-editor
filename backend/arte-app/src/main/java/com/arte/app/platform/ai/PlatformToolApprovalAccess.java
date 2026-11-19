@@ -72,6 +72,25 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
     @Override
     public Mono<PlanPermit> authorizePlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext requester) {
+        if (reactive != null) return Mono.defer(() -> {
+            validatePlan(snapshot, plan, requester);
+            return reactive.checkApprovalPlan(requester, snapshot, plan).thenReturn(new PlanPermit() {
+                public void requireInCurrentTransaction(ToolExecutionSnapshot actual, ToolApproval.Plan fixed) {
+                    checkPlan(actual, fixed, requester);
+                }
+
+                public boolean supportsReactiveTransaction() {
+                    return true;
+                }
+
+                public Mono<Void> requireInReactiveTransaction(ToolExecutionSnapshot actual, ToolApproval.Plan fixed) {
+                    return Mono.defer(() -> {
+                        validatePlan(actual, fixed, requester);
+                        return reactive.requireApprovalPlan(requester, actual, fixed);
+                    });
+                }
+            });
+        });
         return io(requester, () -> {
             checkPlan(snapshot, plan, requester);
             return (actual, fixed) -> checkPlan(actual, fixed, requester);
@@ -80,11 +99,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
     private void checkPlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext current) {
         transactions.requireWritable();
-        if (!properties.enabled() || !ExecutionOwners.from(current).equals(snapshot.binding().owner())) throw denied();
-        plan.requireMatches(snapshot);
-        tools.requireFree(snapshot.input(), snapshot.binding());
-        if (plan.mode() == ToolExecutionPolicy.ApprovalMode.INDEPENDENT_APPROVAL && !configured(snapshot).containsAll(plan.approverSubjectIds()))
-            throw denied();
+        validatePlan(snapshot, plan, current);
         // 必须先按全局顺序锁全部主体，之后才进入任何租户／空间门控；不能在 requester 已持父锁后追加审批人主体锁。
         var subjects = new TreeSet<>(plan.approverSubjectIds());
         subjects.add(snapshot.binding().owner().subjectId());
@@ -100,6 +115,14 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
                     current.deadline(), null, null, current.releaseRef(), current.idempotencyKey());
             platform.requireApprovalReadInCurrentTransaction(actor, true);
         }
+    }
+
+    private void validatePlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext current) {
+        if (!properties.enabled() || !ExecutionOwners.from(current).equals(snapshot.binding().owner())) throw denied();
+        plan.requireMatches(snapshot);
+        tools.requireFree(snapshot.input(), snapshot.binding());
+        if (plan.mode() == ToolExecutionPolicy.ApprovalMode.INDEPENDENT_APPROVAL && !configured(snapshot).containsAll(plan.approverSubjectIds()))
+            throw denied();
     }
 
     @Override

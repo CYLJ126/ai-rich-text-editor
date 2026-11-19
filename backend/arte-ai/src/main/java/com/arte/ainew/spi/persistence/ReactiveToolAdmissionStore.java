@@ -1,6 +1,7 @@
 package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
@@ -18,4 +19,7 @@ public interface ReactiveToolAdmissionStore {
 
     Mono<StoreOutcome<ToolAdmissionStore.Accepted>> accept(ToolExecutionSnapshot snapshot,
                                                           Function<ToolExecutionSnapshot, Mono<Void>> authorization);
+
+    Mono<StoreOutcome<ToolAdmissionStore.Accepted>> awaitApproval(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan,
+                                                                 Function<ToolExecutionSnapshot, Mono<Void>> authorization);
 }
