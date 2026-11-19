@@ -19,7 +19,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:40 ✾
  **/
-public interface ExecutionStore {
+public interface ExecutionStore extends ExecutionRecoveryStore {
     /**
      * 原子提交幂等记录、Invocation、可选 Turn／会话 CAS、首事件和派发 Outbox；成功才可返回 Accepted。
      */
@@ -82,12 +82,6 @@ public interface ExecutionStore {
      * 续租也作版本比较；失败后停止发送、追加和提交，不能认为仍拥有执行权。
      */
     Mono<StoreOutcome<Attempt>> renewLease(ExecutionCommands.Guard guard, Duration lease);
-
-    /**
-     * 原子停止数据库时钟下已失效的活跃 Attempt；未发送收敛为 INTERRUPTED，可能发送收敛为 UNKNOWN。
-     * 推进版本／fencing 并提交终态及事件，不接管或重发；费用由预算端口独立处理。
-     */
-    Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target);
 
     Mono<StoreOutcome<Attempt>> markDispatch(ExecutionCommands.Dispatch command);
 

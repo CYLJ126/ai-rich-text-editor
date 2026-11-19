@@ -18,6 +18,7 @@ import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
+import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ToolRecoveryStore;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -155,11 +156,12 @@ public class NewAiToolExecutionConfiguration {
      */
     @Bean("newAiToolDispatcher")
     ToolDispatcher toolDispatcher(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox,
-                                  DispatchPreparationStore preparation, ToolRecoveryStore recovery, MybatisToolAdmissionStore snapshots,
+                                  DispatchPreparationStore preparation, ToolRecoveryStore recovery, ExecutionRecoveryStore expired,
+                                  MybatisToolAdmissionStore snapshots,
                                   ToolBindingService bindings, ToolAdmissionAccess access, ToolGateway gateway,
                                   MybatisPayloadPersistence results, ExecutionRecordCodec codec, NewAiExecutionProperties properties,
                                   @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
         return new ToolDispatcher(executions, outbox, preparation, snapshots, bindings, access, gateway, results, codec, scheduler, clock,
-                properties.attemptLease()).recovery(recovery).paid(billing.getIfAvailable());
+                properties.attemptLease()).recovery(recovery).expiredExecutions(expired).paid(billing.getIfAvailable());
     }
 }

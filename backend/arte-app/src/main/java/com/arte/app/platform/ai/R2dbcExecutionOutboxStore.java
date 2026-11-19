@@ -225,21 +225,15 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 invocation.replacesInvocationId(), Invocation.State.TIMED_OUT, Math.incrementExact(invocation.version()),
                 invocation.activeAttemptId(), null, error, invocation.acceptedAt(), now);
         long nextFence = attempt == null ? fact.nextFence() : Math.incrementExact(fact.nextFence());
-        String invocationKey = key(fact.executionId());
         Mono<Void> updateAttempt = attempt == null ? Mono.empty() : executions.saveAttempt(new Attempt(attempt.attemptId(), attempt.invocationId(),
                 attempt.attemptNumber(), attempt.workerId(), nextFence, attempt.leaseExpiresAt(), Math.incrementExact(attempt.version()),
                 Attempt.State.TIMED_OUT, attempt.dispatch(), attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(),
                 error, attempt.createdAt(), now));
-        Mono<Void> releaseConversation = invocation.conversation() == null || invocation.request().context().parentExecutionId() != null
-                ? Mono.empty() : database.sql("""
-                        UPDATE arte_ai_conversation SET active_invocation = NULL WHERE id_key = :id
-                          AND active_invocation = :invocation AND active_kind = 'INVOCATION'
-                        """).bind("id", key(invocation.conversation().conversationId())).bind("invocation", invocationKey).then();
         return updateAttempt.then(executions.saveInvocation(completed, nextFence))
                 .then(updateQueue(fact.executionId(), true))
                 .then(executions.appendEvent(owner, fact, invocation.activeAttemptId(),
                         new ExecutionPayload.Terminal(Invocation.State.TIMED_OUT, null, error), "terminal", Mono.just(now)))
-                .then(releaseConversation);
+                .then(executions.releaseConversationOccupancy(completed));
     }
 
     private static boolean safelyRejected(Attempt attempt) {

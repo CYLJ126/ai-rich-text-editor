@@ -282,15 +282,10 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
                     attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), error, attempt.createdAt(), now);
             var afterBudget = new R2dbcBudgetSettlementService.ExecutionFact(resolved, Math.incrementExact(fact.nextSequence()),
                     fact.writtenBytes(), fact.nextAttempt(), fence);
-            Mono<Void> release = invocation.conversation() == null || invocation.request().context().parentExecutionId() != null
-                    ? Mono.empty() : database.sql("""
-                            UPDATE arte_ai_conversation SET active_invocation = NULL WHERE id_key = :id
-                              AND active_invocation = :execution AND active_kind = 'INVOCATION'
-                            """).bind("id", key(invocation.conversation().conversationId())).bind("execution", invocationKey).then();
             return budgets.saveAttempt(stoppedAttempt).then(budgets.saveInvocation(resolved, fence))
                     .then(budgets.appendEvent(command.owner(), afterBudget, attempt.attemptId(),
                             new ExecutionPayload.Terminal(state, invocation.result(), error), "terminal", Mono.just(now)))
-                    .then(release).thenReturn(resolved);
+                    .then(budgets.releaseConversationOccupancy(resolved)).thenReturn(resolved);
         }));
     }
 

@@ -66,6 +66,7 @@ public final class GenerationDispatcher {
     private final AiAdmissionAuthorizationGuard admissionGuard;
     private final AiExecutionPolicyProvider policies;
     private final ExecutionStore executionStore;
+    private ExecutionRecoveryStore expiredExecutions;
     private final ExecutionEventStore executionEventStore;
     private final ExecutionOutboxStore executionOutboxStore;
     private final ContextSnapshotStore contextSnapshotStore;
@@ -86,6 +87,11 @@ public final class GenerationDispatcher {
         return this;
     }
 
+    public GenerationDispatcher expiredExecutions(ExecutionRecoveryStore store) {
+        this.expiredExecutions = Objects.requireNonNull(store);
+        return this;
+    }
+
     /**
      * 生产装配显式提供控制面端口，不创建或探测固定配置兼容门面。
      */
@@ -103,6 +109,7 @@ public final class GenerationDispatcher {
         this.admissionGuard = Objects.requireNonNull(guard);
         this.policies = Objects.requireNonNull(policies);
         this.executionStore = executionStore;
+        this.expiredExecutions = executionStore;
         this.executionEventStore = executionEventStore;
         this.executionOutboxStore = executionOutboxStore;
         this.contextSnapshotStore = contextSnapshotStore;
@@ -172,12 +179,12 @@ public final class GenerationDispatcher {
                                                     return settle(outcome.value()).then(deferred(outcome.value(),
                                                             newAiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())));
                                                 if (outcome.code() == StoreOutcome.Code.INVALID_STATE || outcome.code() == StoreOutcome.Code.RECONCILIATION_REQUIRED)
-                                                    return executionStore.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
+                                                    return expiredExecutions.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
                                                 return applied(outcome).then();
                                             });
                                         }
                                         // 可能已发送的过期执行收敛 UNKNOWN，绝不重新请求模型。
-                                        return executionStore.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
+                                        return expiredExecutions.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
                                     });
                         }
                         return start(invocation, message, runtime, timing);

@@ -65,6 +65,7 @@ public final class ToolDispatcher {
     private final Duration attemptLease;
     private com.arte.ainew.application.tool.billing.ToolBillingService billing;
     private ToolRecoveryStore recovery;
+    private ExecutionRecoveryStore expiredExecutions;
 
     public ToolDispatcher paid(com.arte.ainew.application.tool.billing.ToolBillingService service) {
         this.billing = service;
@@ -73,6 +74,11 @@ public final class ToolDispatcher {
 
     public ToolDispatcher recovery(ToolRecoveryStore store) {
         this.recovery = Objects.requireNonNull(store);
+        return this;
+    }
+
+    public ToolDispatcher expiredExecutions(ExecutionRecoveryStore store) {
+        this.expiredExecutions = Objects.requireNonNull(store);
         return this;
     }
 
@@ -88,6 +94,7 @@ public final class ToolDispatcher {
                           ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
                           Scheduler scheduler, Clock clock, Duration attemptLease) {
         this.executions = Objects.requireNonNull(executions);
+        this.expiredExecutions = executions;
         this.recovery = executions instanceof ToolRecoveryStore store ? store : null;
         this.outbox = Objects.requireNonNull(outbox);
         this.preparation = Objects.requireNonNull(preparation);
@@ -173,7 +180,7 @@ public final class ToolDispatcher {
                                         return committed(recovery.completeStoredToolResult(new ToolRecoveryStore.CompleteStored(version(invocation), message,
                                                 new ExecutionPayload.Terminal(terminalState(result), saved.reference(), result.error())))).flatMap(recovered -> settle(recovered).thenReturn(recovered));
                                     }))
-                            .switchIfEmpty(Mono.defer(() -> committed(executions.stopExpired(version(invocation))).flatMap(stopped -> settle(stopped).thenReturn(stopped)))).then();
+                            .switchIfEmpty(Mono.defer(() -> committed(expiredExecutions.stopExpired(version(invocation))).flatMap(stopped -> settle(stopped).thenReturn(stopped)))).then();
                 });
     }
 
