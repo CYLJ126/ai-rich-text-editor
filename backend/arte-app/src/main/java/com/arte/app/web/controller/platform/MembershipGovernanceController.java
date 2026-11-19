@@ -310,7 +310,7 @@ public class MembershipGovernanceController {
         TenantCommands.RevokeTenantInvitation command = new TenantCommands.RevokeTenantInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.expectedTenantVersion(), request.invitationId(),
                 request.expectedInvitationVersion());
-        return call(auth, locale, actor -> service.revokeTenantInvitation(actor, command));
+        return workspaceWrites.revokeTenantInvitation(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/revokeWorkspaceInvitation")
@@ -319,7 +319,7 @@ public class MembershipGovernanceController {
         WorkspaceCommands.RevokeInvitation command = new WorkspaceCommands.RevokeInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.invitationId(), request.expectedInvitationVersion(),
                 request.expectedWorkspaceVersion());
-        return call(auth, locale, actor -> service.revokeInvitation(actor, command));
+        return workspaceWrites.revokeInvitation(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/acceptTenantInvitation")

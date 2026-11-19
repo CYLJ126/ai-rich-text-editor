@@ -88,6 +88,7 @@ import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -1384,6 +1385,92 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void invitationRevocationRechecksCurrentManagersAndRollsBackWithCaller() {
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var json = new PlatformJson();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
+                DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var targetAuth = authenticationFor(TARGET);
+        String target = transactions.required(() -> identity.requireCurrentActor(targetAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-revoke-tenant", RUN + "-revoke-space");
+        String tenantId = RUN + "-tenant-revoke";
+        String spaceId = RUN + "-space-revoke";
+        String expiredId = RUN + "-expired-revoke";
+        var tenantMeta = new CommandMeta(RUN + "-revoke-tenant", RUN);
+        var spaceMeta = new CommandMeta(RUN + "-revoke-space", RUN);
+        var tenant = new TenantCommands.RevokeTenantInvitation(tenantMeta, scope.tenantId(), 0, tenantId, 0);
+        var workspace = new RevokeInvitation(spaceMeta, scope, spaceId, 0, 1);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role,
+                                state, expires_at, version) VALUES (:tenantInvite, :tenant, NULL, :target, :actor, 2, 0, '2030-01-01', 0),
+                                (:workspaceInvite, :tenant, :workspace, :target, :actor, 3, 0, '2030-01-01', 0),
+                                (:expiredInvite, :tenant, :workspace, :target, :actor, 2, 0, '2020-01-01', 0)
+                            """).bind("actor", subject).bind("target", target).bind("tenantInvite", tenantId)
+                            .bind("workspaceInvite", spaceId).bind("expiredInvite", expiredId).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace SET state = 1, version = 1 WHERE tenant_id = :tenant AND id = :workspace").then())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> writes.revokeInvitation(auth,
+                    new RevokeInvitation(spaceMeta, scope, spaceId, 0, 0)).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> writes.revokeInvitation(auth,
+                    new RevokeInvitation(spaceMeta, scope, tenantId, 0, 1)).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> writes.revokeInvitation(auth,
+                    new RevokeInvitation(spaceMeta, scope, expiredId, 0, 1)).block(DEADLINE)).getCode());
+            var result = Mono.zip(writes.revokeTenantInvitation(auth, tenant), writes.revokeTenantInvitation(auth, tenant)).block(FIXTURE_DEADLINE);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(result.getT1().delivery(), result.getT2().delivery()));
+            assertEquals(result.getT1().operationId(), result.getT2().operationId());
+            assertEquals(InvitationStateEnum.REVOKED, result.getT1().value().state());
+            assertEquals(target, result.getT1().value().targetSubjectId());
+            assertEquals(1L, result.getT1().resultVersion());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () -> writes.revokeTenantInvitation(auth,
+                    new TenantCommands.RevokeTenantInvitation(tenantMeta, scope.tenantId(), 0, spaceId, 0)).block(DEADLINE)).getCode());
+
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> writes.revokeInvitation(auth, workspace)
+                    .then(Mono.error(new IllegalStateException("rollback invitation revocation")))).block(DEADLINE));
+            assertEquals(0, db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id").bind("id", spaceId)
+                    .mapValue(Integer.class).one().block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            var revoked = writes.revokeInvitation(auth, workspace).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.APPLIED, revoked.delivery());
+            assertEquals(InvitationStateEnum.REVOKED, revoked.value().state());
+            assertEquals(1L, scopeSql(scope, "SELECT version FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT version FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId())
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND actor_subject_id = :actor
+                      AND operation_id IN (:tenantOperation, :workspaceOperation)
+                    """).bind("tenant", scope.tenantId()).bind("actor", subject).bind("tenantOperation", result.getT1().operationId())
+                    .bind("workspaceOperation", revoked.operationId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('tenant:invitation:revoke', 'workspace:invitation:revoke')
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.recordId')) IN (:tenantInvite, :workspaceInvite)
+                    """).bind("tenant", scope.tenantId()).bind("tenantInvite", tenantId).bind("workspaceInvite", spaceId)
+                    .mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, writes.revokeInvitation(auth, workspace).block(DEADLINE).delivery());
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> writes.revokeTenantInvitation(auth, tenant).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> writes.revokeInvitation(auth, workspace).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject)
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void workspaceLeaveRevokesPendingInvitationsAndReplaysOnlyWhileMembershipRemainsRevoked() {
         var rules = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
@@ -1966,6 +2053,14 @@ class R2dbcMySqlIT {
         var online = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(createdAt);
         return UsernamePasswordAuthenticationToken.authenticated(
                 new JwtUserDto(online), null, List.of(new SimpleGrantedAuthority(authority)));
+    }
+
+    private static Authentication authenticationFor(String name) {
+        return db.sql("SELECT id, create_time FROM arte_rbac_user WHERE user_name = :name").bind("name", name)
+                .map((row, metadata) -> UsernamePasswordAuthenticationToken.authenticated(
+                        new JwtUserDto(new UserOnlineInfo().setId(row.get("id", Long.class)).setUserName(name)
+                                .setAccountCreatedAt(row.get("create_time", LocalDateTime.class))), null, List.of()))
+                .one().block(DEADLINE);
     }
 
     private static Mono<String> status() {
