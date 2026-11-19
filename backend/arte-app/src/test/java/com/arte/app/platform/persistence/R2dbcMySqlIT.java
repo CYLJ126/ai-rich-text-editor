@@ -103,6 +103,7 @@ import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceRetentionChecks;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -181,6 +182,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.mock.env.MockEnvironment;
 import org.redisson.Redisson;
 import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.config.Config;
@@ -3386,7 +3388,8 @@ class R2dbcMySqlIT {
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(),
                 clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
-        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock);
+        var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), new StaticListableBeanFactory(), List.of());
+        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, retention);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-closure-read-tenant", RUN + "-closure-read-space");
@@ -3429,6 +3432,58 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_platform_workspace_closure_work WHERE operation_id = :id").bind("id", id).then()
                     .then(db.sql("DELETE FROM arte_platform_workspace_closure WHERE id = :id").bind("id", id).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void workspaceClosurePreviewReadsRetentionAndFailsClosedWhenArticleAuthorityIsMissing() {
+        var clock = Clock.systemUTC();
+        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+                context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(),
+                clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var environment = new MockEnvironment().withProperty("arte.article.writing.enabled", "true");
+        var article = org.mockito.Mockito.mock(com.arte.core.spi.workspace.WorkspaceClosureInspector.class);
+        org.mockito.Mockito.when(article.domain()).thenReturn("article");
+        var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of(article));
+        var service = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, retention);
+        var missing = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of());
+        var withoutArticle = new R2dbcWorkspaceClosureService(db, transactions, identity, writes, json, clock, missing);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-closure-preview-tenant", RUN + "-closure-preview-space");
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+        String budget = RUN + "-closure-preview-budget";
+        var currency = Currency.getInstance("CNY");
+        var held = new Money(BigDecimal.ONE, currency);
+        var account = new BudgetCommands.Account(budget, owner, held, held, new Money(BigDecimal.ZERO, currency),
+                new DefinitionRef("rate", RUN + "-closure-rate", "1"), 0);
+        String accountKey = CanonicalJson.key(budget);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
+                            .bind("id", accountKey).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                            .bind("data", new JacksonExecutionRecordCodec().encode(account)).then()).block(DEADLINE);
+
+            var preview = service.preview(auth, scope).block(DEADLINE);
+            assertEquals(scope, preview.scope());
+            assertEquals(0L, preview.workspaceVersion());
+            assertEquals(0L, preview.retainedResources().get("article:articles"), () -> preview.blockers().toString());
+            assertEquals(1L, preview.retainedResources().get("ai:accounts"), () -> preview.blockers().toString());
+            assertTrue(preview.blockers().contains(new ClosureBlocker("ai", "retention", "BUDGET_HELD", true)));
+            org.mockito.Mockito.verify(article, org.mockito.Mockito.never()).inspect(scope);
+            assertTrue(withoutArticle.preview(auth, scope).block(DEADLINE).blockers()
+                    .contains(new ClosureBlocker("article", "retention", "PARTICIPANT_UNAVAILABLE", false)));
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.preview(authenticationFor(TARGET), scope).block(DEADLINE)).getCode());
+            scopeSql(scope, "UPDATE arte_platform_workspace SET state = 2 WHERE tenant_id = :tenant AND id = :workspace").then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.SPACE_CLOSING, assertThrows(PlatformException.class,
+                    () -> service.preview(auth, scope).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
         }
     }

@@ -91,7 +91,7 @@ public class WorkspaceLifecycleController {
 
     @PostMapping("/previewWorkspaceClosure")
     public Mono<ResultContext<ClosurePreview>> preview(Authentication auth, @Valid @RequestBody Target request, Locale locale) {
-        return call(auth, locale, actor -> service.preview(actor, request.scope()));
+        return closures.preview(auth, request.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/closeWorkspace")

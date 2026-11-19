@@ -1359,8 +1359,11 @@ Servlet 认证入口随 R6 切换，由 R6 验收真实认证请求的端到端�
   同键异参、默认空间保护和外层回滚。首轮实库断言误按 Outbox 物理列筛选租户，改按事件内的范围筛选后通过。
 - 工作区生命周期能力、关闭进度及关闭列表使用 R2DBC，沿用关闭记录和工作项格式，按当前负责人权限过滤。18 项应用回归及
   1 项 `arte_verify` 用例通过，覆盖读取既有工作项 JSON、关闭中禁止重复关闭能力、分页边界及跨账号不可见。
-  关闭写入、保留检查及后台推进仍待迁移。
-  草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
+- 工作区关闭预览使用 R2DBC，在同一治理事务中复核当前权限并查询 AI、资源和文章保留事实。沿用原计数、扫描上限及阻塞原因，
+  文章参与方缺失时返回不可重试阻塞。18 项应用回归及 2 项 `arte_verify` 用例通过，覆盖持有预算、文章计数、缺失参与方、
+  越权及关闭中的拒绝，以及关闭状态读取复验。实库用例合计 128.7 秒，期间普通夹具 SQL 往返亦出现数秒延迟，
+  该耗时包含夹具及清理。关闭写入及后台推进仍待迁移。
+- 草稿、画布组合写入、附件、目录、集合和交付仍经 `ArticleWritingService`、`ArticleOrganizationCommands` 和 `ArticleJdbcStore`。
   AI 分类入队、模型派发准备、正常终态提交、工具核对工作项的执行和处置、预算定义及责任人展示仍使用 JDBC 或 MyBatis。上述入口仍需 JDBC 管理器和桥，
   D5/D6 及 R4 出口待验收。
 - 审查 `arte-app-boot.jar` 的 `BOOT-INF/lib`，能找到 MyBatis、Druid 以及 MySQL JDBC 驱动，`DataSourceConfig` 仍装配

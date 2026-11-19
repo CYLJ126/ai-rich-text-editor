@@ -975,6 +975,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         var closures = mock(R2dbcWorkspaceClosureService.class);
         when(closures.capabilities(nullable(Authentication.class), any())).thenAnswer(call ->
                 executor.call(call.getArgument(0), actor -> lifecycle.capabilities(actor, call.getArgument(1))));
+        when(closures.preview(nullable(Authentication.class), any())).thenAnswer(call ->
+                executor.call(call.getArgument(0), actor -> lifecycle.preview(actor, call.getArgument(1))));
         when(closures.progress(nullable(Authentication.class), any(), any())).thenAnswer(call ->
                 executor.call(call.getArgument(0), actor -> lifecycle.progress(actor, call.getArgument(1), call.getArgument(2))));
         when(closures.list(nullable(Authentication.class), any())).thenAnswer(call ->

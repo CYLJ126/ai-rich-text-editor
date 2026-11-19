@@ -10,6 +10,8 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.workspace.ClosureBlocker;
+import com.arte.core.pojo.workspace.ClosurePreview;
 import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -20,7 +22,9 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 /**
@@ -37,15 +41,38 @@ public final class R2dbcWorkspaceClosureService {
     private final R2dbcWorkspaceAccessStore access;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceClosureStore store;
+    private final R2dbcWorkspaceRetentionChecks retention;
 
     public R2dbcWorkspaceClosureService(DatabaseClient database, PublicTransactionRunner transactions,
                                        R2dbcRbacIdentityService identities, R2dbcWorkspaceWriteService writes,
-                                       PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                       PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
+                                       R2dbcWorkspaceRetentionChecks retention) {
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.writes = writes;
         this.store = new R2dbcWorkspaceClosureStore(database, json);
+        this.retention = retention;
+    }
+
+    public Mono<ClosurePreview> preview(Authentication authentication, Scope scope) {
+        return currentScope(authentication, scope, current -> {
+            if (!current.governor()) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+            if (current.defaultSpace()) return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+            var space = current.workspace();
+            if (space.state() != WorkspaceStateEnum.ACTIVE && space.state() != WorkspaceStateEnum.ARCHIVED)
+                return Mono.error(error(PlatformErrorCodeEnum.SPACE_CLOSING));
+            return retention.inspect(scope).map(inspections -> {
+                var blockers = new ArrayList<ClosureBlocker>();
+                var counts = new TreeMap<String, Long>();
+                retention.domains().forEach(domain -> {
+                    var inspection = inspections.get(domain);
+                    blockers.addAll(inspection.blockers());
+                    inspection.retainedResources().forEach((key, value) -> counts.put(domain + ":" + key, value));
+                });
+                return new ClosurePreview(scope, blockers, counts, space.version());
+            });
+        });
     }
 
     public Mono<Capabilities> capabilities(Authentication authentication, Scope scope) {
