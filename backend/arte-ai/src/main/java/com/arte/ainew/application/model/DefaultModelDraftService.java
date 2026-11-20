@@ -263,12 +263,15 @@ public final class DefaultModelDraftService implements ModelDraftService {
 
     private void compatible(Scope scope, ReviewedModelPlan plan) {
         ConnectionDefinition connection = templates.require(scope, plan.connection());
-        ModelGateway adapter = gateway.get();
-        if (adapter == null || !adapter.supportsTextChat(ReviewedModelPlanChecks.metadata(plan), connection)
-                || plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
-                && !adapter.supportsToolChat(ReviewedModelPlanChecks.metadata(plan), connection)) {
+        if (!supportsPlan(gateway.get(), plan, connection)) {
             throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
         }
+    }
+
+    public static boolean supportsPlan(ModelGateway gateway, ReviewedModelPlan plan, ConnectionDefinition connection) {
+        var metadata = ReviewedModelPlanChecks.metadata(plan);
+        return gateway != null && gateway.supportsTextChat(metadata, connection)
+                && (!plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS) || gateway.supportsToolChat(metadata, connection));
     }
 
     @Override
@@ -279,36 +282,43 @@ public final class DefaultModelDraftService implements ModelDraftService {
         return read(actor, scope, () -> {
             require(actor, scope, resource, MODEL_EDIT);
             ReviewedModelPlanSource.Snapshot snapshot = plans.read();
-            String namespace = "reviewed-plans:" + resource.resourceId() + ":" + snapshot.catalogRevision();
-            String subject = actor.principal().subjectId();
-            String after = cursorKey(cipher, subject, scope, cursor, namespace);
-            List<ReviewedModelPlan> candidates = snapshot.plans().stream()
-                    .sorted(Comparator.comparing(this::planKey)).filter(plan -> planKey(plan).compareTo(after) > 0).toList();
-            List<ReviewedModelPlan> result = new ArrayList<>();
-            String last = after;
-            int scanned = 0;
-            for (ReviewedModelPlan plan : candidates) {
-                last = planKey(plan);
-                scanned++;
+            return reviewedPlanPage(snapshot.plans(), snapshot.catalogRevision(), cipher, actor.principal().subjectId(), scope, resource, cursor, size, plan -> {
                 try {
                     compatible(scope, plan);
-                    result.add(plan);
+                    return true;
                 } catch (PlatformException denied) {
                     if (!Set.of(PlatformErrorCodeEnum.ACCESS_DENIED, PlatformErrorCodeEnum.POLICY_DENIED,
                             PlatformErrorCodeEnum.INVALID_ARGUMENT).contains(denied.getCode())) {
                         throw denied;
                     }
+                    return false;
                 }
-                if (result.size() == size) {
-                    break;
-                }
-            }
-            String next = scanned < candidates.size() ? signedCursor(cipher, subject, scope, last, namespace) : null;
-            return new ReviewedPlanList(result, snapshot.catalogRevision(), next);
+            });
         });
     }
 
-    private String planKey(ReviewedModelPlan plan) {
+    public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,
+                                                    String subject, Scope scope, ResourceRef ref, String cursor, int size,
+                                                    java.util.function.Predicate<ReviewedModelPlan> allowed) {
+        String namespace = "reviewed-plans:" + ref.resourceId() + ":" + revision;
+        String after = cursorKey(cipher, subject, scope, cursor, namespace);
+        List<ReviewedModelPlan> candidates = plans.stream().sorted(Comparator.comparing(DefaultModelDraftService::planKey))
+                .filter(plan -> planKey(plan).compareTo(after) > 0).toList();
+        List<ReviewedModelPlan> result = new ArrayList<>();
+        for (int index = 0; index < candidates.size(); index++) {
+            var plan = candidates.get(index);
+            if (allowed.test(plan)) {
+                result.add(plan);
+            }
+            if (result.size() == size) {
+                String next = index + 1 < candidates.size() ? signedCursor(cipher, subject, scope, planKey(plan), namespace) : null;
+                return new ReviewedPlanList(result, revision, next);
+            }
+        }
+        return new ReviewedPlanList(result, revision, null);
+    }
+
+    private static String planKey(ReviewedModelPlan plan) {
         return DefaultCommandExecutor.digest(List.of(plan.planRef().type(), plan.planRef().id(), plan.planRef().version()));
     }
 

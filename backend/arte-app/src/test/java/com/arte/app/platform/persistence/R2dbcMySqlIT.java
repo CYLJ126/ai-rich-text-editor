@@ -5571,8 +5571,30 @@ class R2dbcMySqlIT {
                 new ConnectionDefinition(ref, "deepseek", protocol, java.net.URI.create(ref.equals(deniedOrigin)
                         ? "https://example.org/v1" : "https://example.com/v1"), secret, ConnectionDefinition.State.ENABLED,
                         Duration.ofSeconds(2), Duration.ofSeconds(20), 4096)).toList();
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-reviewed-model");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var model = new ModelResource(ref, ownership, "Reviewed Plans", subject, ModelResource.State.DRAFT, null, 0, at);
+        var access = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        String modelKey = PlatformJson.resourceKey(ref);
+        var edit = new ResourceGrant(RUN + "-plan-edit", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
+                PlatformActions.MODEL_EDIT, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var rate = new DefinitionRef("rate", RUN + "-reviewed-plan-rate", "1");
+        var plans = IntStream.range(0, 3).mapToObj(index -> new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-" + index, "1"),
+                "Plan " + index, index == 0 ? disabledRef : templateRef, "fixture-model",
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING), 4096, rate, at, subject, 1)).toList();
+        var visiblePlans = Set.of(plans.get(1), plans.get(2));
         var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(), List.of(), List.of(),
-                new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()));
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()), plans);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
+        org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> ContentDigests.sha256("reviewed-plan-cursor-" + call.<String>getArgument(0)));
+        var plansHttp = new com.arte.app.web.controller.platform.ReviewedModelPlanController(models, cipher,
+                new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
+        var firstPlans = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), null, 1);
+        var locale = java.util.Locale.CHINA;
         var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         String allowed = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), true,
                 Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com", "example.org"),
@@ -5591,11 +5613,49 @@ class R2dbcMySqlIT {
                                     .bind("payload", json.write(List.of("https://example.com"))).then())
                             .then(view.doOnNext(empty -> assertTrue(empty.isEmpty())))
                             .then(seedDispatchCatalog(catalog, subject, json))
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                                    VALUES (:key, :tenant, :id, :workspace, :payload, 0)
+                                    """).bind("key", modelKey).bind("id", ref.resourceId()).bind("payload", json.write(model)).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                    VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                                    """).bind("key", modelKey).bind("id", ref.resourceId()).bind("payload", json.write(access)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", edit.id()).bind("key", modelKey).bind("source", PlatformJson.resourceGrantSourceKey(edit))
+                                    .bind("payload", json.write(edit)).then())
                             .then(view.doOnNext(options -> {
                                 assertEquals(List.of(new ModelDrafts.TemplateView(templateRef, "deepseek", protocol)), options);
                                 assertFalse(json.write(options).contains(secret.id()));
                                 assertFalse(json.write(options).contains("example.com"));
                             }))
+                            .then(plansHttp.options(auth, firstPlans, locale)
+                                    .switchIfEmpty(Mono.error(new AssertionError("Missing first reviewed-plan page"))))
+                            .flatMap(firstPage -> {
+                                var first = firstPage.getData();
+                                assertEquals(1, first.records().size());
+                                assertTrue(visiblePlans.contains(first.records().getFirst()));
+                                assertNotNull(first.nextCursor());
+                                var next = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), first.nextCursor(), 1);
+                                return plansHttp.options(auth, next, locale)
+                                        .switchIfEmpty(Mono.error(new AssertionError("Missing second reviewed-plan page")))
+                                        .doOnNext(secondPage -> {
+                                    var second = secondPage.getData();
+                                    assertEquals(first.catalogRevision(), second.catalogRevision());
+                                    assertEquals(1, second.records().size());
+                                    assertTrue(visiblePlans.contains(second.records().getFirst()));
+                                    assertNotEquals(first.records().getFirst(), second.records().getFirst());
+                                }).then(seedDispatchCatalog(catalog, subject, json))
+                                        .then(plansHttp.options(auth, next, locale))
+                                        .switchIfEmpty(Mono.error(new AssertionError("Expected a stale-cursor error")))
+                                        .doOnNext(ignored -> fail("A prior catalog cursor must be rejected"))
+                                        .onErrorResume(PlatformException.class, failure -> {
+                                            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, failure.getCode());
+                                            return Mono.empty();
+                                        });
+                            })
                             .then(Mono.error(new IllegalStateException("catalog fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("catalog fixture rollback", rollback.getMessage());
         } finally {

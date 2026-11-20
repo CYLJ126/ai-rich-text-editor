@@ -14,6 +14,7 @@ import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -228,6 +229,22 @@ public final class R2dbcModelAclOperations {
                         .flatMap(current -> availableTemplates(snapshot, current.getT2()))
                         .map(connections -> connections.stream().map(connection -> new ModelDrafts.TemplateView(
                                 connection.definition(), connection.providerId(), connection.protocol())).toList())));
+    }
+
+    public Mono<ModelDrafts.ReviewedPlanList> reviewedPlans(Authentication auth, Scope scope, ResourceRef ref, String cursor, int size,
+                                                            ModelCredentialCipher cipher, ModelGateway gateway) {
+        if (size < 1 || size > 100) {
+            return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        }
+        return transactions.required(() -> lockManagementModel(auth, scope, ref).flatMap(locked ->
+                requireModelAction(locked, MODEL_EDIT).then(R2dbcModelDispatchControl.currentCatalog(database, json))
+                        .filter(current -> current.getT1() > 0)
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
+                        .flatMap(current -> availableTemplates(locked.snapshot(), current.getT2()).map(templates ->
+                                DefaultModelDraftService.reviewedPlanPage(current.getT2().reviewedPlans(), current.getT1(), cipher,
+                                        locked.snapshot().tenant().principal().subjectId(), scope, ref, cursor, size, plan ->
+                                                templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
+                                                        .filter(template -> DefaultModelDraftService.supportsPlan(gateway, plan, template)).isPresent())))));
     }
 
     private Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
