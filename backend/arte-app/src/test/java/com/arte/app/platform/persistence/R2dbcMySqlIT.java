@@ -202,6 +202,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
+import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceRetentionChecks;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
@@ -266,6 +267,7 @@ import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.UpdatePreference;
+import com.arte.core.pojo.workspace.WorkspaceCommands.UpdateWorkspacePolicy;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -4903,6 +4905,65 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_command WHERE actor_id = :subject").bind("subject", subject).then())
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
                     .then(purgeEvents()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void workspacePolicyUpdatesCeilingVersionsAndReceiptInTheSameTransaction() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var clock = Clock.systemUTC();
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock, defaults, List.of());
+        var service = new R2dbcWorkspacePolicyService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-policy-tenant", RUN + "-policy-space");
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var tenant = service.getTenantPolicy(auth, scope.tenantId()).block(DEADLINE);
+            var workspace = service.getWorkspacePolicy(auth, scope).block(DEADLINE);
+            var original = workspace.policy().rules();
+            var destination = new PolicyRules(original.allowedCreationTypes(), original.extraCreationRoles(), original.guestAiAllowed(),
+                    original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(), Set.of("new.example.test"),
+                    original.exportTypes(), original.egressTypes(), original.shareTargetKinds());
+            var preview = service.previewWorkspacePolicy(auth, scope, workspace.workspaceVersion(), workspace.policy().version(),
+                    tenant.policy().version(), destination).block(DEADLINE);
+            assertTrue(preview.proposed().limitedFields().contains("allowedDestinations"));
+            var meta = new CommandMeta(RUN + "-workspace-policy", RUN);
+            var denied = new UpdateWorkspacePolicy(meta, scope, workspace.workspaceVersion(), workspace.policy().version(), destination,
+                    tenant.policy().version());
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class,
+                    () -> service.updateWorkspacePolicy(auth, denied).block(DEADLINE)).getCode());
+            var parentChange = new TenantCommands.UpdateTenantPolicy(new CommandMeta(RUN + "-tenant-policy", RUN), scope.tenantId(),
+                    tenant.tenantVersion(), tenant.policy().version(), destination, true);
+            assertEquals("rollback tenant policy", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.updateTenantPolicy(auth, parentChange).then(Mono.error(new IllegalStateException("rollback tenant policy")))).block(DEADLINE)).getMessage());
+            assertEquals(tenant, service.getTenantPolicy(auth, scope.tenantId()).block(DEADLINE));
+            var parent = Mono.zip(service.updateTenantPolicy(auth, parentChange), service.updateTenantPolicy(auth, parentChange)).block(DEADLINE);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(parent.getT1().delivery(), parent.getT2().delivery()));
+            assertEquals(parent.getT1().operationId(), parent.getT2().operationId());
+            assertEquals(tenant.tenantEpoch() + 1, service.getTenantPolicy(auth, scope.tenantId()).block(DEADLINE).tenantEpoch());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.updateWorkspacePolicy(auth, denied).block(DEADLINE)).getCode());
+            var update = new UpdateWorkspacePolicy(meta, scope, workspace.workspaceVersion(), workspace.policy().version(), destination,
+                    parent.getT1().value().version());
+            var current = service.updateWorkspacePolicy(auth, update).block(DEADLINE);
+            assertEquals(destination, current.value().rules());
+            assertEquals(workspace.workspaceEpoch() + 1, service.getWorkspacePolicy(auth, scope).block(DEADLINE).workspaceEpoch());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.updateWorkspacePolicy(auth, update).block(DEADLINE).delivery());
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = :role WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .bind("role", com.arte.core.enums.workspace.WorkspaceRoleEnum.ADMIN.getValue()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.updateWorkspacePolicy(auth, update).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
         }
     }
 

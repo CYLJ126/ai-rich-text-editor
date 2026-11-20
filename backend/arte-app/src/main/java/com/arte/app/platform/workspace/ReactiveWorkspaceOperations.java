@@ -38,7 +38,7 @@ public final class ReactiveWorkspaceOperations {
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final CommandReceiptQueryService receipts;
-    private final WorkspacePolicyService policies;
+    private final R2dbcWorkspacePolicyService policies;
     private final WorkspaceDirectoryBrowser browser;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceClosureService lifecycle;
@@ -46,7 +46,7 @@ public final class ReactiveWorkspaceOperations {
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                        R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
                                        ScopeResolver scopes, AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                       CommandReceiptQueryService receipts, WorkspacePolicyService policies,
+                                       CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
                                        R2dbcWorkspaceClosureService lifecycle) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
@@ -105,25 +105,25 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<WorkspacePolicyViews.TenantPolicyView> getTenantPolicy(Authentication authentication, String tenantId) {
-        return call(authentication, actor -> policies.getTenantPolicyView(actor, tenantId));
+        return policies.getTenantPolicy(authentication, tenantId);
     }
 
     public Mono<WorkspacePolicyViews.WorkspacePolicyView> getWorkspacePolicy(Authentication authentication, Scope scope) {
-        return call(authentication, actor -> policies.getWorkspacePolicyView(actor, scope));
+        return policies.getWorkspacePolicy(authentication, scope);
     }
 
     public Mono<WorkspacePolicyViews.PolicyPreview> previewWorkspacePolicy(Authentication authentication, Scope scope,
                                                                            long workspaceVersion, long policyVersion,
                                                                            long tenantPolicyVersion, PolicyRules rules) {
-        return call(authentication, actor -> policies.previewWorkspacePolicy(actor, scope, workspaceVersion, policyVersion, tenantPolicyVersion, rules));
+        return policies.previewWorkspacePolicy(authentication, scope, workspaceVersion, policyVersion, tenantPolicyVersion, rules);
     }
 
     public Mono<CommandReceipt<TenantPolicy>> updateTenantPolicy(Authentication authentication, TenantCommands.UpdateTenantPolicy command) {
-        return call(authentication, actor -> policies.updateTenantPolicy(actor, command));
+        return policies.updateTenantPolicy(authentication, command);
     }
 
     public Mono<CommandReceipt<WorkspacePolicy>> updateWorkspacePolicy(Authentication authentication, WorkspaceCommands.UpdateWorkspacePolicy command) {
-        return call(authentication, actor -> policies.updateWorkspacePolicy(actor, command));
+        return policies.updateWorkspacePolicy(authentication, command);
     }
 
     public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {

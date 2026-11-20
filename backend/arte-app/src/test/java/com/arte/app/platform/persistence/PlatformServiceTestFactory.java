@@ -5,6 +5,7 @@ import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
+import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
@@ -43,7 +44,26 @@ final class PlatformServiceTestFactory {
     static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
         return context.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
                 .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
+                .withBean(R2dbcWorkspacePolicyService.class, () -> mock(R2dbcWorkspacePolicyService.class))
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
+    }
+
+    static R2dbcWorkspacePolicyService workspacePolicyFixture(PlatformAuthenticatedExecutor authenticated,
+            com.arte.core.api.workspace.WorkspacePolicyService policies) {
+        var reactive = mock(R2dbcWorkspacePolicyService.class);
+        when(reactive.getTenantPolicy(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> policies.getTenantPolicyView(actor, call.getArgument(1))));
+        when(reactive.getWorkspacePolicy(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> policies.getWorkspacePolicyView(actor, call.getArgument(1))));
+        when(reactive.previewWorkspacePolicy(nullable(Authentication.class), any(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> policies.previewWorkspacePolicy(actor, call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5))));
+        when(reactive.updateTenantPolicy(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> policies.updateTenantPolicy(actor, call.getArgument(1))));
+        when(reactive.updateWorkspacePolicy(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> policies.updateWorkspacePolicy(actor, call.getArgument(1))));
+        return reactive;
     }
 
     static R2dbcPersonalWorkspaceService personalWorkspaceFixture(PlatformAuthenticatedExecutor authenticated, PersonalWorkspaceService personal,

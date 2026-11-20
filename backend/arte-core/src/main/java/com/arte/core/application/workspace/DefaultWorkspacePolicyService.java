@@ -119,8 +119,7 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
     public CommandReceipt<TenantPolicy> updateTenantPolicy(TrustedActor actor, TenantCommands.UpdateTenantPolicy command) {
         String subject = principals.requireUser(actor).subjectId();
         var scope = new CommandScope(command.tenantId(), null);
-        var fields = fields(command.rules(), command.expectedTenantVersion(), command.expectedPolicyVersion());
-        fields.add(Boolean.toString(command.membersMayCreateWorkspace()));
+        var fields = digestFields(command);
         return commands.execute(actor, command.meta(), scope, "tenant:policy:update", "tenant:policy:v1",
                 TenantPolicy.class, fields, () -> locks.tenant(subject, command.tenantId()), value -> {
                     if (!value.tenantId().equals(command.tenantId()))
@@ -149,11 +148,7 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
     public CommandReceipt<WorkspacePolicy> updateWorkspacePolicy(TrustedActor actor, WorkspaceCommands.UpdateWorkspacePolicy command) {
         String subject = principals.requireUser(actor).subjectId();
         var scope = new CommandScope(command.scope().tenantId(), command.scope().workspaceId());
-        List<String> fields = fields(command.rules(), command.expectedWorkspaceVersion(), command.expectedPolicyVersion());
-        if (command.expectedTenantPolicyVersion() != null) {
-            fields.add("tenant-policy-version");
-            fields.add(Long.toString(command.expectedTenantPolicyVersion()));
-        }
+        List<String> fields = digestFields(command);
         return commands.execute(actor, command.meta(), scope, "workspace:policy:update", "workspace:policy:v1",
                 WorkspacePolicy.class, fields,
                 () -> locks.scopes(subject, List.of(command.scope())), value -> {
@@ -192,11 +187,11 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
         authorization.requireInCurrentTransaction(actor, DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_POLICY_WRITE, "policy-governance"));
     }
 
-    static boolean within(PolicyRules value, PolicyRules ceiling) {
+    public static boolean within(PolicyRules value, PolicyRules ceiling) {
         return effect(value, ceiling).limitedFields().isEmpty();
     }
 
-    private static WorkspacePolicyViews.PolicyEffect effect(PolicyRules value, PolicyRules ceiling) {
+    public static WorkspacePolicyViews.PolicyEffect effect(PolicyRules value, PolicyRules ceiling) {
         List<String> limited = new ArrayList<>();
         Set<ResourceType> creation = bounded("allowedCreationTypes",
                 value.allowedCreationTypes(), ceiling.allowedCreationTypes(), limited);
@@ -243,7 +238,7 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
         return value && ceiling;
     }
 
-    private static void validateNewDestinations(PolicyRules value, PolicyRules saved) {
+    public static void validateNewDestinations(PolicyRules value, PolicyRules saved) {
         for (String host : value.allowedDestinations()) {
             if (saved.allowedDestinations().contains(host)) {
                 continue;
@@ -258,6 +253,21 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
             }
             throw new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "policy-destination");
         }
+    }
+
+    public static List<String> digestFields(TenantCommands.UpdateTenantPolicy command) {
+        var fields = fields(command.rules(), command.expectedTenantVersion(), command.expectedPolicyVersion());
+        fields.add(Boolean.toString(command.membersMayCreateWorkspace()));
+        return fields;
+    }
+
+    public static List<String> digestFields(WorkspaceCommands.UpdateWorkspacePolicy command) {
+        List<String> fields = fields(command.rules(), command.expectedWorkspaceVersion(), command.expectedPolicyVersion());
+        if (command.expectedTenantPolicyVersion() != null) {
+            fields.add("tenant-policy-version");
+            fields.add(Long.toString(command.expectedTenantPolicyVersion()));
+        }
+        return fields;
     }
 
     /**

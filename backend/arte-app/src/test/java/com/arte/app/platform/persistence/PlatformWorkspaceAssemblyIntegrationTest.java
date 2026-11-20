@@ -14,6 +14,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
+import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
 import com.arte.app.web.controller.platform.MembershipGovernanceController;
@@ -85,6 +86,12 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
     static class Stores {
+        @Bean
+        R2dbcWorkspacePolicyService workspacePolicyFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                                                             com.arte.core.api.workspace.WorkspacePolicyService policies) {
+            return PlatformServiceTestFactory.workspacePolicyFixture(new PlatformAuthenticatedExecutor(identity, executor), policies);
+        }
+
         @Bean
         R2dbcPersonalWorkspaceService personalWorkspaceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                 PersonalWorkspaceService personal,
