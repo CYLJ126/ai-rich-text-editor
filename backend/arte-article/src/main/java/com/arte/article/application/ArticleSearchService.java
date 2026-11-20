@@ -5,6 +5,7 @@ import com.arte.article.contract.ArticleCollaboration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.*;
+import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
@@ -102,6 +103,12 @@ public final class ArticleSearchService {
         } catch (IndexUnavailable failure) {
             return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
         }
+    }
+
+    /** 判断请求是否直接走数据库查询，索引投影的入口沿用现有索引验收阶段。 */
+    public boolean usesSql(Query query) {
+        return query.keyword().isEmpty() || query.mode() == Mode.SQL
+                || query.mode() == Mode.INDEXED && semantic == null && (index == null || query.titleOnly());
     }
 
     private Scope requireSearchableFolder(TrustedActor actor, List<Scope> scopes, String catalogId) {
@@ -405,15 +412,19 @@ public final class ArticleSearchService {
         Target target = target(article);
         ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
+        return formatMatch(article, revision.view().metadata(), revision.view().document().canonicalJson(), revision.plainText(), query);
+    }
+
+    /** 从已授权并校验筛选条件的固定修订生成检索摘要。 */
+    public static Match formatMatch(Summary article, Metadata metadata, String canonical, String plainText, Query query) {
         String keyword = query.keyword();
-        Summary preview = article.withMetadata(revision.view().metadata());
+        Summary preview = article.withMetadata(metadata);
         if (query.titleOnly() || keyword.isEmpty()) return new Match(preview, preview.summary(), null);
-        ArticleSearchText.Location location = ArticleSearchText.find(revision.view().document().canonicalJson(), keyword);
+        ArticleSearchText.Location location = ArticleSearchText.find(canonical, keyword);
         if (location != null) {
             return new Match(preview, location.excerpt(), location.nodeId());
         }
-        return new Match(preview, ArticleSearchText.excerpt(revision.plainText(),
-                ArticleSearchText.offset(revision.plainText(), keyword)), null);
+        return new Match(preview, ArticleSearchText.excerpt(plainText, ArticleSearchText.offset(plainText, keyword)), null);
     }
 
     private static AccessRequest access(Target target) {

@@ -13,6 +13,8 @@ import com.arte.article.application.ArticleFileExchangeService;
 import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
+import com.arte.article.application.ArticleOrganizationService;
+import com.arte.article.application.ArticleSearchService;
 import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
@@ -36,8 +38,12 @@ import com.arte.article.contract.ArticleSearch.AuthorOption;
 import com.arte.article.contract.ArticleSearch.AuthorOptions;
 import com.arte.article.contract.ArticleSearch.AuthorsQuery;
 import com.arte.article.contract.ArticleSearch.Filters;
+import com.arte.article.contract.ArticleSearch.Match;
+import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
+import com.arte.article.contract.ArticleSearch.Query;
+import com.arte.article.contract.ArticleSearch.Results;
 import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleContracts;
@@ -302,6 +308,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         String catalog = filters == null ? null : filters.catalogId();
         if (author != null) sql.append(" AND d.author_display = :author");
         if (catalog != null) sql.append(SEARCH_CATALOG);
+        var tags = publicTags ? searchTagFilters(sql, filters, false) : Map.<String, String>of();
         if (!scopes.isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
         if (after != null) sql.append(" AND (").append(order).append(" < :time OR (")
                 .append(order).append(" = :time AND d.id < :afterId))");
@@ -313,6 +320,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         if (tag != null) statement = statement.bind("tagName", tag);
         if (author != null) statement = statement.bind("author", author);
         if (catalog != null) statement = statement.bind("catalog", catalog);
+        if (!tags.isEmpty()) statement = statement.bindValues(tags);
         if (!scopes.isEmpty()) statement = statement.bind("scopes", scopes.stream()
                 .map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList());
         if (after != null) statement = statement.bind("time", after.updatedAt()).bind("afterId", after.articleId());
@@ -396,6 +404,126 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     var last = rows.getLast();
                     return hasReadableAuthoredArticle(principal, scopes, filters, new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId()));
                 }));
+    }
+
+    @Override
+    public Mono<Results> searchSql(Authentication authentication, Query query) {
+        return displayRead(authentication, principal -> {
+            var bindingFields = new ArrayList<>(List.of(principal.subjectId(), query.keyword(), query.view().name(),
+                    Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
+            if (query.filters() != null) bindingFields.add(query.filters().cursorDigest());
+            if (query.titleOnly()) bindingFields.add("title-only");
+            ArticleTagAdapter.appendFilterIdentity(bindingFields, query.tagSelection());
+            var binding = DefaultCommandExecutor.digest(bindingFields);
+            String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
+            var catalog = query.filters() == null || query.filters().catalogId() == null ? Mono.empty()
+                    : searchableCatalog(principal, query.workspaceFilters(), query.filters().catalogId()).then();
+            return catalog.then(requireFeedTag(principal, query.tagSelection())).then(Mono.defer(() -> {
+                var after = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
+                return searchPage(principal, query, tag, binding, after, 0, new ArrayList<>());
+            }));
+        });
+    }
+
+    private Mono<Results> searchPage(Principal principal, Query query, String tag, String binding, ArticleJdbcStore.Cursor after,
+                                     int batch, List<Match> selected) {
+        var scopes = query.workspaceFilters();
+        return feedCandidates(scopes, query.view(), principal.subjectId(), tag, query.tagSelection(), query.filters(), after, SEARCH_BATCH)
+                .flatMap(rows -> {
+                    if (rows.isEmpty()) return Mono.just(new Results(List.copyOf(selected), null, false, Mode.SQL));
+                    return readableFeed(principal, rows).collectList().flatMap(readable -> searchKeywordMatches(readable, query)
+                            .flatMapMany(ids -> Flux.fromIterable(readable).filter(row -> ids.contains(row.summary().articleId()))
+                                    .concatMap(row -> renderSearchMatch(row.summary(), query).map(match -> Map.entry(row, match)), 1))
+                            .take(query.limit() - selected.size()).collectList()).flatMap(matches -> {
+                        matches.forEach(match -> selected.add(match.getValue()));
+                        boolean filled = selected.size() == query.limit();
+                        boolean fullBatch = rows.size() == SEARCH_BATCH;
+                        var last = filled ? matches.getLast().getKey() : rows.getLast();
+                        var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                        if (!filled && fullBatch && batch + 1 < SEARCH_SCAN_BATCHES) {
+                            return searchPage(principal, query, tag, binding, next, batch + 1, selected);
+                        }
+                        boolean hasMore = fullBatch || filled && !last.equals(rows.getLast());
+                        return Mono.just(new Results(List.copyOf(selected), hasMore ? searchCursors.encode(next, binding, scopes) : null,
+                                !filled && fullBatch, Mode.SQL));
+                    });
+                });
+    }
+
+    private Mono<Set<String>> searchKeywordMatches(List<FeedCandidate> candidates, Query query) {
+        if (candidates.isEmpty() || query.keyword().isEmpty()) {
+            return Mono.just(candidates.stream().map(row -> row.summary().articleId()).collect(Collectors.toUnmodifiableSet()));
+        }
+        var keys = candidates.stream().map(row -> {
+            var article = row.summary();
+            return new Object[]{article.scope().tenantId(), article.scope().workspaceId(), article.articleId(), article.revisionNo()};
+        }).toList();
+        var match = "LOCATE(LOWER(:keyword), LOWER(d.title)) > 0";
+        if (!query.titleOnly()) match = "(" + match + " OR LOCATE(LOWER(:keyword), LOWER(COALESCE(r.plain_text, ''))) > 0)";
+        return database.sql("""
+                SELECT d.id FROM arte_article_document d JOIN arte_article_revision r
+                ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id AND r.revision_no = d.current_revision
+                WHERE d.state = 'ACTIVE' AND (d.tenant_id, d.workspace_id, d.id, d.current_revision) IN (:keys) AND
+                """ + match).bind("keys", keys).bind("keyword", query.keyword()).mapValue(String.class).all().collect(Collectors.toUnmodifiableSet());
+    }
+
+    private Mono<Match> renderSearchMatch(Summary article, Query query) {
+        var sql = new StringBuilder("""
+                SELECT r.metadata_snapshot, r.canonical_json, r.plain_text, d.created_at, d.updated_at, d.author_display, l.folder_id
+                FROM arte_article_revision r JOIN arte_article_document d
+                ON d.tenant_id = r.tenant_id AND d.workspace_id = r.workspace_id AND d.id = r.article_id
+                LEFT JOIN arte_article_location l ON l.tenant_id = d.tenant_id AND l.workspace_id = d.workspace_id AND l.article_id = d.id
+                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article AND r.revision_no = :revision
+                """);
+        var tags = searchTagFilters(sql, query.filters(), true);
+        var statement = scoped(new Target(article.scope(), article.articleId()), sql.toString()).bind("revision", article.revisionNo());
+        if (!tags.isEmpty()) statement = statement.bindValues(tags);
+        var result = statement.map((row, metadata) -> new SearchRevision(row.get("metadata_snapshot", String.class), row.get("canonical_json", String.class),
+                row.get("plain_text", String.class), row.get("created_at", Instant.class), row.get("updated_at", Instant.class),
+                row.get("author_display", String.class), row.get("folder_id", String.class))).one();
+        return (tags.isEmpty() ? result.switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))) : result)
+                .publishOn(Schedulers.boundedElastic()).filter(revision -> matchingFacets(revision, query.filters()))
+                .map(revision -> ArticleSearchService.formatMatch(article, ArticleJdbcStore.readRevisionMetadata(revision.metadata()).metadata(),
+                        revision.canonical(), revision.plainText(), query));
+    }
+
+    private Map<String, String> searchTagFilters(StringBuilder sql, Filters filters, boolean exact) {
+        if (filters == null) return Map.of();
+        var parameters = new LinkedHashMap<String, String>();
+        for (String id : filters.tagIds()) {
+            String parameter = "facet" + parameters.size();
+            sql.append(feedTagPredicate(exact ? "CAST(t.id AS BINARY) = CAST(:" + parameter + " AS BINARY)" : "t.id = :" + parameter));
+            parameters.put(parameter, id);
+        }
+        for (String name : filters.tagNames()) {
+            String parameter = "facet" + parameters.size();
+            String field = publicTags ? "t.normalized_name" : "t.name";
+            sql.append(feedTagPredicate(exact ? "CAST(" + field + " AS BINARY) = CAST(:" + parameter + " AS BINARY)" : field + " = :" + parameter));
+            parameters.put(parameter, publicTags ? ArticleOrganizationService.normalizeTag(name) : name);
+        }
+        return parameters;
+    }
+
+    private static boolean matchingFacets(SearchRevision revision, Filters filter) {
+        if (filter == null) return true;
+        int count = ArticleJdbcStore.characterCount(revision.plainText());
+        return (filter.author() == null || filter.author().equals(revision.author()))
+                && (filter.catalogId() == null || filter.catalogId().equals(revision.catalog()))
+                && (filter.minCharacterCount() == null || filter.minCharacterCount() <= count)
+                && (filter.maxCharacterCount() == null || filter.maxCharacterCount() >= count)
+                && (filter.updatedFrom() == null || !revision.updated().isBefore(filter.updatedFrom()))
+                && (filter.updatedTo() == null || !revision.updated().isAfter(filter.updatedTo()))
+                && (filter.createdFrom() == null || !revision.created().isBefore(filter.createdFrom()))
+                && (filter.createdTo() == null || !revision.created().isAfter(filter.createdTo()));
+    }
+
+    /**
+     * 已获读取权限的固定修订及筛选所需的当前元数据。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 20:52 ✾
+     */
+    private record SearchRevision(String metadata, String canonical, String plainText, Instant created, Instant updated, String author, String catalog) {
     }
 
     private String feedTagPredicate(String filter) {

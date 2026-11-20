@@ -816,33 +816,36 @@ class ResourceAclIntegrationTest {
                     .andExpect(jsonPath("$.data.capabilities.esProjection").value(false));
             mvc.perform(get("/arte/article-public/recent").contextPath("/arte"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
-            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.searchSql(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> context.getBean(ArticleSearchService.class)
+                            .query(alice, call.getArgument(1))));
+            var keywordSearch = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"keyword":"搜索","limit":20,"mode":"SQL"}
-                                    """))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
-            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                                    """)).andReturn();
+            mvc.perform(asyncDispatch(keywordSearch)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
+            var titleSearch = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"keyword":"HTTP","limit":20,"titleOnly":true}
-                                    """))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
-            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                                    """)).andReturn();
+            mvc.perform(asyncDispatch(titleSearch)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+            var authorSearch = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"keyword":"","limit":20,"filters":{"author":"alice","minCharacterCount":1}}
-                                    """))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
+                                    """)).andReturn();
+            mvc.perform(asyncDispatch(authorSearch)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].article.articleId").value(id));
             Folder folder = context.getBean(ArticleOrganizationService.class)
                     .createFolder(alice, scope, meta("search-folder"), "检索目录", null, 0).value();
             String inFolder = context.getBean(ArticleWritingService.class).create(alice,
                             new ArticleContracts.Create(meta("search-in-folder"), scope, folder.id(), "目录内文章", articleDocument("正文")))
                     .value().articleId();
-            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+            var catalogSearch = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"keyword":"","limit":20,"filters":{"catalogId":"%s","maxCharacterCount":2}}
-                                    """.formatted(folder.id())))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
+                                    """.formatted(folder.id()))).andReturn();
+            mvc.perform(asyncDispatch(catalogSearch)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
                     .andExpect(jsonPath("$.data.items[0].article.articleId").value(inFolder));
-            var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.searchAuthors(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> context.getBean(ArticleSearchService.class)
                             .authors(alice, call.getArgument(1), Optional::of)));
@@ -1988,8 +1991,9 @@ class ResourceAclIntegrationTest {
             var indexed = new ArticleSearch.Query(List.of(scope), "测试", null, 20, ArticleSearch.Mode.INDEXED,
                     FeedView.ALL, null, null, false, selection);
             assertEquals(1, search.query(bob, indexed).items().size());
-            mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                            .content(mapper.writeValueAsString(indexed))).andExpect(status().isOk())
+            var indexedRequest = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(indexed))).andReturn();
+            mvc.perform(asyncDispatch(indexedRequest)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.items[0].article.articleId").value(articleId));
             tags.archive(carol, scope, child.id(), renamed.version(), meta("public-tag-archive"));
             assertEquals(1, search.query(bob, indexed).items().size());

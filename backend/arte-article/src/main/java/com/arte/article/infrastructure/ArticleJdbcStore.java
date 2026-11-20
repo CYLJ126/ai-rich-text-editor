@@ -116,9 +116,14 @@ public final class ArticleJdbcStore {
      */
     public record RevisionData(Revision view, String digest, String plainText) {
         public int characterCount() {
-            return plainText == null ? 0 : (int) plainText.codePoints()
-                    .filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count();
+            return ArticleJdbcStore.characterCount(plainText);
         }
+    }
+
+    /** 统计正式修订正文中去除空白后的 Unicode 码点数。 */
+    public static int characterCount(String plainText) {
+        return plainText == null ? 0 : (int) plainText.codePoints()
+                .filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count();
     }
 
     private record FacetRow(String author, String folderId, Instant updatedAt, Instant createdAt, String tagId,

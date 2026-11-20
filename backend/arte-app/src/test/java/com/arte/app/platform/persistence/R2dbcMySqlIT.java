@@ -268,6 +268,7 @@ import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleEditPlan;
+import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
@@ -1737,6 +1738,8 @@ class R2dbcMySqlIT {
             assertTrue(queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().isEmpty());
             var authorLookup = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), null, null, subject, null, 1);
             assertTrue(queries.searchAuthors(otherAuth, authorLookup).block(DEADLINE).items().isEmpty());
+            var keywordSearch = new ArticleSearch.Query(List.of(scope), "🌱", null, 20, ArticleSearch.Mode.SQL, null, null);
+            assertTrue(queries.searchSql(otherAuth, keywordSearch).block(DEADLINE).items().isEmpty());
             var requestAccess = new com.arte.article.contract.ArticleGovernance.AccessApplication(scope, article);
             assertEquals("access application rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     settings.requestAccess(otherAuth, requestAccess).then(Mono.error(new IllegalStateException("access application rollback"))))
@@ -1771,6 +1774,15 @@ class R2dbcMySqlIT {
             assertEquals(List.of(authorOption), queries.searchAuthors(otherAuth, authorLookup).block(DEADLINE).items());
             var nameLookup = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), null, ACTOR, null, null, 1);
             assertEquals(List.of(authorOption), queries.searchAuthors(otherAuth, nameLookup).block(DEADLINE).items());
+            var keywordMatch = queries.searchSql(otherAuth, keywordSearch).block(DEADLINE).items().getFirst();
+            assertEquals(article, keywordMatch.article().articleId());
+            assertEquals("p1", keywordMatch.nodeId());
+            assertEquals("甲🌱乙", keywordMatch.excerpt());
+            var titleSearch = new ArticleSearch.Query(List.of(scope), "🌱", null, 20, ArticleSearch.Mode.SQL, null, null, null, true);
+            assertTrue(queries.searchSql(otherAuth, titleSearch).block(DEADLINE).items().isEmpty());
+            var threeCharacters = new ArticleSearch.Filters(subject, null, 3, 3, null, null, null, null, null, null);
+            var facets = new ArticleSearch.Query(List.of(scope), "", null, 20, ArticleSearch.Mode.SQL, null, null, threeCharacters);
+            assertEquals(article, queries.searchSql(otherAuth, facets).block(DEADLINE).items().getFirst().article().articleId());
             var missingCatalog = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), "missing-catalog", null, subject, null, 1);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
                     queries.searchAuthors(otherAuth, missingCatalog).block(DEADLINE)).code());
@@ -9622,6 +9634,9 @@ class R2dbcMySqlIT {
             var selection = new com.arte.article.contract.ArticleSearch.TagSelection(scope, tag.id());
             var taggedFeed = feed.feed(auth, home, all, "renamed", selection).block(DEADLINE);
             assertEquals(List.of(visibleArticle), taggedFeed.items().stream().map(ArticleWriting.Summary::articleId).toList());
+            var tagFacets = new ArticleSearch.Filters(null, null, null, null, List.of(tag.id()), List.of("rEnAmEd"), null, null, null, null);
+            var tagSearch = new ArticleSearch.Query(List.of(scope), "标签", null, 1, ArticleSearch.Mode.SQL, all, "Renamed", tagFacets, false, selection);
+            assertEquals(visibleArticle, feed.searchSql(auth, tagSearch).block(DEADLINE).items().getFirst().article().articleId());
             assertNotNull(taggedFeed.nextCursor());
             var next = new ArticleContracts.HomeQuery(List.of(scope), taggedFeed.nextCursor(), 1);
             assertEquals(new ArticleWriting.Feed(List.of(), null), feed.feed(auth, next, all, "renamed", selection).block(DEADLINE));

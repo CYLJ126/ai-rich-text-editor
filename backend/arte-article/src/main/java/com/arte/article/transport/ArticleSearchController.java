@@ -56,9 +56,10 @@ public class ArticleSearchController {
 
     /** 在可访问空间内搜索文章。 */
     @PostMapping("/search/query")
-    public ResponseEntity<?> query(@RequestBody Query query) {
-        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
-                .body(ResultContext.success(search.query(actors.currentActor(), query)));
+    public Mono<ResponseEntity<?>> query(Authentication authentication, @RequestBody Query query) {
+        var result = search.usesSql(query) ? queries.searchSql(authentication, query)
+                : Mono.just(search.query(actors.currentActor(), query));
+        return result.map(value -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(value)));
     }
 
     /**
