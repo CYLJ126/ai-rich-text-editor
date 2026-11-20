@@ -67,6 +67,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -80,14 +81,16 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
@@ -477,10 +480,25 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
+    public Mono<Void> validateCanvasSource(Authentication authentication, Target target, ArticleCanvas.Branch branch, ArticleCanvas.Source source) {
+        if (!canvasSourceEnabled(source)) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            return readableActions(principal, target, List.of(ARTICLE_EDIT)).flatMap(actions -> actions.contains(ARTICLE_EDIT)
+                    ? editableBranch(target, branch, principal.subjectId()).then() : Mono.error(new ArticleFailure(ACCESS_DENIED)));
+        })).then(Mono.<Void>fromRunnable(() -> ArticleCanvasService.validateDraftSource(source)).subscribeOn(Schedulers.parallel()));
+    }
+
+    private boolean canvasSourceEnabled(ArticleCanvas.Source source) {
+        return canvasEnabled && (!"whiteboard".equals(source.canvasType()) || handwritingEnabled);
+    }
+
+    @Override
     public Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> saveCanvasDraft(Authentication authentication, CommandMeta meta,
                                                                            ArticleCanvas.SaveDraft original) {
         boolean whiteboard = "whiteboard".equals(original.data().canvasType());
-        if (!canvasEnabled || whiteboard && !handwritingEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        if (!canvasSourceEnabled(original.data())) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         var input = ArticleCanvasService.canonicalDraft(original);
         var pages = ArticleCanvasService.validateDraftSource(input.data());
         var assets = whiteboard ? ArticleWhiteboardSource.validate(input.data().source()) : List.<ArticleWhiteboardSource.Asset>of();

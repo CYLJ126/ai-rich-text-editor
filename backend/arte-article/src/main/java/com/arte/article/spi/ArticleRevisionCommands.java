@@ -42,6 +42,8 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> commitDraft(Authentication authentication, CommandMeta meta, Target target, String draftId,
                                                  long expectedDraftRevision, long expectedArticleVersion);
 
+    Mono<Void> validateCanvasSource(Authentication authentication, Target target, ArticleCanvas.Branch branch, ArticleCanvas.Source source);
+
     Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> saveCanvasDraft(Authentication authentication, CommandMeta meta, ArticleCanvas.SaveDraft input);
 
     Mono<CommandReceipt<ArticleCanvas.CommitReceipt>> commitCanvas(Authentication authentication, CommandMeta meta, ArticleCanvas.Commit input);

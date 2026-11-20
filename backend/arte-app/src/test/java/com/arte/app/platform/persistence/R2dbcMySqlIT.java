@@ -1596,6 +1596,12 @@ class R2dbcMySqlIT {
                     """;
             String sourceDigest = CanonicalJson.sha256(drawio);
             var source = new com.arte.article.contract.ArticleCanvas.Source("drawio", "diagram", drawio, sourceDigest, 1);
+            revisions.validateCanvasSource(auth, target, branch, source).block(DEADLINE);
+            var badSource = new ArticleCanvas.Source("drawio", "diagram", drawio, "0".repeat(64), 1);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.CANVAS_INVALID_SOURCE,
+                    assertThrows(ArticleFailure.class, () -> revisions.validateCanvasSource(auth, target, branch, badSource).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> revisions.validateCanvasSource(auth, target, staleCanvasBranch.branch(), badSource).block(DEADLINE)).code());
             var input = new com.arte.article.contract.ArticleCanvas.SaveDraft(scope, article, branch, position, "canvas-editor", null, 0, source);
             var canvasMeta = new CommandMeta(RUN + "-canvas-draft", RUN);
             var canvasDraft = revisions.saveCanvasDraft(auth, canvasMeta, input).block(DEADLINE);
@@ -1733,6 +1739,8 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
                     assertThrows(ArticleFailure.class, () -> queries.canvasDetail(auth, location).block(DEADLINE)).code());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> revisions.validateCanvasSource(auth, target, branch, badSource).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasReceipt(auth, scope, ArticleCanvasService.COPY, copyMeta.operationKey()).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,

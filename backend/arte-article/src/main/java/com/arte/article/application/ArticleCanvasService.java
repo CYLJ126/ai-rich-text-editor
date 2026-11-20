@@ -323,16 +323,6 @@ public final class ArticleCanvasService {
         return ArticleCanvasSource.validate(source);
     }
 
-    public void validateSource(TrustedActor actor, Target target, Branch branch, Source source) {
-        requireType(source);
-        requireRead(actor, target);
-        if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
-            throw new ArticleFailure(ACCESS_DENIED);
-        }
-        tx.readOnly(() -> readBranch(actor, target, branch));
-        ArticleCanvasSource.validate(source);
-    }
-
     public CommandReceipt<CommitReceipt> commit(TrustedActor actor, CommandMeta meta, Commit input) {
         requireEnabled();
         Target target = input.target();

@@ -66,9 +66,9 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/source/validate")
-    public ResultContext<?> validateSource(@RequestBody SourceValidation input) {
-        service.validateSource(actors.currentActor(), new Target(input.scope(), input.articleId()), input.branch(), input.data());
-        return ResultContext.success();
+    public Mono<ResultContext<?>> validateSource(Authentication authentication, @RequestBody SourceValidation input) {
+        return revisions.validateCanvasSource(authentication, new Target(input.scope(), input.articleId()), input.branch(), input.data())
+                .then(Mono.fromSupplier(ResultContext::success));
     }
 
     @PostMapping("/commit")
