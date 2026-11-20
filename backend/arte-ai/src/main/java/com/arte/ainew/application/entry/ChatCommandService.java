@@ -332,12 +332,8 @@ public final class ChatCommandService {
 
     private Mono<Long> egressRevision(com.arte.ainew.pojo.control.ConnectionDefinition connection) {
         if (egress == null) return Mono.just(0L);
-        return Mono.fromCallable(() -> {
-            long revision = egress.revision();
-            require(HttpEgressPolicy.allows(egress.allowedOrigins(), connection.endpoint()), AI_CONFIGURATION_NOT_AVAILABLE);
-            require(revision == egress.revision(), AI_VERSION_CONFLICT);
-            return revision;
-        }).subscribeOn(persistenceScheduler);
+        return egress.requireAllowedRevision(connection.endpoint(), persistenceScheduler,
+                () -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE), () -> new AdmissionException(AI_VERSION_CONFLICT));
     }
 
     private Mono<Prepared> text(Intent intent, Settings settings, ExecutionContext current, String turnId,

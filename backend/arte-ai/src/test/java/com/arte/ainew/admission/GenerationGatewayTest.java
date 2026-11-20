@@ -261,7 +261,8 @@ public class GenerationGatewayTest {
             } : catalog::resolveConnection;
             var egress = revokeEgressAtSend ? new HttpEgressPolicy(() -> {
                 throw new AssertionError("Runtime must use the live egress source");
-            }, () -> 0, () -> Mono.fromSupplier(() -> originChecks.getAndIncrement() == 0 ? List.of(origin) : List.of()))
+            }, () -> 0, () -> Mono.fromSupplier(() ->
+                    new HttpEgressPolicy.Snapshot(1, originChecks.getAndIncrement() == 0 ? List.of(origin) : List.of())))
                     : new HttpEgressPolicy(() -> List.of(origin));
             runtime = new HttpConnectionRuntime(connections, authorization, credentials, new com.arte.ainew.config.HttpRuntimeOptions(2, 1, 1, Duration.ofSeconds(2), bufferLimit), clock, egress);
             ConnectionRuntime<HttpConnectionRuntime.Handle> tracking = new ConnectionRuntime<>() {

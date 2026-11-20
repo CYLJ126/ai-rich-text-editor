@@ -55,6 +55,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.arte.core.enums.ResultCodeEnum.*;
@@ -308,19 +309,18 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private Mono<ExecutionOptions.SpendLimit> quote(ResolvedBinding binding, ExecutionContext current,
                                                     AiExecutionPolicy policy, ContextBudget budget) {
         return catalog.rate(binding.rate(), current).zipWith(catalog.connection(binding.connection(), current))
-                .flatMap(values -> Mono.fromCallable(() -> {
+                .flatMap(values -> {
                     var rate = values.getT1();
                     var connection = values.getT2();
-                    if (gateway == null || !gateway.supportsTextChat(binding, connection))
-                        throw new AdmissionException(AI_UNSUPPORTED_CAPABILITY);
-                    long egressRevision = egress == null ? 0 : egress.revision();
-                    if (egress != null && (!HttpEgressPolicy.allows(egress.allowedOrigins(), connection.endpoint())
-                            || egressRevision != egress.revision()))
-                        throw new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE);
-                    return new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(binding, connection),
+                    if (gateway == null || !gateway.supportsTextChat(binding, connection)) {
+                        return Mono.error(new AdmissionException(AI_UNSUPPORTED_CAPABILITY));
+                    }
+                    Supplier<AdmissionException> unavailable = () -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE);
+                    var revision = egress == null ? Mono.just(0L) : egress.requireAllowedRevision(connection.endpoint(), scheduler, unavailable, unavailable);
+                    return revision.map(egressRevision -> new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(binding, connection),
                             CanonicalJson.digest(policy), egressRevision, rate.definition(),
-                            GenerationPricing.amount(rate, budget.maxInputTokens(), budget.reservedOutputTokens()));
-                }).subscribeOn(scheduler))
+                            GenerationPricing.amount(rate, budget.maxInputTokens(), budget.reservedOutputTokens())));
+                })
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
     }
 

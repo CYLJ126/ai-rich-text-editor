@@ -5931,7 +5931,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void modelTransportUsesLiveR2dbcEgressOnDnsAndSendBoundaries() {
+    void modelQuoteAndTransportUseCurrentR2dbcEgressPolicy() {
         var json = new PlatformJson();
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
         var beans = new StaticListableBeanFactory(Map.of("databaseClient", db));
@@ -5942,14 +5942,26 @@ class R2dbcMySqlIT {
         var origin = "http://127.0.0.1:39281";
         var endpoint = java.net.URI.create(origin + "/v1");
         var scheduler = reactor.core.scheduler.Schedulers.boundedElastic();
+        var quote = policy.requireAllowedRevision(endpoint, scheduler,
+                () -> new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE),
+                () -> new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT));
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload, version = version + 1 WHERE id = 1")
                         .bind("payload", json.write(List.of(origin))).then()
+                        .then(db.sql("SELECT version FROM arte_ai_model_egress_policy WHERE id = 1").mapValue(Long.class).one())
+                        .flatMap(expected -> quote.doOnNext(version -> assertEquals(expected, version))
+                                .then(db.sql("UPDATE arte_ai_model_egress_policy SET version = version + 1 WHERE id = 1").then())
+                                .then(quote.doOnNext(version -> assertEquals(Math.incrementExact(expected), version))))
                         .then(policy.resolveAddresses(endpoint, scheduler).doOnNext(addresses -> {
                             assertEquals(1, addresses.size());
                             assertTrue(addresses.getFirst().isLoopbackAddress());
                         }))
                         .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[]' WHERE id = 1").then())
+                        .then(quote.flatMap(unexpected -> Mono.error(new AssertionError("Expected a revoked origin to reject a new quote")))
+                                .onErrorResume(AdmissionException.class, failure -> {
+                                    assertEquals(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, failure.getResultCode());
+                                    return Mono.empty();
+                                }))
                         .then(policy.requireOrigin(endpoint, scheduler)
                                 .then(Mono.error(new AssertionError("Expected current R2DBC egress policy to block send")))
                                 .onErrorResume(com.arte.ainew.infrastructure.http.GenerationException.class, failure -> {

@@ -42,7 +42,7 @@ public class WorkspaceAiGovernanceConfiguration {
                 throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE");
             }
         }, control::modelEgressRevision, database == null ? null : () -> R2dbcModelDispatchEligibility.egress(database, json, false)
-                .map(policy -> policy.origins().stream().map(URI::create).toList())
+                .map(policy -> new HttpEgressPolicy.Snapshot(policy.version(), policy.origins().stream().map(URI::create).toList()))
                 .onErrorResume(failure -> Mono.error(GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE"))));
     }
 

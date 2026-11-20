@@ -32,7 +32,7 @@ public final class HttpEgressPolicy {
 
     private final Supplier<List<URI>> origins;
     private final LongSupplier revision;
-    private final Supplier<Mono<List<URI>>> currentOrigins;
+    private final Supplier<Mono<Snapshot>> currentSnapshot;
 
     public HttpEgressPolicy(Supplier<List<URI>> origins) {
         this(origins, () -> 0L);
@@ -42,10 +42,10 @@ public final class HttpEgressPolicy {
         this(origins, revision, null);
     }
 
-    public HttpEgressPolicy(Supplier<List<URI>> origins, LongSupplier revision, Supplier<Mono<List<URI>>> currentOrigins) {
+    public HttpEgressPolicy(Supplier<List<URI>> origins, LongSupplier revision, Supplier<Mono<Snapshot>> currentSnapshot) {
         this.origins = Objects.requireNonNull(origins);
         this.revision = Objects.requireNonNull(revision);
-        this.currentOrigins = currentOrigins;
+        this.currentSnapshot = currentSnapshot;
     }
 
     public long revision() {
@@ -106,9 +106,37 @@ public final class HttpEgressPolicy {
     }
 
     public Mono<Void> requireOrigin(URI endpoint, Scheduler blockingScheduler) {
-        var allowed = currentOrigins == null ? Mono.fromCallable(this::allowedOrigins).subscribeOn(blockingScheduler) : Mono.defer(currentOrigins);
+        var allowed = currentSnapshot == null ? Mono.fromCallable(this::allowedOrigins).subscribeOn(blockingScheduler)
+                : Mono.defer(currentSnapshot).map(Snapshot::origins);
         return allowed.filter(origins -> allows(origins, endpoint)).switchIfEmpty(Mono.error(() ->
                 GenerationException.beforeSend("EGRESS_ORIGIN_DENIED"))).then();
+    }
+
+    public Mono<Long> requireAllowedRevision(URI endpoint, Scheduler blockingScheduler,
+                                             Supplier<? extends RuntimeException> denied, Supplier<? extends RuntimeException> changed) {
+        if (currentSnapshot != null) {
+            return Mono.defer(currentSnapshot).filter(snapshot -> allows(snapshot.origins(), endpoint))
+                    .map(Snapshot::revision).switchIfEmpty(Mono.error(denied));
+        }
+        return Mono.fromCallable(() -> {
+            long before = revision();
+            if (!allows(allowedOrigins(), endpoint)) throw denied.get();
+            if (before != revision()) throw changed.get();
+            return before;
+        }).subscribeOn(blockingScheduler);
+    }
+
+    /**
+     * 同一次出口策略读取取得的代次和精确来源名单。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 01:49 ✾
+     */
+    public record Snapshot(long revision, List<URI> origins) {
+        public Snapshot {
+            ContractChecks.range(revision, "egress revision", 0, Long.MAX_VALUE);
+            origins = List.copyOf(origins);
+        }
     }
 
     public List<InetAddress> validateAddresses(URI endpoint, InetAddress[] addresses) {

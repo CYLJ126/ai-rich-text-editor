@@ -63,6 +63,20 @@ public class GenerationEgressTest {
     }
 
     @Test
+    public void synchronousEgressQuoteRetainsVersionConflictAndOriginRejection() {
+        var endpoint = URI.create("https://example.com/v1");
+        var revisions = new AtomicInteger(4);
+        var policy = new HttpEgressPolicy(() -> List.of(URI.create("https://example.com")), revisions::getAndIncrement);
+        var denied = new IllegalArgumentException("origin denied");
+        var changed = new IllegalStateException("revision changed");
+        var scheduler = reactor.core.scheduler.Schedulers.immediate();
+        assertSame(changed, assertThrows(IllegalStateException.class, () ->
+                policy.requireAllowedRevision(endpoint, scheduler, () -> denied, () -> changed).block()));
+        assertSame(denied, assertThrows(IllegalArgumentException.class, () ->
+                policy.requireAllowedRevision(URI.create("https://other.example/v1"), scheduler, () -> denied, () -> changed).block()));
+    }
+
+    @Test
     public void secretLookupIsColdExplicitAndDoesNotCacheValuesOrExposeThem() {
         var ref = new DefinitionRef("secret", "deepseek", "v1");
         var count = new AtomicInteger();
