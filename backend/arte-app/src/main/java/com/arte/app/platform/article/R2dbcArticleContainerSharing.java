@@ -62,13 +62,16 @@ final class R2dbcArticleContainerSharing {
 
     Mono<Void> addedToFolder(Target target, String folder, String subject, List<Rule> rules) {
         if (!enabled || folder == null) return Mono.empty();
-        var scope = target.scope();
+        return advanceFolder(target.scope(), folder).then(Mono.defer(() -> enqueue(target, subject, 0, rules)));
+    }
+
+    Mono<Void> advanceFolder(Scope scope, String folder) {
         return database.sql("""
                 UPDATE arte_article_folder SET version = version + 1 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :folder
                 """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("folder", folder)
                 .fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))
-                .then(Mono.defer(() -> enqueue(target, subject, 0, rules)));
+                .then();
     }
 
     Mono<Void> enqueue(Target target, String subject, long generation, List<Rule> rules) {

@@ -29,7 +29,15 @@ final class R2dbcArticleRevisionProjections {
 
     Mono<Void> search(Target target, long version, Instant now) {
         if (!searchEnabled) return Mono.empty();
-        return semantic(target, version, now).then(database.sql("""
+        return semantic(target, version, now).then(metadata(target, version, now)).then(scoped(target, """
+                INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
+                VALUES (:tenant, :space, :article, 'REVISION', :now)
+                """).bind("now", now).then());
+    }
+
+    Mono<Void> metadata(Target target, long version, Instant now) {
+        if (!searchEnabled) return Mono.empty();
+        return database.sql("""
                 SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :article FOR UPDATE
                 """).bind("article", target.articleId()).mapValue(Long.class).one().singleOptional().flatMap(previous -> {
             if (previous.isEmpty()) {
@@ -43,10 +51,7 @@ final class R2dbcArticleRevisionProjections {
                     UPDATE arte_article_search_work SET source_version = :version, state = 'PENDING', attempts = 0,
                         run_at = :now, lease_until = NULL, error_code = NULL WHERE kind = 'PRIVATE' AND resource_id = :article
                     """).bind("article", target.articleId()).bind("version", version).bind("now", now).then();
-        })).then(scoped(target, """
-                INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
-                VALUES (:tenant, :space, :article, 'REVISION', :now)
-                """).bind("now", now).then());
+        });
     }
 
     private Mono<Void> semantic(Target target, long version, Instant now) {

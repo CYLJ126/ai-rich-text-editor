@@ -1004,8 +1004,36 @@ class R2dbcMySqlIT {
             assertEquals(2L, members.members().total());
             assertEquals(article, members.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
+            var rootMove = new CommandMeta(RUN + "-move-to-root", RUN);
+            assertEquals("position rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null)
+                            .then(Mono.error(new IllegalStateException("position rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(folder, queries.position(auth, target).block(DEADLINE).folderId());
+            var moved = service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null).block(DEADLINE);
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 5, 4), moved.value());
+            assertEquals(3L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :id")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
+                    .bind("key", folderKey).mapValue(Long.class).one().block(DEADLINE));
+            var placement = new com.arte.article.contract.ArticleOrganization.DropPlacement(scope,
+                    com.arte.article.contract.ArticleOrganization.DropSide.INSIDE, null);
+            var moveBack = new CommandMeta(RUN + "-move-to-folder", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.changePosition(auth, moveBack, target, 3, 4, folder, 0, false, null, placement).block(DEADLINE)).code());
+            var joinedFolder = service.changePosition(auth, moveBack, target, 3, 4, folder, 0, false, confirmation, placement).block(DEADLINE);
+            assertEquals(folder, joinedFolder.value().folderId());
+            assertEquals(5L, joinedFolder.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changePosition(auth, moveBack, target, 3, 4, folder, 0, false,
+                    confirmation, placement).block(DEADLINE).delivery());
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_article_share_job WHERE rule_id = :rule AND article_id = :article AND relation_generation = 2
+                    """).bind("rule", rule).bind("article", article).mapValue(Long.class).one().block(DEADLINE));
+            var reordered = service.changePosition(auth, new CommandMeta(RUN + "-reorder-article", RUN), target, 4, 5,
+                    null, 10, true, null, null).block(DEADLINE);
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, folder, 10, 6), reordered.value());
+            assertEquals(4L, db.sql("SELECT version FROM arte_article_document WHERE id = :id").bind("id", article).mapValue(Long.class).one().block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", folderKey).then().block(DEADLINE);
-            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 3), queries.position(auth, target).block(DEADLINE));
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 6), queries.position(auth, target).block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.position(auth, target).block(DEADLINE)).code());
@@ -1027,7 +1055,7 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_comment", "arte_article_comment_thread",
                             "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",
-                            "arte_article_notice", "arte_article_search_work", "arte_article_location", "arte_article_revision",
+                            "arte_article_notice", "arte_article_search_work", "arte_article_folder_membership", "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);

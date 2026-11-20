@@ -190,11 +190,11 @@ public class ArticleOrganizationController {
 
     /** 移动文章或变更目录排序。 */
     @PostMapping("/articles/{operation:move|reorder}")
-    public ResultContext<?> move(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
-                                 @RequestBody MoveInput body) {
-        return mutate(actor -> organization.move(actor, body.target(), meta(key), required(body.expectedArticleVersion()),
+    public Mono<ResultContext<?>> move(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                       @PathVariable("operation") String operation, @RequestBody MoveInput body) {
+        return revisions.changePosition(authentication, meta(key), body.target(), required(body.expectedArticleVersion()),
                 required(body.expectedPositionVersion()), body.folderId(), body.placement() == null ? required(body.rank()) : 0,
-                operation.equals("reorder"), body.sharingConfirmation(), body.placement()));
+                operation.equals("reorder"), body.sharingConfirmation(), body.placement()).map(ResultContext::success);
     }
 
     /** 复制指定文章修订。 */
