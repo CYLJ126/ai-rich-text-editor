@@ -497,8 +497,45 @@ class R2dbcMySqlIT {
             assertEquals(TARGET, saved.getUpdateBy());
             assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+
+            var operations = new MenuOperationServiceImpl();
+            ReflectionTestUtils.setField(operations, "databaseClient", db);
+            ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
+            ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+            ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, null, null, true, false));
+            ReflectionTestUtils.setField(menus, "menuOperationService", operations);
+            var operation = new com.arte.app.pojo.rbac.MenuOperationDto();
+            operation.setMenuCode(RUN);
+            operation.setOperationCode("view");
+            operation.setOperationName("fixture grant");
+            operation.setStatus(StatusEnum.DOING);
+            assertTrue(operations.addMenuOperation(ACTOR, operation).block(DEADLINE));
+            String authority = RUN + ":view";
+            grant(ACTOR, "user_to_operation", authority).then(grant(ROLE, "role_to_operation", authority)).block(DEADLINE);
+            var operationQuery = new MenuOperationParam().setMenuCodes(Set.of(RUN)).setOperationCode("view");
+            var menuParam = new MenuParam().setMenuCode(RUN);
+            menuParam.setId(current.getId());
+            assertEquals("cascade rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    menus.deactivateMenu(ACTOR, menuParam).then(Mono.error(new IllegalStateException("cascade rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(StatusEnum.DOING, menus.getDisplayByCode(RUN).block(DEADLINE).getStatus());
+            assertEquals(StatusEnum.DOING, operations.getMenuOperation(operationQuery).block(DEADLINE).getStatus());
+            assertTrue(bindingTargets(ACTOR, "user_to_operation").contains(authority));
+            assertTrue(bindingTargets(ROLE, "role_to_operation").contains(authority));
+            assertTrue(menus.deactivateMenu(ACTOR, menuParam).block(DEADLINE));
+            assertEquals(StatusEnum.CLOSED, menus.getDisplayByCode(RUN).block(DEADLINE).getStatus());
+            assertEquals(StatusEnum.CLOSED, operations.getMenuOperation(operationQuery).block(DEADLINE).getStatus());
+            assertEquals(List.of("user:delete"), bindingTargets(ACTOR, "user_to_operation"));
+            assertTrue(bindingTargets(ROLE, "role_to_operation").isEmpty());
+            assertEquals(13L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+            assertTrue(operations.deactivateMenuOperation(ACTOR, operationQuery.setStatus(StatusEnum.DOING)).block(DEADLINE));
+            assertEquals(StatusEnum.DOING, operations.getMenuOperation(operationQuery).block(DEADLINE).getStatus());
+            assertEquals(List.of("user:delete"), bindingTargets(ACTOR, "user_to_operation"));
         } finally {
-            db.sql("DELETE FROM arte_rbac_menu WHERE menu_code = :menu").bind("menu", RUN).then().block(FIXTURE_DEADLINE);
+            db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code = :menu").bind("menu", RUN).then()
+                    .then(db.sql("DELETE FROM arte_rbac_menu WHERE menu_code = :menu").bind("menu", RUN).then())
+                    .then(clearGrants()).block(FIXTURE_DEADLINE);
         }
     }
 

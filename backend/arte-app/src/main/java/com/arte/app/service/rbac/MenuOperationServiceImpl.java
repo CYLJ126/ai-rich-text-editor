@@ -2,15 +2,10 @@ package com.arte.app.service.rbac;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.rbac.MenuOperationService;
-import com.arte.app.api.rbac.RoleService;
-import com.arte.app.api.rbac.UserService;
 import com.arte.app.mapper.rbac.MenuOperationMapper;
 import com.arte.app.pojo.rbac.MenuOperationDto;
-import com.arte.app.pojo.rbac.MenuOperationPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.core.cache.CacheTypeEnum;
@@ -23,8 +18,7 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
@@ -42,12 +36,6 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, MenuOperationDto> implements MenuOperationService {
-
-    @Resource
-    private RoleService roleService;
-
-    @Resource
-    private UserService userService;
 
     @Resource
     private RbacCaches caches;
@@ -120,6 +108,10 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     }
 
     private static String operationFilters(MenuOperationParam param, Map<String, Object> bindings) {
+        return operationFilters(param, bindings, true);
+    }
+
+    private static String operationFilters(MenuOperationParam param, Map<String, Object> bindings, boolean includeStatus) {
         var sql = new StringBuilder(" FROM arte_rbac_menu_operation WHERE 1 = 1");
         if (param.getId() != null) {
             sql.append(" AND id = :id");
@@ -137,7 +129,7 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
             sql.append(" AND operation_name = :operationName");
             bindings.put("operationName", param.getOperationName());
         }
-        if (param.getStatus() != null) {
+        if (includeStatus && param.getStatus() != null) {
             sql.append(" AND status = :status");
             bindings.put("status", param.getStatus().getValue());
         }
@@ -205,70 +197,36 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
                         .thenReturn(true));
     }
 
-    @Transactional(rollbackFor = Throwable.class)
     @Override
-    public Boolean deactivateMenuOperation(MenuOperationParam menuOperationParam) {
-        menuOperationParam.setSize(999999);
-        StatusEnum targetStatus = menuOperationParam.getStatus();
-        menuOperationParam.setStatus(null);
-        if (StatusEnum.CLOSED.equals(targetStatus)) {
-            boolean updated = innerDeactivateMenuOperation(menuOperationParam);
-            if (!updated) TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-            return updated;
-        } else if (StatusEnum.DOING.equals(targetStatus)) {
-            boolean updated = activateMenuOperation(menuOperationParam);
-            if (!updated) TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-            return updated;
-        } else {
-            log.info("操作权限状态异常，菜单：{}，操作码：{}，状态：{}", menuOperationParam.getMenuCodes(), menuOperationParam.getOperationCode(), targetStatus);
-            return false;
-        }
+    public Mono<Boolean> deactivateMenuOperation(String actor, MenuOperationParam param) {
+        var status = param.getStatus();
+        if (status != StatusEnum.CLOSED && status != StatusEnum.DOING) return Mono.just(false);
+        long offset = Math.multiplyExact(Math.max(1L, param.getCurrent()) - 1, 999999L);
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = operationFilters(param, bindings, false);
+        return publicTransactionRunner.required(() -> databaseClient.sql("SELECT id, menu_code, operation_code" + from
+                        + " ORDER BY id LIMIT 999999 OFFSET :offset FOR UPDATE").bindValues(bindings).bind("offset", offset)
+                .map((row, metadata) -> Map.entry(row.get("id", Integer.class), row.get("menu_code", String.class) + ":" + row.get("operation_code", String.class)))
+                .all().collectList().flatMap(operations -> {
+                    if (operations.isEmpty()) return Mono.just(true);
+                    return Flux.fromIterable(CollUtil.split(operations, 1000))
+                            .concatMap(batch -> changeOperationStatus(actor, status, batch), 1)
+                            .then(Mono.defer(() -> caches.record(publicTransactionRunner, publicOutboxStore,
+                                    CacheTypeEnum.MENU_OPERATION, CacheTypeEnum.ROLE, CacheTypeEnum.USER))).thenReturn(true);
+                }));
     }
 
-    private boolean innerDeactivateMenuOperation(MenuOperationParam param) {
-        PageView<MenuOperationDto> menuOperations = this.page(param, getQueryWrapper(param));
-        int size = menuOperations.getRecords().size();
-        Set<String> authoritiesToCancel = new HashSet<>(size);
-        List<Integer> idsToClose = new ArrayList<>(size);
-        menuOperations.forEach(menuOperation -> {
-            idsToClose.add(menuOperation.getId());
-            authoritiesToCancel.add(menuOperation.getAuthority());
-        });
-        boolean result = CollUtil.split(idsToClose, 1000).stream().allMatch(idBatch -> {
-            UpdateWrapper<MenuOperationDto> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.set(MenuOperationPo.COL_STATUS, StatusEnum.CLOSED);
-            updateWrapper.in(MenuOperationPo.COL_ID, idBatch);
-            return this.update(updateWrapper);
-        });
-        if (result && !idsToClose.isEmpty()) {
-            recordCacheChange();
-            // 停用操作后，删除相关角色和用户权限关系
-            roleService.cancelOperationsToRole(Collections.emptyList(), authoritiesToCancel);
-            userService.cancelOperationsToUser(Collections.emptyList(), authoritiesToCancel);
-        }
-        return result;
-    }
-
-    private boolean activateMenuOperation(MenuOperationParam param) {
-        PageView<MenuOperationDto> menuOperations = this.page(param, getQueryWrapper(param));
-        int size = menuOperations.getRecords().size();
-        List<Integer> idsToActive = new ArrayList<>(size);
-        menuOperations.forEach(menuOperation -> {
-            idsToActive.add(menuOperation.getId());
-            menuOperation.setStatus(StatusEnum.DOING);
-        });
-        boolean result = CollUtil.split(idsToActive, 1000).stream().allMatch(idBatch -> {
-            UpdateWrapper<MenuOperationDto> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.set(MenuOperationPo.COL_STATUS, StatusEnum.DOING);
-            updateWrapper.in(MenuOperationPo.COL_ID, idBatch);
-            return this.update(updateWrapper);
-        });
-        if (result && !idsToActive.isEmpty()) recordCacheChange();
-        return result;
-    }
-
-    private void recordCacheChange() {
-        caches.record(CacheTypeEnum.MENU_OPERATION, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
+    private Mono<Void> changeOperationStatus(String actor, StatusEnum status, List<Map.Entry<Integer, String>> operations) {
+        var ids = operations.stream().map(Map.Entry::getKey).toList();
+        var write = databaseClient.sql("""
+                        UPDATE arte_rbac_menu_operation SET status = :status, update_by = :actor, update_time = CURRENT_TIMESTAMP
+                        WHERE id IN (:ids)
+                        """).bind("status", status.getValue()).bind("actor", actor).bind("ids", ids).then();
+        if (status != StatusEnum.CLOSED) return write;
+        return write.then(databaseClient.sql("""
+                        DELETE FROM arte_rbac_relation WHERE binding_type IN ('role_to_operation', 'user_to_operation')
+                          AND target IN (:authorities)
+                        """).bind("authorities", operations.stream().map(Map.Entry::getValue).distinct().toList()).then());
     }
 
     private static String getCacheKey(MenuOperationParam param) {
@@ -278,15 +236,5 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
         }
         String menuCode = menuCodes.iterator().next();
         return menuCode.length() + ":" + menuCode + ":" + param.getOperationCode();
-    }
-
-    private static QueryWrapper<MenuOperationDto> getQueryWrapper(MenuOperationParam menuOperationParam) {
-        QueryWrapper<MenuOperationDto> wrapper = new QueryWrapper<>();
-        wrapper.eq(Objects.nonNull(menuOperationParam.getId()), MenuOperationPo.COL_ID, menuOperationParam.getId());
-        wrapper.in(CollUtil.isNotEmpty(menuOperationParam.getMenuCodes()), MenuOperationPo.COL_MENU_CODE, menuOperationParam.getMenuCodes());
-        wrapper.eq(CharSequenceUtil.isNotBlank(menuOperationParam.getOperationCode()), MenuOperationPo.COL_OPERATION_CODE, menuOperationParam.getOperationCode());
-        wrapper.eq(CharSequenceUtil.isNotBlank(menuOperationParam.getOperationName()), MenuOperationPo.COL_OPERATION_NAME, menuOperationParam.getOperationName());
-        wrapper.eq(Objects.nonNull(menuOperationParam.getStatus()), MenuOperationPo.COL_STATUS, menuOperationParam.getStatus());
-        return wrapper;
     }
 }

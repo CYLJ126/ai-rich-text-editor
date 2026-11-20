@@ -65,10 +65,12 @@ public class MenuController {
 
     @PostMapping("/deactivateMenu")
     @PreAuthorize("@pcs.check('menu:delete')")
-    public ResultContext<Boolean> deactivateMenu(@RequestBody MenuParam param) {
+    public Mono<ResultContext<Boolean>> deactivateMenu(Authentication authentication, @RequestBody MenuParam param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
         Assert.notBlank(param.getMenuCode(), MessageUtils.get("error.field.menuCodeRequired"));
-        return ResultContext.wrap(param, menuService::deactivateMenu);
+        return Mono.defer(() -> menuService.deactivateMenu(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/getMenu")

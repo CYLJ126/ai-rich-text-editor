@@ -26,7 +26,7 @@ public interface MenuService extends IService<MenuDto> {
 
     Mono<Boolean> updateMenu(String actor, MenuDto param);
 
-    Boolean deactivateMenu(MenuParam param);
+    Mono<Boolean> deactivateMenu(String actor, MenuParam param);
 
     MenuDto getMenu(MenuParam param);
 

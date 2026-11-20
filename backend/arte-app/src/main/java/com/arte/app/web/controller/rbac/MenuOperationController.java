@@ -66,7 +66,9 @@ public class MenuOperationController {
 
     @PostMapping("/deactivateMenuOperation")
     @PreAuthorize("@pcs.check('menuOperation:update')")
-    public ResultContext<Boolean> deactivateMenuOperation(@RequestBody MenuOperationParam param) {
-        return ResultContext.wrap(param, menuOperationService::deactivateMenuOperation);
+    public Mono<ResultContext<Boolean>> deactivateMenuOperation(Authentication authentication, @RequestBody MenuOperationParam param, Locale locale) {
+        return Mono.defer(() -> menuOperationService.deactivateMenuOperation(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 }

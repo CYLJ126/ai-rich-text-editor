@@ -4,7 +4,6 @@ import reactor.core.publisher.Mono;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.rbac.MenuOperationService;
 import com.arte.app.api.rbac.MenuService;
@@ -26,8 +25,6 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -164,23 +161,15 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
     }
 
     @Override
-    @Transactional(rollbackFor = Throwable.class)
-    public Boolean deactivateMenu(MenuParam param) {
-        UpdateWrapper<MenuDto> wrapper = new UpdateWrapper<>();
-        wrapper.set(MenuPo.COL_STATUS, StatusEnum.CLOSED);
-        wrapper.eq(MenuPo.COL_MENU_CODE, param.getMenuCode());
-        wrapper.eq(MenuPo.COL_ID, param.getId());
-        boolean result = this.update(wrapper);
-        if (result) {
-            caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-            if (!menuOperationService.deactivateMenuOperation(new MenuOperationParam()
-                    .setMenuCodes(Set.of(param.getMenuCode()))
-                    .setStatus(StatusEnum.CLOSED))) {
-                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-                return false;
-            }
-        }
-        return result;
+    public Mono<Boolean> deactivateMenu(String actor, MenuParam param) {
+        return publicTransactionRunner.required(() -> recordMenuWrite(databaseClient.sql("""
+                        UPDATE arte_rbac_menu SET status = :closed, update_by = :actor, update_time = CURRENT_TIMESTAMP
+                        WHERE menu_code = :menu AND id = :id
+                        """).bind("closed", StatusEnum.CLOSED.getValue()).bind("actor", actor)
+                .bind("menu", param.getMenuCode()).bind("id", param.getId())).flatMap(changed -> changed
+                        ? menuOperationService.deactivateMenuOperation(actor,
+                                new MenuOperationParam().setMenuCodes(Set.of(param.getMenuCode())).setStatus(StatusEnum.CLOSED))
+                        : Mono.just(false)));
     }
 
     @Override

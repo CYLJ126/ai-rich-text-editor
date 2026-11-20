@@ -39,14 +39,6 @@ public interface UserService extends IService<UserDto> {
     Collection<String> getGroups(UserParam user);
 
     /**
-     * 操作权限变动时，取消相关用户对应权限
-     *
-     * @param userNames      用户编码列表
-     * @param operationCodes 操作编码列表
-     */
-    void cancelOperationsToUser(Collection<String> userNames, Collection<String> operationCodes);
-
-    /**
      * 更改密码
      *
      * @param userParam 用户

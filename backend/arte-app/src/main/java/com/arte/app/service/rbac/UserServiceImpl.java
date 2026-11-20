@@ -347,21 +347,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public void cancelOperationsToUser(Collection<String> userNames, Collection<String> operationCodes) {
-        if (CollUtil.isEmpty(operationCodes)) {
-            log.info("操作代码不能为空！");
-            return;
-        }
-        QueryWrapper<RbacRelationDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.in(CollUtil.isNotEmpty(userNames), RbacRelationPo.COL_SOURCE, userNames);
-        queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.USER_TO_OPERATION);
-        queryWrapper.in(RbacRelationPo.COL_TARGET, operationCodes);
-        List<RbacRelationDto> relations = rbacRelationService.list(queryWrapper);
-        if (!relations.isEmpty() && rbacRelationService.removeBatchByIds(relations)) caches.record(CacheTypeEnum.USER);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    @Override
     public Boolean changePassword(UserParam userParam) {
         UpdateWrapper<UserDto> updateWrapper = new UpdateWrapper<>();
         updateWrapper.set(UserPo.COL_PASSWORD, bCryptPasswordEncoder.encode(userParam.getNewPassword()))

@@ -1,6 +1,5 @@
 package com.arte.app.service.rbac;
 
-import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -10,7 +9,6 @@ import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.mapper.rbac.RoleMapper;
 import com.arte.app.pojo.BaseDto;
 import com.arte.app.pojo.rbac.RbacRelationDto;
-import com.arte.app.pojo.rbac.RbacRelationPo;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.RolePo;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
@@ -25,7 +23,6 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
@@ -253,23 +250,6 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
     public Collection<String> getAuthorities(RoleParam param) {
         RoleDto role = getRoleByCode(param.getRoleCode());
         return role == null || !StatusEnum.isNormal(role.getStatus()) ? Set.of() : Set.copyOf(role.getMenuOperations());
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    @Override
-    public void cancelOperationsToRole(Collection<String> roleCodes, Collection<String> operationCodes) {
-        if (CollUtil.isEmpty(operationCodes)) {
-            log.info("操作代码不能为空！");
-            return;
-        }
-        QueryWrapper<RbacRelationDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.in(CollUtil.isNotEmpty(roleCodes), RbacRelationPo.COL_SOURCE, roleCodes);
-        queryWrapper.in(RbacRelationPo.COL_TARGET, operationCodes);
-        queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.ROLE_TO_OPERATION);
-        List<RbacRelationDto> relations = rbacRelationService.list(queryWrapper);
-        if (!relations.isEmpty() && rbacRelationService.removeBatchByIds(relations)) {
-            caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        }
     }
 
     private static QueryWrapper<RoleDto> getQueryWrapper(RoleParam roleParam) {
