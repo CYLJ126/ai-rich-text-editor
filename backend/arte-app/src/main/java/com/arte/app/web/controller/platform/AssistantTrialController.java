@@ -13,6 +13,7 @@ import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.AssistantTrialService.AcceptedTrial;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
+import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -45,13 +46,16 @@ public class AssistantTrialController {
     private final NewAiHttpContext http;
     private final Duration queryTimeout;
     private final PlatformAssistantExecutionAccess assistantAccess;
+    private final R2dbcAssistantTrialStore trialStore;
     private final ConversationService conversations;
 
     public AssistantTrialController(AssistantTrialService trials, NewAiHttpContext http, NewAiProperties properties,
-                                    PlatformAssistantExecutionAccess assistantAccess, ConversationService conversations) {
+                                    PlatformAssistantExecutionAccess assistantAccess, ConversationService conversations,
+                                    R2dbcAssistantTrialStore trialStore) {
         this.assistantAccess = assistantAccess;
         this.conversations = conversations;
         this.trials = trials;
+        this.trialStore = trialStore;
         this.http = http;
         var maximum = properties.limits().maximumTimeout();
         this.queryTimeout = maximum.compareTo(Duration.ofSeconds(10)) < 0 ? maximum : Duration.ofSeconds(10);
@@ -76,7 +80,7 @@ public class AssistantTrialController {
     @PostMapping("/listAssistantTrials")
     public Mono<ResultContext<Page<TrialHistory>>> listAssistantTrials(@Valid @RequestBody HistoryRequest request, Locale locale) {
         return http.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
-                        context -> assistantAccess.trialHistory(context, request.assistantId(), request.cursor(), request.limit()))
+                        context -> trialStore.trialHistory(context, request.assistantId(), request.cursor(), request.limit()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

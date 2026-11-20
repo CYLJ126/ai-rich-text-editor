@@ -2780,7 +2780,18 @@ class R2dbcMySqlIT {
         String resourceKey = PlatformJson.resourceKey(ref);
         var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
                 ResourceVisibilityEnum.EXPLICIT, 0);
-        var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT, com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE);
+        var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT,
+                com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE, com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ);
+        String ownOtherTrial = UUID.randomUUID().toString();
+        String otherActorTrial = UUID.randomUUID().toString();
+        var ownTrials = java.util.stream.Stream.of(trial, ownOtherTrial).sorted().toList();
+        var extraTrials = Flux.fromIterable(List.of(ownOtherTrial, otherActorTrial)).concatMap(trialId -> db.sql("""
+                        INSERT INTO arte_ai_assistant_trial (trial_id, assistant_id, draft_revision, actor_id, idempotency_digest,
+                            request_digest, content_digest, context_snapshot_id, invocation_id, created_at)
+                        VALUES (:id, :assistant, 1, :subject, :key, :digest, :content, :id, :id, UTC_TIMESTAMP(6))
+                        """).bind("id", trialId).bind("assistant", assistant)
+                .bind("subject", trialId.equals(ownOtherTrial) ? owner.subjectId() : RUN + "-different-actor")
+                .bind("key", CanonicalJson.key(trialId)).bind("digest", digest).bind("content", source.contentDigest()).then()).then();
         Mono<?> prepare = ReflectionTestUtils.invokeMethod(store, "prepare", context, assistant, 1L, key, digest);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, principal.subjectId(), json)
@@ -2818,6 +2829,14 @@ class R2dbcMySqlIT {
                                     .flatMap(frozen -> prepare.doOnNext(retry -> assertEquals(frozen, ReflectionTestUtils.invokeMethod(retry, "existing"))))
                                     .then(reads.findSnapshot(owner, snapshot.snapshotId()).doOnNext(saved -> assertEquals(snapshot, saved)));
                         }).switchIfEmpty(Mono.error(new AssertionError("Frozen trial snapshot was not stored")))
+                        .then(extraTrials).then(store.trialHistory(context, assistant, null, 1)).flatMap(first -> {
+                            assertEquals(ownTrials.getFirst(), first.items().getFirst().trialId());
+                            assertEquals(ownTrials.getFirst(), first.nextCursor());
+                            return store.trialHistory(context, assistant, first.nextCursor(), 1).doOnNext(second -> {
+                                assertEquals(List.of(ownTrials.getLast()), second.items().stream().map(item -> item.trialId()).toList());
+                                assertNull(second.nextCursor());
+                            });
+                        }).switchIfEmpty(Mono.error(new AssertionError("Trial history page was not returned")))
                         .then(Mono.error(new IllegalStateException("rollback trial fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback trial fixture", rollback.getMessage());
         assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));

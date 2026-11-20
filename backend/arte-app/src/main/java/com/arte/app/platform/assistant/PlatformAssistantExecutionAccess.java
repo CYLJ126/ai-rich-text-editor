@@ -156,29 +156,6 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     }
 
     /**
-     * 在事务内复核助手读取权限，按试用标识升序分页查询当前主体发起的试用记录。
-     *
-     * @param context     包含当前主体、租户和工作空间的可信执行上下文。
-     * @param assistantId 要查询的助手资源标识。
-     * @param after       上一页返回的试用标识游标，查询首页时为空。
-     * @param limit       每页最多返回的试用记录数。
-     * @return 本页试用历史及下一页游标，已到末页时游标为空。
-     */
-    public Mono<Page<TrialHistory>> trialHistory(
-            ExecutionContext context, String assistantId, String after, int limit) {
-        return executor.inTransaction(() -> {
-            TrustedActor actor = lockActor(context);
-            Scope scope = scope(context);
-            Resource resource = store.find(new ResourceRef(scope.tenantId(), ASSISTANT, assistantId), true)
-                    .filter(value -> value.scope().equals(scope)).orElseThrow(PlatformAssistantExecutionAccess::unavailable);
-            require(actor, resource, ASSISTANT_READ);
-            List<TrialHistory> items = store.trialHistory(assistantId, actor.principal().subjectId(), after, limit + 1);
-            return items.size() <= limit ? new Page<>(items, null)
-                    : new Page<>(items.subList(0, limit), items.get(limit - 1).trialId());
-        });
-    }
-
-    /**
      * 读取会话绑定版本的助手摘要，并单独计算当前主体的使用资格和助手停用状态。
      * <p>
      * 调用方先校验会话读取权限。助手停用或使用权限撤销后，仍可通过有权读取的会话查看历史摘要。

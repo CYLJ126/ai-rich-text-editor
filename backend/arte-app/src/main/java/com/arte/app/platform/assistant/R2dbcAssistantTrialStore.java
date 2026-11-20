@@ -7,8 +7,10 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
+import com.arte.ainew.pojo.assistant.Assistants.Page;
 import com.arte.ainew.pojo.assistant.Assistants.State;
 import com.arte.ainew.pojo.assistant.Assistants.Trial;
+import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
@@ -39,6 +41,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ;
 import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 import static com.arte.core.enums.ResultCodeEnum.*;
@@ -106,6 +109,23 @@ public final class R2dbcAssistantTrialStore {
                 })))));
     }
 
+    public Mono<Page<TrialHistory>> trialHistory(ExecutionContext context, String assistant, String after, int limit) {
+        return transactions.required(() -> workspace(context).flatMap(workspace -> resource(workspace, assistant)
+                .flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_READ)))
+                .onErrorMap(PlatformException.class, ignored -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)))
+                .flatMap(ignored -> database.sql("""
+                            SELECT trial_id, draft_revision, invocation_id, created_at FROM arte_ai_assistant_trial
+                            WHERE assistant_id = :assistant AND actor_id = :subject AND trial_id > :after ORDER BY trial_id LIMIT :limit
+                            """).bind("assistant", assistant).bind("subject", workspace.tenant().principal().subjectId())
+                        .bind("after", after == null ? "" : after).bind("limit", limit + 1)
+                        .map((row, metadata) -> new TrialHistory(row.get("trial_id", String.class), row.get("draft_revision", Long.class),
+                                row.get("invocation_id", String.class), row.get("created_at", LocalDateTime.class).toInstant(ZoneOffset.UTC)))
+                        .all().collectList().map(items -> items.size() <= limit ? new Page<>(items, null)
+                                : new Page<>(items.subList(0, limit), items.get(limit - 1).trialId())))));
+    }
+
     private Mono<WorkspaceSnapshot> workspace(ExecutionContext context) {
         Scope scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
         return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
@@ -114,7 +134,7 @@ public final class R2dbcAssistantTrialStore {
                         ignored -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
     }
 
-    private Mono<Draft> draft(WorkspaceSnapshot workspace, String assistant, long revision) {
+    private Mono<ResourceDescriptor> resource(WorkspaceSnapshot workspace, String assistant) {
         var scope = workspace.workspace().scope();
         return database.sql("""
                         SELECT state, version, created_by FROM arte_ai_assistant_resource
@@ -123,7 +143,11 @@ public final class R2dbcAssistantTrialStore {
                 .map((row, metadata) -> new ResourceDescriptor(new ResourceRef(scope.tenantId(), ASSISTANT, assistant),
                         new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
                         State.fromCode(row.get("state", Integer.class)).name(), row.get("version", Long.class), row.get("created_by", String.class)))
-                .one().flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_EDIT, ASSISTANT_USE)))
+                .one();
+    }
+
+    private Mono<Draft> draft(WorkspaceSnapshot workspace, String assistant, long revision) {
+        return resource(workspace, assistant).flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_EDIT, ASSISTANT_USE)))
                 .onErrorMap(PlatformException.class, ignored -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))
                 .filter(Boolean::booleanValue).flatMap(ignored -> database.sql("""
                         SELECT draft_revision, display_name, description, system_instruction, expected_output, example_prompts, updated_by, updated_at

@@ -31,6 +31,7 @@ import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.PlatformAssistantConfiguration;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
+import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.web.controller.platform.AssistantTrialController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -124,7 +125,8 @@ class AssistantExecutionIntegrationTest {
                                 model.definition(), 4096, GENERATION, TIMEOUT);
                         var properties = context.getBean(NewAiProperties.class);
                         var http = new NewAiHttpContext(context.getBean(ExecutionContextFactory.class), properties);
-                        var controller = new AssistantTrialController(trials, http, properties, assistantAccess, conversations);
+                        var controller = new AssistantTrialController(trials, http, properties, assistantAccess, conversations,
+                                org.mockito.Mockito.mock(R2dbcAssistantTrialStore.class));
                         var trialContext = fixture.f.execution(context, "trial-v1");
                         var trialRequest = new AssistantTrialController.Request(
                                 new ConversationRequests.Scope(scope.tenantId(), scope.workspaceId()), assistantId, 1L,
@@ -171,12 +173,10 @@ class AssistantExecutionIntegrationTest {
                         assertTrue(bodies.get(2).contains("Pinned V2 instructions"));
                         assertEquals("2", v2.chatProfile().version());
                         assertEquals(2L, manager.get(actor, scope, assistantId).publishedDraftRevision());
-                        var historyContext = fixture.f.execution(context, "trial-history");
-                        var firstPage = assistantAccess.trialHistory(historyContext, assistantId, null, 1).block(WAIT);
-                        var secondPage = assistantAccess.trialHistory(historyContext, assistantId, firstPage.nextCursor(), 1).block(WAIT);
-                        assertEquals(java.util.Set.of(trial.trialId(), trialV2.trialId()), java.util.Set.of(
-                                firstPage.items().getFirst().trialId(), secondPage.items().getFirst().trialId()));
-                        assertNull(secondPage.nextCursor());
+                        var trialIds = persistence.jdbc.queryForList("""
+                                SELECT trial_id FROM arte_ai_assistant_trial WHERE assistant_id = ? AND actor_id = ?
+                                """, String.class, assistantId, actor.principal().subjectId());
+                        assertEquals(java.util.Set.of(trial.trialId(), trialV2.trialId()), java.util.Set.copyOf(trialIds));
                         var findRequest = new ConversationRequests.Find(trialRequest.scope(), conversation.conversationId());
                         var historyBeforeDisable = asSubject(subject, () -> controller.getConversationAssistant(findRequest, Locale.ROOT));
                         assertTrue(historyBeforeDisable.available());
