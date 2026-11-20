@@ -668,7 +668,7 @@ public final class ArticleGovernanceService {
 
     private boolean hasNode(Fixed fixed, long revisionNo) {
         return fixed.nodeId() == null || articles.revision(fixed.target(), revisionNo)
-                .map(revision -> ArticleAnchors.nodeText(revision.view().document().canonicalJson(), fixed.nodeId()) != null).orElse(false);
+                .map(revision -> ArticleAnchors.hasNode(revision.view().document().canonicalJson(), fixed.nodeId())).orElse(false);
     }
 
     private static boolean participant(TrustedActor actor, Review review) {

@@ -26,6 +26,8 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<ArticleGovernance.MaintenanceView> maintenance(Authentication authentication, Target target);
 
+    Mono<ArticleGovernance.Links> links(Authentication authentication, Target target);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

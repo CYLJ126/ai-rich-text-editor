@@ -1434,12 +1434,22 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals("解释", settings.maintenance(auth, target).block(DEADLINE).plan().applicability());
             scopeSql(scope, """
-                    INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, source_id,
-                        source_revision, created_at)
-                    VALUES (:id, :tenant, :workspace, :article, 1, :source, 1, UTC_TIMESTAMP(6))
+                    INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, article_node, source_id,
+                        source_revision, source_node, created_at)
+                    VALUES (:id, :tenant, :workspace, :article, 1, 'p1', :source, 1, 'p1', UTC_TIMESTAMP(6))
                     """).bind("id", RUN + "-reminder-reference").bind("article", article).bind("source", source).then().block(DEADLINE);
+            var sourceTarget = new ArticleWriting.Target(scope, source);
+            assertEquals(ArticleGovernance.LinkState.CURRENT, settings.links(auth, target).block(DEADLINE).outgoing().getFirst().state());
+            assertEquals("批注", settings.links(auth, sourceTarget).block(DEADLINE).incoming().getFirst().otherTitle());
+            var restrictedLink = settings.links(otherAuth, target).block(DEADLINE).outgoing().getFirst();
+            assertEquals(ArticleGovernance.LinkState.UNAVAILABLE, restrictedLink.state());
+            assertNull(restrictedLink.source());
+            assertNull(restrictedLink.otherTitle());
             service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-reminder-revise", RUN), scope, source, 1,
-                    ArticleContracts.SaveReason.MANUAL_SAVE, "引用来源", ResourceAclIntegrationTest.articleDocument("修订正文"))).block(DEADLINE);
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "引用来源新标题", ResourceAclIntegrationTest.articleDocument("修订正文"))).block(DEADLINE);
+            var revisedLink = settings.links(auth, target).block(DEADLINE).outgoing().getFirst();
+            assertEquals(ArticleGovernance.LinkState.SOURCE_UPDATED, revisedLink.state());
+            assertEquals("引用来源", revisedLink.otherTitle());
             var expired = settings.maintenance(auth, target).block(DEADLINE);
             assertEquals(ArticleGovernance.MaintenanceState.EXPIRED, expired.state());
             assertTrue(expired.sourceChanged());
@@ -1476,6 +1486,8 @@ class R2dbcMySqlIT {
                     () -> settings.requestAccess(otherAuth, requestAccess).block(DEADLINE)).getCode());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> settings.maintenance(otherAuth, target).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> settings.links(otherAuth, target).block(DEADLINE)).code());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN

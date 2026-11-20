@@ -75,8 +75,8 @@ public class ArticleGovernanceController {
 
     /** 查询文章的引用和可见反链。 */
     @PostMapping("/references/list")
-    public ResultContext<?> references(@RequestBody Target target) {
-        return ResultContext.success(governance.links(actors.currentActor(), target));
+    public Mono<ResultContext<Links>> references(Authentication authentication, @RequestBody Target target) {
+        return settings.links(authentication, target).map(ResultContext::success);
     }
 
     /** 建立固定文章引用。 */

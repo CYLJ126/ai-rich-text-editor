@@ -40,6 +40,10 @@ public final class ArticleAnchors {
         return JSON.readTree(canonical);
     }
 
+    public static boolean hasNode(String canonical, String nodeId) {
+        return find(JSON.readTree(canonical), nodeId) != null;
+    }
+
     private static void findSegments(JsonNode node, Map<String, Integer> indices, List<AnchorSegment> segments,
                                      List<Integer> valid) {
         Integer index = indices.get(node.path("attrs").path("nodeId").asString(null));

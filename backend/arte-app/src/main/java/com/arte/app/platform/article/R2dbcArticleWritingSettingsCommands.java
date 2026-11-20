@@ -6,12 +6,18 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
+import com.arte.article.application.ArticleAnchors;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.AccessApplication;
 import com.arte.article.contract.ArticleGovernance.ChangeMaintenance;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
+import com.arte.article.contract.ArticleGovernance.Fixed;
+import com.arte.article.contract.ArticleGovernance.Link;
+import com.arte.article.contract.ArticleGovernance.Links;
+import com.arte.article.contract.ArticleGovernance.LinkState;
+import com.arte.article.contract.ArticleGovernance.LinkView;
 import com.arte.article.contract.ArticleGovernance.MarkRead;
 import com.arte.article.contract.ArticleGovernance.Maintenance;
 import com.arte.article.contract.ArticleGovernance.MaintenanceState;
@@ -25,6 +31,7 @@ import com.arte.article.contract.ArticleGovernance.WritingSettings;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
+import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -66,13 +73,16 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFILE;
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
@@ -90,6 +100,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcArticleWritingSettingsCommands.class);
     private static final int MAINTENANCE_PAGE_SIZE = 50;
     private static final int INBOX_REFRESH_PAGES = 10;
+    private static final int LINKS_PAGE_SIZE = 50;
+    private static final int LINKS_SCAN_PAGES = 10;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -177,6 +189,20 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
 
     @Override
     public Mono<MaintenanceView> maintenance(Authentication authentication, Target target) {
+        return inArticleSnapshot(authentication, target, (principal, snapshot) ->
+                maintenance(target, false).flatMap(plan -> maintenanceView(principal, snapshot, plan, false)));
+    }
+
+    @Override
+    public Mono<Links> links(Authentication authentication, Target target) {
+        return inArticleSnapshot(authentication, target, (principal, snapshot) ->
+                links(principal, snapshot, target, false, "", LINKS_SCAN_PAGES, new ArrayList<>())
+                        .flatMap(outgoing -> links(principal, snapshot, target, true, "", LINKS_SCAN_PAGES, new ArrayList<>())
+                                .map(incoming -> new Links(outgoing, incoming))));
+    }
+
+    private <T> Mono<T> inArticleSnapshot(Authentication authentication, Target target,
+                                          BiFunction<Principal, WorkspaceSnapshot, Mono<T>> read) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
             var principal = current.actor().principal();
             return transactions.readOnly(() -> identities.displayName(principal.subjectId())
@@ -184,8 +210,64 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                     .filterWhen(snapshot -> mayRead(principal, target, snapshot, false))
                     .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.empty())
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                    .flatMap(snapshot -> maintenance(target, false).flatMap(plan -> maintenanceView(principal, snapshot, plan, false))));
+                    .flatMap(snapshot -> read.apply(principal, snapshot)));
         });
+    }
+
+    private Mono<List<LinkView>> links(Principal principal, WorkspaceSnapshot snapshot, Target target, boolean incoming,
+                                       String after, int pagesLeft, List<LinkView> visible) {
+        String column = incoming ? "source_id" : "article_id";
+        return article(target, """
+                        SELECT id, article_id, article_revision, article_node, source_id, source_revision, source_node, created_at
+                        FROM arte_article_reference WHERE tenant_id = :tenant AND workspace_id = :workspace AND
+                        """ + column + " = :article AND id > :after ORDER BY id LIMIT :limit")
+                .bind("after", after).bind("limit", LINKS_PAGE_SIZE).map((row, metadata) -> link(target.scope(), row)).all().collectList()
+                .flatMap(rows -> Flux.fromIterable(rows).concatMap(link -> visibleLink(principal, snapshot, link, incoming), 1)
+                        .take(LINKS_PAGE_SIZE - visible.size()).collectList().flatMap(selected -> {
+                            visible.addAll(selected);
+                            if (visible.size() == LINKS_PAGE_SIZE || rows.size() < LINKS_PAGE_SIZE || pagesLeft == 1) {
+                                return Mono.just(List.copyOf(visible));
+                            }
+                            return links(principal, snapshot, target, incoming, rows.getLast().id(), pagesLeft - 1, visible);
+                        }));
+    }
+
+    private static Link link(Scope scope, Row row) {
+        return new Link(row.get("id", String.class),
+                new Fixed(new Target(scope, row.get("article_id", String.class)), row.get("article_revision", Long.class),
+                        row.get("article_node", String.class)),
+                new Fixed(new Target(scope, row.get("source_id", String.class)), row.get("source_revision", Long.class),
+                        row.get("source_node", String.class)), row.get("created_at", Instant.class));
+    }
+
+    private Mono<LinkView> visibleLink(Principal principal, WorkspaceSnapshot snapshot, Link link, boolean incoming) {
+        var other = incoming ? link.article() : link.source();
+        return mayRead(principal, other.target(), snapshot, false).flatMap(readable -> {
+            if (!readable) return incoming ? Mono.empty() : Mono.just(new LinkView(link.id(), link.article(), null, null, LinkState.UNAVAILABLE));
+            return currentRevision(other.target(), false).flatMap(current -> {
+                Mono<Boolean> anchor = other.nodeId() == null ? Mono.just(true) : article(other.target(), """
+                        SELECT canonical_json FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND revision_no = :revision
+                        """).bind("revision", current).mapValue(String.class).one()
+                        .map(document -> ArticleAnchors.hasNode(document, other.nodeId())).defaultIfEmpty(false);
+                return anchor.flatMap(valid -> fixedTitle(other).map(title -> new LinkView(link.id(), link.article(), link.source(), title,
+                        !valid ? LinkState.ANCHOR_UNAVAILABLE : current == other.revisionNo() ? LinkState.CURRENT : LinkState.SOURCE_UPDATED)));
+            }).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        });
+    }
+
+    private Mono<String> fixedTitle(Fixed fixed) {
+        return article(fixed.target(), """
+                        SELECT metadata_snapshot, CASE WHEN :anchor THEN canonical_json ELSE NULL END AS anchored_document
+                        FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND revision_no = :revision
+                        """).bind("revision", fixed.revisionNo()).bind("anchor", fixed.nodeId() != null)
+                .map((row, metadata) -> {
+                    if (fixed.nodeId() != null && !ArticleAnchors.hasNode(row.get("anchored_document", String.class), fixed.nodeId())) {
+                        throw new ArticleFailure(STALE_ANCHOR);
+                    }
+                    return ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title();
+                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     @Override
