@@ -92,6 +92,23 @@ final class R2dbcArticleContainerSharing {
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.LIMIT_EXCEEDED)));
     }
 
+    Mono<Long> relationGeneration(Container container, String article) {
+        String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
+                SELECT COALESCE(g.generation, 0) FROM arte_article_location l
+                JOIN arte_article_folder f ON f.tenant_id = l.tenant_id AND f.workspace_id = l.workspace_id AND f.id = l.folder_id
+                LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
+                WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND l.article_id = :article
+                  AND f.state = 'ACTIVE' FOR UPDATE
+                """ : """
+                SELECT i.relation_generation FROM arte_article_collection_item i
+                JOIN arte_article_collection c ON c.tenant_id = i.tenant_id AND c.workspace_id = i.workspace_id AND c.id = i.collection_id
+                WHERE i.tenant_id = :tenant AND i.workspace_id = :space AND i.collection_id = :id AND i.article_id = :article
+                  AND i.active_slot = 1 AND c.state = 'ACTIVE' FOR UPDATE
+                """;
+        return scoped(container.scope(), sql).bind("id", container.resource().resourceId())
+                .bind("article", article).mapValue(Long.class).one();
+    }
+
     private Mono<List<Rule>> automaticRules(Scope scope, ResourceType kind, String container, boolean lock) {
         return database.sql("""
                 SELECT id, version, expires_at, recipient_kind, recipient_value FROM arte_article_share_rule

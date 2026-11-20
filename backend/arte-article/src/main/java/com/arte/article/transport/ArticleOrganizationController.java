@@ -11,7 +11,6 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.collection.CollectionMemberOperation;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.collection.CollectionMemberChange;
@@ -314,7 +313,7 @@ public class ArticleOrganizationController {
                                          @RequestBody DirectGrant body) {
         Container target = checked(body.target());
         var command = new ResourceAccessCommands.GrantResource(meta(key), target.scope(), target.resource(),
-                required(body.expectedAclVersion()), recipient(target.scope(), body.recipient()), body.actions(), body.expiresAt());
+                required(body.expectedAclVersion()), body.recipient().grantRecipient(target.scope()), body.actions(), body.expiresAt());
         return revisions.grantShare(authentication, command).map(ResultContext::success);
     }
 
@@ -334,7 +333,7 @@ public class ArticleOrganizationController {
                                               @RequestBody VisibilityInput body) {
         Container target = checked(body.target());
         List<VisibilityGrant> shared = list(body.grants()).stream()
-                .map(item -> new VisibilityGrant(recipient(target.scope(), item.recipient()),
+                .map(item -> new VisibilityGrant(item.recipient().grantRecipient(target.scope()),
                         item.actions(), item.expiresAt())).toList();
         var command = new ResourceAccessCommands.ChangeVisibility(meta(key), target.scope(), target.resource(), required(body.expectedAclVersion()),
                 ResourceVisibilityEnum.valueOf(body.visibility()), shared);
@@ -359,11 +358,8 @@ public class ArticleOrganizationController {
     @PostMapping({"/sharing/preview", "/sharing/rules/preview"})
     public Mono<ResultContext<?>> preview(Authentication authentication, @RequestBody RulePreview body) {
         long page = body.page() == null ? 1 : body.page();
-        if (body.recipient() == null) {
-            return queries.sharingPreview(authentication, body.container(), page).map(ResultContext::success);
-        }
-        return Mono.just(ResultContext.success(sharing.preview(actors.currentActor(), body.container(), page,
-                body.recipient(), body.expiresAt())));
+        return queries.sharingPreview(authentication, body.container(), page, body.recipient(), body.expiresAt())
+                .map(ResultContext::success);
     }
 
     /** 为目录或集合建立共享规则。 */
@@ -414,14 +410,6 @@ public class ArticleOrganizationController {
             throw new IllegalArgumentException("article resource required");
         }
         return target;
-    }
-
-    private static GrantRecipient recipient(Scope scope, Recipient value) {
-        return switch (value.kind()) {
-            case SUBJECT -> new GrantRecipient.Subject(value.value());
-            case ROLE -> new GrantRecipient.SpaceRole(scope, WorkspaceRoleEnum.valueOf(value.value()));
-            case SPACE -> new GrantRecipient.Space(scope);
-        };
     }
 
     private static long required(Long value) {

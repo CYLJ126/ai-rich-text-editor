@@ -4,6 +4,8 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.access.ArticleResourceStates;
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareItem;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -18,6 +20,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
@@ -430,6 +433,23 @@ final class R2dbcArticleWriteAccess {
                                         shareable ? null : "NO_SHARE_PERMISSION", title, null))))));
     }
 
+    Mono<Void> requireShareSelection(Principal principal, WorkspaceSnapshot snapshot, Target target, long articleVersion, long aclVersion) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return head(target, ref).flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records ->
+                requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
+                        .then(Mono.defer(() -> head.descriptor().version() == articleVersion && acl.aclVersion() == aclVersion
+                                ? Mono.empty() : Mono.error(new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))))));
+    }
+
+    Mono<Boolean> shareRestrictionBlocks(Target target, GrantTarget recipient) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return head(target, ref).flatMap(head -> {
+            if ("UNRESTRICTED".equals(head.restriction())) return Mono.just(false);
+            return recipient instanceof GrantTarget.Subject subject
+                    ? restrictionAllows(subject.subjectId(), target, head.restriction(), true).map(allowed -> !allowed) : Mono.just(true);
+        });
+    }
+
     private Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request, boolean lock) {
         return require(principal, snapshot, request, lock, false);
     }
@@ -619,12 +639,16 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<Boolean> restrictionAllows(Principal principal, Target target, String restriction, boolean lock) {
+        return restrictionAllows(principal.subjectId(), target, restriction, lock);
+    }
+
+    private Mono<Boolean> restrictionAllows(String subject, Target target, String restriction, boolean lock) {
         if ("UNRESTRICTED".equals(restriction)) return Mono.just(true);
         if (!organizationEnabled || !List.of("ALLOW_LIST", "DENY_LIST").contains(restriction)) return Mono.just(false);
         return scope(target, """
                 SELECT subject_id FROM arte_article_access_restriction_subject
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
-                """ + locking(lock)).bind("subject", principal.subjectId()).mapValue(String.class).one().hasElement()
+                """ + locking(lock)).bind("subject", subject).mapValue(String.class).one().hasElement()
                 .map(listed -> listed == "ALLOW_LIST".equals(restriction));
     }
 

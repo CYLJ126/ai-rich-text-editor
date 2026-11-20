@@ -2020,12 +2020,28 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, service.create(auth, command).block(DEADLINE).delivery());
             String article = saved.value().articleId();
             String key = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), articleType, article));
-            var preview = queries.sharingPreview(auth, folderContainer, 1).block(DEADLINE);
+            var preview = queries.sharingPreview(auth, folderContainer, 1, null, null).block(DEADLINE);
             assertEquals(1L, preview.containerVersion());
             assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.ShareItem(article, 0L, 1L, 0L, true, null, "新文章", null)),
                     preview.items());
-            assertTrue(queries.sharingPreview(auth, folderContainer, 2).block(DEADLINE).items().isEmpty());
-            assertThrows(IllegalArgumentException.class, () -> queries.sharingPreview(auth, folderContainer, 101));
+            assertTrue(queries.sharingPreview(auth, folderContainer, 2, null, null).block(DEADLINE).items().isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> queries.sharingPreview(auth, folderContainer, 101, null, null));
+            var selfRecipient = new com.arte.article.contract.ArticleOrganization.Recipient(
+                    com.arte.article.contract.ArticleOrganization.RecipientKind.SUBJECT, subject);
+            var selfItem = queries.sharingPreview(auth, folderContainer, 1, selfRecipient, null).block(DEADLINE).items().getFirst();
+            assertTrue(selfItem.shareable());
+            assertEquals(Boolean.TRUE, selfItem.alreadyReadable());
+            assertEquals(preview.items().getFirst().generation(), selfItem.generation());
+            assertEquals(preview.items().getFirst().articleVersion(), selfItem.articleVersion());
+            assertEquals(preview.items().getFirst().aclVersion(), selfItem.aclVersion());
+            var spaceRecipient = new com.arte.article.contract.ArticleOrganization.Recipient(
+                    com.arte.article.contract.ArticleOrganization.RecipientKind.SPACE, "");
+            var spaceItem = queries.sharingPreview(auth, folderContainer, 1, spaceRecipient, null).block(DEADLINE).items().getFirst();
+            assertFalse(spaceItem.shareable());
+            assertEquals("ACCESS_DENIED", spaceItem.reason());
+            assertNull(spaceItem.alreadyReadable());
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    queries.sharingPreview(auth, folderContainer, 1, selfRecipient, Instant.EPOCH).block(DEADLINE)).getCode());
             assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(1L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
@@ -2054,7 +2070,7 @@ class R2dbcMySqlIT {
             assertThrows(PlatformException.class, () -> resourceController.getResourceAccess(auth, getAccess, locale).block(DEADLINE));
             assertEquals(folderGrants, resourceController.listResourceGrants(auth, listGrants, locale).block(DEADLINE).getData());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
-                    () -> queries.sharingPreview(auth, folderContainer, 1).block(DEADLINE)).code());
+                    () -> queries.sharingPreview(auth, folderContainer, 1, selfRecipient, null).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.joinPreview(auth, folderContainer).block(DEADLINE)).code());
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);

@@ -39,6 +39,7 @@ import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.SharePreview;
+import com.arte.article.contract.ArticleOrganization.Recipient;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -332,13 +333,15 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     @Override
-    public Mono<SharePreview> sharingPreview(Authentication authentication, Container container, long page) {
+    public Mono<SharePreview> sharingPreview(Authentication authentication, Container container, long page, Recipient recipient, Instant expiresAt) {
         if (page < 1 || page > 100) throw new IllegalArgumentException("invalid preview page");
         var type = container.resource().type();
         if (!ARTICLE_FOLDER.equals(type) && !COLLECTION.equals(type)) {
             throw new IllegalArgumentException("sharing container must be a folder or collection");
         }
-        return displayRead(authentication, principal -> articles.sharingPreview(principal, container, page));
+        var preview = displayRead(authentication, principal -> articles.sharingPreview(principal, container, page));
+        return recipient == null ? preview
+                : preview.flatMap(result -> articles.qualifySharingPreview(authentication, container, result, recipient, expiresAt));
     }
 
     @Override

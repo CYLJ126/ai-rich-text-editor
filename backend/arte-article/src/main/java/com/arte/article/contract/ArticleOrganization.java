@@ -1,5 +1,7 @@
 package com.arte.article.contract;
 
+import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.Scope;
@@ -219,6 +221,14 @@ public final class ArticleOrganization {
             } else {
                 com.arte.core.utils.platform.PlatformChecks.id(value, "recipient");
             }
+        }
+
+        public GrantRecipient grantRecipient(Scope scope) {
+            return switch (kind) {
+                case SUBJECT -> new GrantRecipient.Subject(value);
+                case ROLE -> new GrantRecipient.SpaceRole(scope, WorkspaceRoleEnum.valueOf(value));
+                case SPACE -> new GrantRecipient.Space(scope);
+            };
         }
     }
 

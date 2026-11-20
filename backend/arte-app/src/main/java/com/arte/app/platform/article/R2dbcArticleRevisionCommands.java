@@ -45,6 +45,8 @@ import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.RestrictionMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.SharePreview;
+import com.arte.article.contract.ArticleOrganization.ShareItem;
+import com.arte.article.contract.ArticleOrganization.Recipient;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
@@ -177,6 +179,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
@@ -748,6 +751,61 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 .skip((page - 1) * 100).take(100).collectList()
                                 .map(items -> new SharePreview(version, List.copyOf(items)))))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    Mono<SharePreview> qualifySharingPreview(Authentication authentication, Container container, SharePreview preview,
+                                            Recipient recipient, Instant expiresAt) {
+        var scope = container.scope();
+        var ref = container.resource();
+        var requested = recipient.grantRecipient(scope);
+        var subjects = requested instanceof GrantRecipient.Subject subject ? List.of(subject.subjectId()) : List.<String>of();
+        return transactions.required(() -> identities.requireCurrentActorAndLockSubjects(authentication, subjects).flatMap(actors -> {
+            var principal = actors.actor().actor().principal();
+            return access.currentWorkspace(principal, scope).flatMap(snapshot ->
+                    access.requireResourceAction(principal, snapshot, ref, R2dbcArticleWriteAccess.shareAction(ref.type()))
+                            .then(access.currentResourceAccess(scope, ref))
+                            .then(grantTarget(snapshot, requested, actors.principals(), expiresAt))
+                            .flatMap(target -> sharing.containerVersion(container, true)
+                                    .filter(version -> version == preview.containerVersion())
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                                    .thenMany(Flux.fromIterable(preview.items()).concatMap(item ->
+                                            qualifyShareItem(principal, snapshot, container, item, target, actors.principals()), 1))
+                                    .collectList().map(items -> new SharePreview(preview.containerVersion(), List.copyOf(items)))));
+        }));
+    }
+
+    private Mono<ShareItem> qualifyShareItem(Principal principal, WorkspaceSnapshot snapshot, Container container, ShareItem item,
+                                            GrantTarget recipient, Map<String, Principal> principals) {
+        var scope = container.scope();
+        var target = new Target(scope, item.articleId());
+        return access.requireShareSelection(principal, snapshot, target, item.articleVersion(), item.aclVersion())
+                .then(sharing.relationGeneration(container, item.articleId()).filter(generation -> generation == item.generation())
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))))
+                .then(Mono.defer(() -> item.shareable() ? previewShareRecipient(principal, snapshot, target, item, recipient, principals)
+                        : Mono.just(item)));
+    }
+
+    private Mono<ShareItem> previewShareRecipient(Principal principal, WorkspaceSnapshot snapshot, Target target, ShareItem item,
+                                                  GrantTarget recipient, Map<String, Principal> principals) {
+        var scope = target.scope();
+        var ref = new ResourceRef(scope.tenantId(), ARTICLE, item.articleId());
+        Mono<Optional<Boolean>> readable = recipient instanceof GrantTarget.Subject subject
+                ? Mono.defer(() -> {
+                    var reader = principals.get(subject.subjectId());
+                    return access.currentWorkspace(reader, scope).flatMap(current -> sharingArticleReadable(reader, current, target))
+                            .singleOptional();
+                }) : Mono.just(Optional.empty());
+        return requireGrantPermission(principal, snapshot, ref, ARTICLE_SHARE, List.of(ARTICLE_READ))
+                .then(access.currentResourceAccess(scope, ref))
+                .filter(root -> recipient instanceof GrantTarget.Subject || root.visibility() == ResourceVisibilityEnum.SPACE_SHARED)
+                .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                .then(readable)
+                .flatMap(alreadyReadable -> access.shareRestrictionBlocks(target, recipient).map(blocked ->
+                        new ShareItem(item.articleId(), item.generation(), item.articleVersion(), item.aclVersion(),
+                                !blocked, blocked ? "ARTICLE_RESTRICTED" : null, item.title(), alreadyReadable.orElse(null))))
+                .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? Mono.just(new ShareItem(item.articleId(), item.generation(), item.articleVersion(), item.aclVersion(),
+                                false, failure.getCode().name(), item.title(), null)) : Mono.error(failure));
     }
 
     Mono<AccessView> shareAccess(Principal principal, Container container) {

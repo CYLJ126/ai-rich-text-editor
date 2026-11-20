@@ -16,7 +16,6 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
@@ -189,7 +188,7 @@ public final class ArticleSharingService {
             return preview;
         }
         Scope scope = container.scope();
-        GrantRecipient target = recipient(scope, recipient);
+        GrantRecipient target = recipient.grantRecipient(scope);
         return transactions.required(() -> {
             grants.prepareSubjects(actor, subjectRecipients(recipient));
             commands.requireCurrent(actor, scope, container.resource(), shareAction(container));
@@ -255,7 +254,7 @@ public final class ArticleSharingService {
             }
         }
         Scope scope = container.scope();
-        GrantRecipient resolved = recipient(scope, recipient);
+        GrantRecipient resolved = recipient.grantRecipient(scope);
         List<String> fields = new ArrayList<>(List.of(container.resource().type().value(), container.resource().resourceId(),
                 mode.name(), recipient.kind().name(), recipient.value(), Objects.toString(expires, ""), Long.toString(expectedContainer)));
         for (Selection item : selection) {
@@ -476,7 +475,7 @@ public final class ArticleSharingService {
                 store.finish(job, "SHARED", null, commands.now());
                 return null;
             }
-            ShareItem result = deliver(actor, rule, recipient(job.scope(), rule.recipient()),
+            ShareItem result = deliver(actor, rule, rule.recipient().grantRecipient(job.scope()),
                     new Selection(job.articleId(), job.generation(), read.versions().resourceVersion(), read.versions().aclVersion()));
             store.finish(job, result.shareable() ? "SHARED" : "SKIPPED", result.reason(), commands.now());
             return null;
@@ -593,14 +592,6 @@ public final class ArticleSharingService {
 
     private static boolean globallyExcluded(ShareRule rule, String articleId) {
         return ArticleSharingStore.excluded(rule, articleId, null);
-    }
-
-    private static GrantRecipient recipient(Scope scope, Recipient recipient) {
-        return switch (recipient.kind()) {
-            case SUBJECT -> new GrantRecipient.Subject(recipient.value());
-            case ROLE -> new GrantRecipient.SpaceRole(scope, WorkspaceRoleEnum.valueOf(recipient.value()));
-            case SPACE -> new GrantRecipient.Space(scope);
-        };
     }
 
     private static List<String> subjectRecipients(Recipient recipient) {
