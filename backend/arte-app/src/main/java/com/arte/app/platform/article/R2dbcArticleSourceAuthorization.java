@@ -9,6 +9,8 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
+import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -39,6 +41,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
+import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 
 /**
  * 使用当前成员、策略和资源授权读取并复核固定文章资料。
@@ -192,6 +202,57 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     @Override
     public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
         return checkLocked(refs, purpose, context, true);
+    }
+
+    @Override
+    public Mono<Void> requireCurrentTarget(ArticleAi.Submit request, ResourceVersionRef ref, ExecutionContext context) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            var target = request.target();
+            var scope = target.scope();
+            if (!scope.tenantId().equals(context.authorization().tenantId())
+                    || !scope.workspaceId().equals(context.authorization().workspaceId())
+                    || !target.articleId().equals(ref.resourceId())) {
+                return Mono.error(new ArticleFailure(ACCESS_DENIED));
+            }
+            var actions = request.task().insertsAtCursor() ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
+            return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
+                    .flatMap(principal -> workspaces.currentSnapshot(principal, scope)
+                            .flatMap(snapshot -> access.requireActions(principal, target, snapshot, actions, true)
+                                    .then(Mono.defer(() -> requireCurrentBase(scope, ref, request.selection().base(), principal.subjectId())))));
+        }));
+    }
+
+    private Mono<Void> requireCurrentBase(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
+        if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
+        return article(scope, ref, """
+                SELECT version, current_revision FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                """).map((row, metadata) -> row.get("version", Long.class) == base.articleVersion()
+                        && row.get("current_revision", Long.class) == base.revisionNo()).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(matches -> matches ? currentTargetContent(scope, ref, base, subject)
+                        : Mono.error(new ArticleFailure(VERSION_CONFLICT)))
+                .publishOn(Schedulers.boundedElastic())
+                .filter(content -> ContentDigests.sha256(content).equals(ref.contentDigest()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).then();
+    }
+
+    private Mono<String> currentTargetContent(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
+        if (base.draftId() == null) {
+            return article(scope, ref, """
+                    SELECT canonical_json FROM arte_article_revision
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                    """).bind("revision", base.revisionNo()).mapValue(String.class).one()
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        }
+        return article(scope, ref, """
+                SELECT canonical_json FROM arte_article_draft
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                  AND id = :draft AND subject_id = :subject AND state = 'EDITING' AND draft_revision = :draftRevision
+                  AND base_article_version = :version AND base_revision = :revision FOR UPDATE
+                """).bind("draft", base.draftId()).bind("subject", subject).bind("draftRevision", base.draftRevision())
+                .bind("version", base.articleVersion()).bind("revision", base.revisionNo()).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
     }
 
     private Mono<Void> checkLocked(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context, boolean finalCheck) {

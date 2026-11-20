@@ -371,8 +371,18 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     @Override
     public Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget) {
+        return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget), null);
+    }
+
+    @Override
+    public Mono<AcceptedExecution> submitPreparedReactive(String prepareId, ExecutionContext context, Supplier<Mono<Void>> requireCurrentTarget) {
+        return submitPrepared(prepareId, context, null, Objects.requireNonNull(requireCurrentTarget));
+    }
+
+    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable legacyTarget,
+                                                   Supplier<Mono<Void>> reactiveTarget) {
         return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket)
-                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, Objects.requireNonNull(requireCurrentTarget)))
+                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, legacyTarget, reactiveTarget))
                         .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)))));
     }
 
@@ -388,7 +398,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                     var plan = ticket.plan();
                     var fixed = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), plan.options().deadline(),
                             null, plan.budgetRef(), current.releaseRef(), current.idempotencyKey());
-                    return submitNew(prepareId, fixed, ticket, () -> {})
+                    return submitNew(prepareId, fixed, ticket, () -> {}, null)
                             .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)));
                 })));
     }
@@ -434,7 +444,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
         });
     }
 
-    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket, Runnable requireCurrentTarget) {
+    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket, Runnable legacyTarget,
+                                             Supplier<Mono<Void>> reactiveTarget) {
         var plan = ticket.plan();
         WritingActionDefinition currentDefinition = definitions.get(plan.action().definitionRef());
         if (currentDefinition == null || currentDefinition.structuredOutput() != null && !currentDefinition.structuredOutput().enabledForNew()) {
@@ -454,13 +465,19 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         var submission = submission(plan, snapshot, fixed);
-        if (plan.trial() && reactiveTickets != null && configurations.hasReactiveLock()) {
-            return coordinator.submitPreparedActionReactive(submission, () ->
-                    configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
-                            .then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey())));
+        boolean reactiveReady = reactiveTickets != null && configurations.hasReactiveLock();
+        if (reactiveTarget != null || plan.trial() && reactiveReady) {
+            if (!reactiveReady) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+            return coordinator.submitPreparedActionReactive(submission, () -> {
+                Mono<Void> target = reactiveTarget == null ? Mono.empty() : Mono.defer(reactiveTarget);
+                Mono<Void> configuration = plan.repeat() || plan.trial()
+                        ? configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
+                        : configurations.requireActiveInReactiveTransaction(owner, plan.action());
+                return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
+            });
         }
         return coordinator.submitPreparedAction(submission, () -> {
-            requireCurrentTarget.run();
+            legacyTarget.run();
             if (!plan.repeat() && !plan.trial()) {
                 configurations.requireActiveInCurrentTransaction(owner, plan.action());
             } else {

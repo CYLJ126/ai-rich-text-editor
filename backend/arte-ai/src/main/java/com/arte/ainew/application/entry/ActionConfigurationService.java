@@ -312,9 +312,16 @@ public final class ActionConfigurationService {
     public void requireActiveInCurrentTransaction(ExecutionOwner owner, Active expected) {
         transactions.requireWritable();
         String entryId = expected.definitionRef().id();
-        State state = store.lock(id(owner, entryId));
+        checkActive(store.lock(id(owner, entryId)), expected);
+    }
+
+    Mono<Void> requireActiveInReactiveTransaction(ExecutionOwner owner, Active expected) {
+        return reactiveLock.apply(id(owner, expected.definitionRef().id())).doOnNext(state -> checkActive(state, expected)).then();
+    }
+
+    private void checkActive(State state, Active expected) {
         checkEnabled(state);
-        if (!active(definition(entryId), state).equals(expected))
+        if (!active(definition(expected.definitionRef().id()), state).equals(expected))
             throw new AdmissionException(AI_VERSION_CONFLICT);
     }
 

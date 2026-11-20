@@ -72,6 +72,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return this;
     }
 
+    boolean hasReactiveSources() {
+        return reactiveSources != null;
+    }
+
+    Mono<Void> requireCurrentTarget(ArticleAi.Submit request, ResourceVersionRef target, ExecutionContext context) {
+        return reactiveSources.requireCurrentTarget(request, target, context);
+    }
+
     /**
      * 固定资料的选择、解析、预览和同源事务校验。
      *
@@ -88,6 +96,8 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
 
         Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
+
+        Mono<Void> requireCurrentTarget(ArticleAi.Submit request, ResourceVersionRef target, ExecutionContext context);
     }
 
     public ArticleAiContextAdapter(ArticleJdbcStore store, AuthorizationService authorization, WorkspaceWriteGuard guard,

@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * 可信业务入口使用固定资料准备并受理 Action。
@@ -51,6 +52,8 @@ public interface PreparedActionService {
      * 业务门控在首次受理的同一个物理事务内复核固定目标。
      */
     Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget);
+
+    Mono<AcceptedExecution> submitPreparedReactive(String prepareId, ExecutionContext context, Supplier<Mono<Void>> requireCurrentTarget);
 
     Mono<AcceptedExecution> receipt(String prepareId, ExecutionContext context);
 

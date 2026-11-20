@@ -559,6 +559,11 @@ public final class ArticleAiService {
         }
         if (plan.prepared() != null) {
             requirePreparedActions();
+            if (templateSources != null && templateSources.hasReactiveSources()) {
+                return preparedActions.submitPreparedReactive(plan.prepared().prepareId(), current,
+                                () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current))
+                        .flatMap(accepted -> associate(actor, row, accepted));
+            }
             return preparedActions.submitPrepared(plan.prepared().prepareId(), current, () -> {
                 tx.requireWritable();
                 guard.inCurrentTransaction(actor, taskAccess(plan.request()), () -> {

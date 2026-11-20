@@ -181,6 +181,7 @@ import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.article.contract.ArticleWriting;
+import com.arte.article.contract.ArticleAi;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
@@ -4335,8 +4336,12 @@ class R2dbcMySqlIT {
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identity, json, clock, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
-        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var principal = ExecutionPrincipal.from(transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal(), ACTOR);
+        String subject = principal.subjectId();
         var scope = new Scope(RUN + "-edit-plan-tenant", RUN + "-edit-plan-workspace");
+        var execution = new ExecutionContext(RUN + "-prepared-target", RUN,
+                new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
+                clock.instant().plusSeconds(600), null, null, RUN, RUN + "-prepared-key");
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
             var original = ResourceAclIntegrationTest.articleDocument("正式基准");
@@ -4346,7 +4351,14 @@ class R2dbcMySqlIT {
             var formal = queries.get(auth, target).block(DEADLINE).document();
             var articleType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE.value();
             var fixedSource = new ResourceVersionRef(articleType, articleId, "1", null, null, ContentDigests.sha256(formal.canonicalJson()));
-            var plan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(1, 1, null, null), formal, null, "正式新正文");
+            var base = new ArticleAi.Base(1, 1, null, null);
+            var submission = preparedWriting(target, base);
+            assertThrows(IllegalStateException.class, () -> sources.requireCurrentTarget(submission, fixedSource, execution).block(DEADLINE));
+            transactions.required(() -> sources.requireCurrentTarget(submission, fixedSource, execution)).block(DEADLINE);
+            var staleDigest = new ResourceVersionRef(articleType, articleId, "1", null, null, "0".repeat(64));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class, () ->
+                    transactions.required(() -> sources.requireCurrentTarget(submission, staleDigest, execution)).block(DEADLINE)).code());
+            var plan = replaceParagraph(target, base, formal, null, "正式新正文");
             var preview = service.previewEditPlan(auth, plan).block(DEADLINE);
             assertEquals(List.of("p1"), preview.affectedNodes());
             assertTrue(preview.candidate().canonicalJson().contains("正式新正文"));
@@ -4360,6 +4372,8 @@ class R2dbcMySqlIT {
             var applied = service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).block(DEADLINE);
             assertEquals(2L, applied.value().revisionNo());
             assertEquals(preview.candidateDigest(), applied.value().contentDigest());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    transactions.required(() -> sources.requireCurrentTarget(submission, fixedSource, execution)).block(DEADLINE)).code());
             var fixed = sources.preview(auth, scope, fixedSource).block(DEADLINE);
             assertEquals("原标题", fixed.title());
             assertEquals("正式基准", fixed.text().strip());
@@ -4380,13 +4394,18 @@ class R2dbcMySqlIT {
             var draftSource = new ResourceVersionRef(articleType, articleId, "2", draft.draftId(), "p1:0:2",
                     ContentDigests.sha256(draftDocument.canonicalJson()), 0L);
             assertEquals("草稿", sources.preview(auth, scope, draftSource).block(DEADLINE).text());
-            var draftPlan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(2, 2, draft.draftId(), 0L),
+            var draftBase = new ArticleAi.Base(2, 2, draft.draftId(), 0L);
+            var draftSubmission = preparedWriting(target, draftBase);
+            transactions.required(() -> sources.requireCurrentTarget(draftSubmission, draftSource, execution)).block(DEADLINE);
+            var draftPlan = replaceParagraph(target, draftBase,
                     draftDocument, editor, "草稿新正文");
             var draftPreview = service.previewEditPlan(auth, draftPlan).block(DEADLINE);
             var draftMeta = new CommandMeta(RUN + "-confirm-draft-plan", RUN);
             var editedDraft = service.applyEditPlan(auth, draftMeta, draftPlan, draftPreview.confirmationDigest()).block(DEADLINE);
             assertEquals(draft.draftId(), editedDraft.value().draftId());
             assertEquals(1L, editedDraft.value().draftRevision());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    transactions.required(() -> sources.requireCurrentTarget(draftSubmission, draftSource, execution)).block(DEADLINE)).code());
             assertThrows(AccessDeniedException.class, () -> sources.preview(auth, scope, draftSource).block(DEADLINE));
             assertTrue(queries.draft(auth, target, draft.draftId()).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
             assertFalse(queries.get(auth, target).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
@@ -4404,6 +4423,13 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static ArticleAi.Submit preparedWriting(ArticleWriting.Target target, ArticleAi.Base base) {
+        var selection = new ArticleAi.Selection(ArticleAi.Material.FULL, base, null, false, false, null);
+        return new ArticleAi.Submit(target, null, null, ArticleAi.Task.TITLE, "", selection, List.of(),
+                new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
+                "fixture-budget", 128L, new GenerationOptions(32, null, null, List.of()), 30);
     }
 
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
