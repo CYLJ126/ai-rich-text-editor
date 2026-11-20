@@ -5552,6 +5552,32 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelNetworkOriginPreflightReadsCurrentMySqlPolicy() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var subject = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, subject, json, clock, receipts, outbox,
+                () -> UUID.randomUUID().toString(), false);
+        var validation = new com.arte.app.platform.ai.R2dbcModelValidationService(db, transactions, subject, models, receipts, outbox,
+                () -> UUID.randomUUID().toString(), json, clock);
+        var initial = validation.networkOrigins().block(DEADLINE);
+        assertNotNull(initial);
+        var origin = java.net.URI.create("https://example.com");
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                        .bind("payload", json.write(List.of(origin.toASCIIString()))).then()
+                        .then(validation.networkOrigins().doOnNext(current -> assertEquals(List.of(origin), current)))
+                        .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[]' WHERE id = 1").then())
+                        .then(validation.networkOrigins().doOnNext(current -> assertTrue(current.isEmpty())))
+                        .then(Mono.error(new IllegalStateException("egress fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("egress fixture rollback", rollback.getMessage());
+        assertEquals(initial, validation.networkOrigins().block(DEADLINE));
+    }
+
+    @Test
     void modelManagementPreservesApprovedEvidenceAndAtomicPublication() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

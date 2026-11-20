@@ -46,6 +46,7 @@ import reactor.util.function.Tuple2;
 import reactor.util.function.Tuple3;
 import reactor.util.function.Tuples;
 
+import java.net.URI;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -208,6 +209,11 @@ public final class R2dbcModelValidationService {
 
     public Mono<Validation> status(Authentication auth, Scope scope, String id, ModelGateway gateway) {
         return forRequester(auth, scope, id, (validation, workspace) -> effective(validation, workspace, gateway));
+    }
+
+    public Mono<List<URI>> networkOrigins() {
+        return R2dbcModelDispatchEligibility.egress(database, json, false)
+                .map(policy -> policy.origins().stream().map(URI::create).toList());
     }
 
     private <T> Mono<T> forRequester(Authentication auth, Scope scope, String id, BiFunction<Validation, WorkspaceSnapshot, Mono<T>> work) {

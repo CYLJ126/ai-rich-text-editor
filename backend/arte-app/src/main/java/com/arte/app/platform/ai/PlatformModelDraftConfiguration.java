@@ -51,8 +51,12 @@ public class PlatformModelDraftConfiguration {
     @Bean
     @ConditionalOnMissingBean(ModelConnectionValidator.class)
     ModelConnectionValidator modelConnectionValidator(NewAiHttpProperties properties,
+                                                      ObjectProvider<R2dbcModelValidationService> validations,
                                                       @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
-        return new HttpModelConnectionValidator(Math.min(8, properties.model().connectionsPerPool()), egress.getIfAvailable(() -> new HttpEgressPolicy(List::of)));
+        int capacity = Math.min(8, properties.model().connectionsPerPool());
+        var validation = validations.getIfAvailable();
+        return validation == null ? new HttpModelConnectionValidator(capacity, egress.getIfAvailable(() -> new HttpEgressPolicy(List::of)))
+                : new HttpModelConnectionValidator(capacity, validation::networkOrigins);
     }
 
     @Bean

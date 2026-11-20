@@ -44,6 +44,13 @@ public class HttpModelConnectionValidatorTest {
             var blocked = new HttpModelConnectionValidator(8, new HttpEgressPolicy(() -> List.of(URI.create("https://example.invalid"))));
             assertFalse(blocked.validate(probe(origin, "/v1", "x")).block(Duration.ofSeconds(10)).valid());
             assertEquals(2, calls.get());
+            var policyReads = new AtomicInteger();
+            var revokedBeforeSend = new HttpModelConnectionValidator(8, () ->
+                    Mono.just(policyReads.incrementAndGet() == 1 ? List.of(origin) : List.of()));
+            assertEquals("REMOTE_UNAVAILABLE", revokedBeforeSend.validate(probe(origin, "/v1", "test-model"))
+                    .block(Duration.ofSeconds(10)).code());
+            assertEquals(2, policyReads.get());
+            assertEquals(2, calls.get());
         } finally {
             server.disposeNow();
         }

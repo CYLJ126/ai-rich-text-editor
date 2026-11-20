@@ -17,11 +17,14 @@ import reactor.netty.http.client.HttpClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 /**
  * 基于审核连接模板执行个人模型连接验证的 HTTP 适配器，仅检查认证及远端模型列表。
@@ -38,14 +41,23 @@ import java.util.concurrent.Semaphore;
  */
 public final class HttpModelConnectionValidator implements ModelConnectionValidator {
 
-    private final HttpEgressPolicy egress;
+    private final Supplier<Mono<List<URI>>> origins;
     private final Semaphore capacity;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public HttpModelConnectionValidator(int maxConcurrentProbes, HttpEgressPolicy egress) {
+        this(maxConcurrentProbes, legacyOrigins(egress));
+    }
+
+    public HttpModelConnectionValidator(int maxConcurrentProbes, Supplier<Mono<List<URI>>> origins) {
         ContractChecks.range(maxConcurrentProbes, "maxConcurrentProbes", 1, 8);
-        this.egress = Objects.requireNonNull(egress);
+        this.origins = Objects.requireNonNull(origins);
         capacity = new Semaphore(maxConcurrentProbes);
+    }
+
+    private static Supplier<Mono<List<URI>>> legacyOrigins(HttpEgressPolicy egress) {
+        Objects.requireNonNull(egress);
+        return () -> Mono.fromCallable(egress::allowedOrigins).subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
@@ -54,8 +66,9 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
             if (!capacity.tryAcquire()) {
                 return Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
             }
-            return execute(probe).timeout(Duration.ofSeconds(15)).onErrorReturn(new ProbeResult(false, "REMOTE_UNAVAILABLE"))
-                    .doFinally(ignored -> capacity.release());
+            var unavailable = new ProbeResult(false, "REMOTE_UNAVAILABLE");
+            return Mono.defer(() -> execute(probe)).timeout(Duration.ofSeconds(15)).defaultIfEmpty(unavailable)
+                    .onErrorReturn(unavailable).doFinally(ignored -> capacity.release());
         });
     }
 
@@ -63,64 +76,66 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
      * 实际执行一次探测；调用方已取得容量，整个过程不得包在数据库事务或治理锁回调中。
      */
     private Mono<ProbeResult> execute(Probe probe) {
-        return Mono.fromCallable(() -> {
-            URI endpoint = probe.connection().endpoint();
-            if (!probe.connection().protocol().equals(ChatCompletionsSseProtocolAdapter.DEFINITION)) {
-                throw new IllegalArgumentException("Unsupported validation protocol");
-            }
-            return egress.resolveAddresses(endpoint);
-        }).subscribeOn(Schedulers.boundedElastic()).flatMap(addresses -> {
-            ConnectionDefinition connection = probe.connection();
-            URI endpoint = connection.endpoint();
-            egress.validateOrigin(endpoint);
-            AddressResolverGroup<InetSocketAddress> resolver = HttpEgressPolicy.pinnedResolver(endpoint, addresses);
-            HttpClient http = HttpClient.newConnection().resolver(resolver).followRedirect(false).disableRetry(true)
-                    .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.clamp(connection.connectTimeout().toMillis(), 1, 5000))
-                    .responseTimeout(Duration.ofSeconds(10));
-            int max = Math.min(65536, connection.maxResponseBytes());
-            WebClient client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(http))
-                    .codecs(c -> c.defaultCodecs().maxInMemorySize(max)).build();
-            String path = endpoint.toASCIIString();
-            if (path.endsWith("/chat/completions")) {
-                path = path.substring(0, path.length() - "/chat/completions".length());
-            }
-            URI models = URI.create(path.replaceAll("/+$", "") + "/models");
-            return client.get().uri(models).headers(h -> h.setBearerAuth(probe.token())).accept(MediaType.APPLICATION_JSON)
-                    .exchangeToMono(response -> {
-                        int status = response.statusCode().value();
-                        if (status == 401 || status == 403) {
-                            return response.releaseBody().thenReturn(new ProbeResult(false, "AUTHENTICATION_FAILED"));
-                        }
-                        if (status != 200) {
-                            return response.releaseBody().thenReturn(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
-                        }
-                        if (response.headers().contentLength().orElse(0) > max || !MediaType.APPLICATION_JSON.isCompatibleWith(
-                                response.headers().contentType().orElse(MediaType.APPLICATION_OCTET_STREAM))) {
-                            return response.releaseBody().thenReturn(new ProbeResult(false, "INVALID_RESPONSE"));
-                        }
-                        return DataBufferUtils.join(response.bodyToFlux(org.springframework.core.io.buffer.DataBuffer.class), max)
-                                .map(buffer -> {
-                                    try {
-                                        byte[] bytes = new byte[buffer.readableByteCount()];
-                                        buffer.read(bytes);
-                                        JsonNode root = json.readTree(bytes);
-                                        JsonNode data = root.get("data");
-                                        if (data == null || !data.isArray()) {
-                                            return new ProbeResult(false, "INVALID_RESPONSE");
-                                        }
-                                        for (JsonNode model : data) {
-                                            if (model.path("id").isString() && model.path("id").asString().equals(probe.remoteModel())) {
-                                                return new ProbeResult(true, "MODEL_FOUND");
-                                            }
-                                        }
-                                        return new ProbeResult(false, "MODEL_NOT_FOUND");
-                                    } catch (RuntimeException invalid) {
+        var endpoint = probe.connection().endpoint();
+        if (!probe.connection().protocol().equals(ChatCompletionsSseProtocolAdapter.DEFINITION)) {
+            return Mono.error(new IllegalArgumentException("Unsupported validation protocol"));
+        }
+        return Mono.defer(origins).flatMap(allowed -> Mono.fromCallable(() ->
+                        new HttpEgressPolicy(() -> allowed).resolveAddresses(endpoint)).subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(addresses -> Mono.defer(origins).filter(allowed -> HttpEgressPolicy.allows(allowed, endpoint))
+                        .flatMap(allowed -> requestModels(probe, addresses)));
+    }
+
+    private Mono<ProbeResult> requestModels(Probe probe, List<InetAddress> addresses) {
+        ConnectionDefinition connection = probe.connection();
+        URI endpoint = connection.endpoint();
+        AddressResolverGroup<InetSocketAddress> resolver = HttpEgressPolicy.pinnedResolver(endpoint, addresses);
+        HttpClient http = HttpClient.newConnection().resolver(resolver).followRedirect(false).disableRetry(true)
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.clamp(connection.connectTimeout().toMillis(), 1, 5000))
+                .responseTimeout(Duration.ofSeconds(10));
+        int max = Math.min(65536, connection.maxResponseBytes());
+        WebClient client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(http))
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(max)).build();
+        String path = endpoint.toASCIIString();
+        if (path.endsWith("/chat/completions")) {
+            path = path.substring(0, path.length() - "/chat/completions".length());
+        }
+        URI models = URI.create(path.replaceAll("/+$", "") + "/models");
+        return client.get().uri(models).headers(h -> h.setBearerAuth(probe.token())).accept(MediaType.APPLICATION_JSON)
+                .exchangeToMono(response -> {
+                    int status = response.statusCode().value();
+                    if (status == 401 || status == 403) {
+                        return response.releaseBody().thenReturn(new ProbeResult(false, "AUTHENTICATION_FAILED"));
+                    }
+                    if (status != 200) {
+                        return response.releaseBody().thenReturn(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
+                    }
+                    if (response.headers().contentLength().orElse(0) > max || !MediaType.APPLICATION_JSON.isCompatibleWith(
+                            response.headers().contentType().orElse(MediaType.APPLICATION_OCTET_STREAM))) {
+                        return response.releaseBody().thenReturn(new ProbeResult(false, "INVALID_RESPONSE"));
+                    }
+                    return DataBufferUtils.join(response.bodyToFlux(org.springframework.core.io.buffer.DataBuffer.class), max)
+                            .map(buffer -> {
+                                try {
+                                    byte[] bytes = new byte[buffer.readableByteCount()];
+                                    buffer.read(bytes);
+                                    JsonNode root = json.readTree(bytes);
+                                    JsonNode data = root.get("data");
+                                    if (data == null || !data.isArray()) {
                                         return new ProbeResult(false, "INVALID_RESPONSE");
-                                    } finally {
-                                        DataBufferUtils.release(buffer);
                                     }
-                                }).defaultIfEmpty(new ProbeResult(false, "INVALID_RESPONSE"));
-                    }).doFinally(ignored -> resolver.close());
-        });
+                                    for (JsonNode model : data) {
+                                        if (model.path("id").isString() && model.path("id").asString().equals(probe.remoteModel())) {
+                                            return new ProbeResult(true, "MODEL_FOUND");
+                                        }
+                                    }
+                                    return new ProbeResult(false, "MODEL_NOT_FOUND");
+                                } catch (RuntimeException invalid) {
+                                    return new ProbeResult(false, "INVALID_RESPONSE");
+                                } finally {
+                                    DataBufferUtils.release(buffer);
+                                }
+                            }).defaultIfEmpty(new ProbeResult(false, "INVALID_RESPONSE"));
+                }).doFinally(ignored -> resolver.close());
     }
 }
