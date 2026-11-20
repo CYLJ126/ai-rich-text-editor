@@ -461,6 +461,50 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveRoleWritesUseTrustedAuditAndTransactionalCacheInvalidation() {
+        var roles = new RoleServiceImpl();
+        ReflectionTestUtils.setField(roles, "databaseClient", db);
+        ReflectionTestUtils.setField(roles, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(roles, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(roles, "caches", new RbacCaches(null, null, null, true, false));
+        var create = new com.arte.app.pojo.rbac.RoleDto();
+        create.setRoleCode(ROLE);
+        create.setRoleName(ROLE);
+        create.setStatus(StatusEnum.DOING);
+        create.setCreateBy("body-actor");
+        try {
+            assertEquals("role rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    roles.addRole(ACTOR, create).then(Mono.error(new IllegalStateException("role rollback")))).block(DEADLINE)).getMessage());
+            assertNull(roles.getDisplayByCode(new RoleParam().setRoleCode(ROLE)).block(DEADLINE));
+            assertTrue(roles.addRole(ACTOR, create).block(DEADLINE));
+            assertFalse(roles.addRole(ACTOR, create).block(DEADLINE));
+            var current = roles.getDisplayByCode(new RoleParam().setRoleCode(ROLE)).block(DEADLINE);
+            assertEquals(ACTOR, current.getCreateBy());
+            assertEquals(ACTOR, current.getUpdateBy());
+            assertEquals(0, current.getRowVersion());
+
+            var update = new com.arte.app.pojo.rbac.RoleDto();
+            update.setId(current.getId());
+            update.setDescription("updated");
+            update.setUpdateBy("body-actor");
+            assertTrue(roles.updateRole(TARGET, update).block(DEADLINE));
+            var updated = roles.getDisplayByCode(new RoleParam().setRoleCode(ROLE)).block(DEADLINE);
+            assertEquals("updated", updated.getDescription());
+            assertEquals(ACTOR, updated.getCreateBy());
+            assertEquals(TARGET, updated.getUpdateBy());
+            var deactivate = new RoleParam().setRoleCode(RUN + "-wrong");
+            deactivate.setId(current.getId());
+            assertFalse(roles.deactivateRole(ACTOR, deactivate).block(DEADLINE));
+            assertTrue(roles.deactivateRole(ACTOR, deactivate.setRoleCode(ROLE)).block(DEADLINE));
+            assertEquals(StatusEnum.CLOSED, roles.getDisplayByCode(new RoleParam().setRoleCode(ROLE)).block(DEADLINE).getStatus());
+            assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            clearGrants().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveRbacBindingReplacementCommitsRelationsAndCacheEventsAtomically() {
         var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
         ReflectionTestUtils.setField(relations, "databaseClient", db);

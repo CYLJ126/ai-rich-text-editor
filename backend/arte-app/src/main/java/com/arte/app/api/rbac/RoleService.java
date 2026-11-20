@@ -30,11 +30,11 @@ public interface RoleService extends IService<RoleDto> {
 
     Mono<RoleDto> getDisplayByCode(RoleParam param);
 
-    Boolean addRole(RoleDto param);
+    Mono<Boolean> addRole(String actor, RoleDto param);
 
-    Boolean updateRole(RoleDto param);
+    Mono<Boolean> updateRole(String actor, RoleDto param);
 
-    Boolean deactivateRole(RoleParam param);
+    Mono<Boolean> deactivateRole(String actor, RoleParam param);
 
     Collection<String> getAuthorities(RoleParam param);
 

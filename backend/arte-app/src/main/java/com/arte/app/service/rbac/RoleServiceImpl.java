@@ -3,7 +3,6 @@ package com.arte.app.service.rbac;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.api.rbac.RoleService;
@@ -20,6 +19,7 @@ import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +50,9 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
 
     @Resource
     private PublicTransactionRunner publicTransactionRunner;
+
+    @Resource
+    private PublicOutboxStore publicOutboxStore;
 
     private static final String ROLE_COLUMNS = "id, role_code, role_name, status, description, row_version, create_by, create_time, update_by, update_time";
 
@@ -190,33 +193,60 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
                         .setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.ROLE_TO_MENU.getValue(), List.of()))));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean addRole(RoleDto param) {
-        if (this.exists(getQueryWrapper(new RoleParam().setRoleCode(param.getRoleCode())))) return false;
-        boolean created = this.save(param);
-        if (created) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        return created;
+    public Mono<Boolean> addRole(String actor, RoleDto role) {
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = roleFilters(new RoleParam().setRoleCode(role.getRoleCode()), bindings);
+        return publicTransactionRunner.required(() -> databaseClient.sql("SELECT id" + from + " LIMIT 1")
+                .bindValues(bindings).mapValue(Integer.class).one().hasElement().flatMap(exists -> {
+                    if (exists) return Mono.just(false);
+                    var statement = databaseClient.sql("""
+                            INSERT INTO arte_rbac_role (id, role_code, role_name, status, description, row_version,
+                                create_by, create_time, update_by, update_time)
+                            VALUES (:id, :code, :name, :status, :description, :version, :actor, CURRENT_TIMESTAMP, :actor, CURRENT_TIMESTAMP)
+                            """).bind("code", role.getRoleCode()).bind("name", role.getRoleName())
+                            .bind("status", role.getStatus().getValue().toString()).bind("actor", actor)
+                            .bind("version", Objects.requireNonNullElse(role.getRowVersion(), 0));
+                    statement = role.getId() == null ? statement.bindNull("id", Integer.class) : statement.bind("id", role.getId());
+                    statement = role.getDescription() == null ? statement.bindNull("description", String.class)
+                            : statement.bind("description", role.getDescription());
+                    return recordRoleWrite(statement);
+                }));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean updateRole(RoleDto param) {
-        boolean updated = this.updateById(param);
-        if (updated) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        return updated;
+    public Mono<Boolean> updateRole(String actor, RoleDto role) {
+        var bindings = new LinkedHashMap<String, Object>();
+        var sql = new StringBuilder("UPDATE arte_rbac_role SET update_by = :actor, update_time = CURRENT_TIMESTAMP");
+        updateField(sql, bindings, "role_code", role.getRoleCode());
+        updateField(sql, bindings, "role_name", role.getRoleName());
+        updateField(sql, bindings, "status", role.getStatus() == null ? null : role.getStatus().getValue().toString());
+        updateField(sql, bindings, "description", role.getDescription());
+        updateField(sql, bindings, "row_version", role.getRowVersion());
+        var statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(bindings)
+                .bind("actor", actor).bind("id", role.getId());
+        return publicTransactionRunner.required(() -> recordRoleWrite(statement));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean deactivateRole(RoleParam param) {
-        UpdateWrapper<RoleDto> wrapper = new UpdateWrapper<>();
-        wrapper.set(RolePo.COL_STATUS, StatusEnum.CLOSED);
-        wrapper.eq(RolePo.COL_ROLE_CODE, param.getRoleCode());
-        wrapper.eq(RolePo.COL_ID, param.getId());
-        boolean result = this.update(wrapper);
-        if (result) caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        return result;
+    public Mono<Boolean> deactivateRole(String actor, RoleParam param) {
+        return publicTransactionRunner.required(() -> recordRoleWrite(databaseClient.sql("""
+                        UPDATE arte_rbac_role SET status = :closed, update_by = :actor, update_time = CURRENT_TIMESTAMP
+                        WHERE role_code = :code AND id = :id
+                        """).bind("closed", StatusEnum.CLOSED.getValue().toString()).bind("actor", actor)
+                .bind("code", param.getRoleCode()).bind("id", param.getId())));
+    }
+
+    private static void updateField(StringBuilder sql, Map<String, Object> bindings, String column, Object value) {
+        if (value != null) {
+            sql.append(", ").append(column).append(" = :").append(column);
+            bindings.put(column, value);
+        }
+    }
+
+    private Mono<Boolean> recordRoleWrite(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().flatMap(changed -> changed != 1 ? Mono.just(false)
+                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.ROLE, CacheTypeEnum.USER).thenReturn(true));
     }
 
     @Override

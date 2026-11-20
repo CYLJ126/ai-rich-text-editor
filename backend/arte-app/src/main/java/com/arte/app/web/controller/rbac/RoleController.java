@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * <p>
@@ -51,23 +52,23 @@ public class RoleController {
 
     @PostMapping("/addRole")
     @PreAuthorize("@pcs.check('role:add')")
-    public ResultContext<Boolean> addRole(@RequestBody RoleDto param) {
-        return ResultContext.wrap(param, roleService::addRole);
+    public Mono<ResultContext<Boolean>> addRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
+        return write(() -> roleService.addRole(authentication.getName(), param), locale);
     }
 
     @PostMapping("/updateRole")
     @PreAuthorize("@pcs.check('role:update')")
-    public ResultContext<Boolean> updateRole(@RequestBody RoleDto param) {
+    public Mono<ResultContext<Boolean>> updateRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
-        return ResultContext.wrap(param, roleService::updateRole);
+        return write(() -> roleService.updateRole(authentication.getName(), param), locale);
     }
 
     @PostMapping("/deactivateRole")
     @PreAuthorize("@pcs.check('role:delete')")
-    public ResultContext<Boolean> deactivateRole(@RequestBody RoleParam param) {
+    public Mono<ResultContext<Boolean>> deactivateRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return ResultContext.wrap(param, roleService::deactivateRole);
+        return write(() -> roleService.deactivateRole(authentication.getName(), param), locale);
     }
 
     @PostMapping("/getRole")
@@ -126,8 +127,11 @@ public class RoleController {
 
     private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
                                                          RbacRelationEnum type, Locale locale) {
-        return Mono.defer(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type))
-                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+        return write(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type), locale);
+    }
+
+    private static Mono<ResultContext<Boolean>> write(Supplier<Mono<Boolean>> operation, Locale locale) {
+        return Mono.defer(operation).map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 }
