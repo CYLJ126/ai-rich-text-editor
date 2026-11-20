@@ -67,7 +67,7 @@ public final class R2dbcAiConfigurationService {
     private static final String EGRESS_RESULT = "ai:egress:view:v1";
     private static final String CATALOG_RESULT = "ai:catalog:view:v1";
     private static final CommandScope PLATFORM_SCOPE = new CommandScope(null, null);
-    private static final List<String> CATALOG_OPERATIONS = List.of("admin", "aiConfiguration:manage");
+    static final List<String> CATALOG_OPERATIONS = List.of("admin", "aiConfiguration:manage");
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;

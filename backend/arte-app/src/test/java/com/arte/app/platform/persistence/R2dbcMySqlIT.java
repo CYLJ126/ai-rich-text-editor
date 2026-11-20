@@ -5552,6 +5552,55 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiPolicyOptionsApplyTenantCeilingToWorkspaceAndCurrentEgress() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var governance = new com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance(db, transactions, identities, json, clock);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-policy-tenant", RUN + "-policy-workspace");
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        var connections = List.of("example.com", "other.example", "blocked.example").stream().map(host ->
+                new ConnectionDefinition(new DefinitionRef("connection", RUN + "-" + host, "1"), "deepseek", protocol,
+                        java.net.URI.create("https://" + host + "/v1"), null, ConnectionDefinition.State.ENABLED,
+                        Duration.ofSeconds(2), Duration.ofSeconds(20), 4096)).toList();
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()));
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+        String rules = json.write(new PolicyRules(defaults.allowedCreationTypes(), defaults.extraCreationRoles(), defaults.guestAiAllowed(), true,
+                Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com"), defaults.exportTypes(), defaults.egressTypes(), defaults.shareTargetKinds()));
+        var scoped = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.PolicyConnectionOptionsRequest(scope.tenantId(), scope);
+        var tenant = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.PolicyConnectionOptionsRequest(scope.tenantId(), null);
+        var mismatch = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.PolicyConnectionOptionsRequest(RUN + "-wrong-tenant", scope);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", rules).bind("tenant", scope.tenantId()).then())
+                    .then(grant(ACTOR, "user_to_operation", "aiConfiguration:manage")).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    http.policyConnectionOptions(auth, mismatch, locale).block(DEADLINE)).getCode());
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedDispatchCatalog(catalog, subject, json)
+                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                            .bind("payload", json.write(List.of("https://example.com", "https://other.example"))).then())
+                    .then(http.policyConnectionOptions(auth, scoped, locale).doOnNext(result -> {
+                        assertEquals(List.of("example.com"), result.getData().hosts());
+                        assertEquals(List.of(protocol.id()), result.getData().protocols());
+                        assertEquals(List.of("deepseek"), result.getData().providers());
+                    }))
+                    .then(http.policyConnectionOptions(auth, tenant, locale).doOnNext(result ->
+                            assertEquals(List.of("example.com", "other.example"), result.getData().hosts())))
+                    .then(Mono.error(new IllegalStateException("policy connection options fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("policy connection options fixture rollback", rollback.getMessage());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void aiCatalogCommandsPublishImmutableRevisionsAndReplay() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
@@ -5563,7 +5612,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var servlet = new org.springframework.mock.web.MockHttpServletRequest();
         var locale = java.util.Locale.CHINA;
@@ -5654,7 +5703,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -5721,7 +5770,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
-        var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.CapabilitiesRequest();

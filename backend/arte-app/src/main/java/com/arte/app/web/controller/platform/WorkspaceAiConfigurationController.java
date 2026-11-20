@@ -5,6 +5,7 @@ import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.R2dbcAiConfigurationService;
+import com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance;
 import com.arte.app.platform.ai.ReviewedModelSettings;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -57,19 +58,22 @@ public class WorkspaceAiConfigurationController {
     private final PlatformPersistenceExecutor executor;
     private final WorkspaceAiGovernanceService governance;
     private final R2dbcAiConfigurationService reactiveConfig;
+    private final R2dbcWorkspaceAiGovernance reactiveGovernance;
 
     public WorkspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities, PlatformPersistenceExecutor executor, WorkspaceAiGovernanceService governance) {
-        this(service, identities, executor, governance, null);
+        this(service, identities, executor, governance, null, null);
     }
 
     @Autowired
     public WorkspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                              WorkspaceAiGovernanceService governance, R2dbcAiConfigurationService reactiveConfig) {
+                                              WorkspaceAiGovernanceService governance, R2dbcAiConfigurationService reactiveConfig,
+                                              R2dbcWorkspaceAiGovernance reactiveGovernance) {
         this.service = service;
         this.identities = identities;
         this.executor = executor;
         this.governance = governance;
         this.reactiveConfig = reactiveConfig;
+        this.reactiveGovernance = reactiveGovernance;
     }
 
     public record ScopeRequest(@NotNull Scope scope) implements StrictPlatformRequest {
@@ -163,7 +167,9 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/listPolicyConnectionOptions")
     public Mono<ResultContext<PolicyConnectionOptions>> policyConnectionOptions(Authentication auth,
                                                                                 @Valid @RequestBody PolicyConnectionOptionsRequest request, Locale locale) {
-        return call(auth, locale, actor -> governance.policyConnectionOptions(actor, request.tenantId(), request.scope()));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.policyConnectionOptions(actor, request.tenantId(), request.scope()))
+                : reactiveGovernance.policyConnectionOptions(auth, request.tenantId(), request.scope())
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConfiguration")

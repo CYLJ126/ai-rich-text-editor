@@ -36,6 +36,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.net.URI;
 import java.time.Clock;
 import java.util.*;
 import java.util.function.Supplier;
@@ -199,31 +200,36 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                     .orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)).rules();
             boolean platformCatalog = scope == null && control.getObject().canManageCatalog(actor);
             Catalog catalog = catalog().catalog();
-            Set<String> protocols = new TreeSet<>();
-            Set<String> providers = new TreeSet<>();
-            Set<String> hosts = new TreeSet<>();
-            if (catalog != null) {
-                var origins = control.getObject().modelOrigins(false);
-                for (ConnectionDefinition connection : catalog.connections()) {
-                    String protocol = connection.protocol().id();
-                    String provider = connection.providerId();
-                    String host = connection.endpoint().getHost();
-                    if (host == null || connection.state() != ConnectionDefinition.State.ENABLED
-                            || catalog.disabledConnections().contains(connection.definition().id())
-                            || !com.arte.ainew.infrastructure.http.HttpEgressPolicy.allows(origins, connection.endpoint())) {
-                        continue;
-                    }
-                    if (platformCatalog || ceiling.allowedProtocols().contains(protocol)
-                            && ceiling.allowedProviders().contains(provider) && ceiling.allowedDestinations().contains(host)) {
-                        protocols.add(protocol);
-                        providers.add(provider);
-                        hosts.add(host);
-                    }
+            return connectionOptions(tenantId, scope, ceiling, catalog,
+                    catalog == null ? List.of() : control.getObject().modelOrigins(false), platformCatalog);
+        }));
+    }
+
+    static PolicyConnectionOptions connectionOptions(String tenantId, Scope scope, PolicyRules ceiling,
+                                                       Catalog catalog, List<URI> origins, boolean platformCatalog) {
+        Set<String> protocols = new TreeSet<>();
+        Set<String> providers = new TreeSet<>();
+        Set<String> hosts = new TreeSet<>();
+        if (catalog != null) {
+            for (ConnectionDefinition connection : catalog.connections()) {
+                String protocol = connection.protocol().id();
+                String provider = connection.providerId();
+                String host = connection.endpoint().getHost();
+                if (host == null || connection.state() != ConnectionDefinition.State.ENABLED
+                        || catalog.disabledConnections().contains(connection.definition().id())
+                        || !com.arte.ainew.infrastructure.http.HttpEgressPolicy.allows(origins, connection.endpoint())) {
+                    continue;
+                }
+                if (platformCatalog || ceiling.allowedProtocols().contains(protocol)
+                        && ceiling.allowedProviders().contains(provider) && ceiling.allowedDestinations().contains(host)) {
+                    protocols.add(protocol);
+                    providers.add(provider);
+                    hosts.add(host);
                 }
             }
-            return new PolicyConnectionOptions(tenantId, scope, protocols.stream().limit(256).toList(),
-                    providers.stream().limit(256).toList(), hosts.stream().limit(256).toList());
-        }));
+        }
+        return new PolicyConnectionOptions(tenantId, scope, protocols.stream().limit(256).toList(),
+                providers.stream().limit(256).toList(), hosts.stream().limit(256).toList());
     }
 
     public ModelOptions modelOptions(TrustedActor actor, Scope scope, String cursor) {
