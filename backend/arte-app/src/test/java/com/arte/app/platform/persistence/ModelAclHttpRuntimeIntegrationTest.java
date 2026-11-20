@@ -1,12 +1,15 @@
 package com.arte.app.platform.persistence;
 
 import cn.hutool.json.JSONObject;
+import com.arte.ainew.api.model.ModelAclMigrationService;
 import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.model.ModelResource;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.app.platform.ai.DatabaseAiControlService;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelResourceController;
 import com.arte.app.web.controller.platform.ResourceAccessController;
 import com.arte.core.pojo.access.ResourceAccessViews;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.core.Authentication;
@@ -44,6 +48,13 @@ class ModelAclHttpRuntimeIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableMethodSecurity(proxyTargetClass = true)
     static class MethodSecurity {
+        @Bean
+        R2dbcModelAclOperations modelScopeFixture(PlatformAuthenticatedExecutor executor, ModelAclMigrationService migration) {
+            var queries = org.mockito.Mockito.mock(R2dbcModelAclOperations.class);
+            org.mockito.Mockito.when(queries.managedAclScope(org.mockito.ArgumentMatchers.nullable(Authentication.class), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> migration.get(actor, call.getArgument(1)).orElse(null)));
+            return queries;
+        }
     }
 
     @BeforeEach

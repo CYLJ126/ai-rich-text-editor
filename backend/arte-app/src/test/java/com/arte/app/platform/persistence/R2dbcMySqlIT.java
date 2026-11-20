@@ -5187,12 +5187,15 @@ class R2dbcMySqlIT {
         var modelHttp = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, managedQueries);
         var modelRequest = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, ref.resourceId());
         var versionsRequest = new com.arte.app.web.platform.ModelResourcePayload.VersionsRequest(scope, ref.resourceId(), 1L, 1L);
+        var scopeRequest = new com.arte.app.web.platform.ModelResourcePayload.ScopeRequest(scope);
         var getRequest = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(modelTarget);
         var listRequest = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(modelTarget, 2L, 1L);
         var authentication = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
-        var allowed = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), base.personalCredentialsAllowed(),
+        var creationTypes = new HashSet<>(base.allowedCreationTypes());
+        creationTypes.add(ref.type());
+        var allowed = new PolicyRules(creationTypes, base.extraCreationRoles(), base.guestAiAllowed(), base.personalCredentialsAllowed(),
                 Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
                 base.exportTypes(), base.egressTypes(), base.shareTargetKinds());
         var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template),
@@ -5200,6 +5203,8 @@ class R2dbcMySqlIT {
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         String resourceKey = PlatformJson.resourceKey(ref);
+        String scopeKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
+        var aclScope = new com.arte.ainew.pojo.model.ModelAclScope(scope, AiEntitlement.Source.DATABASE, Set.of(binding.definition()), 1, subject, at);
         var check = store.requireUse(actor, binding, connection);
         var approvedBudget = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rateRef, rate.inputPerMillion())), 0);
         var marker = prepareModelDispatchMarker(json, control, store, actor, binding, connection, release, resource, rate);
@@ -5230,6 +5235,30 @@ class R2dbcMySqlIT {
                                 .bind("rules", json.write(allowed)).bind("tenant", scope.tenantId()).then())
                         .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                                 .bind("rules", json.write(allowed)).then())
+                        .then(modelHttp.getModelCreationOptions(authentication, scopeRequest, locale).doOnNext(result ->
+                                assertEquals(List.of(com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL), result.getData())))
+                        .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(unexpected -> fail("Configuration permission required"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(db.sql("""
+                                INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
+                                VALUES (:account, 'user_to_operation', 'aiConfiguration:manage', NOW())
+                                """).bind("account", ACTOR).then())
+                        .then(modelHttp.getModelCreationOptions(authentication, scopeRequest, locale).doOnNext(result ->
+                                assertEquals(List.of(com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.values()), result.getData())))
+                        .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(result -> assertFalse(result.getData().migrated())))
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_model_acl_scope (scope_key, tenant_id, workspace_id, payload, version)
+                                VALUES (:key, :tenant, :workspace, :payload, 1)
+                                """).bind("key", scopeKey).bind("payload", json.write(aclScope)).then())
+                        .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(result -> {
+                            assertEquals(scope, result.getData().scope());
+                            assertTrue(result.getData().migrated());
+                            assertEquals(List.of(binding.definition()), result.getData().bindings());
+                        }))
+                        .then(db.sql("DELETE FROM arte_ai_model_acl_scope WHERE scope_key = :key").bind("key", scopeKey).then())
                         .then(scopeSql(scope, """
                                 INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
                                 VALUES (:tenant, :workspace, :payload, 0)

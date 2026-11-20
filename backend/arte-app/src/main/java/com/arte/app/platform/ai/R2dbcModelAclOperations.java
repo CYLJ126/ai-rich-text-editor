@@ -1,8 +1,11 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -71,6 +74,7 @@ import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_DISABLE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
@@ -79,6 +83,8 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_VALIDATE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
@@ -99,6 +105,7 @@ public final class R2dbcModelAclOperations {
     private final Clock clock;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
+    private final R2dbcCurrentOperations operations;
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcResourceAcl acl;
     private final R2dbcCommandReceiptStore receipts;
@@ -115,6 +122,7 @@ public final class R2dbcModelAclOperations {
         this.clock = clock;
         this.transactions = transactions;
         this.identities = identities;
+        this.operations = new R2dbcCurrentOperations(database);
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.acl = new R2dbcResourceAcl(database, json, clock);
         this.receipts = receipts;
@@ -143,6 +151,44 @@ public final class R2dbcModelAclOperations {
         return transactions.required(() -> readManagementModel(authentication, scope, ref, false).then(Mono.defer(() -> versions(ref, page))));
     }
 
+    public Mono<List<ModelKind>> creationOptions(Authentication authentication, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
+                workspaces.currentSnapshot(current.actor().principal(), scope).flatMap(snapshot -> {
+                    var create = DefaultRolePermissions.workspace(MODEL_CREATE, snapshot);
+                    if (create == AccessReasonEnum.ACTION_NOT_GRANTED || create == AccessReasonEnum.POLICY_DENIED) return Mono.just(List.of());
+                    if (create != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(create));
+                    if (!sharingEnabled || DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot.tenant()) != AccessReasonEnum.ALLOWED) {
+                        return Mono.just(List.of(ModelKind.PERSONAL));
+                    }
+                    return operations.permitted(current.accountName(), List.of("tenantModel:create", "aiConfiguration:manage", "admin"))
+                            .map(allowed -> allowed ? List.of(ModelKind.PERSONAL, ModelKind.TENANT) : List.of(ModelKind.PERSONAL));
+                })));
+    }
+
+    public Mono<ModelAclScope> managedAclScope(Authentication authentication, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
+                workspaces.currentSnapshot(current.actor().principal(), scope).flatMap(snapshot -> {
+                    var policy = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot);
+                    if (policy != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(policy));
+                    return operations.permitted(current.accountName(), List.of("aiConfiguration:manage", "admin"));
+                }).flatMap(allowed -> allowed ? aclScope(scope) : Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED)))));
+    }
+
+    private Mono<ModelAclScope> aclScope(Scope scope) {
+        String key = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
+        return database.sql("""
+                        SELECT scope_key, tenant_id, workspace_id, payload, version FROM arte_ai_model_acl_scope
+                        WHERE scope_key = :key FOR UPDATE
+                        """).bind("key", key).map((row, metadata) -> {
+            var saved = json.read(row.get("payload", String.class), ModelAclScope.class);
+            if (!scope.equals(saved.scope()) || !key.equals(row.get("scope_key", String.class)) || saved.version() != row.get("version", Long.class)
+                    || !scope.tenantId().equals(row.get("tenant_id", String.class)) || !scope.workspaceId().equals(row.get("workspace_id", String.class))) {
+                throw new IllegalStateException("Corrupt model ACL scope");
+            }
+            return saved;
+        }).one();
+    }
+
     private Mono<ManagedModel> readManagementModel(Authentication authentication, Scope scope, ResourceRef ref, boolean includeActions) {
         return identities.requireCurrentActor(authentication).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
                 .flatMap(snapshot -> currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope()))
@@ -164,7 +210,11 @@ public final class R2dbcModelAclOperations {
         var policy = ResourceAclSupport.policy(action, snapshot, false);
         var decision = policy == AccessReasonEnum.ALLOWED ? grantDecision(model, root, snapshot, action, grants, true)
                 : Mono.just(denied(policy));
-        return decision.flatMap(verified -> verified.allowed() ? Mono.empty() : Mono.error(error(switch (verified.reason()) {
+        return decision.flatMap(verified -> verified.allowed() ? Mono.empty() : Mono.error(actionDenied(verified.reason())));
+    }
+
+    private static PlatformException actionDenied(AccessReasonEnum reason) {
+        return error(switch (reason) {
             case NOT_FOUND -> PlatformErrorCodeEnum.NOT_FOUND;
             case UNKNOWN_ACTION -> PlatformErrorCodeEnum.UNKNOWN_ACTION;
             case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
@@ -172,7 +222,7 @@ public final class R2dbcModelAclOperations {
             case TENANT_INACTIVE -> PlatformErrorCodeEnum.TENANT_INACTIVE;
             case AUTHORITY_UNAVAILABLE -> PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
             default -> PlatformErrorCodeEnum.ACCESS_DENIED;
-        })));
+        });
     }
 
     private Mono<PageResult<ModelResourceVersion>> versions(ResourceRef ref, PageQuery page) {

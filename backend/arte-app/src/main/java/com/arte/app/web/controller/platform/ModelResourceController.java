@@ -68,8 +68,9 @@ public class ModelResourceController {
     @PostMapping("/getModelCreationOptions")
     public Mono<ResultContext<List<ModelResourceCommands.ModelKind>>> getModelCreationOptions(Authentication auth,
                                                                                               @Valid @RequestBody ScopeRequest request, Locale locale) {
-        return executor.call(auth, actor -> models.creationOptions(actor, request.scope()))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> models.creationOptions(actor, request.scope()))
+                : queries.creationOptions(auth, request.scope());
+        return result.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     /**
@@ -132,8 +133,9 @@ public class ModelResourceController {
      */
     @PostMapping("/getModelAclScope")
     public Mono<ResultContext<AclScope>> getModelAclScope(Authentication auth, @Valid @RequestBody ScopeRequest request, Locale locale) {
-        return executor.call(auth, actor -> migration.get(actor, request.scope()).map(AclScope::from).orElseGet(() -> AclScope.absent(request.scope())))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> migration.get(actor, request.scope()).orElse(null))
+                : queries.managedAclScope(auth, request.scope());
+        return result.map(AclScope::from).defaultIfEmpty(AclScope.absent(request.scope())).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     /**
