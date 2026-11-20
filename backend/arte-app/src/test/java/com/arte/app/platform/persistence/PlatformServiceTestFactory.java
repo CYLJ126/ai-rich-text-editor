@@ -93,6 +93,7 @@ final class PlatformServiceTestFactory {
     static R2dbcPersonalWorkspaceService personalWorkspaceFixture(PlatformAuthenticatedExecutor authenticated, PersonalWorkspaceService personal,
             com.arte.core.api.workspace.WorkspacePreferenceService preferences) {
         var reactive = mock(R2dbcPersonalWorkspaceService.class);
+        when(reactive.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
         when(reactive.initialize(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> personal.initialize(actor, call.getArgument(1))));
         when(reactive.getPreference(nullable(Authentication.class))).thenAnswer(call ->
@@ -121,6 +122,7 @@ final class PlatformServiceTestFactory {
                                                                PlatformPersistenceExecutor executor,
                                                                TenantQueryService queries, TenantGovernanceService governance) {
         var reactive = mock(R2dbcTenantGovernanceService.class);
+        when(reactive.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
         when(reactive.directoryActor(nullable(Authentication.class))).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
         when(reactive.browseDirectory(any(), any(), any(), nullable(String.class))).thenAnswer(call ->

@@ -75,8 +75,9 @@ class WorkspaceHttpIntegrationTest {
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
         var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor, authenticated);
+        var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, executor, services.tenantQueries(), services.tenantGovernance());
         operations = new ReactiveWorkspaceOperations(identities, executor,
-                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), directory,
+                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), creation, directory,
                 services.authorization(), services.receiptQueries(),
                 PlatformServiceTestFactory.workspacePolicyFixture(authenticated, services.policies()),
                 new WorkspaceDirectoryBrowser(directory, cursors),
@@ -87,7 +88,6 @@ class WorkspaceHttpIntegrationTest {
         var accessProxy = new AspectJProxyFactory(new WorkspaceAccessController(operations));
         accessProxy.setProxyTargetClass(true);
         accessProxy.addAspect(new WebAspect());
-        var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, executor, services.tenantQueries(), services.tenantGovernance());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
                 new ReactiveTenantQueries(new TenantDirectoryBrowser(creation, cursors, WorkspaceBrowseBudget.defaults()), creation)));
         tenantProxy.setProxyTargetClass(true);

@@ -5085,6 +5085,10 @@ class R2dbcMySqlIT {
             assertEquals(first.operationId(), second.operationId());
             assertEquals(first.value(), second.value());
             assertEquals(first.acceptedAt(), second.acceptedAt());
+            var creationReceipt = service.receipt(auth, first.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, creationReceipt.delivery());
+            assertEquals(first.value(), creationReceipt.value());
+            assertEquals(first.acceptedAt(), creationReceipt.acceptedAt());
             String subject = legacy.actor(auth).principal().subjectId();
             assertEquals(subject, db.sql("SELECT created_by FROM arte_platform_tenant WHERE id = :tenant")
                     .bind("tenant", first.value().id()).mapValue(String.class).one().block(DEADLINE));
@@ -5128,6 +5132,10 @@ class R2dbcMySqlIT {
             assertEquals(updated.operationId(), updates.getT2().operationId());
             assertEquals(updated.value(), updates.getT2().value());
             assertEquals(1L, updated.resultVersion());
+            var updateReceipt = service.receipt(auth, updated.operationId()).block(DEADLINE);
+            assertEquals(updated.value(), updateReceipt.value());
+            assertEquals(updated.resultVersion(), updateReceipt.resultVersion());
+            assertEquals(first.value(), service.receipt(auth, first.operationId()).block(DEADLINE).value());
             var conflict = new TenantCommands.UpdateTenant(update.meta(), tenant, 0, "different name");
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
                     assertThrows(PlatformException.class, () -> service.update(auth, conflict).block(DEADLINE)).getCode());
@@ -5159,6 +5167,10 @@ class R2dbcMySqlIT {
                     assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.update(auth, update).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, first.operationId()).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, updated.operationId()).block(DEADLINE)).getCode());
             db.sql("UPDATE arte_platform_tenant_member SET role = :guest WHERE tenant_id = :tenant AND subject_id = :subject")
                     .bind("guest", TenantRoleEnum.GUEST.getValue()).bind("tenant", tenant).bind("subject", subject).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> service.detail(auth, tenant).block(DEADLINE)).getCode());
@@ -5282,6 +5294,10 @@ class R2dbcMySqlIT {
                     Set.of(changed.getT1().delivery(), changed.getT2().delivery()));
             assertEquals(changed.getT1().operationId(), changed.getT2().operationId());
             assertEquals(changed.getT1().value(), personal.getPreference(auth).block(DEADLINE));
+            var initialReceipt = personal.receipt(auth, results.getT1().operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, initialReceipt.delivery());
+            assertEquals(initialized, initialReceipt.value());
+            assertEquals(changed.getT1().value(), personal.receipt(auth, changed.getT1().operationId()).block(DEADLINE).value());
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
                     personal.updatePreference(auth, new UpdatePreference(change.meta(), 0, null, null, Set.of())).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
@@ -5292,6 +5308,7 @@ class R2dbcMySqlIT {
             assertEquals(1L, with.resultVersion());
             assertEquals(extra, with.value().preference().startupScope());
             assertEquals(Set.of(extra), with.value().preference().favorites());
+            assertEquals(with.value(), personal.receipt(auth, with.operationId()).block(DEADLINE).value());
 
             scopeSql(extra, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .then().block(DEADLINE);
@@ -5299,6 +5316,11 @@ class R2dbcMySqlIT {
                     () -> personal.initialize(auth, withReferences).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> personal.updatePreference(auth, change).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> personal.receipt(auth, with.operationId()).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> personal.receipt(auth, changed.getT1().operationId()).block(DEADLINE)).getCode());
+            assertEquals(initialized, personal.receipt(auth, results.getT1().operationId()).block(DEADLINE).value());
             var filtered = personal.initialize(auth, new CommandMeta(RUN + "-filtered-preferences", RUN)).block(DEADLINE);
             assertEquals(scope, filtered.value().preference().startupScope());
             assertNull(filtered.value().preference().lastScope());

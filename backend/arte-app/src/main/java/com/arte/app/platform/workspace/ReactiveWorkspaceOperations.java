@@ -31,6 +31,7 @@ public final class ReactiveWorkspaceOperations {
 
     private final PlatformAuthenticatedExecutor authenticated;
     private final R2dbcPersonalWorkspaceService personal;
+    private final R2dbcTenantGovernanceService tenants;
     private final R2dbcWorkspaceDirectoryService directory;
     private final AuthorizationService authorization;
     private final CommandReceiptQueryService receipts;
@@ -40,13 +41,15 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcWorkspaceClosureService lifecycle;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                       R2dbcPersonalWorkspaceService personal, R2dbcWorkspaceDirectoryService directory,
+                                       R2dbcPersonalWorkspaceService personal, R2dbcTenantGovernanceService tenants,
+                                       R2dbcWorkspaceDirectoryService directory,
                                        AuthorizationService authorization,
                                        CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
                                        R2dbcWorkspaceClosureService lifecycle) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
+        this.tenants = tenants;
         this.directory = directory;
         this.authorization = authorization;
         this.receipts = receipts;
@@ -91,7 +94,11 @@ public final class ReactiveWorkspaceOperations {
     public Mono<CommandReceipt<?>> getCommandReceipt(Authentication authentication, String operationId) {
         var legacy = call(authentication, actor -> receipts.get(actor, operationId));
         var fallback = lifecycle == null ? legacy : lifecycle.receipt(authentication, operationId).switchIfEmpty(legacy);
-        return writes.receipt(authentication, operationId).switchIfEmpty(policies.receipt(authentication, operationId)).switchIfEmpty(fallback);
+        return writes.receipt(authentication, operationId)
+                .switchIfEmpty(policies.receipt(authentication, operationId))
+                .switchIfEmpty(tenants.receipt(authentication, operationId))
+                .switchIfEmpty(personal.receipt(authentication, operationId))
+                .switchIfEmpty(fallback);
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PreferenceView>> updatePreference(Authentication authentication, WorkspaceCommands.UpdatePreference command) {

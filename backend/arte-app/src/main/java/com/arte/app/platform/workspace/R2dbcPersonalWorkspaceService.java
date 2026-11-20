@@ -7,6 +7,7 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspacePreferenceService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
@@ -39,6 +40,7 @@ import com.arte.core.pojo.workspace.WorkspaceViews.PreferenceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -135,6 +137,40 @@ public final class R2dbcPersonalWorkspaceService {
             return ownPreference(principal).flatMap(preference -> lockParents(references(preference))
                     .then(requirePreferenceRead(principal, preference.defaultScope())).then(visiblePreferences(principal, preference)));
         }));
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, List.of(INITIALIZE, PREFERENCE_UPDATE))
+                .flatMap(located -> {
+                    var principal = current.actor().principal();
+                    if (!located.identity().actorSubjectId().equals(principal.subjectId())) {
+                        return Mono.error(new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "command-receipt"));
+                    }
+                    var scopes = DefaultCommandReceiptQueryService.validateAndTargets(located);
+                    var value = located.receipt().value();
+                    PreferenceView saved = value instanceof PersonalWorkspaceView view ? view.preference() : (PreferenceView) value;
+                    return ownPreference(principal).flatMap(preference -> {
+                                if (!preference.defaultScope().equals(saved.defaultScope())) return Mono.error(unavailable());
+                                return lockParents(scopes).thenMany(Flux.fromStream(() -> scopes.stream().sorted(SCOPE_ORDER)))
+                                        .concatMap(scope -> requirePreferenceRead(principal, scope)
+                                                .onErrorMap(PlatformException.class, DefaultCommandReceiptQueryService::workspaceVisibilityError), 1).then();
+                            }).then(Mono.defer(() -> value instanceof PersonalWorkspaceView view ? validatePersonalReceipt(principal, view) : Mono.empty()))
+                            .then(receipts.lockUnchanged(located))
+                            .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+                })));
+    }
+
+    private Mono<Void> validatePersonalReceipt(Principal principal, PersonalWorkspaceView view) {
+        Scope scope = view.workspace().scope();
+        if (!scope.equals(view.preference().defaultScope())) return Mono.error(unavailable());
+        return access.currentSnapshot(principal, scope).filter(snapshot -> {
+            var tenant = snapshot.tenant().tenant();
+            return tenant.id().equals(view.tenant().id()) && tenant.type() == TenantTypeEnum.PERSONAL
+                    && principal.subjectId().equals(tenant.personalSubjectId()) && snapshot.tenant().member().role() == TenantRoleEnum.OWNER
+                    && snapshot.member().role() == WorkspaceRoleEnum.OWNER;
+        }).switchIfEmpty(Mono.error(R2dbcPersonalWorkspaceService::unavailable)).then();
     }
 
     public Mono<CommandReceipt<PreferenceView>> updatePreference(Authentication authentication, UpdatePreference command) {

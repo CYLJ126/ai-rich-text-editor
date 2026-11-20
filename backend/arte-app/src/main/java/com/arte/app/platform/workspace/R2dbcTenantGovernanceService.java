@@ -8,6 +8,7 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -197,6 +198,27 @@ public final class R2dbcTenantGovernanceService {
                     });
         })).onErrorMap(PlatformException.class, error -> error.getCode() == PlatformErrorCodeEnum.TENANT_INACTIVE
                 ? new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "tenant-directory") : error);
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, List.of(CREATE, UPDATE)).flatMap(located -> {
+            var principal = current.actor().principal();
+            if (!located.identity().actorSubjectId().equals(principal.subjectId())) {
+                return Mono.error(new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "command-receipt"));
+            }
+            DefaultCommandReceiptQueryService.validateAndTargets(located);
+            var tenant = (TenantView) located.receipt().value();
+            var allowed = CREATE.equals(located.identity().commandType())
+                    ? verifyVisibleOrganization(tenant.id(), principal.subjectId()).then(requirePermission(current.accountName()))
+                    : access.lockTenant(tenant.id()).flatMap(row ->
+                            access.lockTenantMember(tenant.id(), principal.subjectId()).singleOptional()
+                                    .flatMap(member -> access.tenantSnapshot(principal, tenant.id(), row, member)))
+                            .flatMap(snapshot -> requireUpdate(current.accountName(), snapshot)).then();
+            return allowed.then(receipts.lockUnchanged(located))
+                    .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+        })));
     }
 
     private static Detail directoryDetail(TenantSnapshot snapshot, boolean governance, boolean mayRename) {
