@@ -2,6 +2,8 @@ package com.arte.app.platform.article;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleCanvas;
@@ -20,6 +22,7 @@ import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -30,6 +33,7 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -44,6 +48,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
@@ -68,14 +73,19 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcArticleRevisionCommands articles;
+    private final R2dbcArticleCanvasWriteStore canvases;
+    private final boolean canvasEnabled;
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                       R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles) {
+                                       R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
         this.articles = articles;
+        this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
+        this.canvasEnabled = canvasEnabled;
     }
 
     @Override
@@ -197,6 +207,58 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         ArticleWritingService.requireReceiptType(type);
         return authenticated(authentication, principal -> findReceipt(principal, scope, type, operationKey)
                 .flatMap(stored -> requireReceiptRead(principal, scope, stored.receipt().value()).thenReturn(stored.receipt())));
+    }
+
+    @Override
+    public Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location) {
+        Target target = location.target();
+        return authenticated(authentication, principal -> articles.readableActions(principal, target,
+                        canvasEnabled ? List.of(ARTICLE_EDIT) : List.of()).flatMap(actions -> {
+                    boolean editable = actions.contains(ARTICLE_EDIT);
+                    String subject = principal.subjectId();
+                    return canvasDocument(target, location.branch(), subject).flatMap(document ->
+                            canvasDetail(location, document, subject, editable));
+                }));
+    }
+
+    private Mono<ArticleCanvas.Detail> canvasDetail(ArticleCanvas.Location location, DocumentInput document, String subject, boolean editable) {
+        Target target = location.target();
+        if (location.canvasDraftId() != null) {
+            return canvases.readDraft(target, subject, location.branch(), location.canvasDraftId())
+                    .map(draft -> new ArticleCanvas.Detail(null, draft.position(), draft.source(), draft.summary(location.canvasDraftId()),
+                            draft.editor(), List.of(), editable));
+        }
+        var drafts = editable ? canvases.drafts(target, subject, location.branch()) : Mono.just(List.<ArticleCanvas.DraftSummary>of());
+        if (location.nodeId() == null) return drafts.map(values -> new ArticleCanvas.Detail(null, null, null, null, null, values, editable));
+        var node = ArticleCanvasDocument.inspectAt(document, location.nodeId());
+        if (node.reference() == null) return drafts.map(values -> canvasDetail(location, node, null, values, editable));
+        var ref = node.reference();
+        return canvases.linked(target, location.branch(), ref.nodeId(), ref.version()).filter(Boolean::booleanValue)
+                .flatMap(ignored -> canvases.version(target, ref.version(), false))
+                .map(ArticleCanvasStore.Version::view).filter(version -> ref.canvasId().equals(version.canvasId()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(version -> drafts.map(values -> canvasDetail(location, node, version, values, editable)));
+    }
+
+    private static ArticleCanvas.Detail canvasDetail(ArticleCanvas.Location location, ArticleCanvasDocument.CanvasNode node,
+                                                      ArticleCanvas.VersionView version, List<ArticleCanvas.DraftSummary> drafts, boolean editable) {
+        return new ArticleCanvas.Detail(version, node.position(), node.inlineSource(), null, null,
+                drafts.stream().filter(draft -> location.nodeId().equals(draft.targetNode().nodeId())).toList(), editable);
+    }
+
+    private Mono<DocumentInput> canvasDocument(Target target, ArticleCanvas.Branch branch, String subject) {
+        if (branch.draftId() == null) {
+            return scoped(target, """
+                            SELECT document_schema, canonical_json FROM arte_article_revision
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                            """).bind("revision", branch.revisionNo()).map((row, metadata) ->
+                            new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)))
+                    .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        }
+        return articles.ownDraft(target, branch.draftId(), subject).filter(draft -> "EDITING".equals(draft.draft().state()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(draft -> draft.draft().draftRevision() == branch.revisionNo()
+                        ? Mono.just(draft.document()) : Mono.error(new ArticleFailure(DRAFT_CONFLICT)));
     }
 
     @Override

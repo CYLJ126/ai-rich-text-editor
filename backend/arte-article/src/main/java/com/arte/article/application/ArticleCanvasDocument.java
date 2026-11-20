@@ -1,6 +1,7 @@
 package com.arte.article.application;
 
 import com.arte.article.contract.ArticleCanvas.Position;
+import com.arte.article.contract.ArticleCanvas.Source;
 import com.arte.article.contract.ArticleCanvas.VersionView;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -13,6 +14,7 @@ import tools.jackson.databind.node.ArrayNode;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 
@@ -32,6 +34,15 @@ public final class ArticleCanvasDocument {
     }
 
     public record Reference(String nodeId, String canvasId, String version, String type) {
+    }
+
+    /**
+     * 正文节点的画布位置与引用，旧内嵌画布提供可读取的原始内容。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 08:49 ✾
+     */
+    public record CanvasNode(Position position, Reference reference, Source inlineSource) {
     }
 
     record Node(JsonNode value, ArrayNode siblings, int index, List<String> parents) {
@@ -124,6 +135,34 @@ public final class ArticleCanvasDocument {
 
     public static Reference referenceAt(DocumentInput document, String nodeId) {
         return reference(find(parse(document), nodeId).value());
+    }
+
+    public static CanvasNode inspectAt(DocumentInput document, String nodeId) {
+        var node = find(parse(document), nodeId);
+        var reference = reference(node.value());
+        return new CanvasNode(node.position(), reference, reference == null ? inlineSource(node) : null);
+    }
+
+    private static Source inlineSource(Node node) {
+        var attrs = node.value().path("attrs");
+        if (!"canvasBlock".equals(node.value().path("type").asString())) return null;
+        String type = attrs.path("canvasType").asString();
+        String encoded = attrs.path("data").asString("");
+        if ("whiteboard".equals(type) && encoded.isBlank()) {
+            String empty = ArticleWhiteboardSource.empty();
+            return new Source(type, attrs.path("title").asString("手绘白板"), empty,
+                    ArticleAnchors.digest(empty.getBytes(StandardCharsets.UTF_8)), 1);
+        }
+        if (!List.of("drawio", "mindmap", "whiteboard").contains(type) || encoded.isBlank()) return null;
+        try {
+            byte[] bytes = Base64.getDecoder().decode(encoded);
+            Source source = new Source(type, attrs.path("title").asString(""), new String(bytes, StandardCharsets.UTF_8),
+                    ArticleAnchors.digest(bytes), 1);
+            ArticleCanvasSource.validate(source);
+            return source;
+        } catch (IllegalArgumentException | ArticleFailure invalid) {
+            return null;
+        }
     }
 
     static String positionPathDigest(JsonNode current, Position position) {

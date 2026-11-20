@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCanvasStore.Version;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
@@ -16,7 +17,7 @@ import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 
 /**
- * 在文章写事务内锁定画布草稿、写入画布版本并绑定分支。
+ * 在文章事务内读取画布、锁定草稿、写入版本并绑定分支。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 20:59 ✾
@@ -31,26 +32,54 @@ final class R2dbcArticleCanvasWriteStore {
     }
 
     Mono<CanvasDraft> draft(Target target, String subject, ArticleCanvas.Branch branch, String id, ArticleErrorCode missing) {
+        return draft(target, subject, branch, id, missing, true);
+    }
+
+    Mono<CanvasDraft> readDraft(Target target, String subject, ArticleCanvas.Branch branch, String id) {
+        return draft(target, subject, branch, id, NOT_FOUND, false);
+    }
+
+    private Mono<CanvasDraft> draft(Target target, String subject, ArticleCanvas.Branch branch, String id,
+                                    ArticleErrorCode missing, boolean lock) {
         return scoped(target, """
                         SELECT draft_version, base_revision, editor_instance, target_node, target_path_digest, canvas_type,
-                               title, source_data, source_digest, cover_page, pages FROM arte_article_canvas_draft
+                               title, source_data, source_digest, cover_page, pages, updated_at FROM arte_article_canvas_draft
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
-                          AND branch_id = :branch FOR UPDATE
-                        """).bind("id", id).bind("subject", subject).bind("branch", branch.key())
+                          AND branch_id = :branch
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).bind("subject", subject).bind("branch", branch.key())
                 .map((row, metadata) -> new CanvasDraft(row.get("draft_version", Long.class), row.get("base_revision", Long.class),
                         row.get("editor_instance", String.class), json.read(row.get("target_node", String.class), ArticleCanvas.Position.class),
                         row.get("target_path_digest", String.class), new ArticleCanvas.Source(row.get("canvas_type", String.class),
                         row.get("title", String.class), row.get("source_data", String.class), row.get("source_digest", String.class), row.get("cover_page", Integer.class)),
-                        List.of(json.read(row.get("pages", String.class), String[].class))))
+                        List.of(json.read(row.get("pages", String.class), String[].class)), row.get("updated_at", Instant.class)))
                 .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(missing)));
     }
 
-    Mono<Version> version(Target target, String id) {
+    Mono<List<ArticleCanvas.DraftSummary>> drafts(Target target, String subject, ArticleCanvas.Branch branch) {
         return scoped(target, """
-                        SELECT v.version_no, v.canvas_id, v.title, v.source_data, v.source_digest, v.pages, v.cover_page, c.canvas_type
+                        SELECT id, target_node, base_revision, draft_version, source_digest, updated_at, canvas_type, title
+                        FROM arte_article_canvas_draft WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND branch_id = :branch AND subject_id = :subject ORDER BY updated_at DESC, id DESC LIMIT 50
+                        """).bind("subject", subject).bind("branch", branch.key()).map((row, metadata) -> draftSummary(row)).all().collectList();
+    }
+
+    private ArticleCanvas.DraftSummary draftSummary(Row row) {
+        return new ArticleCanvas.DraftSummary(new ArticleCanvas.DraftReceipt(row.get("id", String.class),
+                row.get("draft_version", Long.class), row.get("source_digest", String.class), row.get("updated_at", Instant.class)),
+                json.read(row.get("target_node", String.class), ArticleCanvas.Position.class), row.get("base_revision", Long.class),
+                row.get("canvas_type", String.class), row.get("title", String.class));
+    }
+
+    Mono<Version> version(Target target, String id) {
+        return version(target, id, true);
+    }
+
+    Mono<Version> version(Target target, String id, boolean includeSource) {
+        return scoped(target, """
+                        SELECT v.version_no, v.canvas_id, v.title, %s AS source_data, v.source_digest, v.pages, v.cover_page, c.canvas_type
                         FROM arte_article_canvas_version v JOIN arte_article_canvas c ON c.id = v.canvas_id
                         WHERE c.tenant_id = :tenant AND c.workspace_id = :space AND c.article_id = :article AND v.id = :id
-                        """).bind("id", id).map((row, metadata) -> new Version(
+                        """.formatted(includeSource ? "v.source_data" : "NULL")).bind("id", id).map((row, metadata) -> new Version(
                         new ArticleCanvas.VersionView(row.get("canvas_id", String.class), id, row.get("canvas_type", String.class),
                                 row.get("title", String.class), row.get("source_digest", String.class),
                                 List.of(json.read(row.get("pages", String.class), String[].class)), row.get("cover_page", Integer.class)),
@@ -132,6 +161,10 @@ final class R2dbcArticleCanvasWriteStore {
      * @since 2026/11/19 20:59 ✾
      */
     record CanvasDraft(long version, long baseRevision, String editor, ArticleCanvas.Position position, String path,
-                       ArticleCanvas.Source source, List<String> pages) {
+                       ArticleCanvas.Source source, List<String> pages, Instant updatedAt) {
+        ArticleCanvas.DraftSummary summary(String id) {
+            return new ArticleCanvas.DraftSummary(new ArticleCanvas.DraftReceipt(id, version, source.sourceDigest(), updatedAt),
+                    position, baseRevision, source.canvasType(), source.title());
+        }
     }
 }

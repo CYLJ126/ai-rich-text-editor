@@ -173,6 +173,7 @@ import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
+import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.enums.access.GrantSourceEnum;
@@ -1350,7 +1351,7 @@ class R2dbcMySqlIT {
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts,
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true,
                 objectBeans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, revisions);
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, revisions, json, true);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-checkpoint-tenant", RUN + "-checkpoint-space");
@@ -1552,6 +1553,9 @@ class R2dbcMySqlIT {
             assertEquals("draft rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     revisions.syncDraft(auth, sync).then(Mono.error(new IllegalStateException("draft rollback")))).block(DEADLINE)).getMessage());
             assertEquals(1L, revisions.syncDraft(auth, sync).block(DEADLINE).value().draftRevision());
+            var staleCanvasBranch = new ArticleCanvas.Location(scope, article, new ArticleCanvas.Branch("DRAFT", 0, draft.draftId()), null, null);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT,
+                    assertThrows(ArticleFailure.class, () -> queries.canvasDetail(auth, staleCanvasBranch).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> revisions.discardDraft(auth, new CommandMeta(RUN + "-stale-draft", RUN), target, draft.draftId(), 0).block(DEADLINE)).code());
             assertEquals("DISCARDED", revisions.discardDraft(auth, new CommandMeta(RUN + "-discard-private-draft", RUN),
@@ -1597,6 +1601,17 @@ class R2dbcMySqlIT {
             var canvasDraft = revisions.saveCanvasDraft(auth, canvasMeta, input).block(DEADLINE);
             assertEquals(canvasDraft.operationId(), canvasDraft.value().canvasDraftId());
             assertEquals(1L, canvasDraft.value().canvasDraftVersion());
+            var draftLocation = new ArticleCanvas.Location(scope, article, branch, null, canvasDraft.value().canvasDraftId());
+            var draftDetail = queries.canvasDetail(auth, draftLocation).block(DEADLINE);
+            assertTrue(draftDetail.editable());
+            assertEquals("canvas-editor", draftDetail.draftEditorInstance());
+            assertEquals(canvasDraft.value().sourceDigest(), draftDetail.source().sourceDigest());
+            var branchLocation = new ArticleCanvas.Location(scope, article, branch, null, null);
+            assertEquals(List.of(draftDetail.draft()), queries.canvasDetail(auth, branchLocation).block(DEADLINE).drafts());
+            var disabledCanvasQueries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, revisions, json, false);
+            var disabledCanvas = disabledCanvasQueries.canvasDetail(auth, branchLocation).block(DEADLINE);
+            assertFalse(disabledCanvas.editable());
+            assertTrue(disabledCanvas.drafts().isEmpty());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.saveCanvasDraft(auth, canvasMeta, input).block(DEADLINE).delivery());
             var modified = new com.arte.article.contract.ArticleCanvas.Source("drawio", "renamed", drawio, sourceDigest, 1);
             var change = new com.arte.article.contract.ArticleCanvas.SaveDraft(scope, article, branch, position, "canvas-editor",
@@ -1654,6 +1669,10 @@ class R2dbcMySqlIT {
                     .bind("version", appliedCanvas.value().version().canvasVersionId()).mapValue(Long.class).one().block(DEADLINE));
             var sourceBranch = new com.arte.article.contract.ArticleCanvas.Branch("FORMAL", 6, null);
             var location = new com.arte.article.contract.ArticleCanvas.Location(scope, article, sourceBranch, appliedCanvas.value().nodeId(), null);
+            var fixedDetail = queries.canvasDetail(auth, location).block(DEADLINE);
+            assertEquals(appliedCanvas.value().version(), fixedDetail.version());
+            assertEquals(appliedCanvas.value().nodeId(), fixedDetail.targetNode().nodeId());
+            assertNull(fixedDetail.source());
             var copy = new com.arte.article.contract.ArticleCanvas.Copy(location, scope, article, sourceBranch, position);
             var copyMeta = new CommandMeta(RUN + "-canvas-copy", RUN);
             var copied = revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE);
@@ -1707,6 +1726,12 @@ class R2dbcMySqlIT {
                              AND attachment_id = :asset AND reference_id IN (:ids)
                             """).bind("asset", replacement).bind("ids", List.of(publishedAsset.value().version().canvasVersionId(), copiedAsset.value().version().canvasVersionId()))
                     .mapValue(Long.class).one().block(DEADLINE));
+            scopeSql(scope, """
+                            DELETE FROM arte_article_canvas_link WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND article_id = :article AND branch_id = '' AND branch_revision = 6 AND node_id = :node
+                            """).bind("article", article).bind("node", appliedCanvas.value().nodeId()).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
+                    assertThrows(ArticleFailure.class, () -> queries.canvasDetail(auth, location).block(DEADLINE)).code());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasReceipt(auth, scope, ArticleCanvasService.COPY, copyMeta.operationKey()).block(DEADLINE)).code());

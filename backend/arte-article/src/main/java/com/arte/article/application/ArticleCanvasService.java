@@ -151,12 +151,11 @@ public final class ArticleCanvasService {
             return new Detail(null, null, null, null, null, editable
                     ? store.drafts(target, location.branch().key(), subject) : List.of(), editable);
         }
-        var node = ArticleCanvasDocument.find(ArticleCanvasDocument.parse(readDocument(actor, target, location.branch())), location.nodeId());
-        var reference = ArticleCanvasDocument.reference(node.value());
-        VersionView version = reference == null ? null : fixed(actor, location, false).view();
+        var node = ArticleCanvasDocument.inspectAt(readDocument(actor, target, location.branch()), location.nodeId());
+        VersionView version = node.reference() == null ? null : fixed(actor, location, false).view();
         List<DraftSummary> drafts = editable ? store.drafts(target, location.branch().key(), subject).stream()
                 .filter(draft -> location.nodeId().equals(draft.targetNode().nodeId())).toList() : List.of();
-        return new Detail(version, node.position(), reference == null ? legacy(node) : null, null, null, drafts, editable);
+        return new Detail(version, node.position(), node.inlineSource(), null, null, drafts, editable);
     }
 
     public Source source(TrustedActor actor, Location location, String canvasId, String versionId) {
@@ -471,28 +470,6 @@ public final class ArticleCanvasService {
     private static void checkPosition(JsonNode current, Position position, String pathDigest) {
         if (!ArticleCanvasDocument.positionPathDigest(current, position).equals(pathDigest)) {
             throw new ArticleFailure(CANVAS_CONFLICT);
-        }
-    }
-
-    private Source legacy(ArticleCanvasDocument.Node node) {
-        var attrs = node.value().path("attrs");
-        if (!"canvasBlock".equals(node.value().path("type").asString())) return null;
-        String type = attrs.path("canvasType").asString();
-        String encoded = attrs.path("data").asString("");
-        if ("whiteboard".equals(type) && encoded.isBlank()) {
-            String empty = ArticleWhiteboardSource.empty();
-            return new Source(type, attrs.path("title").asString("手绘白板"), empty,
-                    ArticleAnchors.digest(empty.getBytes(StandardCharsets.UTF_8)), 1);
-        }
-        if (!List.of("drawio", "mindmap", "whiteboard").contains(type) || encoded.isBlank()) return null;
-        try {
-            byte[] bytes = Base64.getDecoder().decode(encoded);
-            Source source = new Source(type, attrs.path("title").asString(""), new String(bytes, StandardCharsets.UTF_8),
-                    ArticleAnchors.digest(bytes), 1);
-            ArticleCanvasSource.validate(source);
-            return source;
-        } catch (IllegalArgumentException | ArticleFailure invalid) {
-            return null;
         }
     }
 

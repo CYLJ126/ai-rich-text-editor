@@ -53,8 +53,8 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/get")
-    public ResultContext<Detail> get(@RequestBody Location location) {
-        return ResultContext.success(service.get(actors.currentActor(), location));
+    public Mono<ResultContext<Detail>> get(Authentication authentication, @RequestBody Location location) {
+        return queries.canvasDetail(authentication, location).map(ResultContext::success);
     }
 
     @PostMapping("/drafts/save")
