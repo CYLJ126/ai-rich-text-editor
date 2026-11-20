@@ -65,12 +65,14 @@ import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.access.DefaultActionRegistry;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.collection.CollectionMemberOperation;
 import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
@@ -85,6 +87,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
@@ -883,6 +886,78 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return Mono.error(resourceError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
         }
         return replayed(stored, value);
+    }
+
+    @Override
+    public Mono<CommandReceipt<Void>> revokeShare(Authentication auth, RevokeGrant command, boolean own) {
+        var meta = command.meta();
+        var scope = command.scope();
+        var ref = command.resource();
+        var target = new Target(scope, ref.resourceId());
+        var share = R2dbcArticleWriteAccess.shareAction(ref.type());
+        String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.revokeFields(command));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    own ? "resource:leave" : "resource:revoke", meta.operationKey());
+            return access.currentWorkspace(principal, scope).flatMap(snapshot -> access.currentResourceAccess(scope, ref).flatMap(root -> {
+                Mono<Void> permission = own ? access.currentGrant(ref, command.grantId())
+                        .filter(grant -> DefaultResourceAccessService.ownedBy(grant, scope, principal.subjectId(), snapshot.member().generation()))
+                        .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.NOT_FOUND))).then()
+                        : requireRevokePermission(principal, snapshot, command, share);
+                return permission.then(receipts.findCurrent(identity)).flatMap(saved -> replayRevocation(saved, digest, meta))
+                        .switchIfEmpty(Mono.defer(() -> {
+                            if (root.aclVersion() != command.expectedAclVersion()) {
+                                return Mono.error(resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                            }
+                            return access.currentGrant(ref, command.grantId())
+                                    .filter(grant -> grant.version() == command.expectedGrantVersion() && grant.state() == GrantStateEnum.ACTIVE)
+                                    .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                                    .flatMap(grant -> {
+                                        var accepted = PlatformTimes.businessNow(clock);
+                                        String operation = ids.nextId();
+                                        return revokeRecord(grant, meta)
+                                                .then(Mono.defer(() -> changeResourceAcl(target, ref, identity, meta, snapshot, operation,
+                                                        accepted, "resource:revoked")))
+                                                .flatMap(version -> this.<Void>save(identity, digest, meta, operation, accepted,
+                                                        "resource:void:v1", null, version));
+                                    });
+                        }));
+            }));
+        }));
+    }
+
+    private Mono<Void> requireRevokePermission(Principal principal, WorkspaceSnapshot snapshot, RevokeGrant command, Action share) {
+        if (DefaultRolePermissions.workspace(WORKSPACE_RESOURCE_GOVERN, snapshot) == AccessReasonEnum.ALLOWED) return Mono.empty();
+        var ref = command.resource();
+        return access.requireReduction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE).onErrorResume(PlatformException.class, denied ->
+                access.requireReduction(principal, snapshot, ref, share)
+                        .onErrorMap(PlatformException.class, ignored -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED))
+                        .then(access.currentGrant(ref, command.grantId()))
+                        .filter(grant -> grant.source() == GrantSourceEnum.SHARE && grant.issuedBy().equals(principal.subjectId())
+                                && !grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
+                        .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED))).then());
+    }
+
+    private Mono<Void> revokeRecord(ResourceGrant grant, CommandMeta meta) {
+        var next = new ResourceGrant(grant.id(), grant.resource(), grant.target(), grant.action(), GrantStateEnum.REVOKED,
+                grant.expiresAt(), grant.source(), grant.sourceOperationId(), grant.issuedBy(), grant.createdAt(), Math.incrementExact(grant.version()));
+        return written(database.sql("""
+                        UPDATE arte_platform_resource_grant SET payload = :payload, version = :next
+                        WHERE resource_key = :key AND id = :id AND version = :previous
+                        """).bind("payload", json.write(next)).bind("next", next.version()).bind("key", PlatformJson.resourceKey(grant.resource()))
+                .bind("id", grant.id()).bind("previous", grant.version()), meta);
+    }
+
+    private static Mono<CommandReceipt<Void>> replayRevocation(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!"resource:void:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.value() != null) {
+            return Mono.error(resourceError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return replayed(stored, (Void) null);
     }
 
     private static PlatformException resourceError(PlatformErrorCodeEnum code) {

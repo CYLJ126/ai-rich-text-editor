@@ -201,11 +201,8 @@ public final class DefaultResourceAccessService implements ResourceAccessService
 
     @Override
     public CommandReceipt<Void> leave(TrustedActor actor, ResourceAccessCommands.RevokeGrant command) {
-        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
-        fields.add(command.grantId());
-        fields.add(Long.toString(command.expectedGrantVersion()));
         return commands.execute(actor, command.meta(), commandScope(command.scope()), "resource:leave", "resource:void:v1",
-                Void.class, fields, () -> lock(actor, command.scope(), null), ignored -> requireOwnGrant(actor, command),
+                Void.class, revokeFields(command), () -> lock(actor, command.scope(), null), ignored -> requireOwnGrant(actor, command),
                 operation -> {
                     ResourceGrant grant = requireOwnGrant(actor, command);
                     ResourceAccess old = current(command.scope(), command.resource());
@@ -404,11 +401,8 @@ public final class DefaultResourceAccessService implements ResourceAccessService
      */
     @Override
     public CommandReceipt<Void> revoke(TrustedActor actor, ResourceAccessCommands.RevokeGrant command) {
-        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
-        fields.add(command.grantId());
-        fields.add(Long.toString(command.expectedGrantVersion()));
         return commands.execute(actor, command.meta(), commandScope(command.scope()), "resource:revoke", "resource:void:v1",
-                Void.class, fields, () -> lock(actor, command.scope(), null), ignored -> revokePermission(actor, command),
+                Void.class, revokeFields(command), () -> lock(actor, command.scope(), null), ignored -> revokePermission(actor, command),
                 operation -> {
                     revokePermission(actor, command);
                     ResourceAccess old = current(command.scope(), command.resource());
@@ -422,6 +416,13 @@ public final class DefaultResourceAccessService implements ResourceAccessService
                             ? grant.action().equals(BUDGET_ACCOUNT_RECONCILE) ? "budget-account:responsibility-revoked" : "budget-account:governor-revoked" : "resource:revoked", operation);
                     return new DefaultCommandExecutor.Result<Void>(null, next.aclVersion());
                 });
+    }
+
+    public static List<String> revokeFields(ResourceAccessCommands.RevokeGrant command) {
+        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
+        fields.add(command.grantId());
+        fields.add(Long.toString(command.expectedGrantVersion()));
+        return fields;
     }
 
     /**

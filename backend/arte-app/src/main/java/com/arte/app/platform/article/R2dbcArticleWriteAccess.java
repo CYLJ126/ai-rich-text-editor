@@ -382,7 +382,7 @@ final class R2dbcArticleWriteAccess {
         return require(principal, snapshot, new AccessRequest(scope, resource, action, "resource-acl"));
     }
 
-    private Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action) {
+    Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action) {
         var scope = snapshot.workspace().scope();
         if (ARTICLE_FOLDER.equals(resource.type())) return requireFolder(principal, new Target(scope, resource.resourceId()),
                 snapshot, List.of(action), true, true);
@@ -490,6 +490,14 @@ final class R2dbcArticleWriteAccess {
                             .map((row, metadata) -> readGrant(row, resource)).all().collectList()
                             .map(rows -> new PageResult<>(page.current(), page.size(), count, rows));
                 });
+    }
+
+    Mono<ResourceGrant> currentGrant(ResourceRef ref, String id) {
+        return database.sql("""
+                        SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
+                        WHERE resource_key = :key AND id = :id FOR UPDATE
+                        """).bind("key", resourceKey(ref)).bind("id", id).map((row, metadata) -> readGrant(row, ref)).one()
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
     private Mono<List<ResourceGrant>> grants(ResourceRef ref, boolean lock) {

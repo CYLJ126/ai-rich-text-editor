@@ -323,12 +323,12 @@ public class ArticleOrganizationController {
 
     /** 撤销指定文章授权。 */
     @PostMapping("/sharing/{operation:revoke|leave}")
-    public ResultContext<?> revoke(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
-                                   @RequestBody DirectRevoke body) {
+    public Mono<ResultContext<?>> revoke(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                          @PathVariable("operation") String operation, @RequestBody DirectRevoke body) {
         Container target = checked(body.target());
         ResourceAccessCommands.RevokeGrant command = new ResourceAccessCommands.RevokeGrant(meta(key), target.scope(),
                 target.resource(), body.grantId(), required(body.expectedAclVersion()), required(body.expectedGrantVersion()));
-        return mutate(actor -> operation.equals("leave") ? acl.leave(actor, command) : acl.revoke(actor, command));
+        return revisions.revokeShare(authentication, command, operation.equals("leave")).map(ResultContext::success);
     }
 
     /** 批量调整文章可见范围。 */

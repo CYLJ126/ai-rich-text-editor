@@ -16,6 +16,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceAccessCommands;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
@@ -100,8 +101,7 @@ public class ResourceAccessController {
                                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.GrantResource command = new ResourceAccessCommands.GrantResource(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), request.recipient().recipient(request.target().scope()), ResourceAccessPayload.actionSet(request.actions()), request.expiresAt());
-        var reactive = articles != null && Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(command.resource().type())
-                ? articles.getIfAvailable() : null;
+        var reactive = articleCommands(command.resource());
         var receipt = reactive == null ? executor.call(auth, actor -> resources.grant(actor, command)) : reactive.grantShare(auth, command);
         return receipt.map(value -> PlatformHttpViews.receipt(value, GrantResult::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -115,7 +115,9 @@ public class ResourceAccessController {
                                                                          @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.RevokeGrant command = new ResourceAccessCommands.RevokeGrant(meta(key, http), request.target().scope(), request.target().ref(),
                 request.grantId(), request.expectedAclVersion(), request.expectedGrantVersion());
-        return executor.call(auth, actor -> resources.revoke(actor, command))
+        var reactive = articleCommands(command.resource());
+        var receipt = reactive == null ? executor.call(auth, actor -> resources.revoke(actor, command)) : reactive.revokeShare(auth, command, false);
+        return receipt
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -162,5 +164,9 @@ public class ResourceAccessController {
 
     private static CommandMeta meta(String key, HttpServletRequest request) {
         return new CommandMeta(key, PlatformHttpContext.traceId(request));
+    }
+
+    private ArticleRevisionCommands articleCommands(ResourceRef ref) {
+        return articles != null && Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(ref.type()) ? articles.getIfAvailable() : null;
     }
 }

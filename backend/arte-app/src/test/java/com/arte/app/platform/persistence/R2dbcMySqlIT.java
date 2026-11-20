@@ -1319,6 +1319,33 @@ class R2dbcMySqlIT {
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> service.grantShare(auth,
                     new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(new CommandMeta(RUN + "-stale-share", RUN), scope, ref, 0,
                             recipient, Set.of(PlatformActions.ARTICLE_EXPORT), null)).block(DEADLINE)).getCode());
+            String directGrantId = granted.value().grants().getFirst().id();
+            var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-revoke-share", RUN),
+                    scope, ref, directGrantId, 1, 0);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    service.revokeShare(otherAuth, revoke, false).block(DEADLINE)).getCode());
+            assertEquals("revoke rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.revokeShare(auth, revoke, false).then(Mono.error(new IllegalStateException("revoke rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(1L, queries.shareAccess(auth, sharingTarget).block(DEADLINE).aclVersion());
+            var revoked = service.revokeShare(auth, revoke, false).block(DEADLINE);
+            assertEquals(2L, revoked.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.revokeShare(auth, revoke, false).block(DEADLINE).delivery());
+            assertTrue(queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE).grants().stream().noneMatch(grant -> directGrantId.equals(grant.id())));
+            String creatorGrant = queries.shareGrants(auth, sharingTarget, new PageQuery(1, 100), false).block(DEADLINE).records().stream()
+                    .filter(grant -> grant.source() == GrantSourceEnum.CREATION).findFirst().orElseThrow().id();
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    service.revokeShare(auth, new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(
+                            new CommandMeta(RUN + "-try-leave-creator", RUN), scope, ref, creatorGrant, 2, 0), true).block(DEADLINE)).getCode());
+            var leave = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-leave-share", RUN),
+                    scope, ref, issued.id(), 2, 0);
+            assertEquals(3L, service.revokeShare(otherAuth, leave, true).block(DEADLINE).resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.revokeShare(otherAuth, leave, true).block(DEADLINE).delivery());
+            assertEquals(GrantStateEnum.REVOKED,
+                    queries.shareGrants(auth, sharingTarget, new PageQuery(1, 10), true).block(DEADLINE).records().getFirst().state());
+            assertEquals(Set.of(PlatformActions.ARTICLE_READ, PlatformActions.ARTICLE_COMMENT),
+                    queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE).grants().stream()
+                            .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::action).collect(java.util.stream.Collectors.toSet()));
             settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
             assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);
