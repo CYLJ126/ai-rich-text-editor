@@ -266,6 +266,7 @@ import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
@@ -3173,6 +3174,128 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
                                     .bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void reactiveDeliveryManagementListsPinnedAndCurrentStatusOnlyForAuthorizedSources() {
+        Instant now = Instant.parse("2026-11-20T00:00:00Z");
+        var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-delivery-list-tenant", RUN + "-delivery-list-workspace");
+        String follow = RUN + "-delivery-list-follow";
+        String expired = RUN + "-delivery-list-expired";
+        String shared = RUN + "-delivery-list-shared";
+        var link = com.arte.article.contract.ArticleCollaboration.DeliveryKind.LINK;
+        var publication = com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var allowedCreation = new HashSet<>(rules.allowedCreationTypes());
+            allowedCreation.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER);
+            String policy = json.write(new PolicyRules(allowedCreation, rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds()));
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", policy).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then()).block(FIXTURE_DEADLINE);
+            String folder = service.createFolder(auth, new CommandMeta(RUN + "-delivery-list-folder", RUN), scope, "交付目录", null, 0)
+                    .block(DEADLINE).value().id();
+            var input = new ArticleContracts.Create(new CommandMeta(RUN + "-delivery-list-create", RUN), scope, folder,
+                    "固定修订标题", ResourceAclIntegrationTest.articleDocument("交付内容"));
+            String article = service.create(auth, input).block(DEADLINE).value().articleId();
+            var source = new Container(scope, new ResourceRef(scope.tenantId(),
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article));
+            var folderSource = new Container(scope, new ResourceRef(scope.tenantId(),
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER, folder));
+            scopeSql(scope, """
+                            UPDATE arte_article_document SET current_revision = 2, title = '当前标题'
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :article
+                            """).bind("article", article).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state,
+                                mode, mode_epoch, version, content_generation, credential_generation, expires_at, allow_copy,
+                                label, owner_id, updated_at)
+                            VALUES (:follow, :tenant, :workspace, 'article', :article, 'PUBLICATION', 'ACTIVE', 'FOLLOW',
+                                        2, 5, 3, 0, NULL, TRUE, 'follow', :owner, UTC_TIMESTAMP(6)),
+                                   (:expired, :tenant, :workspace, 'article', :article, 'LINK', 'ACTIVE', 'FIXED',
+                                        0, 1, 1, 0, :expiry, FALSE, 'expired', :owner, UTC_TIMESTAMP(6)),
+                                   (:shared, :tenant, :workspace, 'article-folder', :folder, 'LINK', 'ACTIVE', 'FIXED',
+                                        0, 1, 1, 0, NULL, FALSE, 'shared', :owner, UTC_TIMESTAMP(6))
+                            """).bind("follow", follow).bind("expired", expired).bind("shared", shared).bind("article", article)
+                            .bind("folder", folder).bind("owner", subject).bind("expiry", now.minusSeconds(1)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation,
+                                article_id, revision_no, position_no, relation_generation, revoked)
+                            VALUES (:tenant, :workspace, :follow, 3, :article, 1, 0, NULL, FALSE),
+                                   (:tenant, :workspace, :expired, 1, :article, 1, 0, NULL, FALSE),
+                                   (:tenant, :workspace, :shared, 1, :article, 1, 0,
+                                        COALESCE((SELECT generation FROM arte_article_folder_membership WHERE tenant_id = :tenant
+                                            AND workspace_id = :workspace AND article_id = :article), 0), FALSE)
+                            """).bind("follow", follow).bind("expired", expired).bind("shared", shared).bind("article", article).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_article_delivery_candidate (delivery_id, mode_epoch, revision_no, state, updated_at)
+                            VALUES (:id, 2, 2, 'NEEDS_CONFIRMATION', UTC_TIMESTAMP(6))
+                            """).bind("id", follow).then()).block(FIXTURE_DEADLINE);
+
+            var active = queries.deliveries(auth, source, publication).block(DEADLINE).getFirst();
+            assertEquals(follow, active.id());
+            assertEquals("NEEDS_CONFIRMATION", active.updateState());
+            assertEquals(3L, active.contentGeneration());
+            assertTrue(active.allowCopy());
+            assertTrue(active.hasUnpublishedChanges());
+            assertEquals("固定修订标题", active.items().getFirst().title());
+            assertTrue(active.items().getFirst().deliverable());
+            var ended = queries.deliveries(auth, source, link).block(DEADLINE).getFirst();
+            assertEquals(expired, ended.id());
+            assertEquals("EXPIRED", ended.updateState());
+            assertFalse(ended.items().getFirst().deliverable());
+            assertFalse(ended.hasUnpublishedChanges());
+            assertTrue(queries.deliveries(auth, folderSource, link).block(DEADLINE).getFirst().items().getFirst().deliverable());
+            scopeSql(scope, """
+                            UPDATE arte_article_location SET folder_id = NULL
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                            """).bind("article", article).then()
+                    .then(db.sql("UPDATE arte_article_delivery_candidate SET mode_epoch = 1 WHERE delivery_id = :id")
+                            .bind("id", follow).then()).block(DEADLINE);
+            assertFalse(queries.deliveries(auth, folderSource, link).block(DEADLINE).getFirst().items().getFirst().deliverable());
+            assertNull(queries.deliveries(auth, source, publication).block(DEADLINE).getFirst().updateState());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.deliveries(authenticationFor(TARGET), source, publication).block(DEADLINE)).code());
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key")
+                    .bind("key", PlatformJson.resourceKey(source.resource())).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key")
+                            .bind("key", PlatformJson.resourceKey(source.resource())).then()).block(DEADLINE);
+            assertTrue(queries.deliveries(auth, folderSource, link).block(DEADLINE).getFirst().items().isEmpty());
+        } finally {
+            db.sql("DELETE FROM arte_article_delivery_candidate WHERE delivery_id = :id").bind("id", follow).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_revision", "arte_article_document", "arte_article_folder"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                    .bind("tenant", scope.tenantId()).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE external_user_id IN "
+                                    + "(SELECT CAST(id AS CHAR) FROM arte_rbac_user WHERE user_name = :user)")
+                            .bind("user", TARGET).then()).block(FIXTURE_DEADLINE);
         }
     }
 

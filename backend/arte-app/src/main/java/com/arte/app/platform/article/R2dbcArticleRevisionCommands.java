@@ -33,6 +33,10 @@ import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.DeliveredItemStatus;
+import com.arte.article.contract.ArticleCollaboration.Delivery;
+import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -222,6 +226,10 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_PUBLISH;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_WITHDRAW;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_LINK_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_LINK_REVOKE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_DELETE;
@@ -1306,6 +1314,107 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireReadInSnapshot(principal, target, snapshot);
+    }
+
+    Mono<List<Delivery>> deliveries(Principal principal, Container source, DeliveryKind kind) {
+        var scope = source.scope();
+        return access.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(snapshot -> requireDeliveryList(principal, snapshot, source, kind)
+                        .then(deliveryRows(source, kind)).flatMapMany(Flux::fromIterable)
+                        .concatMap(delivery -> deliveryStatus(principal, snapshot, delivery), 1).collectList())
+                .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? new ArticleFailure(NOT_FOUND) : failure);
+    }
+
+    private Mono<Void> requireDeliveryList(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind) {
+        var ref = source.resource();
+        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainerInSnapshot(principal, snapshot, ref);
+        var target = new Target(source.scope(), ref.resourceId());
+        Action create = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
+        Action revoke = kind == DeliveryKind.LINK ? ARTICLE_LINK_REVOKE : ARTICLE_WITHDRAW;
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, create))
+                .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, revoke))
+                        : Mono.error(failure));
+    }
+
+    private Mono<List<Delivery>> deliveryRows(Container source, DeliveryKind kind) {
+        return database.sql("""
+                        SELECT delivery.id, delivery.mode, delivery.state, delivery.version, delivery.content_generation,
+                               delivery.expires_at, delivery.label, delivery.updated_at, delivery.allow_copy, candidate.state AS update_state
+                        FROM arte_article_delivery delivery
+                        LEFT JOIN arte_article_delivery_candidate candidate ON candidate.delivery_id = delivery.id
+                            AND delivery.mode = 'FOLLOW' AND candidate.mode_epoch = delivery.mode_epoch
+                        WHERE delivery.tenant_id = :tenant AND delivery.workspace_id = :space AND delivery.source_kind = :sourceKind
+                          AND delivery.source_id = :source AND delivery.kind = :kind AND delivery.state = 'ACTIVE'
+                        ORDER BY delivery.id LIMIT 100
+                        """).bind("tenant", source.scope().tenantId()).bind("space", source.scope().workspaceId())
+                .bind("sourceKind", source.resource().type().value()).bind("source", source.resource().resourceId()).bind("kind", kind.name())
+                .map((row, metadata) -> new Delivery(row.get("id", String.class), source, kind,
+                        DeliveryMode.valueOf(row.get("mode", String.class)), row.get("state", String.class),
+                        row.get("version", Long.class), row.get("content_generation", Long.class),
+                        row.get("expires_at", Instant.class), row.get("label", String.class), row.get("updated_at", Instant.class),
+                        row.get("update_state", String.class), List.of(), false, Boolean.TRUE.equals(row.get("allow_copy", Boolean.class))))
+                .all().collectList();
+    }
+
+    private Mono<Delivery> deliveryStatus(Principal principal, WorkspaceSnapshot snapshot, Delivery delivery) {
+        var source = delivery.source();
+        var scope = source.scope();
+        boolean expired = delivery.expiresAt() != null && !delivery.expiresAt().isAfter(PlatformTimes.businessNow(clock));
+        return database.sql("""
+                        SELECT item.article_id, item.revision_no, item.relation_generation, item.revoked, revision.metadata_snapshot,
+                               article.current_revision,
+                               CASE WHEN article.state = 'ACTIVE' AND article.access_restriction_mode = 'UNRESTRICTED'
+                                    THEN 1 ELSE 0 END AS available
+                        FROM arte_article_delivery_item item
+                        LEFT JOIN arte_article_document article ON article.tenant_id = item.tenant_id
+                            AND article.workspace_id = item.workspace_id AND article.id = item.article_id
+                        LEFT JOIN arte_article_revision revision ON revision.tenant_id = item.tenant_id
+                            AND revision.workspace_id = item.workspace_id AND revision.article_id = item.article_id
+                            AND revision.revision_no = item.revision_no
+                        WHERE item.tenant_id = :tenant AND item.workspace_id = :space AND item.delivery_id = :id
+                          AND item.content_generation = :generation
+                        ORDER BY item.position_no
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                .bind("id", delivery.id()).bind("generation", delivery.contentGeneration())
+                .map((row, metadata) -> new DeliveryListItem(row.get("article_id", String.class),
+                        row.get("revision_no", Long.class), row.get("relation_generation", Long.class),
+                        Boolean.TRUE.equals(row.get("revoked", Boolean.class)), row.get("metadata_snapshot", String.class),
+                        row.get("current_revision", Long.class), row.get("available", Long.class) == 1))
+                .all().collectList().flatMapMany(Flux::fromIterable)
+                .concatMap(item -> access.requireReadInSnapshot(principal, new Target(scope, item.articleId()), snapshot)
+                        .then(Mono.defer(() -> visibleDeliveryItem(source, item, expired)))
+                        .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                ? Mono.empty() : Mono.error(failure)), 1)
+                .collectList().map(items -> new Delivery(delivery.id(), source, delivery.kind(), delivery.mode(), delivery.state(),
+                        delivery.version(), delivery.contentGeneration(), delivery.expiresAt(), delivery.label(), delivery.updatedAt(),
+                        expired ? "EXPIRED" : delivery.updateState(), items.stream().map(Map.Entry::getKey).toList(),
+                        items.stream().anyMatch(Map.Entry::getValue), delivery.allowCopy()));
+    }
+
+    private Mono<Map.Entry<DeliveredItemStatus, Boolean>> visibleDeliveryItem(Container source, DeliveryListItem item, boolean expired) {
+        if (item.metadata() == null) return Mono.error(new ArticleFailure(NOT_FOUND));
+        Mono<Boolean> valid = Mono.just(!expired && !item.revoked() && item.available());
+        if (!expired && !item.revoked() && item.available() && item.relationGeneration() != null) {
+            valid = sharing.relationGeneration(source, item.articleId(), false).filter(item.relationGeneration()::equals).hasElement();
+        }
+        String pinnedTitle = ArticleJdbcStore.readRevisionMetadata(item.metadata()).title();
+        return valid.map(deliverable -> Map.entry(
+                new DeliveredItemStatus(item.articleId(), item.revision(), pinnedTitle, deliverable),
+                deliverable && item.currentRevision() != null && item.currentRevision() > item.revision()));
+    }
+
+    /**
+     * 管理列表中关联的固定修订和当前文章状态。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 18:06 ✾
+     */
+    private record DeliveryListItem(String articleId, long revision, Long relationGeneration, boolean revoked, String metadata,
+                                    Long currentRevision, boolean available) {
     }
 
     Mono<Void> requireFolderReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {

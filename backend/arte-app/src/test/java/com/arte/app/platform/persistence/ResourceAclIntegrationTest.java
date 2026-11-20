@@ -895,9 +895,11 @@ class ResourceAclIntegrationTest {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
-        context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
-                () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
-        context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class)));
+        if (context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
+            context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
+                    () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
+            context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class)));
+        }
         context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
         context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
         context.registerBean(ArticleRevisionCommands.class, () -> org.mockito.Mockito.mock(ArticleRevisionCommands.class));

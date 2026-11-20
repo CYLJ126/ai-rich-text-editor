@@ -20,6 +20,8 @@ import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
+import com.arte.article.contract.ArticleCollaboration.Delivery;
+import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
@@ -1031,6 +1033,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                        Long revision, String draftId) {
         return authenticated(authentication, principal -> articles.readAttachment(principal, scope, id, articleId, revision, draftId));
+    }
+
+    @Override
+    public Mono<List<Delivery>> deliveries(Authentication authentication, Container source, DeliveryKind kind) {
+        return displayRead(authentication, principal -> articles.deliveries(principal, source, kind));
     }
 
     @Override

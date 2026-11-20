@@ -437,8 +437,8 @@ public class ArticleCollaborationController {
 
     /** 列出容器已有的公开发布或分享链接。 */
     @PostMapping({"/{channel:publication}/list", "/sharing/{channel:links}/list"})
-    public ResultContext<?> list(@PathVariable String channel, @RequestBody Container source) {
-        return ResultContext.success(deliveries.list(actors.currentActor(), source, kind(channel)));
+    public Mono<ResultContext<?>> list(Authentication authentication, @PathVariable String channel, @RequestBody Container source) {
+        return queries.deliveries(authentication, source, kind(channel)).map(ResultContext::success);
     }
 
     /** 列出可用于交付的固定文章修订。 */

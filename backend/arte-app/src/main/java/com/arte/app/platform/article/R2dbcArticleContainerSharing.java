@@ -95,19 +95,23 @@ final class R2dbcArticleContainerSharing {
     }
 
     Mono<Long> relationGeneration(Container container, String article) {
+        return relationGeneration(container, article, true);
+    }
+
+    Mono<Long> relationGeneration(Container container, String article, boolean lock) {
         String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
                 SELECT COALESCE(g.generation, 0) FROM arte_article_location l
                 JOIN arte_article_folder f ON f.tenant_id = l.tenant_id AND f.workspace_id = l.workspace_id AND f.id = l.folder_id
                 LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
                 WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND l.article_id = :article
-                  AND f.state = 'ACTIVE' FOR UPDATE
+                  AND f.state = 'ACTIVE'
                 """ : """
                 SELECT i.relation_generation FROM arte_article_collection_item i
                 JOIN arte_article_collection c ON c.tenant_id = i.tenant_id AND c.workspace_id = i.workspace_id AND c.id = i.collection_id
                 WHERE i.tenant_id = :tenant AND i.workspace_id = :space AND i.collection_id = :id AND i.article_id = :article
-                  AND i.active_slot = 1 AND c.state = 'ACTIVE' FOR UPDATE
+                  AND i.active_slot = 1 AND c.state = 'ACTIVE'
                 """;
-        return scoped(container.scope(), sql).bind("id", container.resource().resourceId())
+        return scoped(container.scope(), sql + (lock ? " FOR UPDATE" : "")).bind("id", container.resource().resourceId())
                 .bind("article", article).mapValue(Long.class).one();
     }
 
