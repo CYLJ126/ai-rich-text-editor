@@ -1590,6 +1590,8 @@ Run、计费、核对和装配的 160 项回归通过。其后文章读接口的
 工作区 HTTP 及包边界回归实际通过 141 项，旧版文章发版及导出授权升级仍按测试前置条件跳过 2 项。最新启动包仍含下表所列 JDBC 依赖。
 画布详情和源校验迁移后，再次用 `arte_verify` 启动应用包，同时启用文章组织、画布及 AI 工具审批和核对。`POST /arte-verify/auth/getPubKey` 返回 HTTP 200，Druid 仍随应用启动。
 合并画布、阅读收藏及助手读取后，`arte_verify` 和隔离 Redis 的 `R2dbcMySqlIT` 再次通过全部 88 项。另有 167 项装配及业务回归通过，2 项旧版流程沿用既有前置条件跳过。
+合并工作区回执、文章目录、批注读取及集合迁移后，`arte_verify` 和隔离 Redis 的 `R2dbcMySqlIT` 通过全部 89 项，另有 114 项回归通过，2 项旧版流程沿用既有前置条件跳过。
+启用文章组织、画布、工具审批和核对启动同次构建的应用包，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。启动日志确认 Druid 仍装配，启动包仍包含 MyBatis、Druid、MySQL JDBC 驱动和 Spring JDBC。
 
 | 门禁 | 结果 | 实际证据与剩余项 |
 | --- | --- | --- |
@@ -1603,8 +1605,9 @@ Run、计费、核对和装配的 160 项回归通过。其后文章读接口的
 - 带助手或固定资料的会话创建、绑定业务记录的会话创建、会话列表元数据管理、聊天命令登记与管理、准备后提交的文章 AI 动作，
   以及工具 Run 根工作流的存储与控制仍使用 JDBC 或 MyBatis。已迁移 Run 子工具受理。文章 AI 动作受理须在同一事务复核文章权限、草稿版本与画布工作租约。
 - `DatabaseAiControlService` 仍提供 JDBC 配置准备、审核目录管理及网关出口读取。工作区 AI 治理、预算定义写入和责任人展示也需要原事务。
-- `ArticleWritingConfiguration`、`ArticleOrganizationConfiguration`、`ArticleCollaborationConfiguration` 仍装配 JDBC 文章读取、
-  目录、集合、附件、协作和文件交付。平台治理的剩余查询及公共 ACL 仍使用 `PlatformWorkspaceConfiguration` 和 `PlatformPersistenceExecutor` 装配的持久化适配。
+- 文章首页列表、移动和复制、独立授权目录、共享与访问限制、普通附件、批注写入及通知、公开交付和文件导入导出仍有 JDBC 调用。
+  集合 HTTP 入口已迁移，供检索、AI 和分享等内部调用的同步集合适配仍需随其调用方迁移。
+- 平台通用授权与公共 ACL、资源标签和 RBAC 管理仍有 JDBC 或 MyBatis 调用。AI 检索投影的 SQL 存储仍依赖 JDBC，SQL 迁移归 R4，ES 客户端及索引验收归 R5。
 
 ### R5：ES 9 响应式检索和投影
 
