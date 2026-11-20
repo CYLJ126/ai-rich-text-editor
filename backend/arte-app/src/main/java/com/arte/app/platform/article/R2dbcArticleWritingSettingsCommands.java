@@ -34,6 +34,10 @@ import com.arte.article.contract.ArticleGovernance.Notice;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.NoticeView;
 import com.arte.article.contract.ArticleGovernance.Profile;
+import com.arte.article.contract.ArticleGovernance.Review;
+import com.arte.article.contract.ArticleGovernance.ReviewNote;
+import com.arte.article.contract.ArticleGovernance.ReviewState;
+import com.arte.article.contract.ArticleGovernance.ReviewView;
 import com.arte.article.contract.ArticleGovernance.Template;
 import com.arte.article.contract.ArticleGovernance.UseTemplate;
 import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
@@ -51,12 +55,14 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
@@ -100,6 +106,7 @@ import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -122,6 +129,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private static final int LINKS_SCAN_PAGES = 10;
     private static final int TEMPLATE_PAGE_SIZE = 50;
     private static final int TEMPLATE_SCAN_PAGES = 10;
+    private static final int REVIEW_PAGE_SIZE = 50;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -423,6 +431,62 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                     .flatMap(snapshot -> read.apply(principal, snapshot)));
         });
+    }
+
+    @Override
+    public Mono<List<String>> reviewers(Authentication authentication, Target target, long page) {
+        return inArticleSnapshot(authentication, target, (principal, snapshot) -> {
+            var pagination = new PageQuery(page, REVIEW_PAGE_SIZE);
+            long offset = Math.multiplyExact(pagination.current() - 1, pagination.size());
+            return range(target.scope(), """
+                        SELECT subject_id FROM arte_platform_workspace_member
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace ORDER BY id LIMIT :limit OFFSET :offset
+                        """).bind("limit", pagination.size()).bind("offset", offset).mapValue(String.class).all().collectList()
+                    .flatMapMany(Flux::fromIterable).concatMap(subject -> eligibleReviewer(subject, target)
+                            .filter(Boolean::booleanValue).map(allowed -> subject), 1).collectList().map(List::copyOf);
+        });
+    }
+
+    @Override
+    public Mono<List<ReviewView>> reviews(Authentication authentication, Target target) {
+        return inArticleSnapshot(authentication, target, (principal, snapshot) -> currentRevision(target, false).flatMap(revision ->
+                articleAccess.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_EDIT)).thenReturn(true)
+                        .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.just(false))
+                        .flatMap(editable -> reviews(target, principal.subjectId(), revision, editable))));
+    }
+
+    private Mono<List<ReviewView>> reviews(Target target, String subject, long revision, boolean editable) {
+        return article(target, """
+                        SELECT id, revision_no, requester, reviewer, instruction, state, version, updated_at
+                        FROM arte_article_review WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                        ORDER BY updated_at DESC, id LIMIT :limit
+                        """).bind("limit", REVIEW_PAGE_SIZE).map((row, metadata) -> new Review(row.get("id", String.class),
+                        new Fixed(target, row.get("revision_no", Long.class), null), row.get("requester", String.class),
+                        row.get("reviewer", String.class), row.get("instruction", String.class), ReviewState.valueOf(row.get("state", String.class)),
+                        row.get("version", Long.class), row.get("updated_at", Instant.class)))
+                .all().collectList().flatMapMany(Flux::fromIterable).filter(review ->
+                        editable || subject.equals(review.requester()) || subject.equals(review.reviewer()))
+                .concatMap(review -> eligibleReviewer(review.reviewer(), target).flatMap(eligible ->
+                        reviewNotes(review.id()).map(notes -> new ReviewView(review, review.fixed().revisionNo() == revision, eligible, notes))), 1)
+                .collectList().map(List::copyOf);
+    }
+
+    private Mono<List<ReviewNote>> reviewNotes(String review) {
+        return database.sql("""
+                        SELECT id, author, body, created_at FROM arte_article_review_note
+                        WHERE review_id = :review ORDER BY created_at DESC, id LIMIT :limit
+                        """).bind("review", review).bind("limit", REVIEW_PAGE_SIZE).map((row, metadata) ->
+                        new ReviewNote(row.get("id", String.class), row.get("author", String.class), row.get("body", String.class),
+                                row.get("created_at", Instant.class)))
+                .all().collectList().map(List::copyOf);
+    }
+
+    private Mono<Boolean> eligibleReviewer(String subject, Target target) {
+        var principal = new Principal(subject, PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE);
+        return identities.displayName(subject).flatMap(ignored -> access.displaySnapshot(principal, target.scope())
+                        .flatMap(snapshot -> articleAccess.requireActionsInSnapshot(principal, target, snapshot,
+                                List.of(ARTICLE_READ, ARTICLE_COMMENT)).thenReturn(true)))
+                .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.just(false)).defaultIfEmpty(false);
     }
 
     private Mono<List<LinkView>> links(Principal principal, WorkspaceSnapshot snapshot, Target target, boolean incoming,

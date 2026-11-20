@@ -1371,11 +1371,22 @@ class R2dbcMySqlIT {
             scopeSql(scope, """
                     INSERT INTO arte_article_review (id, tenant_id, workspace_id, article_id, revision_no,
                         requester, reviewer, instruction, state, version, updated_at)
-                    VALUES (:review, :tenant, :workspace, :article, 1, :subject, :subject, '', 'PENDING', 1, UTC_TIMESTAMP(6))
+                    VALUES (:review, :tenant, :workspace, :article, 1, :subject, :subject, '', 'REQUESTED', 1, UTC_TIMESTAMP(6))
                     """).bind("review", review).bind("article", article).bind("subject", subject).then().then(scopeSql(scope, """
                     INSERT INTO arte_article_inbox (id, tenant_id, workspace_id, article_id, recipient, kind, reference_id, created_at)
                     VALUES (:id, :tenant, :workspace, :article, :recipient, 'REVIEW_REQUEST', :review, UTC_TIMESTAMP(6))
                     """).bind("id", reviewNotice).bind("article", article).bind("recipient", other).bind("review", review).then()).block(DEADLINE);
+            db.sql("""
+                    INSERT INTO arte_article_review_note (id, review_id, author, body, created_at)
+                    VALUES (:id, :review, :subject, '审阅意见', UTC_TIMESTAMP(6))
+                    """).bind("id", RUN + "-review-note").bind("review", review).bind("subject", subject).then().block(DEADLINE);
+            assertEquals(Set.of(subject, other), Set.copyOf(settings.reviewers(auth, target, 1).block(DEADLINE)));
+            assertTrue(settings.reviewers(auth, target, 2).block(DEADLINE).isEmpty());
+            var ownerReview = settings.reviews(auth, target).block(DEADLINE).getFirst();
+            assertTrue(ownerReview.currentRevision());
+            assertTrue(ownerReview.reviewerAvailable());
+            assertEquals("审阅意见", ownerReview.notes().getFirst().body());
+            assertTrue(settings.reviews(otherAuth, target).block(DEADLINE).isEmpty());
             assertEquals(List.of(noticeId), settings.inbox(otherAuth, scope).block(DEADLINE).stream()
                     .map(com.arte.article.contract.ArticleGovernance.NoticeView::id).toList());
             scopeSql(scope, """
@@ -1383,6 +1394,7 @@ class R2dbcMySqlIT {
                     """).bind("review", review).bind("reviewer", other).then().block(DEADLINE);
             assertEquals(Set.of(noticeId, reviewNotice), settings.inbox(otherAuth, scope).block(DEADLINE).stream()
                     .map(com.arte.article.contract.ArticleGovernance.NoticeView::id).collect(java.util.stream.Collectors.toSet()));
+            assertEquals(other, settings.reviews(otherAuth, target).block(DEADLINE).getFirst().review().reviewer());
             db.sql("DELETE FROM arte_article_inbox WHERE id = :id").bind("id", reviewNotice).then().block(DEADLINE);
 
             var reply = new CommandMeta(RUN + "-discussion-reply", RUN);
@@ -1570,11 +1582,16 @@ class R2dbcMySqlIT {
                     () -> settings.links(otherAuth, target).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> settings.templates(otherAuth, scope).block(DEADLINE)).getCode());
+            assertFalse(settings.reviews(auth, target).block(DEADLINE).getFirst().reviewerAvailable());
+            assertEquals(List.of(subject), settings.reviewers(auth, target, 1).block(DEADLINE));
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("""
+                            DELETE FROM arte_article_review_note WHERE review_id IN (SELECT id FROM arte_article_review WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
                             "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",

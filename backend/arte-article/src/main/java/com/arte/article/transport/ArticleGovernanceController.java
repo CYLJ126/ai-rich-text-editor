@@ -98,14 +98,14 @@ public class ArticleGovernanceController {
 
     /** 列出当前文章的审阅记录。 */
     @PostMapping("/reviews/list")
-    public ResultContext<?> reviews(@RequestBody Target target) {
-        return ResultContext.success(governance.reviews(actors.currentActor(), target));
+    public Mono<ResultContext<?>> reviews(Authentication authentication, @RequestBody Target target) {
+        return settings.reviews(authentication, target).map(ResultContext::success);
     }
 
     /** 分页查找有资格的审阅人。 */
     @PostMapping("/reviews/reviewers")
-    public ResultContext<?> reviewers(@RequestBody Reviewers input) {
-        return ResultContext.success(governance.reviewers(actors.currentActor(), input.target(), input.page()));
+    public Mono<ResultContext<?>> reviewers(Authentication authentication, @RequestBody Reviewers input) {
+        return settings.reviewers(authentication, input.target(), input.page()).map(ResultContext::success);
     }
 
     /** 为固定文章修订发起审阅。 */

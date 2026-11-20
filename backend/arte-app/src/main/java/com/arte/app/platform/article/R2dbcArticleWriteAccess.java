@@ -85,20 +85,24 @@ final class R2dbcArticleWriteAccess {
 
     Mono<WorkspaceSnapshot> requireActions(Principal principal, Target target, List<Action> actions) {
         return workspaces.currentSnapshot(principal, target.scope())
-                .flatMap(snapshot -> requireActions(principal, target, snapshot, actions).thenReturn(snapshot))
+                .flatMap(snapshot -> requireActions(principal, target, snapshot, actions, true).thenReturn(snapshot))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
     Mono<Void> requireReadAndEdit(Principal principal, Target target, WorkspaceSnapshot snapshot) {
-        return requireActions(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EDIT));
+        return requireActions(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EDIT), true);
     }
 
-    private Mono<Void> requireActions(Principal principal, Target target, WorkspaceSnapshot snapshot, List<Action> actions) {
+    Mono<Void> requireActionsInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot, List<Action> actions) {
+        return requireActions(principal, target, snapshot, actions, false);
+    }
+
+    private Mono<Void> requireActions(Principal principal, Target target, WorkspaceSnapshot snapshot, List<Action> actions, boolean lock) {
         var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return head(target, resource).flatMap(head ->
-                access(head.descriptor()).flatMap(acl -> grants(resource).flatMap(records ->
+        return head(target, resource, lock).flatMap(head ->
+                access(head.descriptor(), lock).flatMap(acl -> grants(resource, lock).flatMap(records ->
                         Flux.fromIterable(actions).concatMap(action ->
-                                requireAction(principal, target, snapshot, head, acl, records, action), 1).then())))
+                                requireAction(principal, target, snapshot, head, acl, records, action, lock), 1).then())))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
@@ -271,10 +275,7 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot, boolean lock) {
-        var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return head(target, resource, lock).flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(resource, lock)
-                        .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ, lock))))
-                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+        return requireActions(principal, target, snapshot, List.of(ARTICLE_READ), lock);
     }
 
     Mono<Void> requireRead(Principal principal, Target target) {

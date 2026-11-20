@@ -43,6 +43,10 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<CommandReceipt<SaveReceipt>> useTemplate(Authentication authentication, CommandMeta meta, ArticleGovernance.UseTemplate input);
 
+    Mono<List<ArticleGovernance.ReviewView>> reviews(Authentication authentication, Target target);
+
+    Mono<List<String>> reviewers(Authentication authentication, Target target, long page);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 
