@@ -1763,6 +1763,30 @@ class R2dbcMySqlIT {
             assertEquals(6, reads.get());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasAsset(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), "missing").block(DEADLINE)).code());
+            var beforePersonal = queries.personal(auth, target).block(DEADLINE);
+            assertNull(beforePersonal.readAt());
+            assertNull(beforePersonal.favoriteAt());
+            var readingMeta = new CommandMeta(RUN + "-personal-reading", RUN);
+            var racingReads = Mono.zip(revisions.updatePersonal(auth, readingMeta, target, null),
+                    revisions.updatePersonal(auth, readingMeta, target, null)).block(DEADLINE);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(racingReads.getT1().delivery(), racingReads.getT2().delivery()));
+            assertEquals(racingReads.getT1().value(), racingReads.getT2().value());
+            var reading = racingReads.getT1().value();
+            assertNotNull(reading.readAt());
+            assertNull(reading.favoriteAt());
+            var favoriteMeta = new CommandMeta(RUN + "-personal-favorite", RUN);
+            var favorite = revisions.updatePersonal(auth, favoriteMeta, target, true).block(DEADLINE).value();
+            assertNotNull(favorite.favoriteAt());
+            assertEquals(reading.readAt(), favorite.readAt());
+            assertEquals(favorite, revisions.updatePersonal(auth, new CommandMeta(RUN + "-personal-noop", RUN), target, true).block(DEADLINE).value());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> revisions.updatePersonal(auth, favoriteMeta, target, false).block(DEADLINE)).getCode());
+            var removeFavorite = new CommandMeta(RUN + "-personal-remove", RUN);
+            assertThrows(IllegalStateException.class, () -> transactions.required(() -> revisions.updatePersonal(auth, removeFavorite, target, false)
+                    .then(Mono.error(new IllegalStateException("rollback personal state")))).block(DEADLINE));
+            assertEquals(favorite, queries.personal(auth, target).block(DEADLINE));
+            assertEquals(reading, revisions.updatePersonal(auth, removeFavorite, target, false).block(DEADLINE).value());
             assertEquals(2L, db.sql("""
                             SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_VERSION'
                              AND attachment_id = :asset AND reference_id IN (:ids)
@@ -1777,6 +1801,10 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE)).code());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
+                    assertThrows(ArticleFailure.class, () -> queries.personal(auth, target).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> revisions.updatePersonal(auth, favoriteMeta, target, true).block(DEADLINE)).getCode());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasSource(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), true).block(DEADLINE)).code());
             assertEquals(6, reads.get());
@@ -1793,7 +1821,7 @@ class R2dbcMySqlIT {
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());
-            assertEquals(21L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(25L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(13L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(8L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
@@ -1815,7 +1843,8 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_article_share_rule_grant", "arte_article_share_rule", "arte_article_revision_checkpoint",
                             "arte_article_notice", "arte_article_search_work", "arte_article_semantic_work", "arte_article_delivery",
                             "arte_article_attachment_link", "arte_article_attachment", "arte_article_canvas_draft", "arte_article_canvas",
-                            "arte_article_folder_membership", "arte_article_location", "arte_article_draft", "arte_article_revision", "arte_article_document", "arte_article_folder"))
+                            "arte_article_folder_membership", "arte_article_location", "arte_article_draft", "arte_article_personal",
+                            "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }

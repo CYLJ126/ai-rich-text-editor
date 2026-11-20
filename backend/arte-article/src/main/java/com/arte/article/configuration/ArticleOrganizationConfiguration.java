@@ -3,6 +3,8 @@ package com.arte.article.configuration;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceAccessService;
@@ -87,7 +89,8 @@ class ArticleOrganizationConfiguration {
     ArticleOrganizationController articleOrganizationController(ArticleOrganizationService organization,
                                                                 ArticleCollectionService collections, ArticleSharingService sharing,
                                                                 ArticleWritingService writing, ResourceAccessService acl,
-                                                                ArticleActorResolver actors, ArticlePersistenceContext context) {
-        return new ArticleOrganizationController(organization, collections, sharing, writing, acl, actors, context.transactions());
+                                                                ArticleActorResolver actors, ArticlePersistenceContext context,
+                                                                ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
+        return new ArticleOrganizationController(organization, collections, sharing, writing, acl, actors, context.transactions(), queries, revisions);
     }
 }

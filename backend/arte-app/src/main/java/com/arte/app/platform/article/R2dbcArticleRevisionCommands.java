@@ -19,6 +19,7 @@ import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -89,6 +90,7 @@ import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
@@ -432,6 +434,57 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireRead(Principal principal, Target target) {
         return access.requireRead(principal, target).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Personal> personal(Target target, String subject, boolean current) {
+        return scoped(target, """
+                        SELECT read_at, favorite_at FROM arte_article_personal
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
+                        """ + (current ? " FOR UPDATE" : "")).bind("subject", subject).map((row, metadata) ->
+                        new Personal(target.articleId(), row.get("read_at", Instant.class), row.get("favorite_at", Instant.class)))
+                .one().defaultIfEmpty(new Personal(target.articleId(), null, null));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Personal>> updatePersonal(Authentication authentication, CommandMeta meta, Target target, Boolean favorite) {
+        String kind = favorite == null ? "article:reading" : "article:favorite";
+        String digest = DefaultCommandExecutor.digest(List.of(target.articleId(), Objects.toString(favorite, "")));
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+            var identity = new CommandIdentity(principal.subjectId(), scope, kind, meta.operationKey());
+            return access.requireRead(principal, target).then(receipts.findCurrent(identity))
+                    .flatMap(stored -> replayPersonal(stored, digest, meta, target))
+                    .switchIfEmpty(Mono.defer(() -> personal(target, principal.subjectId(), true).flatMap(previous -> {
+                        var accepted = PlatformTimes.businessNow(clock);
+                        var next = previous.change(favorite, accepted);
+                        var write = next.equals(previous) ? Mono.<Void>empty() : savePersonal(target, principal.subjectId(), next);
+                        String operation = ids.nextId();
+                        return write.then(head(target)).flatMap(head ->
+                                save(identity, digest, meta, operation, accepted, PERSONAL_RESULT, next, head.version()));
+                    })));
+        }));
+    }
+
+    private Mono<Void> savePersonal(Target target, String subject, Personal value) {
+        var write = scoped(target, """
+                        INSERT INTO arte_article_personal (tenant_id, workspace_id, article_id, subject_id, read_at, favorite_at)
+                        VALUES (:tenant, :space, :article, :subject, :read, :favorite)
+                        ON DUPLICATE KEY UPDATE read_at = :read, favorite_at = :favorite
+                        """).bind("subject", subject);
+        write = value.readAt() == null ? write.bindNull("read", Instant.class) : write.bind("read", value.readAt());
+        return (value.favoriteAt() == null ? write.bindNull("favorite", Instant.class) : write.bind("favorite", value.favoriteAt())).then();
+    }
+
+    private static Mono<CommandReceipt<Personal>> replayPersonal(StoredCommandReceipt stored, String digest, CommandMeta meta, Target target) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!PERSONAL_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Personal value) || !target.articleId().equals(value.articleId())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, value);
     }
 
     Mono<Set<Action>> readableActions(Principal principal, Target target, List<Action> actions) {

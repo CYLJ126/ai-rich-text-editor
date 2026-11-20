@@ -134,6 +134,11 @@ public final class ArticleOrganization {
      * @param favoriteAt 收藏时间
      */
     public record Personal(String articleId, Instant readAt, Instant favoriteAt) {
+        public Personal change(Boolean favorite, Instant time) {
+            if (favorite == null) return new Personal(articleId, time, favoriteAt);
+            Instant savedAt = favorite ? favoriteAt == null ? time : favoriteAt : null;
+            return new Personal(articleId, readAt, savedAt);
+        }
     }
 
     /** 文章单独限制访问的方式。 */

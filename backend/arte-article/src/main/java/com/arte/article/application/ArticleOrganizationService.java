@@ -622,14 +622,7 @@ public final class ArticleOrganizationService {
                 }, operation -> {
                     String subject = actor.principal().subjectId();
                     Personal old = store.personal(target, subject, true);
-                    Instant now = commands.now();
-                    Personal next;
-                    if (favorite == null) {
-                        next = new Personal(target.articleId(), now, old.favoriteAt());
-                    } else {
-                        next = new Personal(target.articleId(), old.readAt(), favorite
-                                ? old.favoriteAt() == null ? now : old.favoriteAt() : null);
-                    }
+                    Personal next = old.change(favorite, commands.now());
                     if (!next.equals(old)) {
                         store.setPersonal(target, subject, next);
                     }

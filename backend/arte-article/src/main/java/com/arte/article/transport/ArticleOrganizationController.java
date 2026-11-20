@@ -9,6 +9,8 @@ import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.collection.CollectionMemberOperation;
@@ -22,7 +24,9 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.List;
@@ -48,10 +52,13 @@ public class ArticleOrganizationController {
     private final ResourceAccessService acl;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
+    private final ArticleWritingQueries queries;
+    private final ArticleRevisionCommands revisions;
 
     public ArticleOrganizationController(ArticleOrganizationService organization, ArticleCollectionService collections,
                                          ArticleSharingService sharing, ArticleWritingService writing, ResourceAccessService acl,
-                                         ArticleActorResolver actors, JdbcTransactionRunner tx) {
+                                         ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
+                                         ArticleRevisionCommands revisions) {
         this.organization = organization;
         this.collections = collections;
         this.sharing = sharing;
@@ -59,6 +66,8 @@ public class ArticleOrganizationController {
         this.acl = acl;
         this.actors = actors;
         this.tx = tx;
+        this.queries = queries;
+        this.revisions = revisions;
     }
 
     /**
@@ -89,23 +98,23 @@ public class ArticleOrganizationController {
 
     /** 读取文章的个人阅读和收藏状态。 */
     @PostMapping("/reading/get")
-    public ResultContext<?> personal(@RequestBody Target target) {
-        return ResultContext.success(organization.personal(actors.currentActor(), target));
+    public Mono<ResultContext<?>> personal(Authentication authentication, @RequestBody Target target) {
+        return queries.personal(authentication, target).map(ResultContext::success);
     }
 
     /** 记录当前用户阅读了文章。 */
     @PostMapping("/reading/update")
-    public ResultContext<?> reading(@RequestHeader("Idempotency-Key") String key, @RequestBody Target target) {
-        return mutate(actor -> organization.personal(actor, target, meta(key), null));
+    public Mono<ResultContext<?>> reading(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Target target) {
+        return revisions.updatePersonal(authentication, meta(key), target, null).map(ResultContext::success);
     }
 
     /** 更新文章的收藏状态。 */
     @PostMapping("/favorites/set")
-    public ResultContext<?> favorite(@RequestHeader("Idempotency-Key") String key, @RequestBody FavoriteInput body) {
+    public Mono<ResultContext<?>> favorite(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody FavoriteInput body) {
         if (body.favorite() == null) {
             throw new IllegalArgumentException("favorite state required");
         }
-        return mutate(actor -> organization.personal(actor, body.target(), meta(key), body.favorite()));
+        return revisions.updatePersonal(authentication, meta(key), body.target(), body.favorite()).map(ResultContext::success);
     }
 
     /** 读取文章标签。 */

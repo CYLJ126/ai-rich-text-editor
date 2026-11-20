@@ -14,6 +14,7 @@ import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Draft;
@@ -204,6 +205,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         row.get("id", String.class), row.get("draft_revision", Long.class), row.get("base_article_version", Long.class),
                         row.get("base_revision", Long.class), row.get("state", String.class)), row.get("updated_at", Instant.class)))
                 .all().collectList());
+    }
+
+    @Override
+    public Mono<Personal> personal(Authentication authentication, Target target) {
+        return inArticle(authentication, target, principal -> articles.personal(target, principal.subjectId(), false));
     }
 
     @Override
