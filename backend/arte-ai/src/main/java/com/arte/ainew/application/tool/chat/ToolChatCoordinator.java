@@ -103,11 +103,27 @@ public final class ToolChatCoordinator {
                                 current -> policies.current(current).flatMap(policy -> {
                                             var check = ToolChatAdmissionChecks.of(fixed, current, policy.intersect(ExecutionPolicies.from(properties.limits())).maxOutputBytes(), clock);
                                             return modelGuard.authorize(check).flatMap(modelPermit -> access.authorize(current, false)
-                                                    .map(toolPermit -> (ToolChatAccess.Permit) actual -> {
-                                                        if (!actual.equals(fixed))
-                                                            throw new AccessDeniedException("Run permit snapshot mismatch");
-                                                        modelPermit.requireInCurrentTransaction(check.request());
-                                                        toolPermit.requireInCurrentTransaction(actual);
+                                                    .map(toolPermit -> (ToolChatAccess.Permit) new ToolChatAccess.Permit() {
+                                                        @Override
+                                                        public void requireInCurrentTransaction(ToolChatRunSnapshot actual) {
+                                                            requireFixedSnapshot(fixed, actual);
+                                                            modelPermit.requireInCurrentTransaction(check.request());
+                                                            toolPermit.requireInCurrentTransaction(actual);
+                                                        }
+
+                                                        @Override
+                                                        public boolean supportsReactiveTransaction() {
+                                                            return modelPermit.supportsReactiveAdmission() && toolPermit.supportsReactiveTransaction();
+                                                        }
+
+                                                        @Override
+                                                        public Mono<Void> requireInReactiveTransaction(ToolChatRunSnapshot actual) {
+                                                            return Mono.defer(() -> {
+                                                                requireFixedSnapshot(fixed, actual);
+                                                                return modelPermit.requireInReactiveTransaction(check.request())
+                                                                        .then(toolPermit.requireInReactiveTransaction(actual));
+                                                            });
+                                                        }
                                                     }));
                                         }).switchIfEmpty(Mono.error(new AccessDeniedException("Run access denied")))
                                         .flatMap(permit -> runs.budgets(run.owner(), run.runId()).flatMap(balance -> {
@@ -397,13 +413,22 @@ public final class ToolChatCoordinator {
         Consumer<ToolChatCommands.Guard> guard = actual -> {
             if (!actual.run().owner().equals(lease.owner()) || !actual.run().runId().equals(lease.runId()))
                 throw new AccessDeniedException("Run recovery owner mismatch");
-            if (permit != null) permit.requireInCurrentTransaction(actual.snapshot());
-            else if (!state.terminal() || state == ToolChatRun.State.SUCCEEDED)
+            if (permit == null && (!state.terminal() || state == ToolChatRun.State.SUCCEEDED))
                 throw new AccessDeniedException("New work requires current host permit");
         };
         // 原检查点时间使重复准备的命令输入稳定；存储将过去的唤醒时间箝制到数据库当前时刻。
-        return runs.advance(new ToolChatCommands.Advance(lease, run.version(), command, state, phase, round, plans,
-                        phase == FINISHED ? null : run.updatedAt(), result, error), guard).flatMap(ToolChatCoordinator::applied)
+        var change = new ToolChatCommands.Advance(lease, run.version(), command, state, phase, round, plans,
+                phase == FINISHED ? null : run.updatedAt(), result, error);
+        var write = runs.supportsReactiveAdvancement() && (permit == null || permit.supportsReactiveTransaction())
+                ? runs.advanceReactive(change, actual -> Mono.defer(() -> {
+                    guard.accept(actual);
+                    return permit == null ? Mono.empty() : permit.requireInReactiveTransaction(actual.snapshot());
+                }))
+                : runs.advance(change, actual -> {
+                    guard.accept(actual);
+                    if (permit != null) permit.requireInCurrentTransaction(actual.snapshot());
+                });
+        return write.flatMap(ToolChatCoordinator::applied)
                 .doOnNext(receipt -> {
                     var saved = receipt.run();
                     if (error == null) {
@@ -421,6 +446,10 @@ public final class ToolChatCoordinator {
 
     private Mono<Void> park(ToolChatCommands.Lease lease) {
         return runs.park(lease, poll).flatMap(ToolChatCoordinator::applied).then();
+    }
+
+    private static void requireFixedSnapshot(ToolChatRunSnapshot fixed, ToolChatRunSnapshot actual) {
+        if (!actual.equals(fixed)) throw new AccessDeniedException("Run permit snapshot mismatch");
     }
 
     private static ExecutionError fact(ToolChatRunSnapshot fixed, String code, boolean unknown) {

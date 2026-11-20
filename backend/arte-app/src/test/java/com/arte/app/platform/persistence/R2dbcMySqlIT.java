@@ -11385,19 +11385,22 @@ class R2dbcMySqlIT {
         }
     }
 
-    @Test
-    void nativeToolRunAdmissionCommitsChatGateAndBudgetTogether() {
-        String id = RUN + "-new-run";
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nativeToolRunAdmissionCommitsChatGateAndBudgetTogether(boolean succeeds) {
+        String id = RUN + "-new-run-" + succeeds;
         String runKey = CanonicalJson.key(id);
-        String conversationId = RUN + "-run-chat";
+        String conversationId = id + "-chat";
         String conversationKey = CanonicalJson.key(conversationId);
-        String turnId = RUN + "-run-turn";
+        String turnId = id + "-turn";
         String turnKey = CanonicalJson.key(turnId);
         String commandKey = CanonicalJson.key(id, "chat-command");
         var owner = new ExecutionOwner(RUN + "-tenant", RUN + "-workspace", RUN + "-subject");
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(aiOutbox(newAiExecutionProperties())), true);
+        var outbox = aiOutbox(newAiExecutionProperties());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(outbox), true);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var conversation = new Conversation(conversationId, owner, "Run 聊天", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
         var snapshot = newToolRunInput(id, owner, now);
@@ -11406,18 +11409,18 @@ class R2dbcMySqlIT {
         var actor = snapshot.context();
         var command = new ChatCommands.Registered(conversationId, AcceptedExecution.Kind.RUN, null, CanonicalJson.key(id), id, turnId,
                 actor.idempotencyKey(), actor.releaseRef(), actor.deadline());
+        var plan = new ToolChatStep.Plan(0, new ToolChatStep.Model(snapshot.initialContext()));
+        String child = ToolChatStep.childId(id, plan);
         try {
+            assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, id + "-create", CanonicalJson.key(id, "create"))
+                    .block(FIXTURE_DEADLINE).code());
             db.sql("""
-                    INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, workspace_snapshot)
-                    VALUES (:id, :owner, 0, :payload)
-                    """).bind("id", conversationKey).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
-                    .bind("payload", codec.encode(conversation)).then().then(db.sql("""
                             INSERT INTO arte_ai_chat_command (command_key, conversation_key, active_key, execution_key, operation_key,
                                 expires_ms, registered_ms, state, payload)
                             VALUES (:id, :conversation, :conversation, :execution, :operation, :deadline, :time, 'PENDING', :payload)
                             """).bind("id", commandKey).bind("conversation", conversationKey).bind("execution", runKey)
                     .bind("operation", actor.idempotencyKey()).bind("deadline", actor.deadline().toEpochMilli())
-                    .bind("time", now.toEpochMilli()).bind("payload", codec.encode(command)).then()).block(FIXTURE_DEADLINE);
+                    .bind("time", now.toEpochMilli()).bind("payload", codec.encode(command)).then().block(FIXTURE_DEADLINE);
 
             var admit = runs.acceptChatReactive(snapshot, turn, 0, ignored -> transactions.requireWritable());
             var aborted = new IllegalStateException("fixture rollback after root Run admission");
@@ -11442,12 +11445,101 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.replayed(accepted.value()), admit.block(FIXTURE_DEADLINE));
             assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
                     runs.acceptReactive(snapshot, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE).code());
+            verifyNativeToolRunCheckpoint(runs, codec, snapshot, owner, id, turnKey, conversationKey, child, plan, succeeds);
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", runKey).then().then(clearToolRun(id))
+                    .then(db.sql("DELETE FROM arte_ai_result WHERE invocation_key = :id").bind("id", CanonicalJson.key(child)).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", CanonicalJson.key(child)).then())
                     .then(db.sql("DELETE FROM arte_ai_chat_command WHERE command_key = :id").bind("id", commandKey).then())
                     .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_message_fact WHERE conversation_key = :id").bind("id", conversationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyNativeToolRunCheckpoint(R2dbcToolChatRunStore runs, JacksonExecutionRecordCodec codec, ToolChatRunSnapshot snapshot,
+                                               ExecutionOwner owner, String id, String turnKey, String conversationKey, String child,
+                                               ToolChatStep.Plan plan, boolean succeeds) {
+        var duration = Duration.ofMinutes(1);
+        var lease = runs.claim(id + "-worker", 32, duration).block(FIXTURE_DEADLINE).stream()
+                .filter(claim -> id.equals(claim.runId())).findFirst().orElseThrow();
+        var wake = snapshot.receivedAt();
+        var schedule = new ToolChatCommands.Advance(lease, 0, id + "-schedule", ToolChatRun.State.RUNNING, ToolChatRun.Phase.WAITING_MODEL,
+                0, List.of(plan), wake, null, null);
+        var scheduled = runs.advanceReactive(schedule, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE);
+        assertEquals(StoreOutcome.Code.APPLIED, scheduled.code());
+        assertEquals(List.of(child), scheduled.value().run().checkpoint().children());
+        assertEquals(scheduled.value().steps(), runs.steps(owner, id).block(DEADLINE));
+        assertEquals(StoreOutcome.replayed(scheduled.value()), runs.advanceReactive(schedule, ignored -> transactions.requireWritable()).block(DEADLINE));
+
+        ResultRef result = null;
+        if (succeeds) result = seedFinalToolRunModel(codec, snapshot, owner, child);
+        else assertEquals(StoreOutcome.Code.APPLIED, runs.cancelReactive(owner, id, id + "-cancel", ignored -> transactions.requireWritable())
+                .block(FIXTURE_DEADLINE).code());
+
+        if (!succeeds) {
+            var probeLease = runs.claim(id + "-probe", 32, duration).block(FIXTURE_DEADLINE).stream()
+                    .filter(claim -> id.equals(claim.runId())).findFirst().orElseThrow();
+            var ignored = new ToolChatCommands.Advance(probeLease, 1, id + "-ignored", ToolChatRun.State.RUNNING, ToolChatRun.Phase.WAITING_MODEL,
+                    0, List.of(), wake, null, null);
+            assertEquals(StoreOutcome.Code.INVALID_STATE, runs.advanceReactive(ignored, guard -> transactions.requireWritable()).block(DEADLINE).code());
+            var released = runs.park(probeLease, Duration.ZERO).block(DEADLINE);
+            assertTrue(released.successful() || released.code() == StoreOutcome.Code.LEASE_LOST);
+        }
+        var finalLease = runs.claim(id + "-finisher", 32, duration).block(FIXTURE_DEADLINE).stream()
+                .filter(claim -> id.equals(claim.runId())).findFirst().orElseThrow();
+        var target = succeeds ? ToolChatRun.State.SUCCEEDED : ToolChatRun.State.CANCELLED;
+        var finish = new ToolChatCommands.Advance(finalLease, 1, id + "-finish", target, ToolChatRun.Phase.FINISHED, 0, List.of(), null, result, null);
+        var done = runs.advanceReactive(finish, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE);
+        assertEquals(StoreOutcome.Code.APPLIED, done.code());
+        assertEquals(target, done.value().run().state());
+        assertEquals(StoreOutcome.replayed(done.value()), runs.advanceReactive(finish, ignored -> transactions.requireWritable()).block(DEADLINE));
+        assertEquals(succeeds ? child : null, runs.link(owner, id).block(DEADLINE).finalInvocationId());
+        assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND version_no = 2 AND active_invocation IS NULL")
+                .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
+        var selected = db.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey)
+                .mapValue(String.class).one().map(payload -> codec.decode(payload, Turn.class)).block(DEADLINE);
+        assertEquals(succeeds ? com.arte.ainew.pojo.conversation.AnswerCandidate.run(id) : null, selected.selectedCandidate());
+        assertEquals(succeeds ? 1L : 0L, db.sql("""
+                SELECT COUNT(*) FROM arte_ai_conversation_message_fact WHERE conversation_key = :id AND message_role = 'ASSISTANT'
+                """).bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
+        assertEquals(3L, countOrganizationRows("arte_ai_outbox", "invocation_key", CanonicalJson.key(id)));
+        assertEquals(List.of(2L, 3L), runs.events(owner, id, 1, 3).block(DEADLINE).stream().map(ToolChatRunEvent::sequence).toList());
+    }
+
+    private ResultRef seedFinalToolRunModel(JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen, ExecutionOwner owner, String child) {
+        var parent = frozen.context();
+        var binding = frozen.model();
+        var context = new ExecutionContext(child, parent.traceId(), parent.authorization(), parent.deadline(), parent.executionId(),
+                null, parent.releaseRef(), child + "-admit");
+        var message = new ChatMessage(child + "-answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("Complete answer")), List.of(), null);
+        var model = new ModelResult(child, new ModelResult.ModelIdentity("fixture-provider", "fixture-model", null), List.of(message),
+                ModelResult.FinishReason.STOP, true, null, Usage.unknown(), List.of());
+        String payload = codec.encode(new InvocationResult.Generation(model));
+        var result = new ResultRef(CanonicalJson.key(child, "result"), "model-result", 1, CanonicalJson.sha256(payload), false);
+        var generation = new GenerationRequest(frozen.initialContext().messages(), frozen.generation(), frozen.tools().descriptions(),
+                new GenerationRequest.TextOutput());
+        var request = new InvocationRequest<>(binding.capability().definition(), binding.definition(), CapabilityDescriptor.Kind.GENERATION,
+                generation, new ExecutionOptions(parent.deadline(), 1, 4096, frozen.limits().maxToolCalls(), frozen.limits().maxConcurrentTools()), context);
+        String attempt = child + "-attempt";
+        var invocation = new Invocation(request, CanonicalJson.key(child, "request"), null, frozen.initialContext().snapshotId(), null,
+                Invocation.State.SUCCEEDED, 1, attempt, result, null, frozen.receivedAt(), frozen.receivedAt());
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String childKey = CanonicalJson.key(child);
+        db.sql("""
+                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence, next_sequence, retained_after, written_bytes)
+                VALUES (:id, :owner, :snapshot, 1, 1, 0, 0, 0)
+                """).bind("id", childKey).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).then()
+                .then(db.sql("""
+                        INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key, result_type,
+                            schema_version, partial, payload_digest, workspace_snapshot)
+                        VALUES (:id, :owner, :child, :attempt, :operation, 'model-result', 1, 0, :digest, :payload)
+                        """).bind("id", result.resultId()).bind("owner", ownerKey).bind("child", childKey).bind("attempt", CanonicalJson.key(attempt))
+                        .bind("operation", CanonicalJson.key(child, "result-operation")).bind("digest", result.contentDigest()).bind("payload", payload).then())
+                .block(FIXTURE_DEADLINE);
+        return result;
     }
 
     private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now) {

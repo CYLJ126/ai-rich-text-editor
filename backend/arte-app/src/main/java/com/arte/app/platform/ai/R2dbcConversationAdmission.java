@@ -12,13 +12,22 @@ import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.entry.ChatCommands;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Accept;
 import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.generation.ChatMessage;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.tool.ToolChatCommands;
 import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
+import com.arte.ainew.pojo.tool.ToolChatStep;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -60,7 +69,7 @@ final class R2dbcConversationAdmission {
                 .flatMap(conversation -> execution.databaseTime().flatMap(acceptedAt ->
                         confirmCommand(actor, command.turn().turnId(), AcceptedExecution.Kind.INVOCATION, conversation, acceptedAt)
                                 .then(saveTurn(command, conversation))
-                                .flatMap(title -> occupy(conversation, title, actor.executionId(), "INVOCATION")).thenReturn(acceptedAt)));
+                                .flatMap(title -> setExecution(conversation, title, actor.executionId(), "INVOCATION")).thenReturn(acceptedAt)));
     }
 
     Mono<Void> claimRun(ToolChatRunSnapshot snapshot, ToolChatRun run, Turn turn, long version) {
@@ -75,7 +84,7 @@ final class R2dbcConversationAdmission {
                             var messages = snapshot.initialContext().messages();
                             require(!messages.isEmpty() && turn.userMessage().equals(messages.getLast()), INVALID_STATE);
                             return saveRunTurn(conversation, turn, answer);
-                        })).flatMap(title -> occupy(conversation, title, run.runId(), "TOOL_CHAT_RUN")));
+                        })).flatMap(title -> setExecution(conversation, title, run.runId(), "TOOL_CHAT_RUN")));
     }
 
     private Mono<Conversation> lockConversation(String conversationId, ExecutionOwner owner, long version, StoreOutcome.Code scopeMismatch) {
@@ -93,18 +102,106 @@ final class R2dbcConversationAdmission {
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
     }
 
-    private Mono<Void> occupy(Conversation conversation, String title, String executionId, String kind) {
+    private Mono<Void> setExecution(Conversation conversation, String title, String executionId, String kind) {
         return execution.databaseTime().flatMap(now -> {
             var advanced = new Conversation(conversation.conversationId(), conversation.owner(), title,
                     Math.incrementExact(conversation.version()), conversation.chatProfile(), conversation.resources(),
                     conversation.state(), conversation.createdAt(),
                     now.isBefore(conversation.updatedAt()) ? conversation.updatedAt() : now);
-            return writeOne(database.sql("""
+            var update = database.sql("""
                     UPDATE arte_ai_conversation SET version_no = :version, active_invocation = :active,
                         active_kind = :kind, workspace_snapshot = :snapshot WHERE id_key = :id
                     """).bind("id", key(conversation.conversationId())).bind("version", advanced.version())
-                    .bind("active", key(executionId)).bind("kind", kind).bind("snapshot", codec.encode(advanced)));
+                    .bind("kind", kind).bind("snapshot", codec.encode(advanced));
+            return writeOne(executionId == null ? update.bindNull("active", String.class) : update.bind("active", key(executionId)));
         });
+    }
+
+    Mono<Void> finishRun(ToolChatCommands.Guard guard, ToolChatRun next, List<ToolChatStep> steps, String runKey) {
+        if (!next.state().terminal()) return Mono.empty();
+        return database.sql("""
+                SELECT conversation_id, turn_id FROM arte_ai_tool_chat_link WHERE run_key = :run FOR UPDATE
+                """).bind("run", runKey).map((row, metadata) -> Tuples.of(row.get("conversation_id", String.class),
+                        row.get("turn_id", String.class))).one().flatMap(link -> database.sql("""
+                                SELECT owner_key, active_invocation, active_kind, workspace_snapshot FROM arte_ai_conversation
+                                WHERE id_key = :id FOR UPDATE
+                                """).bind("id", key(link.getT1())).map((row, metadata) -> {
+                            var conversation = codec.decode(row.get("workspace_snapshot", String.class), Conversation.class);
+                            require(conversation.conversationId().equals(link.getT1()) && conversation.owner().equals(next.owner())
+                                    && ownerKey(next.owner()).equals(row.get("owner_key", String.class)), NOT_FOUND);
+                            require(runKey.equals(row.get("active_invocation", String.class))
+                                    && "TOOL_CHAT_RUN".equals(row.get("active_kind", String.class)), INVALID_STATE);
+                            return conversation;
+                        }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                        .flatMap(conversation -> loadTurn(key(link.getT2()), true).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                                .flatMap(turn -> {
+                                    var answer = AnswerCandidate.run(next.runId());
+                                    require(turn.conversationId().equals(link.getT1()) && turn.turnId().equals(link.getT2())
+                                            && !turn.candidates().isEmpty() && answer.equals(turn.candidates().getLast()), INVALID_STATE);
+                                    Mono<Void> save = next.state() == ToolChatRun.State.SUCCEEDED
+                                            ? publishRunAnswer(guard, next, steps, runKey, conversation, turn, answer) : Mono.empty();
+                                    return save.then(setExecution(conversation, conversation.title(), null, "TOOL_CHAT_RUN"));
+                                })));
+    }
+
+    private Mono<Void> publishRunAnswer(ToolChatCommands.Guard guard, ToolChatRun next, List<ToolChatStep> steps,
+                                        String runKey, Conversation conversation, Turn turn, AnswerCandidate answer) {
+        var children = guard.run().checkpoint().children();
+        require(children.size() == 1, INVALID_STATE);
+        String child = children.getFirst();
+        var step = steps.stream().filter(value -> value.childExecutionId().equals(child)).findFirst().orElseThrow();
+        require(step.input() instanceof ToolChatStep.Model, INVALID_STATE);
+        var context = ((ToolChatStep.Model) step.input()).context();
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :id AND owner_key = :owner")
+                .bind("id", key(child)).bind("owner", ownerKey(next.owner())).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).publishOn(Schedulers.boundedElastic())
+                .map(payload -> codec.decode(payload, Invocation.class)).flatMap(invocation -> {
+                    var snapshot = guard.snapshot();
+                    var request = invocation.request();
+                    var actor = request.context();
+                    require(child.equals(actor.executionId()) && next.runId().equals(actor.parentExecutionId())
+                            && next.owner().equals(ExecutionOwners.from(actor)) && snapshot.context().traceId().equals(actor.traceId())
+                            && !actor.deadline().isAfter(snapshot.context().deadline())
+                            && snapshot.context().authorization().scopes().containsAll(actor.authorization().scopes())
+                            && Objects.equals(invocation.contextSnapshotId(), context.snapshotId()) && request.input() instanceof GenerationRequest generation
+                            && generation.messages().equals(context.messages()) && generation.options().equals(snapshot.generation())
+                            && request.capability().equals(snapshot.model().capability().definition()) && invocation.conversation() == null
+                            && invocation.state() == Invocation.State.SUCCEEDED && request.kind() == CapabilityDescriptor.Kind.GENERATION
+                            && request.binding().equals(snapshot.model().definition()) && Objects.equals(invocation.result(), next.result()) && !next.result().partial(),
+                            INVALID_STATE);
+                    var selected = Turn.typed(turn.turnId(), turn.conversationId(), turn.sequence(), turn.parentTurnId(), turn.supersedesTurnId(),
+                            turn.userMessage(), turn.candidates(), answer, Math.incrementExact(turn.version()), turn.createdAt(), next.updatedAt());
+                    String conversationKey = key(conversation.conversationId());
+                    Instant time = next.updatedAt();
+                    long micros = Math.addExact(Math.multiplyExact(time.getEpochSecond(), 1_000_000L), time.getNano() / 1_000);
+                    return requireCompleteRunResult(next, invocation).then(writeOne(database.sql("""
+                            UPDATE arte_ai_tool_chat_link SET final_invocation_id = :child WHERE run_key = :run AND final_invocation_id IS NULL
+                            """).bind("child", child).bind("run", runKey)))
+                            .then(writeOne(database.sql("UPDATE arte_ai_turn SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                                    .bind("id", key(turn.turnId())).bind("snapshot", codec.encode(selected))))
+                            .then(R2dbcExecutionEventStore.recordAssistantMessage(database, conversationKey, ownerKey(next.owner()),
+                                    key("ASSISTANT", child, invocation.activeAttemptId()), micros));
+                });
+    }
+
+    private Mono<Void> requireCompleteRunResult(ToolChatRun next, Invocation invocation) {
+        var result = next.result();
+        require("model-result".equals(result.resultType()), INVALID_STATE);
+        return database.sql("""
+                SELECT workspace_snapshot FROM arte_ai_result WHERE id_key = :id AND owner_key = :owner
+                  AND invocation_key = :invocation AND attempt_key = :attempt AND result_type = :type
+                  AND schema_version = :schema AND partial = 0 AND payload_digest = :digest
+                """).bind("id", result.resultId()).bind("owner", ownerKey(next.owner())).bind("invocation", key(invocation.request().context().executionId()))
+                .bind("attempt", key(invocation.activeAttemptId())).bind("type", result.resultType()).bind("schema", result.schemaVersion())
+                .bind("digest", result.contentDigest()).mapValue(String.class).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                .publishOn(Schedulers.boundedElastic()).map(payload -> execution.decode(payload, result.contentDigest(), InvocationResult.class))
+                .doOnNext(payload -> {
+                    require(payload instanceof InvocationResult.Generation, INVALID_STATE);
+                    var model = ((InvocationResult.Generation) payload).value();
+                    require(model.complete() && model.finishReason() == ModelResult.FinishReason.STOP && !model.outputs().isEmpty()
+                            && model.outputs().stream().allMatch(message -> message.toolCalls().isEmpty() && message.toolCallId() == null
+                            && !message.content().isEmpty() && message.content().stream().allMatch(ChatMessage.Text.class::isInstance)), INVALID_STATE);
+                }).then();
     }
 
     private Mono<Void> confirmCommand(ExecutionContext actor, String turnId, AcceptedExecution.Kind kind, Conversation conversation, Instant acceptedAt) {

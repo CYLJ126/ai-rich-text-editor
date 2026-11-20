@@ -1,6 +1,7 @@
 package com.arte.ainew.persistence.mybatis;
 
 import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
+import com.arte.ainew.application.tool.chat.ToolChatRunTransition;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
@@ -38,7 +39,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.*;
+import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.READY_MODEL;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 
 /**
@@ -605,26 +606,12 @@ public final class MybatisToolChatRunStore implements ToolChatRunStore {
             require(time < row.deadline() || c.state() == ToolChatRun.State.TIMED_OUT || c.state() == ToolChatRun.State.CANCELLED, INVALID_STATE);
             require(c.state() != ToolChatRun.State.TIMED_OUT || time >= row.deadline(), INVALID_STATE);
             var previousSteps = steps(row);
-            var plans = prepareSteps(c, snapshot, run, previousSteps, Instant.ofEpochMilli(time));
-            var children = !plans.isEmpty() ? plans.stream().map(ToolChatStep::childExecutionId).toList()
-                    : c.phase() == READY_MODEL || c.phase() == FINISHED ? List.<String>of() : run.checkpoint().children();
-            var checkpoint = new ToolChatRun.Checkpoint(c.roundIndex(), c.phase(), children);
-            var active = new ArrayList<>(previousSteps);
-            active.addAll(plans);
-            for (var child : children) {
-                var step = active.stream().filter(s -> s.childExecutionId().equals(child)).findFirst().orElseThrow(() -> new IllegalStateException("Checkpoint child is missing"));
-                require(step.roundIndex() == checkpoint.roundIndex(), INVALID_STATE);
-                require(c.phase() != WAITING_MODEL || step.input() instanceof ToolChatStep.Model, INVALID_STATE);
-                require(c.phase() != WAITING_TOOLS && c.phase() != WAITING_APPROVAL || step.input() instanceof ToolChatStep.Tool, INVALID_STATE);
-            }
-            int models = run.modelSteps() + (int) plans.stream().filter(p -> p.input() instanceof ToolChatStep.Model).count();
-            int tools = run.toolSteps() + (int) plans.stream().filter(p -> p.input() instanceof ToolChatStep.Tool).count();
-            require(models <= snapshot.limits().maxModelRounds() && tools <= snapshot.limits().maxToolCalls(), INVALID_STATE);
-            require(c.roundIndex() < snapshot.limits().maxModelRounds(), INVALID_STATE);
-            var next = new ToolChatRun(run.runId(), run.owner(), c.state(), Math.incrementExact(run.version()), checkpoint, models, tools,
-                    c.result(), c.error(), run.acceptedAt(), Instant.ofEpochMilli(Math.max(time, run.updatedAt().toEpochMilli())));
+            var transition = ToolChatRunTransition.plan(c, snapshot, run, previousSteps, Instant.ofEpochMilli(time), schemas);
+            require(transition.successful(), transition.code());
+            var result = transition.value();
+            var next = result.run();
+            var plans = result.steps();
             completeChat(snapshot, run, next, previousSteps);
-            var result = new ToolChatCommands.Receipt(next, plans);
             String state = encode(next), response = encode(result);
             for (var step : plans) {
                 String text = encode(step);
@@ -642,56 +629,4 @@ public final class MybatisToolChatRunStore implements ToolChatRunStore {
         });
     }
 
-    private List<ToolChatStep> prepareSteps(ToolChatCommands.Advance c, ToolChatRunSnapshot snapshot, ToolChatRun run,
-                                            List<ToolChatStep> previous, Instant time) {
-        var phase = run.checkpoint().phase();
-        int round = run.checkpoint().roundIndex();
-        if (c.phase() == FINISHED) {
-            require(c.plans().isEmpty() && c.roundIndex() == round, INVALID_STATE);
-            require(c.state() != ToolChatRun.State.SUCCEEDED || phase == WAITING_MODEL, INVALID_STATE);
-            return List.of();
-        }
-        if (c.phase() == READY_MODEL) {
-            require((phase == WAITING_TOOLS || phase == RECONCILING) && c.roundIndex() == round + 1 && c.plans().isEmpty(), INVALID_STATE);
-            return List.of();
-        }
-        if (c.plans().isEmpty()) {
-            require(c.roundIndex() == round && (c.phase() == phase || c.phase() == RECONCILING
-                    || phase == WAITING_TOOLS && c.phase() == WAITING_APPROVAL || phase == WAITING_APPROVAL && c.phase() == WAITING_TOOLS
-                    || phase == RECONCILING && (c.phase() == WAITING_MODEL || c.phase() == WAITING_TOOLS)), INVALID_STATE);
-            return List.of();
-        }
-        require(c.roundIndex() == round, INVALID_STATE);
-        require(phase == READY_MODEL && c.phase() == WAITING_MODEL && c.plans().size() == 1
-                && c.plans().getFirst().input() instanceof ToolChatStep.Model
-                || phase == WAITING_MODEL && c.phase() == WAITING_TOOLS && c.plans().stream().allMatch(p -> p.input() instanceof ToolChatStep.Tool), INVALID_STATE);
-        var added = new ArrayList<ToolChatStep>();
-        var ids = new HashSet<String>();
-        var callIds = new HashSet<String>();
-        previous.forEach(p -> {
-            ids.add(p.childExecutionId());
-            if (p.input() instanceof ToolChatStep.Tool t) callIds.add(t.call().callId());
-        });
-        for (var plan : c.plans()) {
-            require(plan.roundIndex() == round, INVALID_STATE);
-            var step = ToolChatStep.planned(run.runId(), plan, time);
-            require(ids.add(step.childExecutionId()), IDEMPOTENCY_CONFLICT);
-            if (plan.input() instanceof ToolChatStep.Model model) {
-                require(model.context().modelBinding().equals(snapshot.model().definition()) && model.context().expiresAt().isAfter(time)
-                        && (round != 0 || model.context().equals(snapshot.initialContext())), INVALID_STATE);
-            } else if (plan.input() instanceof ToolChatStep.Tool tool) {
-                require(callIds.add(tool.call().callId()), IDEMPOTENCY_CONFLICT);
-                ToolSetSnapshot.Entry entry;
-                try {
-                    entry = snapshot.tools().tool(tool.call().tool());
-                } catch (IllegalArgumentException missing) {
-                    throw new Rejected(INVALID_STATE);
-                }
-                require(schemas.compile(entry.inputSchema().definition(), entry.inputSchema().document(), ToolSchemaValidator.Purpose.INPUT)
-                        .validate(tool.call().arguments(), entry.policy().maxInputBytes()).valid(), INVALID_STATE);
-            }
-            added.add(step);
-        }
-        return List.copyOf(added);
-    }
 }

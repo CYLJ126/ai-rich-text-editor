@@ -106,6 +106,15 @@ public interface ToolChatRunStore {
 
     Mono<StoreOutcome<ToolChatCommands.Receipt>> advance(ToolChatCommands.Advance command, Consumer<ToolChatCommands.Guard> authorization);
 
+    default boolean supportsReactiveAdvancement() {
+        return false;
+    }
+
+    default Mono<StoreOutcome<ToolChatCommands.Receipt>> advanceReactive(ToolChatCommands.Advance command,
+                                                                         Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
+        return Mono.error(new UnsupportedOperationException("Reactive Run advancement is required"));
+    }
+
     /**
      * 只唤醒原 Run，不创建子调用、不推进状态；持锁时到达的信号不能被稍后的 park 覆盖。
      */

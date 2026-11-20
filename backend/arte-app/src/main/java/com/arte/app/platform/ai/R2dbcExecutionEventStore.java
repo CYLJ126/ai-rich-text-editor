@@ -134,30 +134,34 @@ public final class R2dbcExecutionEventStore implements ExecutionEventStore {
         String fact = key("ASSISTANT", event.executionId(), event.attemptId());
         long micros = Math.addExact(Math.multiplyExact(event.occurredAt().getEpochSecond(), 1_000_000L), event.occurredAt().getNano() / 1000);
         String ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
-        return messageFact(conversation, fact, false).hasElement().flatMap(alreadyRecorded -> {
+        return messageFact(database, conversation, fact, false).hasElement().flatMap(alreadyRecorded -> {
             if (alreadyRecorded) return Mono.empty();
             return database.sql("SELECT owner_key FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE")
                     .bind("id", conversation).mapValue(String.class).one().filter(ownerKey::equals)
-                    .flatMap(ignored -> database.sql("""
-                            SELECT id_key FROM arte_ai_conversation_metadata WHERE id_key = :id AND owner_key = :owner FOR UPDATE
-                            """).bind("id", conversation).bind("owner", ownerKey).mapValue(String.class).one())
-                    .flatMap(ignored -> messageFact(conversation, fact, true).hasElement().flatMap(found -> {
-                        if (found) return Mono.empty();
-                        return writeOne(database.sql("""
+                    .flatMap(ignored -> recordAssistantMessage(database, conversation, ownerKey, fact, micros));
+        });
+    }
+
+    static Mono<Void> recordAssistantMessage(DatabaseClient database, String conversation, String owner, String fact, long micros) {
+        return database.sql("""
+                SELECT id_key FROM arte_ai_conversation_metadata WHERE id_key = :id AND owner_key = :owner FOR UPDATE
+                """).bind("id", conversation).bind("owner", owner).mapValue(String.class).one()
+                .flatMap(ignored -> messageFact(database, conversation, fact, true).hasElement().flatMap(found -> {
+                    if (found) return Mono.empty();
+                    return writeOne(database.sql("""
                                 INSERT INTO arte_ai_conversation_message_fact (conversation_key, fact_key, message_role, generated_micros)
                                 VALUES (:id, :fact, 'ASSISTANT', :at)
                                 """).bind("id", conversation).bind("fact", fact).bind("at", micros))
-                                .then(database.sql("""
+                            .then(database.sql("""
                                         UPDATE arte_ai_conversation_metadata
                                         SET sort_micros = GREATEST(COALESCE(last_message_micros, :at), :at),
                                             last_message_micros = GREATEST(COALESCE(last_message_micros, :at), :at)
                                         WHERE id_key = :id
                                         """).bind("at", micros).bind("id", conversation).then());
-                    }));
-        });
+                }));
     }
 
-    private Mono<Long> messageFact(String conversation, String fact, boolean lock) {
+    private static Mono<Long> messageFact(DatabaseClient database, String conversation, String fact, boolean lock) {
         return database.sql("""
                 SELECT generated_micros FROM arte_ai_conversation_message_fact WHERE conversation_key = :id AND fact_key = :fact
                 """ + (lock ? " FOR UPDATE" : "")).bind("id", conversation).bind("fact", fact).mapValue(Long.class).one();

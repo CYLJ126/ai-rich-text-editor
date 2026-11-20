@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
+import com.arte.ainew.application.tool.chat.ToolChatRunTransition;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
@@ -31,6 +32,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
 import java.math.BigDecimal;
@@ -49,6 +51,8 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.OWNER_MISMATCH;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -176,15 +180,19 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<List<ToolChatStep>> steps(ExecutionOwner owner, String runId) {
-        return read(() -> find(owner, runId).flatMap(run -> database.sql("""
-                        SELECT child_key, payload_digest, snapshot FROM arte_ai_tool_chat_run_step WHERE run_key = :run ORDER BY child_key LIMIT 133
-                        """).bind("run", runKey(runId)).map((row, metadata) -> storedStep(row)).all()
-                .publishOn(Schedulers.boundedElastic()).map(row -> step(runId, row)).collectList().doOnNext(steps -> {
+        return read(() -> find(owner, runId).flatMap(run -> steps(run, false)).defaultIfEmpty(List.of()));
+    }
+
+    private Mono<List<ToolChatStep>> steps(ToolChatRun run, boolean lock) {
+        return database.sql("""
+                SELECT child_key, payload_digest, snapshot FROM arte_ai_tool_chat_run_step WHERE run_key = :run ORDER BY child_key LIMIT 133
+                """ + (lock ? " FOR UPDATE" : "")).bind("run", runKey(run.runId())).map((row, metadata) -> storedStep(row)).all()
+                .publishOn(Schedulers.boundedElastic()).map(row -> step(run.runId(), row)).collectList().doOnNext(steps -> {
                     if (steps.size() != run.modelSteps() + run.toolSteps()
                             || steps.stream().filter(s -> s.input() instanceof ToolChatStep.Model).count() != run.modelSteps()) {
                         throw new IllegalStateException("Run step count mismatch");
                     }
-                })).defaultIfEmpty(List.of()));
+                });
     }
 
     @Override
@@ -521,28 +529,38 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
                                                          Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
         String runKey = runKey(runId);
         String command = key("tool-chat-cancel-command-v1", ContractChecks.id(commandKey, "Run cancellation command"));
-        // 公共授权锁先于根 Run，根 Run 行锁持有期间再次校验固定输入与当前状态。
-        return transactions.required(() -> guard(owner, runId, false)
-                .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(authorization)
-                .then(guard(owner, runId, true).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))))
-                .flatMap(locked -> authorization.apply(locked).then(cancelLocked(locked.run(), runKey, command))))
+        return transactions.required(() -> authorizeAndLock(owner, runId, authorization)
+                .flatMap(locked -> cancelLocked(locked.run(), runKey, command)))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<StoreOutcome<ToolChatRun>> cancelLocked(ToolChatRun run, String runKey, String command) {
+    private Mono<ToolChatCommands.Guard> authorizeAndLock(ExecutionOwner owner, String runId,
+                                                           Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
+        // 公共授权锁先于根 Run，根 Run 行锁持有期间再次校验固定输入与当前状态。
+        return guard(owner, runId, false).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(authorization)
+                .then(guard(owner, runId, true).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))))
+                .flatMap(locked -> authorization.apply(locked).thenReturn(locked));
+    }
+
+    private Mono<Tuple2<String, ToolChatCommands.Receipt>> receipt(String run, String command) {
         return database.sql("""
-                SELECT payload_digest, snapshot FROM arte_ai_tool_chat_run_command
+                SELECT request_digest, payload_digest, snapshot FROM arte_ai_tool_chat_run_command
                 WHERE run_key = :run AND command_key = :command FOR UPDATE
-                """).bind("run", runKey).bind("command", command)
-                .map((row, metadata) -> Tuples.of(row.get("snapshot", String.class), row.get("payload_digest", String.class))).one()
-                .publishOn(Schedulers.boundedElastic()).map(stored -> {
-                    var receipt = decode(stored.getT1(), stored.getT2(), ToolChatCommands.Receipt.class);
+                """).bind("run", run).bind("command", command).map((row, metadata) -> Tuples.of(row.get("request_digest", String.class),
+                        row.get("snapshot", String.class), row.get("payload_digest", String.class))).one()
+                .publishOn(Schedulers.boundedElastic()).map(stored -> Tuples.of(stored.getT1(),
+                        decode(stored.getT2(), stored.getT3(), ToolChatCommands.Receipt.class)));
+    }
+
+    private Mono<StoreOutcome<ToolChatRun>> cancelLocked(ToolChatRun run, String runKey, String command) {
+        return receipt(runKey, command).map(stored -> {
+                    var receipt = stored.getT2();
                     if (!run.runId().equals(receipt.run().runId()) || !run.owner().equals(receipt.run().owner())) {
                         throw rejected(OWNER_MISMATCH);
                     }
                     return StoreOutcome.replayed(receipt.run());
                 }).switchIfEmpty(Mono.defer(() -> {
-                    String payload = codec.encode(new ToolChatCommands.Receipt(run, List.of()));
+                    String payload = encode(new ToolChatCommands.Receipt(run, List.of()));
                     var persist = insertReceipt(runKey, command, command, payload);
                     if (!run.state().terminal()) {
                         persist = persist.then(markerExists(runKey, true).flatMap(marked -> marked ? Mono.empty()
@@ -563,6 +581,90 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     @Override
     public Mono<StoreOutcome<ToolChatCommands.Receipt>> advance(ToolChatCommands.Advance command, Consumer<ToolChatCommands.Guard> authorization) {
         return writes.advance(command, authorization);
+    }
+
+    @Override
+    public boolean supportsReactiveAdvancement() {
+        return conversations != null;
+    }
+
+    @Override
+    public Mono<StoreOutcome<ToolChatCommands.Receipt>> advanceReactive(ToolChatCommands.Advance command,
+                                                                        Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
+        if (!supportsReactiveAdvancement()) return Mono.error(new IllegalStateException("Run advancement is unavailable"));
+        var lease = command.lease();
+        String hash = runKey(lease.runId());
+        String commandKey = key(command.commandKey());
+        return Mono.fromCallable(() -> ToolChatRunDigests.advance(command)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> transactions.required(() -> authorizeAndLock(lease.owner(), lease.runId(), authorization).flatMap(guard -> {
+                    require(!commandKey.equals(ToolChatCommands.CANCEL_MARKER), INVALID_STATE);
+                    return receipt(hash, commandKey).map(stored -> {
+                        require(digest.equals(stored.getT1()), IDEMPOTENCY_CONFLICT);
+                        var prior = stored.getT2();
+                        if (!prior.run().runId().equals(guard.run().runId()) || !prior.run().owner().equals(guard.run().owner())) {
+                            throw new IllegalStateException("Run receipt identity mismatch");
+                        }
+                        return StoreOutcome.replayed(prior);
+                    }).switchIfEmpty(Mono.defer(() -> advanceLocked(command, guard, hash, commandKey, digest)));
+                }))).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<StoreOutcome<ToolChatCommands.Receipt>> advanceLocked(ToolChatCommands.Advance command, ToolChatCommands.Guard guard,
+                                                                      String hash, String commandKey, String digest) {
+        var run = guard.run();
+        var lease = command.lease();
+        Instant deadline = guard.snapshot().context().deadline();
+        var target = command.state();
+        boolean stopping = target == ToolChatRun.State.CANCELLED || target == ToolChatRun.State.TIMED_OUT;
+        return work(hash).switchIfEmpty(Mono.error(() -> rejected(LEASE_LOST))).flatMap(work -> budgets.databaseTime().flatMap(now -> {
+            require(holds(work, lease, now.toEpochMilli()), LEASE_LOST);
+            require(run.version() == command.expectedVersion(), VERSION_CONFLICT);
+            require(!run.state().terminal() && (now.isBefore(deadline) || stopping), INVALID_STATE);
+            require(target != ToolChatRun.State.TIMED_OUT || !now.isBefore(deadline), INVALID_STATE);
+            return markerExists(hash, true).flatMap(cancelled -> {
+                require(!cancelled || stopping, INVALID_STATE);
+                return steps(run, true);
+            }).flatMap(steps -> {
+                var transition = ToolChatRunTransition.plan(command, guard.snapshot(), run, steps, now, schemas);
+                require(transition.successful(), transition.code());
+                var result = transition.value();
+                return conversations.finishRun(guard, result.run(), steps, hash)
+                        .then(saveCheckpoint(command, result, work, hash, commandKey, digest, deadline, now))
+                        .then(budgets.databaseTime()).map(at -> {
+                            require(holds(work, lease, at.toEpochMilli()), LEASE_LOST);
+                            require(at.isBefore(deadline) || stopping, INVALID_STATE);
+                            return StoreOutcome.applied(result);
+                        });
+            });
+        }));
+    }
+
+    private Mono<Void> saveCheckpoint(ToolChatCommands.Advance command, ToolChatCommands.Receipt receipt, Work work, String hash,
+                                      String commandKey, String digest, Instant deadline, Instant now) {
+        var next = receipt.run();
+        String state = encode(next);
+        long availableAt = deadline.toEpochMilli();
+        if (work.signalVersion() > command.lease().signalVersion()) availableAt = now.toEpochMilli();
+        else if (command.nextWakeAt() != null) {
+            availableAt = Math.min(availableAt, Math.max(now.toEpochMilli(), command.nextWakeAt().toEpochMilli()));
+        }
+        return Flux.fromIterable(receipt.steps()).concatMap(step -> {
+            String payload = encode(step);
+            return writeOne(database.sql("""
+                    INSERT INTO arte_ai_tool_chat_run_step (child_key, run_key, payload_digest, snapshot)
+                    VALUES (:child, :run, :digest, :payload)
+                    """).bind("child", runKey(step.childExecutionId())).bind("run", hash)
+                    .bind("digest", CanonicalJson.sha256(payload)).bind("payload", payload));
+        }, 1).then(writeOne(database.sql("""
+                UPDATE arte_ai_tool_chat_run SET version = :version, state_digest = :digest, state_snapshot = :snapshot
+                WHERE run_key = :run AND version = :previous
+                """).bind("version", next.version()).bind("digest", CanonicalJson.sha256(state)).bind("snapshot", state)
+                .bind("run", hash).bind("previous", command.expectedVersion())))
+                .then(writeOne(database.sql("""
+                        UPDATE arte_ai_tool_chat_run_work SET available_at = :due, enabled = :enabled, worker_id = '', lease_until = 0
+                        WHERE run_key = :run
+                        """).bind("due", availableAt).bind("enabled", !next.state().terminal()).bind("run", hash)))
+                .then(insertReceipt(hash, commandKey, digest, encode(receipt))).then(notifyRun(next, hash));
     }
 
     @Override
