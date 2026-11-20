@@ -461,6 +461,42 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveAccountProfileWriteKeepsCredentialsAndCommitsCacheInvalidation() {
+        var users = new UserServiceImpl();
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, null, null, true, false));
+        String name = RUN + "-profile";
+        try {
+            insert(name, "9").block(DEADLINE);
+            var original = users.getDisplayByName(name).block(DEADLINE);
+            var update = new com.arte.app.pojo.rbac.UserDto();
+            update.setId(original.getId());
+            update.setDescription("profile description");
+            update.setPassword("fixture-body-ignored");
+            update.setCreateBy("fixture-body-ignored");
+            update.setUpdateBy("fixture-body-ignored");
+            assertEquals("profile rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    users.updateUser(ACTOR, update).then(Mono.error(new IllegalStateException("profile rollback")))).block(DEADLINE)).getMessage());
+            assertNull(users.getDisplayByName(name).block(DEADLINE).getDescription());
+            assertTrue(users.updateUser(ACTOR, update).block(DEADLINE));
+            var saved = users.getDisplayByName(name).block(DEADLINE);
+            assertEquals("profile description", saved.getDescription());
+            assertEquals(original.getCreateBy(), saved.getCreateBy());
+            assertEquals(original.getCreateTime(), saved.getCreateTime());
+            assertEquals(original.getEmail(), saved.getEmail());
+            assertEquals(ACTOR, saved.getUpdateBy());
+            assertEquals("unused", db.sql("SELECT password FROM arte_rbac_user WHERE id = :id")
+                    .bind("id", original.getId()).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveRoleWritesUseTrustedAuditAndTransactionalCacheInvalidation() {
         var roles = new RoleServiceImpl();
         ReflectionTestUtils.setField(roles, "databaseClient", db);

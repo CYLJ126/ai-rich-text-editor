@@ -23,6 +23,7 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -78,6 +79,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Resource
     private PublicTransactionRunner publicTransactionRunner;
 
+    @Resource
+    private PublicOutboxStore publicOutboxStore;
+
     @Transactional(rollbackFor = Exception.class)
     @Override
     public Boolean addUser(UserDto user) {
@@ -101,13 +105,22 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         return result;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean updateUser(UserDto user) {
-        user.setPassword(null);
-        boolean updated = this.updateById(user);
-        if (updated) caches.record(CacheTypeEnum.USER);
-        return updated;
+    public Mono<Boolean> updateUser(String actor, UserDto user) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("user_name", user.getUserName());
+        fields.put("status", user.getStatus() == null ? null : user.getStatus().getValue().toString());
+        fields.put("mobile", user.getMobile());
+        fields.put("email", user.getEmail());
+        fields.put("description", user.getDescription());
+        fields.put("row_version", user.getRowVersion());
+        fields.values().removeIf(Objects::isNull);
+        var sql = new StringBuilder("UPDATE arte_rbac_user SET update_by = :actor, update_time = CURRENT_TIMESTAMP");
+        fields.keySet().forEach(column -> sql.append(", ").append(column).append(" = :").append(column));
+        var statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(fields)
+                .bind("actor", actor).bind("id", user.getId());
+        return publicTransactionRunner.required(() -> statement.fetch().rowsUpdated().flatMap(updated -> updated != 1 ? Mono.just(false)
+                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true)));
     }
 
     @Override

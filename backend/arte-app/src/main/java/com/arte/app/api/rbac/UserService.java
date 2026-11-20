@@ -18,7 +18,7 @@ public interface UserService extends IService<UserDto> {
 
     Boolean addUser(UserDto user);
 
-    Boolean updateUser(UserDto user);
+    Mono<Boolean> updateUser(String actor, UserDto user);
 
     UserDto getUser(UserParam user);
 

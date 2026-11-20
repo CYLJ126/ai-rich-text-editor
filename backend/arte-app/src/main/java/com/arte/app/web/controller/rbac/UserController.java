@@ -24,6 +24,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * 用户相关 Controller
@@ -53,9 +54,9 @@ public class UserController {
 
     @PostMapping("/updateUser")
     @PreAuthorize("@pcs.check('user:update')")
-    public ResultContext<Boolean> updateUser(@RequestBody UserDto param) {
+    public Mono<ResultContext<Boolean>> updateUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.userIdRequired"));
-        return ResultContext.wrap(param, userService::updateUser);
+        return write(() -> userService.updateUser(authentication.getName(), param), locale);
     }
 
     @PostMapping("/deactivateUser")
@@ -111,8 +112,11 @@ public class UserController {
 
     private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
                                                          RbacRelationEnum type, Locale locale) {
-        return Mono.defer(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type))
-                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+        return write(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type), locale);
+    }
+
+    private static Mono<ResultContext<Boolean>> write(Supplier<Mono<Boolean>> operation, Locale locale) {
+        return Mono.defer(operation).map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 }
