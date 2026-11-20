@@ -480,9 +480,14 @@ public final class R2dbcWorkspaceAiGovernance {
     }
 
     Mono<ConfigurationState> configurationState(Scope scope) {
+        return configurationState(scope, true);
+    }
+
+    Mono<ConfigurationState> configurationState(Scope scope, boolean lock) {
+        String suffix = lock ? " FOR UPDATE" : "";
         var settings = database.sql("""
-                        SELECT payload, version FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :space FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
+                        SELECT payload, version FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :space
+                        """ + suffix).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
             var value = json.read(row.get("payload", String.class), WorkspaceConfiguration.class);
             if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
                 throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
@@ -490,8 +495,8 @@ public final class R2dbcWorkspaceAiGovernance {
             return value;
         }).one();
         var rules = database.sql("""
-                        SELECT payload, version FROM arte_ai_workspace_budget_rule WHERE tenant_id = :tenant AND workspace_id = :space FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
+                        SELECT payload, version FROM arte_ai_workspace_budget_rule WHERE tenant_id = :tenant AND workspace_id = :space
+                        """ + suffix).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
             var value = json.read(row.get("payload", String.class), BudgetRules.class);
             if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
                 throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);

@@ -86,7 +86,7 @@ public final class R2dbcModelDispatchControl {
         Set<String> actions = Set.copyOf(requested);
         boolean reconcile = actions.contains(RECONCILIATION);
         boolean invoke = actions.contains(INVOKE);
-        if (!ADMISSION_SCOPES.containsAll(actions) || reconcile && (invoke || actions.contains(CONVERSATION))) {
+        if (!validAdmissionScopes(actions)) {
             return Mono.error(denied());
         }
         return transactions.required(() -> identities.resolveAuthenticatedName(authenticatedName)
@@ -96,12 +96,26 @@ public final class R2dbcModelDispatchControl {
                     return workspace.flatMap(snapshot -> {
                         var action = reconcile ? WORKSPACE_RECONCILE : invoke ? WORKSPACE_AI_USE : WORKSPACE_READ;
                         if (DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
-                        return requireBudgetAdmin(actor.accountName(), actions).then(workspaceConfiguration(scope, invoke))
+                        return requireBudgetAdmin(actor.accountName(), actions).then(workspaceConfiguration(scope, invoke, true))
                                 .map(settings -> new ExecutionAuthorization(ExecutionPrincipal.from(principal, actor.accountName()),
                                         scope.tenantId(), scope.workspaceId(), actions, "workspace-ai:" + settings.version()));
                     });
                 })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
                         ? failure : new AccessDeniedException("Workspace AI access denied", failure));
+    }
+
+    static boolean validAdmissionScopes(Set<String> actions) {
+        return ADMISSION_SCOPES.containsAll(actions)
+                && !(actions.contains(RECONCILIATION) && (actions.contains(INVOKE) || actions.contains(CONVERSATION)));
+    }
+
+    Mono<WorkspaceSnapshot> workspaceInSnapshot(Principal principal, Scope scope, boolean reconciliation) {
+        return workspaces.displayWorkspaces(principal, Set.of(scope), reconciliation)
+                .flatMap(facts -> facts.getOrDefault(scope, Mono.empty())).switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
+    }
+
+    Mono<Boolean> budgetAdminInSnapshot(String accountName) {
+        return operations.permittedInSnapshot(accountName, BUDGET_ADMIN);
     }
 
     Mono<BudgetDefinition> requireToolBudget(ExecutionContext context, ToolPrice price) {
@@ -130,8 +144,8 @@ public final class R2dbcModelDispatchControl {
     private Mono<LockedControl> lock(ExecutionContext context, Principal principal, WorkspaceSnapshot snapshot, Scope scope) {
         if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
         return requireBudgetAdmin(context.authorization().principal().subjectName(), context.authorization().scopes())
-                .then(workspaceConfiguration(scope, true))
-                .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context))
+                .then(workspaceConfiguration(scope, true, true))
+                .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context), true)
                         .flatMap(definitions -> catalog().flatMap(catalog -> budgetRules(scope)
                                 .map(rules -> new LockedControl(principal, snapshot, settings, rules, catalog, definitions)))))
                 .doOnNext(ignored -> {
@@ -144,11 +158,11 @@ public final class R2dbcModelDispatchControl {
                 .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied())) : Mono.empty();
     }
 
-    private Mono<AiControlData.WorkspaceConfiguration> workspaceConfiguration(Scope scope, boolean requireEnabled) {
+    Mono<AiControlData.WorkspaceConfiguration> workspaceConfiguration(Scope scope, boolean requireEnabled, boolean lock) {
         return scope(scope, """
                 SELECT payload, version FROM arte_ai_workspace_configuration
-                WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
-                """).map((row, metadata) -> {
+                WHERE tenant_id = :tenant AND workspace_id = :workspace
+                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> {
             var settings = json.read(row.get("payload", String.class), AiControlData.WorkspaceConfiguration.class);
             if (!scope.equals(settings.scope()) || settings.version() != row.get("version", Long.class)) throw unavailable();
             if (requireEnabled && !settings.enabled()) throw denied();
@@ -156,11 +170,11 @@ public final class R2dbcModelDispatchControl {
         }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
     }
 
-    Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner) {
+    Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner, boolean lock) {
         return scope(scope, """
                 SELECT budget_ref, payload FROM arte_ai_budget_definition
-                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject ORDER BY budget_ref FOR UPDATE
-                """).bind("subject", owner.subjectId()).map((row, metadata) -> {
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject ORDER BY budget_ref
+                """ + (lock ? " FOR UPDATE" : "")).bind("subject", owner.subjectId()).map((row, metadata) -> {
             var budget = json.read(row.get("payload", String.class), ControlConfiguration.Budget.class);
             if (!owner.equals(budget.owner()) || !budget.budgetRef().equals(row.get("budget_ref", String.class))) throw unavailable();
             return budget;
@@ -184,7 +198,11 @@ public final class R2dbcModelDispatchControl {
     }
 
     static Mono<Tuple2<Long, AiControlData.Catalog>> currentCatalog(DatabaseClient database, PlatformJson json) {
-        return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR SHARE").mapValue(Long.class).one()
+        return catalog(database, json, true);
+    }
+
+    static Mono<Tuple2<Long, AiControlData.Catalog>> catalog(DatabaseClient database, PlatformJson json, boolean lock) {
+        return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1" + (lock ? " FOR SHARE" : "")).mapValue(Long.class).one()
                 .flatMap(revision -> {
                     if (revision == 0) return Mono.just(Tuples.of(revision, AiControlData.Catalog.empty()));
                     return database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :revision")

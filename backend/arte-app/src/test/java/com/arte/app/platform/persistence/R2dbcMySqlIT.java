@@ -5810,7 +5810,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var governance = workspaceAiGovernance(json, clock, identities, models);
         var modelBeans = new StaticListableBeanFactory(Map.of("modelAcl", models));
-        var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions,
+        var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
                 modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
                 new NewAiProperties(true, null, "fixture-release", null, null), true);
@@ -5823,6 +5823,8 @@ class R2dbcMySqlIT {
         var scopes = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
         Mono<com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation> prepareAdmission =
                 ReflectionTestUtils.invokeMethod(admission, "prepare", ACTOR, scope, scopes);
+        Mono<com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> readAdmission =
+                ReflectionTestUtils.invokeMethod(admission, "readSnapshot", ACTOR, scope, Set.of(AdmissionAuthorization.READ), true);
         assertNotNull(prepareAdmission);
         var scopeRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
         var optionsRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.OptionsRequest(scope, null);
@@ -6017,6 +6019,14 @@ class R2dbcMySqlIT {
                             assertEquals(Set.of(binding.definition().id()), grant.bindingIds());
                             assertEquals(Set.of(budgetRef), grant.budgetRefs());
                         }))
+                        .then(readAdmission.doOnNext(snapshot -> {
+                            assertEquals(Set.of(AdmissionAuthorization.READ), snapshot.authorization().scopes());
+                            assertEquals(List.of(binding), snapshot.configuration().bindings());
+                            assertEquals(List.of(budget), snapshot.configuration().budgets());
+                            var grant = snapshot.configuration().grants().getFirst();
+                            assertEquals(Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE), grant.scopes());
+                            assertEquals(Set.of(budgetRef), grant.budgetRefs());
+                        }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 AND action IN ('workspace:ai:prepared', 'workspace:ai:updated')
@@ -6045,6 +6055,41 @@ class R2dbcMySqlIT {
         assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
         assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_account WHERE id_key = :id")
                 .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(Long.class).one().block(DEADLINE));
+    }
+
+    @Test
+    void aiReadAuthorizationSnapshotReadsCommittedWorkspaceWithConfigurationOptional() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
+        var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities, control, workspaceAiGovernance(json, clock, identities),
+                new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
+                new NewAiProperties(true, null, "fixture-release", null, null), false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-ai-read-tenant", RUN + "-ai-read-space");
+        var requested = Set.of(AdmissionAuthorization.READ);
+        Mono<com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> snapshot =
+                ReflectionTestUtils.invokeMethod(admission, "readSnapshot", ACTOR, scope, requested, false);
+        assertNotNull(snapshot);
+        try {
+            transactions.required(() -> seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                    INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                    VALUES (:tenant, :workspace, :payload, 0)
+                    """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, false, List.of(), 1, 0))).then())).block(FIXTURE_DEADLINE);
+            var result = snapshot.block(FIXTURE_DEADLINE);
+            assertNotNull(result);
+            assertEquals(subject, result.authorization().principal().subjectId());
+            assertEquals(requested, result.authorization().scopes());
+            assertEquals("workspace-ai:0", result.authorization().grantRef());
+            assertNull(result.configuration());
+            assertEquals(result, transactions.readOnly(() -> snapshot).block(FIXTURE_DEADLINE));
+        } finally {
+            scopeSql(scope, "DELETE FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
     }
 
     @Test

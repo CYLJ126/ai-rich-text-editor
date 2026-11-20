@@ -68,12 +68,24 @@ public final class R2dbcRbacIdentityService {
     }
 
     public Mono<CurrentActor> resolveAuthenticatedName(String name) {
-        return transactions.requireWritable().then(database.sql("""
-                        SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE user_name = :name FOR UPDATE
-                        """).bind("name", name).map((row, metadata) -> account(row)).one())
-                .filter(account -> account.active() && account.name().equals(name))
+        return transactions.requireWritable().then(account(name, true))
                 .flatMap(account -> resolveLocked(account, null))
                 .filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
+    }
+
+    public Mono<CurrentActor> findAuthenticatedActorInSnapshot(String name) {
+        return transactions.requireActive().then(account(name, false)).flatMap(account ->
+                accountBinding(account.id(), false).map(binding -> {
+                    rules.validateBinding(binding, account);
+                    return actor(binding.identity(), account);
+                })).filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
+    }
+
+    private Mono<RbacAccountReader.Account> account(String name, boolean lock) {
+        return database.sql("""
+                        SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE user_name = :name
+                        """ + (lock ? " FOR UPDATE" : "")).bind("name", name).map((row, metadata) -> account(row)).one()
+                .filter(account -> account.active() && account.name().equals(name));
     }
 
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, String relatedSubject) {

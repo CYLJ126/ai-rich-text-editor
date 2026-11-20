@@ -394,7 +394,7 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelPublications.Release> storedManagementRelease(Scope scope, DefinitionRef binding) {
-        Mono<Void> sharingChecked = sharingEnabled ? validateTenantSharing(scope.tenantId()) : Mono.empty();
+        Mono<Void> sharingChecked = sharingEnabled ? validateTenantSharing(scope.tenantId(), true) : Mono.empty();
         return sharingChecked.then(database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
                         WHERE binding_key = :binding AND scope_key = :scope FOR UPDATE
@@ -445,10 +445,15 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<List<ModelPublications.Release>> scopePublications(Scope scope) {
+        return scopePublications(scope, true);
+    }
+
+    Mono<List<ModelPublications.Release>> scopePublications(Scope scope, boolean lock) {
+        String suffix = lock ? " FOR UPDATE" : "";
         var local = database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
-                        WHERE scope_key = :scope ORDER BY binding_key LIMIT 257 FOR UPDATE
-                        """).bind("scope", R2dbcModelDispatchEligibility.scopeKey(scope))
+                        WHERE scope_key = :scope ORDER BY binding_key LIMIT 257
+                        """ + suffix).bind("scope", R2dbcModelDispatchEligibility.scopeKey(scope))
                 .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).all();
         if (!sharingEnabled) {
             return local.doOnNext(release -> {
@@ -459,19 +464,19 @@ public final class R2dbcModelAclOperations {
                         SELECT p.binding_key, p.resource_key, p.scope_key, p.digest, p.payload
                         FROM arte_ai_model_publication p JOIN arte_ai_model_use_scope s ON s.resource_key = p.resource_key
                         WHERE s.tenant_id = :tenant AND s.workspace_id = :workspace
-                        ORDER BY p.binding_key LIMIT 257 FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                        ORDER BY p.binding_key LIMIT 257
+                        """ + suffix).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
                 .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).all();
-        return validateTenantSharing(scope.tenantId()).thenMany(Flux.concat(local, shared))
+        return validateTenantSharing(scope.tenantId(), lock).thenMany(Flux.concat(local, shared))
                 .collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
                     var old = unique.putIfAbsent(release.binding(), release);
                     if (old != null && !old.equals(release)) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                 }).flatMapMany(releases -> Flux.fromIterable(releases.values())).concatMap(release ->
-                        currentModel(database, json, release.resource()).flatMap(model -> {
+                        model(database, json, release.resource(), lock).flatMap(model -> {
                             if (model.ownership().workspaceId() != null) {
                                 return scope.equals(release.scope()) ? Mono.just(release) : Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                             }
-                            return sharingPolicy(model.resource(), true)
+                            return sharingPolicy(model.resource(), lock)
                                     .filter(policy -> model.managementScope().equals(release.scope()) && policy.managementScope().equals(release.scope())
                                             && (scope.equals(release.scope()) || policy.workspaceIds().contains(scope.workspaceId())))
                                     .map(policy -> release);
@@ -479,15 +484,23 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelResourceVersion> lockedPublicationVersion(ModelPublications.Release release) {
-        return lockedVersion(release.resource(), release.binding())
+        return publicationVersion(release, true);
+    }
+
+    Mono<ModelResourceVersion> publicationVersion(ModelPublications.Release release, boolean lock) {
+        return version(release.resource(), release.binding(), lock)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
     Mono<ModelResourceVersion> lockedVersion(ResourceRef ref, DefinitionRef binding) {
+        return version(ref, binding, true);
+    }
+
+    private Mono<ModelResourceVersion> version(ResourceRef ref, DefinitionRef binding, boolean lock) {
         return database.sql("""
                         SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
-                        FROM arte_ai_model_version WHERE binding_key = :key AND resource_key = :resource FOR UPDATE
-                        """).bind("key", R2dbcModelDispatchEligibility.bindingKey(ref.tenantId(), binding))
+                        FROM arte_ai_model_version WHERE binding_key = :key AND resource_key = :resource
+                        """ + (lock ? " FOR UPDATE" : "")).bind("key", R2dbcModelDispatchEligibility.bindingKey(ref.tenantId(), binding))
                 .bind("resource", resourceKey(ref))
                 .map((row, metadata) -> {
                     var current = version(ref, resourceKey(ref), row);
@@ -919,17 +932,17 @@ public final class R2dbcModelAclOperations {
                 .then(inserted(database.sql("""
                         INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :space)
                         """).bind("key", key).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())))
-                .then(Mono.defer(() -> validateTenantSharing(scope.tenantId())));
+                .then(Mono.defer(() -> validateTenantSharing(scope.tenantId(), true)));
     }
 
-    private Mono<Void> validateTenantSharing(String tenant) {
+    private Mono<Void> validateTenantSharing(String tenant, boolean lock) {
         return database.sql("""
-                        SELECT payload FROM arte_ai_model_sharing WHERE tenant_id = :tenant ORDER BY resource_key LIMIT 257 FOR UPDATE
-                        """).bind("tenant", tenant).mapValue(String.class).all().collectList().flatMapMany(rows -> {
+                        SELECT payload FROM arte_ai_model_sharing WHERE tenant_id = :tenant ORDER BY resource_key LIMIT 257
+                        """ + (lock ? " FOR UPDATE" : "")).bind("tenant", tenant).mapValue(String.class).all().collectList().flatMapMany(rows -> {
             if (rows.size() > 256) return Flux.error(new IllegalStateException("Tenant model policy limit exceeded"));
             return Flux.fromIterable(rows).map(payload -> json.read(payload, ModelSharingPolicy.class)).concatMap(policy -> {
                 if (!tenant.equals(policy.resource().tenantId())) return Mono.error(new IllegalStateException("Cross tenant model policy"));
-                return sharingPolicy(policy.resource(), true);
+                return sharingPolicy(policy.resource(), lock);
             }, 1);
         }).then();
     }

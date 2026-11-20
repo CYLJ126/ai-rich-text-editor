@@ -296,6 +296,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     @Override
     public Mono<Snapshot> readSnapshot(String name, String tenantId, String workspaceId,
                                        Set<String> requested, boolean includeConfiguration) {
+        var reactive = reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
+        if (reactive != null) return reactive.readSnapshot(name, new Scope(tenantId, workspaceId), requested, includeConfiguration);
         var scopes = Set.copyOf(requested);
         return Mono.fromCallable(() -> {
             // 首次稳定身份关联可有独立初始化事务；公共事实与控制面随后只读，不在快照内创建身份。
