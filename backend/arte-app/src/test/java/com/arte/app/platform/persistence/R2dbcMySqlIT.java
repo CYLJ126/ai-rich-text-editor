@@ -154,6 +154,7 @@ import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
 import com.arte.app.platform.ai.R2dbcToolChatRunStore;
+import com.arte.app.platform.ai.R2dbcConversationContentVisibility;
 import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
 import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
 import com.arte.app.platform.ai.R2dbcToolAdmissionStore;
@@ -11555,6 +11556,93 @@ class R2dbcMySqlIT {
                         .bind("operation", CanonicalJson.key(child, "result-operation")).bind("digest", result.contentDigest()).bind("payload", payload).then())
                 .block(FIXTURE_DEADLINE);
         return result;
+    }
+
+    @Test
+    void reactiveConversationVisibilityChecksArchivedScopeAndFinalRunCandidate() {
+        String id = RUN + "-visible-root";
+        String rootKey = CanonicalJson.key(id);
+        String conversationId = id + "-conversation";
+        String conversationKey = CanonicalJson.key(conversationId);
+        String turnId = id + "-turn";
+        String turnKey = CanonicalJson.key(turnId);
+        String child = id + "-final";
+        String childKey = CanonicalJson.key(child);
+        var owner = new ExecutionOwner(RUN + "-visible-tenant", RUN + "-visible-workspace", RUN + "-visible-owner");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var codec = new JacksonExecutionRecordCodec();
+        var frozen = newToolRunInput(id, owner, now);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, aiOutbox(newAiExecutionProperties()), budgets);
+        var conversation = new Conversation(conversationId, owner, "可见性验收", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var turn = Turn.typed(turnId, conversationId, 1, null, null, frozen.initialContext().messages().getLast(),
+                List.of(AnswerCandidate.invocation(id + "-direct"), AnswerCandidate.run(id)), AnswerCandidate.run(id), 1, now, now);
+        var archive = new java.util.concurrent.atomic.AtomicBoolean();
+        var visibility = new R2dbcConversationContentVisibility(db, transactions, codec, (scope, ids) -> {
+            assertEquals(owner, scope);
+            assertEquals(Set.of(conversationId), ids);
+            return Mono.just(archive.get() ? ids : Set.of());
+        });
+        try {
+            assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, id + "-create", CanonicalJson.key(id, "create"))
+                    .block(FIXTURE_DEADLINE).code());
+            var result = seedFinalToolRunModel(codec, frozen, owner, child);
+            var run = new ToolChatRun(id, owner, ToolChatRun.State.SUCCEEDED, 2, new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.FINISHED, List.of()),
+                    1, 0, result, null, now, now);
+            String state = codec.encode(run);
+            String input = codec.encode(frozen);
+            db.sql("""
+                    INSERT INTO arte_ai_tool_chat_run (run_key, owner_key, idempotency_key, submission_digest,
+                        input_digest, input_snapshot, state_digest, state_snapshot, version, deadline)
+                    VALUES (:id, :owner, :idem, :submission, :inputDigest, :input, :stateDigest, :state, 2, :deadline)
+                    """).bind("id", rootKey).bind("owner", ownerKey).bind("idem", CanonicalJson.key(frozen.context().idempotencyKey()))
+                    .bind("submission", ToolChatRunDigests.submission(frozen)).bind("inputDigest", CanonicalJson.sha256(input)).bind("input", input)
+                    .bind("stateDigest", CanonicalJson.sha256(state)).bind("state", state).bind("deadline", frozen.context().deadline().toEpochMilli()).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_turn (id_key, conversation_key, sequence_no, workspace_snapshot)
+                            VALUES (:id, :conversation, 1, :snapshot)
+                            """).bind("id", turnKey).bind("conversation", conversationKey).bind("snapshot", codec.encode(turn)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_tool_chat_link (run_key, conversation_id, turn_id, conversation_version, request_digest, final_invocation_id)
+                            VALUES (:run, :conversation, :turn, 0, :digest, :child)
+                            """).bind("run", rootKey).bind("conversation", conversationId).bind("turn", turnId).bind("digest", rootKey).bind("child", child).then())
+                    .block(FIXTURE_DEADLINE);
+
+            var actual = new R2dbcExecutionReadStore(db, transactions, codec).find(owner, child).block(DEADLINE);
+            var direct = visibilityInvocation(actual, id + "-direct", null, new Invocation.ConversationLink(conversationId, 0, turnId));
+            var standalone = visibilityInvocation(actual, id + "-standalone", null, null);
+            var intermediate = visibilityInvocation(actual, id + "-intermediate", id, null);
+            var expected = Set.of(child, id + "-direct", id + "-standalone");
+            var inputs = Map.of(child, actual, id + "-direct", direct, id + "-standalone", standalone, id + "-intermediate", intermediate);
+            assertEquals(expected, visibility.readableInvocations(owner, inputs).block(DEADLINE));
+            assertEquals(Set.of(), visibility.readableInvocations(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), inputs).block(DEADLINE));
+            archive.set(true);
+            assertEquals(Set.of(id + "-standalone"), visibility.readableInvocations(owner, inputs).block(DEADLINE));
+            archive.set(false);
+            db.sql("UPDATE arte_ai_conversation_metadata SET active = FALSE WHERE id_key = :id")
+                    .bind("id", conversationKey).then().block(DEADLINE);
+            assertEquals(Set.of(id + "-standalone"), visibility.readableInvocations(owner, inputs).block(DEADLINE));
+            db.sql("UPDATE arte_ai_tool_chat_run SET state_digest = :digest WHERE run_key = :id")
+                    .bind("digest", "0".repeat(64)).bind("id", rootKey).then().block(DEADLINE);
+            assertThrows(IllegalStateException.class, () -> visibility.readableInvocations(owner, inputs).block(DEADLINE));
+        } finally {
+            clearToolRun(id).then(db.sql("DELETE FROM arte_ai_result WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", conversationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static Invocation visibilityInvocation(Invocation source, String id, String parent, Invocation.ConversationLink link) {
+        var request = source.request();
+        var context = request.context();
+        var actor = new ExecutionContext(id, context.traceId(), context.authorization(), context.deadline(), parent, context.budgetRef(), context.releaseRef(), id);
+        var input = new InvocationRequest<>(request.capability(), request.binding(), request.kind(), request.input(), request.options(), actor);
+        return new Invocation(input, source.requestDigest(), link, source.contextSnapshotId(), null, source.state(), source.version(),
+                source.activeAttemptId(), source.result(), null, source.acceptedAt(), source.updatedAt());
     }
 
     private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now) {
