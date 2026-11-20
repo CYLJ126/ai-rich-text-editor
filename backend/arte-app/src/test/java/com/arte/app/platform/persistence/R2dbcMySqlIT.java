@@ -240,6 +240,7 @@ import com.arte.app.service.rbac.RbacCaches;
 import com.arte.app.service.rbac.RoleServiceImpl;
 import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
@@ -1741,6 +1742,12 @@ class R2dbcMySqlIT {
         var termsMeta = new CommandMeta(RUN + "-terms", RUN);
         try {
             seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var empty = settings.settings(auth, scope).block(DEADLINE);
+            assertEquals(0L, empty.personalVersion());
+            assertEquals(0L, empty.termsVersion());
+            assertFalse(empty.personal().enabled());
+            assertFalse(empty.terms().enabled());
+            assertTrue(empty.canManageTerms());
             var input = new ArticleGovernance.ChangeProfile(scope, 0, profile);
             var results = Mono.zip(settings.saveProfile(auth, input, profileMeta), settings.saveProfile(auth, input, profileMeta)).block(DEADLINE);
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
@@ -1762,12 +1769,23 @@ class R2dbcMySqlIT {
             assertThrows(IllegalStateException.class, () -> transactions.required(() -> settings.saveProfile(auth, rollback,
                     new CommandMeta(RUN + "-rollback-profile", RUN)).then(Mono.error(new IllegalStateException("rollback settings")))).block(DEADLINE));
             assertEquals(persisted, jdbc.queryForObject("SELECT profile_json FROM arte_article_writing_profile WHERE id = ?", String.class, profileId));
+            var expected = new ArticleGovernance.WritingSettings(1, ArticleGovernanceService.normalizeProfile(profile), 1, terms, true);
+            assertEquals(expected, settings.settings(auth, scope).block(DEADLINE));
+            db.sql("UPDATE arte_article_writing_profile SET profile_json = JSON_QUOTE(:profile) WHERE id = :id")
+                    .bind("id", profileId).bind("profile", persisted).then().block(DEADLINE);
+            assertEquals(expected, settings.settings(auth, scope).block(DEADLINE));
             assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> settings.saveTerms(auth, termInput, termsMeta).block(DEADLINE)).getCode());
             assertEquals(CommandDeliveryEnum.REPLAYED, settings.saveProfile(auth, input, profileMeta).block(DEADLINE).delivery());
+            assertEquals(new ArticleGovernance.WritingSettings(1, expected.personal(), 1, terms, false),
+                    settings.settings(auth, scope).block(DEADLINE));
+            scopeSql(scope, "DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> settings.settings(auth, scope).block(DEADLINE)).getCode());
         } finally {
             db.sql("DELETE FROM arte_article_writing_profile WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);

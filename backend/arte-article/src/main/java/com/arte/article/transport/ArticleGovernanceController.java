@@ -153,8 +153,8 @@ public class ArticleGovernanceController {
 
     /** 读取本人写作偏好和空间术语。 */
     @PostMapping("/writing/get")
-    public ResultContext<?> settings(@RequestBody Scope scope) {
-        return ResultContext.success(governance.settings(actors.currentActor(), scope));
+    public Mono<ResultContext<?>> settings(Authentication authentication, @RequestBody Scope scope) {
+        return settings.settings(authentication, scope).map(ResultContext::success);
     }
 
     /** 保存本人写作偏好。 */

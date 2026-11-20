@@ -10,7 +10,11 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
+import com.arte.article.contract.ArticleGovernance.Profile;
+import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
+import com.arte.article.contract.ArticleGovernance.WritingSettings;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
+import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -39,13 +43,15 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.util.List;
 
+import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFILE;
+import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 
 /**
- * 保存个人文章写作偏好和空间术语，使用既有存储标识、结构化设置和命令回执。
+ * 读取和保存个人文章写作偏好及空间术语，沿用既有存储标识、结构化设置和命令回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 16:22 ✾
@@ -73,6 +79,29 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         this.ids = ids;
         this.clock = clock;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+    }
+
+    @Override
+    public Mono<WritingSettings> settings(Authentication authentication, Scope scope) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
+                boolean canManageTerms = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
+                return read(scope, principal.subjectId(), Profile.class, EMPTY_PROFILE)
+                        .flatMap(personal -> read(scope, null, WorkspaceTerms.class, EMPTY_TERMS)
+                                .map(terms -> new WritingSettings(personal.version(), personal.value(),
+                                        terms.version(), terms.value(), canManageTerms)));
+            });
+        }));
+    }
+
+    private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue) {
+        return database.sql("SELECT version, profile_json FROM arte_article_writing_profile WHERE id = :id")
+                .bind("id", ArticleGovernanceStore.profileId(scope, subject))
+                .map((row, metadata) -> new Versioned<>(row.get("version", Long.class),
+                        ArticleGovernanceStore.readProfile(row.get("profile_json", String.class), type)))
+                .one().defaultIfEmpty(new Versioned<>(0, defaultValue));
     }
 
     @Override

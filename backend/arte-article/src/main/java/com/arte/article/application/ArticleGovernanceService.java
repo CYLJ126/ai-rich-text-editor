@@ -58,8 +58,8 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleGovernanceService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArticleGovernanceService.class);
-    private static final Profile EMPTY_PROFILE = new Profile(false, "", "", "", "", "", false);
-    private static final WorkspaceTerms EMPTY_TERMS = new WorkspaceTerms(false, "", "", "", false);
+    public static final Profile EMPTY_PROFILE = new Profile(false, "", "", "", "", "", false);
+    public static final WorkspaceTerms EMPTY_TERMS = new WorkspaceTerms(false, "", "", "", false);
     private static final Pattern MENTION = Pattern.compile("@\\{([A-Za-z0-9_-]{1,128})}");
 
     private final ArticleGovernanceStore store;
