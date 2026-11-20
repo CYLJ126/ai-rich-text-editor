@@ -4,6 +4,7 @@ import com.arte.ainew.application.workspace.JdbcWorkspaceRetentionInspector;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.app.platform.persistence.JdbcWorkspaceClosureStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.pojo.workspace.ClosureBlocker;
@@ -11,8 +12,8 @@ import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
@@ -22,12 +23,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 工作空间生命周期装配，不自动执行 DDL。
+ * 同步工作空间生命周期与回执的历史测试夹具。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/10 18:40 ✾
  */
-@Configuration(proxyBeanMethods = false)
+@TestConfiguration(proxyBeanMethods = false)
 public class WorkspaceLifecycleConfiguration {
 
     @Bean
@@ -71,6 +72,11 @@ public class WorkspaceLifecycleConfiguration {
                 environment.getProperty("arte.article.writing.enabled", Boolean.class, false) ? Set.of("article") : Set.of());
         services.receiptQueries().registerLifecycle(lifecycle);
         return lifecycle;
+    }
+
+    @Bean
+    CommandReceiptQueryService workspaceCommandReceiptQueryService(DefaultWorkspaceServices services) {
+        return services.receiptQueries();
     }
 
 }

@@ -7,6 +7,7 @@ import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
+import com.arte.app.platform.workspace.WorkspaceLifecycleConfiguration;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
@@ -279,7 +280,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     private ApplicationContextRunner context() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, MembershipGovernanceController.class, Stores.class)
+                        PlatformPersistenceConfiguration.class, MembershipGovernanceController.class, Stores.class,
+                        WorkspaceLifecycleConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> fixture.source)

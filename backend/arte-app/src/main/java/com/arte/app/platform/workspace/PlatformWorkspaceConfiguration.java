@@ -7,7 +7,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.core.api.workspace.*;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
@@ -39,7 +38,6 @@ import java.time.Clock;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties({PlatformWorkspaceProperties.class, TenantGovernanceProperties.class})
-@org.springframework.context.annotation.Import(WorkspaceLifecycleConfiguration.class)
 public class PlatformWorkspaceConfiguration {
     static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
     private static final String CREATE_ORGANIZATION_PERMISSION = "EnvironmentTenants:create";
@@ -240,18 +238,6 @@ public class PlatformWorkspaceConfiguration {
     @Bean
     WorkspaceWriteGuard workspaceWriteGuard(DefaultWorkspaceServices services) {
         return services.writeGuard();
-    }
-
-    /**
-     * 暴露命令回执查询服务，仅允许原操作者读取当前仍有资格查看的历史结果。
-     * 查询会重新检查结果可见性，不重新执行原命令。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的命令回执查询服务实例
-     */
-    @Bean
-    CommandReceiptQueryService workspaceCommandReceiptQueryService(DefaultWorkspaceServices services) {
-        return services.receiptQueries();
     }
 
     /**
