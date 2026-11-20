@@ -15,6 +15,8 @@ import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
+import com.arte.article.contract.ArticleSearch.Notice;
+import com.arte.article.contract.ArticleSearch.Notices;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -163,6 +165,26 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Tags> tags(Authentication authentication, Target target) {
         return inArticle(authentication, target, principal -> articles.tags(target));
+    }
+
+    @Override
+    public Mono<Notices> notices(Authentication auth, Target target, Long after) {
+        if (after != null && after < 0) return Mono.error(new IllegalArgumentException("invalid notice cursor"));
+        return inArticle(auth, target, principal -> {
+            if (after == null) {
+                return scoped(target, """
+                                SELECT COALESCE(MAX(sequence_no), 0) FROM arte_article_notice
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                                """).mapValue(Long.class).one().map(latest -> new Notices(List.of(), latest));
+            }
+            return scoped(target, """
+                            SELECT sequence_no, kind, created_at FROM arte_article_notice
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND sequence_no > :after
+                            ORDER BY sequence_no LIMIT 50
+                            """).bind("after", after).map((row, metadata) -> new Notice(row.get("sequence_no", Long.class),
+                            row.get("kind", String.class), row.get("created_at", Instant.class))).all()
+                    .collectList().map(items -> new Notices(items, items.isEmpty() ? after : items.getLast().sequence()));
+        });
     }
 
     @Override

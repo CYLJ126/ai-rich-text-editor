@@ -847,6 +847,10 @@ class R2dbcMySqlIT {
             String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-discussion-article", RUN), scope, null,
                     "批注", ResourceAclIntegrationTest.articleDocument("甲🌱乙"))).block(DEADLINE).value().articleId();
             var target = new ArticleWriting.Target(scope, article);
+            var watermark = queries.notices(auth, target, null).block(DEADLINE);
+            assertTrue(watermark.items().isEmpty());
+            assertTrue(watermark.next() > 0);
+            assertThrows(IllegalArgumentException.class, () -> queries.notices(auth, target, -1L).block(DEADLINE));
             var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article);
             var grantTarget = new GrantTarget.Subject(other, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
             String key = PlatformJson.resourceKey(ref);
@@ -870,6 +874,11 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(created.getT1().delivery(), created.getT2().delivery()));
             String thread = created.getT1().value().id();
             assertEquals(1L, countOrganizationRows("arte_article_comment", "article_id", article));
+            var newEvents = queries.notices(auth, target, watermark.next()).block(DEADLINE);
+            assertEquals(List.of("COMMENT"), newEvents.items().stream().map(event -> event.kind()).toList());
+            assertTrue(newEvents.next() > watermark.next());
+            assertEquals(new com.arte.article.contract.ArticleSearch.Notices(List.of(), newEvents.next()),
+                    queries.notices(auth, target, newEvents.next()).block(DEADLINE));
             assertEquals(1L, db.sql("""
                     SELECT COUNT(*) FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'MENTION'
                     """).bind("article", article).bind("recipient", other).mapValue(Long.class).one().block(DEADLINE));
@@ -891,6 +900,15 @@ class R2dbcMySqlIT {
                     .bind("profile", json.write(muted)).then().block(DEADLINE);
             service.replyToThread(auth, new CommandMeta(RUN + "-discussion-muted", RUN), target, thread, 1, mention).block(DEADLINE);
             assertEquals(2L, countOrganizationRows("arte_article_inbox", "article_id", article));
+            var tail = queries.notices(auth, target, null).block(DEADLINE);
+            Flux.range(0, 51).concatMap(index -> scopeSql(scope, """
+                    INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
+                    VALUES (:tenant, :workspace, :article, 'COMMENT', UTC_TIMESTAMP(6))
+                    """).bind("article", article).then(), 1).then().block(DEADLINE);
+            var eventPage = queries.notices(auth, target, tail.next()).block(DEADLINE);
+            assertEquals(50, eventPage.items().size());
+            assertEquals(eventPage.items().getLast().sequence(), eventPage.next());
+            assertEquals(1, queries.notices(auth, target, eventPage.next()).block(DEADLINE).items().size());
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
@@ -898,6 +916,8 @@ class R2dbcMySqlIT {
                     """).bind("subject", other).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.notices(otherAuth, target, watermark.next()).block(DEADLINE)).code());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN

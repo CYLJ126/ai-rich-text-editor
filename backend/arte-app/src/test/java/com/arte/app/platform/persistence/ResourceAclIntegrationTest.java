@@ -861,9 +861,13 @@ class ResourceAclIntegrationTest {
                                     {"workspaceFilters":[{"tenantId":"%s","workspaceId":"other"}],"catalogId":"%s","limit":50}
                                     """.formatted(scope.tenantId(), folder.id())))
                     .andExpect(status().isNotFound());
-            mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
-                            .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.notices(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.nullable(Long.class))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
+                    fixture.search().notices(alice, call.getArgument(1), call.getArgument(2))));
+            var events = mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
+                            .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0")).andReturn();
+            mvc.perform(asyncDispatch(events)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));
             mvc.perform(get("/arte/article-public/search").contextPath("/arte").param("keyword", "搜索"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         }

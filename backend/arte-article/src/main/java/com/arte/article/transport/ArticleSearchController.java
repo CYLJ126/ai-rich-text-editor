@@ -7,6 +7,7 @@ import com.arte.article.contract.ArticleSearch.AuthorsQuery;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -14,7 +15,9 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.util.UUID;
 
@@ -32,13 +35,15 @@ public class ArticleSearchController {
     private final ArticleProjectionService projection;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
+    private final ArticleWritingQueries queries;
 
     public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                   ArticleActorResolver actors, JdbcTransactionRunner tx) {
+                                   ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries) {
         this.search = search;
         this.projection = projection;
         this.actors = actors;
         this.tx = tx;
+        this.queries = queries;
     }
 
     /**
@@ -83,9 +88,9 @@ public class ArticleSearchController {
 
     /** 按序号读取正文修订或检索变更通知。 */
     @GetMapping("/events")
-    public ResponseEntity<?> notices(@RequestParam String tenantId, @RequestParam String workspaceId,
-                                     @RequestParam String articleId, @RequestParam(required = false) Long after) {
-        ArticleSearch.Notices result = search.notices(actors.currentActor(), new Target(new Scope(tenantId, workspaceId), articleId), after);
-        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(result));
+    public Mono<ResponseEntity<?>> notices(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
+                                           @RequestParam String articleId, @RequestParam(required = false) Long after) {
+        return queries.notices(authentication, new Target(new Scope(tenantId, workspaceId), articleId), after)
+                .map(result -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(result)));
     }
 }
