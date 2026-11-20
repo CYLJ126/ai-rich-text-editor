@@ -2,7 +2,6 @@ package com.arte.article.transport;
 
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.application.ArticleSharingService;
-import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.*;
@@ -46,7 +45,6 @@ public class ArticleOrganizationController {
 
     private final ArticleOrganizationService organization;
     private final ArticleSharingService sharing;
-    private final ArticleWritingService writing;
     private final ResourceAccessService acl;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
@@ -54,12 +52,11 @@ public class ArticleOrganizationController {
     private final ArticleRevisionCommands revisions;
 
     public ArticleOrganizationController(ArticleOrganizationService organization,
-                                         ArticleSharingService sharing, ArticleWritingService writing, ResourceAccessService acl,
+                                         ArticleSharingService sharing, ResourceAccessService acl,
                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                          ArticleRevisionCommands revisions) {
         this.organization = organization;
         this.sharing = sharing;
-        this.writing = writing;
         this.acl = acl;
         this.actors = actors;
         this.tx = tx;
@@ -71,26 +68,26 @@ public class ArticleOrganizationController {
      * 分页读取文章首页列表。
      */
     @PostMapping("/articles/organized")
-    public ResultContext<?> feed(@RequestBody FeedInput body) {
-        return feed(body, body.view() == null ? FeedView.ALL : body.view());
+    public Mono<ResultContext<?>> feed(Authentication authentication, @RequestBody FeedInput body) {
+        return feed(authentication, body, body.view() == null ? FeedView.ALL : body.view());
     }
 
     /** 分页读取最近阅读的文章。 */
     @PostMapping("/articles/recent")
-    public ResultContext<?> recent(@RequestBody FeedInput body) {
-        return feed(body, FeedView.RECENT);
+    public Mono<ResultContext<?>> recent(Authentication authentication, @RequestBody FeedInput body) {
+        return feed(authentication, body, FeedView.RECENT);
     }
 
     /** 分页读取已收藏的文章。 */
     @PostMapping("/articles/favorites")
-    public ResultContext<?> favorites(@RequestBody FeedInput body) {
-        return feed(body, FeedView.FAVORITES);
+    public Mono<ResultContext<?>> favorites(Authentication authentication, @RequestBody FeedInput body) {
+        return feed(authentication, body, FeedView.FAVORITES);
     }
 
-    private ResultContext<?> feed(FeedInput body, FeedView view) {
+    private Mono<ResultContext<?>> feed(Authentication authentication, FeedInput body, FeedView view) {
         HomeQuery query = new HomeQuery(list(body.workspaceFilters()), body.cursor(), body.limit() == null ? 20 : body.limit());
         String tag = body.tag() == null ? null : ArticleOrganizationService.normalizeTag(body.tag());
-        return ResultContext.success(writing.list(actors.currentActor(), query, view, tag, body.tagSelection()));
+        return queries.feed(authentication, query, view, tag, body.tagSelection()).map(ResultContext::success);
     }
 
     /** 读取文章的个人阅读和收藏状态。 */

@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
@@ -74,10 +75,13 @@ public class ArticleWritingController {
 
     /** 按空间和游标分页列出可读文章。 */
     @PostMapping("/articles/list")
-    public ResultContext<?> list(@RequestBody FeedInput body) {
-        return ResultContext.success(service.list(actors.currentActor(), new HomeQuery(
+    public Mono<ResultContext<?>> list(Authentication authentication, @RequestBody FeedInput body) {
+        var query = new HomeQuery(
                 body.workspaceFilters() == null ? List.of() : body.workspaceFilters(),
-                body.cursor(), body.limit() == null ? 20 : body.limit())));
+                body.cursor(), body.limit() == null ? 20 : body.limit());
+        return queries == null ? Mono.just(ResultContext.success(service.list(actors.currentActor(), query)))
+                : queries.feed(authentication, query, FeedView.ALL, null, null)
+                        .map(ResultContext::success);
     }
 
     /** 读取指定文章的正文和元数据。 */

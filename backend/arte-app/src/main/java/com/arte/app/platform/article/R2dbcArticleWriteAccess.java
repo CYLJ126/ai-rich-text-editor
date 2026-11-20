@@ -250,9 +250,21 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return requireRead(principal, target, snapshot, true);
+    }
+
+    Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return requireRead(principal, target, snapshot, false);
+    }
+
+    Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes) {
+        return workspaces.displayWorkspaces(principal, scopes, false);
+    }
+
+    private Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot, boolean lock) {
         var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return head(target, resource).flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(resource)
-                        .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ))))
+        return head(target, resource, lock).flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(resource, lock)
+                        .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ, lock))))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
@@ -310,21 +322,29 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<Head> head(Target target, ResourceRef resource) {
+        return head(target, resource, true);
+    }
+
+    private Mono<Head> head(Target target, ResourceRef resource, boolean lock) {
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, target.scope().tenantId(), target.scope().workspaceId());
         return scope(target, """
                 SELECT state, version, created_by, access_restriction_mode FROM arte_article_document
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                """).map((row, metadata) -> new Head(new ResourceDescriptor(resource, ownership,
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """ + locking(lock)).map((row, metadata) -> new Head(new ResourceDescriptor(resource, ownership,
                 row.get("state", String.class), row.get("version", Long.class), row.get("created_by", String.class)),
                 row.get("access_restriction_mode", String.class))).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
     private Mono<ResourceAccess> access(ResourceDescriptor descriptor) {
+        return access(descriptor, true);
+    }
+
+    private Mono<ResourceAccess> access(ResourceDescriptor descriptor, boolean lock) {
         var ref = descriptor.resource();
         return database.sql("""
                 SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
-                FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                """).bind("key", resourceKey(ref)).map((row, metadata) -> readAccess(row, ref, descriptor.ownership()))
+                FROM arte_platform_resource_access WHERE resource_key = :key
+                """ + locking(lock)).bind("key", resourceKey(ref)).map((row, metadata) -> readAccess(row, ref, descriptor.ownership()))
                 .one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
@@ -343,11 +363,15 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<List<ResourceGrant>> grants(ResourceRef ref) {
+        return grants(ref, true);
+    }
+
+    private Mono<List<ResourceGrant>> grants(ResourceRef ref, boolean lock) {
         String key = resourceKey(ref);
         return database.sql("""
                 SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
-                WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
-                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> readGrant(row, ref))
+                WHERE resource_key = :key ORDER BY id LIMIT :limit
+                """ + locking(lock)).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> readGrant(row, ref))
                 .all().collectList().flatMap(records -> records.size() <= MAX_GRANTS ? Mono.just(records)
                 : Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
@@ -403,32 +427,37 @@ final class R2dbcArticleWriteAccess {
 
     private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,
                                      ResourceAccess acl, List<ResourceGrant> grants, Action action) {
+        return requireAction(principal, target, snapshot, head, acl, grants, action, true);
+    }
+
+    private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,
+                                     ResourceAccess acl, List<ResourceGrant> grants, Action action, boolean lock) {
         var policy = ResourceAclSupport.policy(action, snapshot, false);
         if (policy != AccessReasonEnum.ALLOWED) {
             return Mono.error(permissionFailure(policy));
         }
         return Flux.fromIterable(grants)
                 .filter(grant -> action.equals(grant.action()) && ResourceAclSupport.matches(grant, acl, snapshot, clock.instant()))
-                .concatMap(grant -> sourceAllows(principal, target, snapshot, grant)).any(Boolean::booleanValue).flatMap(allowed -> {
+                .concatMap(grant -> sourceAllows(principal, target, snapshot, grant, lock)).any(Boolean::booleanValue).flatMap(allowed -> {
                     if (!allowed || ArticleResourceStates.restrict(head.descriptor(), action) != AccessReasonEnum.ALLOWED) {
                         return Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED));
                     }
-                    return restrictionAllows(principal, target, head.restriction()).flatMap(permitted -> permitted ? Mono.empty()
+                    return restrictionAllows(principal, target, head.restriction(), lock).flatMap(permitted -> permitted ? Mono.empty()
                             : Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED)));
                 });
     }
 
-    private Mono<Boolean> restrictionAllows(Principal principal, Target target, String restriction) {
+    private Mono<Boolean> restrictionAllows(Principal principal, Target target, String restriction, boolean lock) {
         if ("UNRESTRICTED".equals(restriction)) return Mono.just(true);
         if (!organizationEnabled || !List.of("ALLOW_LIST", "DENY_LIST").contains(restriction)) return Mono.just(false);
         return scope(target, """
                 SELECT subject_id FROM arte_article_access_restriction_subject
-                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject FOR UPDATE
-                """).bind("subject", principal.subjectId()).mapValue(String.class).one().hasElement()
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
+                """ + locking(lock)).bind("subject", principal.subjectId()).mapValue(String.class).one().hasElement()
                 .map(listed -> listed == "ALLOW_LIST".equals(restriction));
     }
 
-    private Mono<Boolean> sourceAllows(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceGrant grant) {
+    private Mono<Boolean> sourceAllows(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceGrant grant, boolean lock) {
         if (grant.source() != GrantSourceEnum.COLLECTION) return Mono.just(true);
         var kind = grant.target().kind();
         if (!organizationEnabled || !ARTICLE.equals(grant.resource().type()) || !snapshot.policy().rules().shareTargetKinds().contains(kind)
@@ -439,8 +468,8 @@ final class R2dbcArticleWriteAccess {
                 JOIN arte_article_share_rule_grant source
                   ON source.tenant_id = rule.tenant_id AND source.workspace_id = rule.workspace_id AND source.rule_id = rule.id
                 WHERE rule.tenant_id = :tenant AND rule.workspace_id = :space AND rule.id = :rule
-                  AND source.grant_id = :grant AND source.article_id = :article AND source.enabled = TRUE FOR UPDATE
-                """).bind("rule", grant.sourceOperationId()).bind("grant", grant.id()).map((row, metadata) ->
+                  AND source.grant_id = :grant AND source.article_id = :article AND source.enabled = TRUE
+                """ + locking(lock)).bind("rule", grant.sourceOperationId()).bind("grant", grant.id()).map((row, metadata) ->
                 new Share(ShareMode.valueOf(row.get("mode", String.class)), row.get("expires_at", Instant.class),
                         row.get("container_kind", String.class), row.get("container_id", String.class),
                         row.get("relation_generation", Long.class))).one()
@@ -448,14 +477,14 @@ final class R2dbcArticleWriteAccess {
                 .flatMap(rule -> database.sql("""
                         SELECT rule_id FROM arte_article_share_rule_exclusion
                         WHERE rule_id = :rule AND article_id IN ('', :article) AND subject_id IN ('', :subject)
-                        LIMIT 1 FOR UPDATE
-                        """).bind("rule", grant.sourceOperationId()).bind("article", target.articleId()).bind("subject", principal.subjectId())
+                        LIMIT 1
+                        """ + locking(lock)).bind("rule", grant.sourceOperationId()).bind("article", target.articleId()).bind("subject", principal.subjectId())
                         .mapValue(String.class).one().hasElement().flatMap(excluded -> excluded ? Mono.just(false)
-                                : rule.mode() == ShareMode.FIXED ? Mono.just(true) : currentRelation(target, rule)))
+                                : rule.mode() == ShareMode.FIXED ? Mono.just(true) : currentRelation(target, rule, lock)))
                 .defaultIfEmpty(false);
     }
 
-    private Mono<Boolean> currentRelation(Target target, Share share) {
+    private Mono<Boolean> currentRelation(Target target, Share share, boolean lock) {
         if (ARTICLE_FOLDER.value().equals(share.kind())) {
             return scope(target, """
                     SELECT COALESCE(membership.generation, 0) AS generation
@@ -465,8 +494,8 @@ final class R2dbcArticleWriteAccess {
                     LEFT JOIN arte_article_folder_membership membership ON membership.tenant_id = location.tenant_id
                       AND membership.workspace_id = location.workspace_id AND membership.article_id = location.article_id
                     WHERE folder.tenant_id = :tenant AND folder.workspace_id = :space AND folder.id = :container
-                      AND folder.state = 'ACTIVE' AND location.article_id = :article FOR UPDATE
-                    """).bind("container", share.container())
+                      AND folder.state = 'ACTIVE' AND location.article_id = :article
+                    """ + locking(lock)).bind("container", share.container())
                     .map((row, metadata) -> row.get("generation", Long.class) == share.generation()).one().defaultIfEmpty(false);
         }
         if (!COLLECTION.value().equals(share.kind())) return Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
@@ -476,9 +505,13 @@ final class R2dbcArticleWriteAccess {
                 JOIN arte_article_collection_item relation ON relation.tenant_id = collection.tenant_id
                   AND relation.workspace_id = collection.workspace_id AND relation.collection_id = collection.id
                 WHERE collection.tenant_id = :tenant AND collection.workspace_id = :space AND collection.id = :container
-                  AND collection.state = 'ACTIVE' AND relation.article_id = :article AND relation.active_slot = 1 FOR UPDATE
-                """).bind("container", share.container())
+                  AND collection.state = 'ACTIVE' AND relation.article_id = :article AND relation.active_slot = 1
+                """ + locking(lock)).bind("container", share.container())
                 .map((row, metadata) -> row.get("relation_generation", Long.class) == share.generation()).one().defaultIfEmpty(false);
+    }
+
+    private static String locking(boolean lock) {
+        return lock ? " FOR UPDATE" : "";
     }
 
     private DatabaseClient.GenericExecuteSpec scope(Target target, String sql) {

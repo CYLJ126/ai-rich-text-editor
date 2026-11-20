@@ -7,8 +7,10 @@ import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleFeedCursor;
+import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
@@ -18,11 +20,14 @@ import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
 import com.arte.article.contract.ArticleSearch.Status;
+import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
@@ -32,6 +37,7 @@ import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.Detail;
+import com.arte.article.contract.ArticleWriting.Feed;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
@@ -45,7 +51,11 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
+import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -60,9 +70,12 @@ import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -75,12 +88,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.LongFunction;
+import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
@@ -89,6 +105,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
@@ -109,6 +126,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int COLLECTION_BATCH = 100;
     private static final int FOLDER_CONTENT_BATCH = 100;
     private static final int TRASH_BATCH = 100;
+    private static final int FEED_BATCH = 100;
+    private static final int FEED_SCAN_BATCHES = 10;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -117,11 +136,25 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcArticleCanvasWriteStore canvases;
     private final PlatformJson json;
     private final boolean canvasEnabled;
+    private final boolean publicTags;
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
+    private final ArticleFeedCursor feedCursors = new ArticleFeedCursor();
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                       R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json, boolean canvasEnabled) {
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, false);
+    }
+
+    @Autowired
+    public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
-                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
+                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment) {
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, ArticleTagConfiguration.enabled(environment));
+    }
+
+    private R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+                                        boolean canvasEnabled, boolean publicTags) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -130,7 +163,147 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.json = json;
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.canvasEnabled = canvasEnabled;
+        this.publicTags = publicTags;
     }
+
+    @Override
+    public Mono<Feed> feed(Authentication auth, HomeQuery query, FeedView view, String tag, TagSelection selection) {
+        return transactions.required(() -> identities.requireCurrentActor(auth)).flatMap(current -> {
+            var principal = current.actor().principal();
+            var fields = new ArrayList<>(List.of(principal.subjectId(), view.name(), Objects.toString(tag, "")));
+            ArticleTagAdapter.appendFilterIdentity(fields, selection);
+            String cursorSubject = DefaultCommandExecutor.digest(fields);
+            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                    .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
+                    .then(requireFeedTag(principal, selection))
+                    .then(Mono.defer(() -> {
+                        var cursor = feedCursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
+                        return feedPage(principal, query, view, tag, selection, cursorSubject, cursor, 0, new ArrayList<>());
+                    })));
+        });
+    }
+
+    private Mono<Void> requireFeedTag(Principal principal, TagSelection selection) {
+        if (selection == null) return Mono.empty();
+        if (!publicTags) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var scope = selection.scope();
+        return articles.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "article-tag-filter")))
+                .flatMap(snapshot -> {
+                    var reason = DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot);
+                    if (reason == AccessReasonEnum.ALLOWED) return Mono.empty();
+                    var code = reason == AccessReasonEnum.LIFECYCLE_DENIED
+                            ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.ACCESS_DENIED;
+                    return Mono.error(new PlatformException(code, "article-tag-filter"));
+                })
+                .then(database.sql("""
+                        SELECT id FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :space AND id = :tag
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("tag", selection.tagId())
+                        .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))).then();
+    }
+
+    private Mono<Feed> feedPage(Principal principal, HomeQuery query, FeedView view, String tag, TagSelection selection,
+                                String cursorSubject, ArticleJdbcStore.Cursor after, int batch, List<Summary> selected) {
+        return feedCandidates(query, view, principal.subjectId(), tag, selection, after).flatMap(rows -> {
+            if (rows.isEmpty()) return feedResult(selected, null);
+            var scopes = rows.stream().map(row -> row.summary().scope()).collect(Collectors.toUnmodifiableSet());
+            return articles.displayWorkspaces(principal, scopes)
+                    .flatMap(snapshots -> Flux.fromIterable(rows).concatMap(row -> {
+                        var target = new Target(row.summary().scope(), row.summary().articleId());
+                        return snapshots.getOrDefault(target.scope(), Mono.empty())
+                                .flatMap(snapshot -> articles.requireReadInSnapshot(principal, target, snapshot).thenReturn(row))
+                                .onErrorResume(PlatformException.class, ignored -> Mono.empty());
+                    }, 1).take(query.limit() - selected.size()).collectList())
+                    .flatMap(readable -> {
+                        readable.forEach(row -> selected.add(row.summary()));
+                        boolean filled = selected.size() == query.limit();
+                        boolean fullBatch = rows.size() == FEED_BATCH;
+                        var last = filled ? readable.getLast() : rows.getLast();
+                        var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                        if (!filled && fullBatch && batch + 1 < FEED_SCAN_BATCHES) {
+                            return feedPage(principal, query, view, tag, selection, cursorSubject, next, batch + 1, selected);
+                        }
+                        boolean hasMore = fullBatch || (filled && !last.equals(rows.getLast()));
+                        return feedResult(selected, hasMore ? feedCursors.encode(next, cursorSubject, query.workspaceFilters()) : null);
+                    });
+        });
+    }
+
+    private Mono<List<FeedCandidate>> feedCandidates(HomeQuery query, FeedView view, String subject, String tag, TagSelection selection,
+                                                      ArticleJdbcStore.Cursor after) {
+        String order = switch (view) {
+            case RECENT -> "p.read_at";
+            case FAVORITES -> "p.favorite_at";
+            default -> "d.updated_at";
+        };
+        boolean personal = view == FeedView.RECENT || view == FeedView.FAVORITES;
+        var sql = new StringBuilder("""
+                SELECT d.id, d.tenant_id, d.workspace_id, d.title, d.author_display, d.updated_by, d.version, d.current_revision,
+                       d.updated_at,
+                """).append(order).append(" AS feed_time FROM arte_article_document d");
+        if (personal) {
+            sql.append(" JOIN arte_article_personal p ON p.tenant_id = d.tenant_id AND p.workspace_id = d.workspace_id")
+                    .append(" AND p.article_id = d.id AND p.subject_id = :actor AND ").append(order).append(" IS NOT NULL");
+        }
+        sql.append(" WHERE d.state = 'ACTIVE'");
+        if (view == FeedView.CREATED) sql.append(" AND d.created_by = :actor");
+        if (view == FeedView.SHARED) sql.append(" AND d.created_by <> :actor");
+        if (selection != null) {
+            sql.append(" AND d.tenant_id = :tagTenant AND d.workspace_id = :tagWorkspace").append(feedTagPredicate("t.id = :tagId"));
+        }
+        if (tag != null) sql.append(feedTagPredicate("t.normalized_name = :tagName"));
+        if (!query.workspaceFilters().isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
+        if (after != null) sql.append(" AND (").append(order).append(" < :time OR (")
+                .append(order).append(" = :time AND d.id < :afterId))");
+        sql.append(" ORDER BY ").append(order).append(" DESC, d.id DESC LIMIT :limit");
+        var statement = database.sql(sql.toString()).bind("limit", FEED_BATCH);
+        if (personal || view == FeedView.CREATED || view == FeedView.SHARED) statement = statement.bind("actor", subject);
+        if (selection != null) statement = statement.bind("tagTenant", selection.scope().tenantId()).bind("tagWorkspace", selection.scope().workspaceId())
+                .bind("tagId", selection.tagId());
+        if (tag != null) statement = statement.bind("tagName", tag);
+        if (!query.workspaceFilters().isEmpty()) statement = statement.bind("scopes", query.workspaceFilters().stream()
+                .map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList());
+        if (after != null) statement = statement.bind("time", after.updatedAt()).bind("afterId", after.articleId());
+        return statement.map((row, metadata) -> new FeedCandidate(new Summary(
+                new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)), row.get("id", String.class),
+                row.get("title", String.class), row.get("author_display", String.class), row.get("updated_by", String.class),
+                row.get("version", Long.class), row.get("current_revision", Long.class), row.get("updated_at", Instant.class), null),
+                row.get("feed_time", Instant.class))).all().collectList();
+    }
+
+    private String feedTagPredicate(String filter) {
+        String tables = publicTags ? "arte_platform_resource_tag dt JOIN arte_platform_tag t" : "arte_article_document_tag dt JOIN arte_article_tag t";
+        String resource = publicTags ? "dt.resource_id = d.id AND dt.resource_type = 'article'" : "dt.article_id = d.id";
+        return " AND EXISTS (SELECT 1 FROM " + tables + " " + """
+                 ON t.tenant_id = dt.tenant_id AND t.workspace_id = dt.workspace_id AND t.id = dt.tag_id
+                 WHERE dt.tenant_id = d.tenant_id AND dt.workspace_id = d.workspace_id AND
+                 """ + resource + " AND " + filter + ")";
+    }
+
+    private Mono<Feed> feedResult(List<Summary> selected, String next) {
+        if (selected.isEmpty()) return Mono.just(new Feed(List.of(), next));
+        return database.sql("""
+                        SELECT article_id, metadata_snapshot FROM arte_article_revision
+                        WHERE (tenant_id, workspace_id, article_id, revision_no) IN (:revisions)
+                        """).bind("revisions", selected.stream().map(item -> new Object[]{item.scope().tenantId(),
+                        item.scope().workspaceId(), item.articleId(), item.revisionNo()}).toList())
+                .map((row, metadata) -> Map.entry(row.get("article_id", String.class),
+                        ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class))))
+                .all().collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                .map(metadata -> new Feed(selected.stream().map(item -> {
+                    var revision = metadata.get(item.articleId());
+                    return revision == null || revision.metadata() == null ? item : item.withMetadata(revision.metadata());
+                }).toList(), next));
+    }
+
+    /**
+     * 文章候选与当前视图采用的排序时间。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 12:38 ✾
+     */
+    private record FeedCandidate(Summary summary, Instant time) { }
 
     @Override
     public Mono<Viewer> session(Authentication authentication) {

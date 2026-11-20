@@ -936,6 +936,11 @@ class ResourceAclIntegrationTest {
         if (index != null) context.registerBean(ArticleSearchIndex.class, () -> index);
         context.register(ArticleModuleConfiguration.class);
         context.refresh();
+        var queries = context.getBean(ArticleWritingQueries.class);
+        org.mockito.Mockito.when(queries.feed(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> context.getBean(ArticleWritingService.class)
+                        .list(actor.get(), call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
         return context;
     }
 
@@ -1830,7 +1835,8 @@ class ResourceAclIntegrationTest {
             assertEquals(List.of("ＡＲＴＥ"), fixture.organization().tags(bob, target).names());
             assertThrows(PlatformException.class, () -> fixture.organization().setTags(bob, target, meta("tag-reader-edit"), 2, List.of()));
             assertThrows(ArticleFailure.class, () -> fixture.organization().tags(carol, target));
-            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte")
+                    .contentType(MediaType.APPLICATION_JSON).content(filter)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
                     .andExpect(jsonPath("$.data.items[0].articleId").value(id));
             mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-stale")
@@ -1840,7 +1846,8 @@ class ResourceAclIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON).content(clear)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.names").isEmpty())
                     .andExpect(jsonPath("$.data.value.articleVersion").value(3));
-            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte")
+                    .contentType(MediaType.APPLICATION_JSON).content(filter)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
         }
         assertEquals(1, fixture.writing().get(alice, target).article().revisionNo());
@@ -1901,13 +1908,13 @@ class ResourceAclIntegrationTest {
                             context.getBean(ArticleSearchController.class)).setControllerAdvice(new ArticleWritingErrors())
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper)).build();
             var selected = Map.of("workspaceFilters", List.of(scope), "limit", 20, "tagSelection", selection);
-            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                            .content(mapper.writeValueAsString(selected))).andExpect(status().isOk())
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(selected))).andReturn())).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.items[0].articleId").value(articleId));
             var missing = Map.of("workspaceFilters", List.of(scope), "limit", 20,
                     "tagSelection", new ArticleSearch.TagSelection(scope, "missing-tag-id"));
-            mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                    .content(mapper.writeValueAsString(missing))).andExpect(status().isNotFound());
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(missing))).andReturn())).andExpect(status().isNotFound());
 
             projection.poll();
             var key = List.of(ArticleSearchStore.INITIAL_GENERATION, ArticleSearch.Kind.PRIVATE, articleId);

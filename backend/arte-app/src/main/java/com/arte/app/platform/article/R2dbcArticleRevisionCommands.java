@@ -407,6 +407,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.readSnapshot(principal, target).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
+    Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes) {
+        return access.displayWorkspaces(principal, scopes);
+    }
+
+    Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireReadInSnapshot(principal, target, snapshot);
+    }
+
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
         return access.folderOptionsWorkspace(principal, scope, creating);
     }

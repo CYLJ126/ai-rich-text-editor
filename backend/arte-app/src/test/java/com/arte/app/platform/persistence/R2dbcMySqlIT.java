@@ -1229,6 +1229,14 @@ class R2dbcMySqlIT {
             String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-discussion-article", RUN), scope, null,
                     "批注", ResourceAclIntegrationTest.articleDocument("甲🌱乙"))).block(DEADLINE).value().articleId();
             var target = new ArticleWriting.Target(scope, article);
+            var feedScope = new ArticleContracts.HomeQuery(List.of(scope), null, 1);
+            var recent = com.arte.article.contract.ArticleOrganization.FeedView.RECENT;
+            var favorites = com.arte.article.contract.ArticleOrganization.FeedView.FAVORITES;
+            var shared = com.arte.article.contract.ArticleOrganization.FeedView.SHARED;
+            var createdFeed = com.arte.article.contract.ArticleOrganization.FeedView.CREATED;
+            assertEquals(List.of(article), queries.feed(auth, feedScope, createdFeed, null, null).block(DEADLINE)
+                    .items().stream().map(ArticleWriting.Summary::articleId).toList());
+            assertTrue(queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().isEmpty());
             var watermark = queries.notices(auth, target, null).block(DEADLINE);
             assertTrue(watermark.items().isEmpty());
             assertTrue(watermark.next() > 0);
@@ -1243,6 +1251,12 @@ class R2dbcMySqlIT {
                         .bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                         .bind("payload", json.write(grant)).then();
             }).then().block(DEADLINE);
+            assertEquals(article, queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().getFirst().articleId());
+            service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);
+            service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-recent", RUN), target, null).block(DEADLINE);
+            assertEquals(article, queries.feed(otherAuth, feedScope, recent, null, null).block(DEADLINE).items().getFirst().articleId());
+            assertEquals(article, queries.feed(otherAuth, feedScope, favorites, null, null).block(DEADLINE).items().getFirst().articleId());
+            assertTrue(queries.feed(auth, feedScope, favorites, null, null).block(DEADLINE).items().isEmpty());
             var initialStatus = queries.projectionStatus(auth, scope, false).block(DEADLINE);
             assertEquals("initial", initialStatus.rebuild().activeGeneration());
             assertEquals("READY", initialStatus.rebuild().state());
@@ -1366,6 +1380,7 @@ class R2dbcMySqlIT {
                     () -> service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE)).getCode());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.notices(otherAuth, target, watermark.next()).block(DEADLINE)).code());
+            assertTrue(queries.feed(otherAuth, feedScope, favorites, null, null).block(DEADLINE).items().isEmpty());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -1373,7 +1388,7 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
-                            "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            "arte_article_personal", "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
@@ -6256,6 +6271,8 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var environment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
+                .withProperty("arte.platform.identity.enabled", "true").withProperty("arte.platform.persistence.enabled", "true")
+                .withProperty("arte.platform.workspace.enabled", "true")
                 .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true");
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -6401,6 +6418,19 @@ class R2dbcMySqlIT {
             var tagged = bindings.resources(auth, scope, tag.id(), null, page).block(DEADLINE);
             assertEquals(1L, tagged.total());
             assertEquals(List.of(taggedResource), tagged.records());
+            var feed = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, articleWrites, json, false, environment);
+            var home = new ArticleContracts.HomeQuery(List.of(scope), null, 1);
+            var all = com.arte.article.contract.ArticleOrganization.FeedView.ALL;
+            var selection = new com.arte.article.contract.ArticleSearch.TagSelection(scope, tag.id());
+            var taggedFeed = feed.feed(auth, home, all, "renamed", selection).block(DEADLINE);
+            assertEquals(List.of(visibleArticle), taggedFeed.items().stream().map(ArticleWriting.Summary::articleId).toList());
+            assertNotNull(taggedFeed.nextCursor());
+            var next = new ArticleContracts.HomeQuery(List.of(scope), taggedFeed.nextCursor(), 1);
+            assertEquals(new ArticleWriting.Feed(List.of(), null), feed.feed(auth, next, all, "renamed", selection).block(DEADLINE));
+            assertThrows(IllegalArgumentException.class, () -> feed.feed(auth, next, all, null, selection).block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
+                    assertThrows(com.arte.article.contract.ArticleFailure.class, () -> feed.feed(auth, home, all, null,
+                            new com.arte.article.contract.ArticleSearch.TagSelection(scope, "missing-tag")).block(DEADLINE)).code());
             assertEquals(2L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :id")
                     .bind("id", visibleArticle).mapValue(Long.class).one().block(DEADLINE));
             db.sql("""

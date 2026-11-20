@@ -21,9 +21,9 @@ import java.time.Clock;
 @ConditionalOnProperty(name = {"arte.platform.identity.enabled",
         "arte.platform.persistence.enabled", "arte.platform.workspace.enabled", "arte.article.organization.enabled"},
         havingValue = "true")
-class ArticleTagConfiguration {
+public class ArticleTagConfiguration {
 
-    static boolean enabled(Environment environment) {
+    public static boolean enabled(Environment environment) {
         return java.util.stream.Stream.of("arte.platform.identity.enabled",
                         "arte.platform.persistence.enabled", "arte.platform.workspace.enabled", "arte.article.organization.enabled")
                 .allMatch(property -> environment.getProperty(property, Boolean.class, false));

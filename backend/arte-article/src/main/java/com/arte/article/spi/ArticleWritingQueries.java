@@ -4,6 +4,8 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
+import com.arte.article.contract.ArticleContracts.HomeQuery;
+import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
@@ -13,6 +15,7 @@ import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Detail;
+import com.arte.article.contract.ArticleWriting.Feed;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
 import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
@@ -20,6 +23,7 @@ import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleSearch.Notices;
 import com.arte.article.contract.ArticleSearch.Status;
+import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -39,6 +43,8 @@ import java.util.Map;
  * @since 2026/11/20 08:04 ✾
  */
 public interface ArticleWritingQueries {
+    Mono<Feed> feed(Authentication authentication, HomeQuery query, FeedView view, String tag, TagSelection selection);
+
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 
     Mono<Notices> notices(Authentication authentication, Target target, Long after);

@@ -218,7 +218,7 @@ public final class R2dbcWorkspaceAccessStore {
                 .collectMap(snapshot -> snapshot.workspace().scope());
     }
 
-    Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes, boolean reconciliation) {
+    public Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes, boolean reconciliation) {
         if (scopes.isEmpty()) return Mono.just(Map.of());
         return workspaceRows(principal, List.copyOf(scopes), row -> Map.entry(scope(row),
                         displayFact(() -> readWorkspaceSnapshot(readTenantSnapshot(principal, row, false), row, reconciliation))))

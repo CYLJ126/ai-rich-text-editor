@@ -42,7 +42,7 @@ public final class ArticleTagAdapter implements ResourceTagAdapter {
         this.clock = clock;
     }
 
-    static void appendFilterIdentity(List<String> fields, TagSelection selection) {
+    public static void appendFilterIdentity(List<String> fields, TagSelection selection) {
         if (selection != null) fields.addAll(List.of("public-tag", selection.scope().tenantId(),
                 selection.scope().workspaceId(), selection.tagId()));
     }
