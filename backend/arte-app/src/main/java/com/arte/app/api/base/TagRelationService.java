@@ -1,7 +1,8 @@
 package com.arte.app.api.base;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.arte.app.pojo.base.TagDto;
 import com.arte.app.pojo.base.TagRelationDto;
+import reactor.core.publisher.Mono;
 
 import java.util.Collection;
 import java.util.List;
@@ -14,11 +15,15 @@ import java.util.List;
  * @author zhangsc
  * @since 2025-12-20
  */
-public interface TagRelationService extends IService<TagRelationDto> {
+public interface TagRelationService {
 
     List<TagRelationDto> listTagIds(List<Integer> sourceId);
 
     List<TagRelationDto> listSourceIds(Collection<Integer> tagId);
 
-    List<TagRelationDto> listTags(TagRelationDto param);
+    Mono<Boolean> addRelation(String owner, TagRelationDto param);
+
+    Mono<Boolean> deleteRelation(String owner, TagRelationDto param);
+
+    Mono<List<TagDto>> relatedTags(String owner, TagRelationDto param);
 }

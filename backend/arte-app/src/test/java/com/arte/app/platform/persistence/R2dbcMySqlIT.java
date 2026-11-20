@@ -462,6 +462,58 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactivePrivateTagRelationsLimitAccessToTheOwnerAndReplayExistingLinks() {
+        var service = new com.arte.app.service.base.TagRelationServiceImpl();
+        ReflectionTestUtils.setField(service, "databaseClient", db);
+        ReflectionTestUtils.setField(service, "transactions", transactions);
+        int sourceId = (int) (Long.parseLong(RUN.substring(3), 16) & 0x3fffffff) + 1;
+        var sticky = com.arte.app.common.enums.TagTypeEnum.STICKY;
+        var news = com.arte.app.common.enums.TagTypeEnum.NEWS;
+        var own = new com.arte.app.pojo.base.TagRelationDto();
+        own.setTagType(sticky).setSourceId(sourceId);
+        var foreign = new com.arte.app.pojo.base.TagRelationDto();
+        foreign.setTagType(sticky).setSourceId(sourceId);
+        var list = new com.arte.app.pojo.base.TagRelationDto();
+        list.setTagType(sticky).setSourceId(sourceId);
+        try {
+            db.sql("""
+                            INSERT INTO arte_base_tag (name, status, order_id, create_by, update_by)
+                            VALUES (:label, '1', 1, :actor, :actor), (:label, '1', 2, :target, :target)
+                            """).bind("label", RUN).bind("actor", ACTOR).bind("target", TARGET).then().block(DEADLINE);
+            var id = db.sql("SELECT id FROM arte_base_tag WHERE name = :label AND create_by = :owner").bind("label", RUN);
+            own.setTagId(id.bind("owner", ACTOR).mapValue(Integer.class).one().block(DEADLINE));
+            foreign.setTagId(id.bind("owner", TARGET).mapValue(Integer.class).one().block(DEADLINE));
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    service.addRelation(ACTOR, foreign).block(DEADLINE));
+            assertEquals("relation rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.addRelation(ACTOR, own).then(Mono.error(new IllegalStateException("relation rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(service.relatedTags(ACTOR, list).block(DEADLINE).isEmpty());
+            assertTrue(service.addRelation(ACTOR, own).block(DEADLINE));
+            assertFalse(service.addRelation(ACTOR, own).block(DEADLINE));
+            own.setTagType(news);
+            assertThrows(org.springframework.dao.DuplicateKeyException.class, () ->
+                    service.addRelation(ACTOR, own).block(DEADLINE));
+            own.setTagType(sticky);
+            assertTrue(service.addRelation(TARGET, foreign).block(DEADLINE));
+            var tags = service.relatedTags(ACTOR, list).block(DEADLINE);
+            assertEquals(List.of(own.getTagId()), tags.stream().map(tag -> tag.getId()).toList());
+            assertEquals(ACTOR, tags.getFirst().getCreateBy());
+            assertEquals(1, tags.getFirst().getOrderId());
+            assertFalse(service.deleteRelation(ACTOR, foreign).block(DEADLINE));
+            assertTrue(service.deleteRelation(ACTOR, list).block(DEADLINE));
+            assertTrue(service.relatedTags(ACTOR, list).block(DEADLINE).isEmpty());
+            assertEquals(List.of(foreign.getTagId()), service.relatedTags(TARGET, list).block(DEADLINE)
+                    .stream().map(tag -> tag.getId()).toList());
+        } finally {
+            db.sql("DELETE FROM arte_base_tag_relation WHERE source_id = :source AND tag_id IN (SELECT id FROM arte_base_tag WHERE name = :label)")
+                    .bind("source", sourceId).bind("label", RUN).then()
+                    .then(db.sql("DELETE FROM arte_base_tag WHERE name = :label AND create_by IN (:owners)")
+                            .bind("label", RUN).bind("owners", List.of(ACTOR, TARGET)).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveMenuWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
         var menus = new MenuServiceImpl();
         ReflectionTestUtils.setField(menus, "databaseClient", db);

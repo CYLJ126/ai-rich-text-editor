@@ -12,16 +12,13 @@ import com.arte.app.pojo.base.TagDto;
 import com.arte.app.pojo.base.TagPo;
 import com.arte.app.pojo.base.TagRelationDto;
 import com.arte.app.pojo.base.param.TagParam;
-import com.arte.core.interceptor.MybatisInterceptor;
 import com.arte.core.pojo.UserContext;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -36,26 +33,8 @@ import java.util.stream.Collectors;
 @Service
 public class TagServiceImpl extends ServiceImpl<TagMapper, TagDto> implements TagService {
 
-    // TODO 增加缓存层，以用户第一次访问为起始，以用户为键，放到 Redis 中
-    private static final Map<Integer, TagDto> TAG_MAP = new ConcurrentHashMap<>();
-
     @Resource
     private TagRelationService tagRelationService;
-
-    @PostConstruct
-    public void init() {
-        refresh();
-    }
-
-    public static TagDto getTagById(Integer id) {
-        return TAG_MAP.get(id);
-    }
-
-    public void refresh() {
-        try (var scope = MybatisInterceptor.ignoreScope()) {
-            list().forEach(tag -> TAG_MAP.put(tag.getId(), tag));
-        }
-    }
 
     @Override
     public List<TagDto> listRecursive(TagParam param) {

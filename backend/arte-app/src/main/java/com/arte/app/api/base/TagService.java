@@ -84,9 +84,4 @@ public interface TagService extends IService<TagDto> {
      */
     Map<Integer, TagDto> getDailyWorkTagMap();
 
-    /**
-     * 刷新标签缓存
-     */
-    void refresh();
-
 }

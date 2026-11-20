@@ -64,7 +64,6 @@ public class TagController {
         if (!save) {
             return ResultContext.fail();
         }
-        tagService.refresh();
         return ResultContext.success(Boolean.TRUE);
     }
 
@@ -75,7 +74,6 @@ public class TagController {
         if (!update) {
             return ResultContext.fail();
         }
-        tagService.refresh();
         return ResultContext.success(Boolean.TRUE);
     }
 
@@ -86,7 +84,6 @@ public class TagController {
         if (!removed) {
             return ResultContext.fail();
         }
-        tagService.refresh();
         return ResultContext.success(Boolean.TRUE);
     }
 
