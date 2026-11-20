@@ -474,7 +474,8 @@ public class NewAiAdmissionConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
-    ChatCommandExpiry chatCommandExpiry(JdbcChatCommandStore commands) {
-        return new ChatCommandExpiry(commands);
+    ChatCommandExpiry chatCommandExpiry(JdbcChatCommandStore commands, ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore) {
+        var reactive = reactiveChatStore.getIfAvailable();
+        return new ChatCommandExpiry(reactive == null ? commands::expire : reactive::expire);
     }
 }

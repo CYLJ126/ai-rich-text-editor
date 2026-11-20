@@ -121,6 +121,11 @@ public final class ChatCommandService {
         Mono<CommandRecord> readCommand(Conversation conversation, String operation);
 
         Mono<List<Status>> recentCommands(Conversation conversation);
+
+        Mono<CommandRecord> close(Conversation conversation, String operation, String reason, boolean onlyExpired,
+                                  Supplier<Mono<Void>> requireCurrent);
+
+        Mono<Integer> expire(int batch);
     }
 
     public ChatCommandService reactiveChatStore(ReactiveChatStore store) {
@@ -352,10 +357,20 @@ public final class ChatCommandService {
     }
 
     public Mono<Status> close(String conversationId, String key, boolean withdraw, ExecutionContext current) {
-        return conversations.find(conversationId, current).flatMap(c -> store.close(c, key,
-                        withdraw ? "WITHDRAWN" : AI_DEADLINE_EXCEEDED.name(), !withdraw,
-                        () -> authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION)))
+        return conversations.find(conversationId, current).flatMap(c -> closeCommand(c, key,
+                        withdraw ? "WITHDRAWN" : AI_DEADLINE_EXCEEDED.name(), !withdraw, current))
                 .map(CommandRecord::status);
+    }
+
+    private Mono<CommandRecord> closeCommand(Conversation conversation, String operation, String reason, boolean onlyExpired,
+                                             ExecutionContext authorize) {
+        if (reactiveChatStore == null) {
+            return authorize == null ? store.close(conversation, operation, reason, onlyExpired)
+                    : store.close(conversation, operation, reason, onlyExpired,
+                    () -> authorization.requireInCurrentTransaction(authorize, AdmissionAuthorization.CONVERSATION));
+        }
+        return reactiveChatStore.close(conversation, operation, reason, onlyExpired,
+                authorize == null ? Mono::empty : () -> authorization.requireInReactiveTransaction(authorize, AdmissionAuthorization.CONVERSATION));
     }
 
     private Mono<CommandRecord> find(Conversation c, String key) {
@@ -371,7 +386,7 @@ public final class ChatCommandService {
         var status = record.status();
         if (status.state() != State.PENDING || !newSends) return Mono.just(status);
         var original = record.command();
-        return store.close(c, status.operationKey(), AI_DEADLINE_EXCEEDED.name(), true).flatMap(latest -> {
+        return closeCommand(c, status.operationKey(), AI_DEADLINE_EXCEEDED.name(), true, null).flatMap(latest -> {
             if (latest.status().state() != State.PENDING) return Mono.just(latest.status());
             return authorization.prepare(current, SEND_SCOPES, true, trusted -> {
                 require(Objects.equals(original.releaseRef(), trusted.releaseRef()), AI_CONFIGURATION_NOT_AVAILABLE);
@@ -389,7 +404,7 @@ public final class ChatCommandService {
             }).onErrorResume(error -> {
                 String reason = rejection(error);
                 if (reason != null)
-                    return store.close(c, status.operationKey(), reason, false).map(CommandRecord::status);
+                    return closeCommand(c, status.operationKey(), reason, false, null).map(CommandRecord::status);
                 return find(c, status.operationKey()).map(CommandRecord::status)
                         .filter(actual -> actual.state() != State.PENDING).switchIfEmpty(Mono.error(error));
             });

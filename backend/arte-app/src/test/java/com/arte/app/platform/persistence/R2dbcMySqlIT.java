@@ -4900,6 +4900,33 @@ class R2dbcMySqlIT {
             var claimed = db.sql("SELECT claimed_by FROM arte_ai_chat_confirmation WHERE ticket_key = :id AND claimed_by IS NOT NULL")
                     .bind("id", ticketKeys.getFirst()).mapValue(String.class).one().block(DEADLINE);
             assertEquals(CanonicalJson.key("public-chat-v1", "send", ownerKey, conversation.conversationId(), operation), claimed);
+            String timedOut = ResultCodeEnum.AI_DEADLINE_EXCEEDED.name();
+            assertEquals(sent, states.close(conversation, operation, timedOut, true, transactions::requireWritable).block(DEADLINE));
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    states.close(conversation, operation, "WITHDRAWN", false, transactions::requireWritable).then(Mono.error(rollback))).block(DEADLINE)));
+            assertEquals(sent, states.readCommand(conversation, null).block(DEADLINE));
+
+            var withdrawn = states.close(conversation, operation, "WITHDRAWN", false, transactions::requireWritable).block(DEADLINE);
+            assertEquals(ChatCommands.State.NOT_ACCEPTED, withdrawn.status().state());
+            assertEquals("WITHDRAWN", withdrawn.status().reason());
+            assertNull(withdrawn.command().plan());
+            assertNull(states.readCommand(conversation, null).block(DEADLINE));
+            assertEquals(withdrawn, states.close(conversation, operation, timedOut, false, transactions::requireWritable).block(DEADLINE));
+
+            var pending = states.register(conversation, second, digest, second, ticket, ChatCommands.Confirmation.ONCE,
+                    execution, transactions::requireWritable).block(DEADLINE).command();
+            var overdue = new ChatCommands.Registered(pending.conversationId(), pending.kind(), pending.plan(), pending.requestDigest(),
+                    pending.executionId(), pending.turnId(), pending.downstreamKey(), pending.releaseRef(), Instant.EPOCH);
+            db.sql("UPDATE arte_ai_chat_command SET expires_ms = 1, payload = :payload WHERE conversation_key = :id AND active_key = :id")
+                    .bind("id", id).bind("payload", codec.encode(overdue)).then()
+                    .then(db.sql("UPDATE arte_ai_chat_confirmation SET expires_ms = 1 WHERE ticket_key = :id")
+                            .bind("id", ticketKeys.getLast()).then()).block(DEADLINE);
+            assertTrue(states.expire(64).block(DEADLINE) >= 1);
+            var expired = states.readCommand(conversation, second).block(DEADLINE);
+            assertEquals(ChatCommands.State.NOT_ACCEPTED, expired.status().state());
+            assertEquals(timedOut, expired.status().reason());
+            assertNull(expired.command().plan());
+            assertEquals(0L, countOrganizationRows("arte_ai_chat_confirmation", "ticket_key", ticketKeys.getLast()));
         } finally {
             db.sql("DELETE FROM arte_ai_chat_command WHERE conversation_key = :id").bind("id", id).then()
                     .then(db.sql("DELETE FROM arte_ai_chat_confirmation WHERE ticket_key IN (:ids)").bind("ids", ticketKeys).then())

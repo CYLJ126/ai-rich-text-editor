@@ -35,6 +35,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -343,8 +344,12 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     private Mono<CommandRecord> command(Conversation conversation, String operation, boolean lock) {
         String keyColumn = operation == null ? "active_key" : "command_key";
         String id = operation == null ? key(conversation.conversationId()) : commandKey(conversation, "send", operation);
+        return command(key(conversation.conversationId()), keyColumn, id, lock);
+    }
+
+    private Mono<CommandRecord> command(String conversation, String keyColumn, String id, boolean lock) {
         return database.sql(COMMAND_SELECT + " AND " + keyColumn + " = :id" + (lock ? " FOR UPDATE" : ""))
-                .bind("conversation", key(conversation.conversationId())).bind("id", id).map((row, metadata) -> command(row)).one();
+                .bind("conversation", conversation).bind("id", id).map((row, metadata) -> command(row)).one();
     }
 
     @Override
@@ -357,6 +362,65 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         var payload = codec.decode(row.get("payload", String.class), Registered.class);
         return CommandRecord.from(payload, row.get("operation_key", String.class), State.valueOf(row.get("state", String.class)),
                 row.get("accepted_ms", Long.class), row.get("reason", String.class));
+    }
+
+    @Override
+    public Mono<CommandRecord> close(Conversation conversation, String operation, String reason, boolean onlyExpired,
+                                     Supplier<Mono<Void>> requireCurrent) {
+        String id = commandKey(conversation, "send", operation);
+        String conversationKey = key(conversation.conversationId());
+        return transactions.required(() -> Mono.defer(requireCurrent)
+                .then(gate(conversation.owner(), conversation.conversationId(), true))
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONVERSATION_NOT_FOUND)))
+                .then(Mono.defer(() -> closeCommand(conversationKey, id, reason, onlyExpired))));
+    }
+
+    private Mono<CommandRecord> closeCommand(String conversation, String id, String reason, boolean onlyExpired) {
+        return command(conversation, "command_key", id, true).flatMap(current -> {
+            if (current.status().state() != State.PENDING) return Mono.just(current);
+            var canClose = onlyExpired ? execution.databaseTime().map(now -> !now.isBefore(current.command().deadline())) : Mono.just(true);
+            return canClose.flatMap(expired -> {
+                if (!expired) return Mono.just(current);
+                var closed = current.command().withoutInput();
+                return writeOne(database.sql("""
+                        UPDATE arte_ai_chat_command SET state = 'NOT_ACCEPTED', reason = :reason, active_key = NULL, payload = :payload
+                        WHERE command_key = :id AND conversation_key = :conversation AND state = 'PENDING'
+                        """).bind("id", id).bind("conversation", conversation).bind("reason", reason).bind("payload", codec.encode(closed)))
+                        .thenReturn(CommandRecord.from(closed, current.status().operationKey(), State.NOT_ACCEPTED, null, reason));
+            });
+        });
+    }
+
+    @Override
+    public Mono<Integer> expire(int batch) {
+        return execution.databaseTime().flatMap(now -> database.sql("""
+                        SELECT conversation_key, command_key FROM arte_ai_chat_command
+                        WHERE state = 'PENDING' AND expires_ms <= :now ORDER BY expires_ms, command_key LIMIT :batch
+                        """).bind("now", now.toEpochMilli()).bind("batch", batch).map((row, metadata) ->
+                        new ExpiringCommand(row.get("conversation_key", String.class), row.get("command_key", String.class)))
+                .all().collectList().flatMap(overdue -> Flux.fromIterable(overdue).concatMap(item -> transactions.required(() -> database.sql("""
+                                        SELECT id_key FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE
+                                        """).bind("id", item.conversation()).mapValue(String.class).one()
+                                .then(Mono.defer(() -> closeCommand(item.conversation(), item.command(), AI_DEADLINE_EXCEEDED.name(), true)))))
+                        .then(Mono.defer(() -> expireTickets(now, batch))).thenReturn(overdue.size())));
+    }
+
+    private Mono<Void> expireTickets(Instant now, int batch) {
+        return database.sql("""
+                        SELECT ticket_key FROM arte_ai_chat_confirmation WHERE expires_ms <= :now ORDER BY expires_ms, ticket_key LIMIT :batch
+                        """).bind("now", now.toEpochMilli()).bind("batch", batch).mapValue(String.class).all().collectList()
+                .filter(ids -> !ids.isEmpty()).flatMap(ids -> database.sql("""
+                        DELETE FROM arte_ai_chat_confirmation WHERE ticket_key IN (:ids) AND expires_ms <= :now
+                        """).bind("ids", ids).bind("now", now.toEpochMilli()).then()).then();
+    }
+
+    /**
+     * 扫描发现的候选命令与需要先锁定的会话行。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 04:58 ✾
+     */
+    private record ExpiringCommand(String conversation, String command) {
     }
 
     private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {
