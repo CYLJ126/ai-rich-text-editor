@@ -366,19 +366,24 @@ public final class ArticleFileExchangeService {
             Export job = own(actor, scope, id, false).view();
             requireRead(actor, job.target());
             byte[] payload = exports.bytes(id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            String media = switch (job.format()) {
-                case ZIP -> "application/zip";
-                case JSON -> "application/json";
-                case TEXT, MARKDOWN -> "text/plain;charset=UTF-8";
-            };
-            String extension = switch (job.format()) {
-                case ZIP -> "zip";
-                case JSON -> "json";
-                case TEXT -> "txt";
-                case MARKDOWN -> "md";
-            };
-            return new Binary("article-r" + job.revisionNo() + "." + extension, media, payload);
+            return exportFile(job, payload);
         });
+    }
+
+    /** 按任务固定的导出格式生成文件名、媒体类型及字节响应数据。 */
+    public static Binary exportFile(Export job, byte[] payload) {
+        String media = switch (job.format()) {
+            case ZIP -> "application/zip";
+            case JSON -> "application/json";
+            case TEXT, MARKDOWN -> "text/plain;charset=UTF-8";
+        };
+        String extension = switch (job.format()) {
+            case ZIP -> "zip";
+            case JSON -> "json";
+            case TEXT -> "txt";
+            case MARKDOWN -> "md";
+        };
+        return new Binary("article-r" + job.revisionNo() + "." + extension, media, payload);
     }
 
     @Scheduled(fixedDelay = 3000)

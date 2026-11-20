@@ -418,14 +418,16 @@ public class ArticleCollaborationController {
 
     /** 查询导出任务的生成状态。 */
     @PostMapping("/exports/status")
-    public ResultContext<?> exportStatus(@RequestBody ScopedId body) {
-        return ResultContext.success(files.status(actors.currentActor(), body.scope(), body.id()));
+    public Mono<ResultContext<?>> exportStatus(Authentication authentication, @RequestBody ScopedId body) {
+        return queries.exportStatus(authentication, body.scope(), body.id()).map(ResultContext::success);
     }
 
     /** 下载已生成的文章导出文件。 */
     @GetMapping("/exports/download")
-    public ResponseEntity<byte[]> download(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id) {
-        return ArticleBinaryResponse.file(files.download(actors.currentActor(), new Scope(tenantId, workspaceId), id), null, true);
+    public Mono<ResponseEntity<byte[]>> download(Authentication authentication, @RequestParam String tenantId,
+                                                 @RequestParam String workspaceId, @RequestParam String id) {
+        return queries.exportDownload(authentication, new Scope(tenantId, workspaceId), id)
+                .map(file -> ArticleBinaryResponse.file(file, null, true));
     }
 
     /** 预览发布或链接分享的实际内容。 */

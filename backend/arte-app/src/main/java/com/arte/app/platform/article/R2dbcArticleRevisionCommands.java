@@ -1316,6 +1316,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireReadInSnapshot(principal, target, snapshot);
     }
 
+    Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT));
+    }
+
     Mono<List<Delivery>> deliveries(Principal principal, Container source, DeliveryKind kind) {
         var scope = source.scope();
         return access.displayWorkspaces(principal, Set.of(scope))

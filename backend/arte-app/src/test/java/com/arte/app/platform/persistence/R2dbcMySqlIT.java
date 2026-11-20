@@ -345,6 +345,7 @@ import reactor.core.scheduler.Scheduler;
 import javax.sql.DataSource;
 import java.net.URI;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -3296,6 +3297,85 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE external_user_id IN "
                                     + "(SELECT CAST(id AS CHAR) FROM arte_rbac_user WHERE user_name = :user)")
                             .bind("user", TARGET).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void reactiveArticleExportRechecksScopeOwnerReadPermissionAndReadyState() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var otherAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String other = transactions.required(() -> identity.requireCurrentActor(otherAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-export-tenant", RUN + "-export-workspace");
+        String job = RUN + "-export-job";
+        byte[] bytes = "固定修订".getBytes(StandardCharsets.UTF_8);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var exportRules = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).bind("rules", exportRules).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", exportRules).then()).block(FIXTURE_DEADLINE);
+            var create = new ArticleContracts.Create(new CommandMeta(RUN + "-export-create", RUN), scope, null, "固定修订",
+                    ResourceAclIntegrationTest.articleDocument("固定正文"));
+            String article = service.create(auth, create).block(DEADLINE).value().articleId();
+            scopeSql(scope, """
+                            INSERT INTO arte_article_export (id, tenant_id, workspace_id, article_id, revision_no, subject_id,
+                                format, state, created_at)
+                            VALUES (:id, :tenant, :workspace, :article, 1, :owner, 'MARKDOWN', 'PENDING', UTC_TIMESTAMP(6))
+                            """).bind("id", job).bind("article", article).bind("owner", subject).then().block(DEADLINE);
+            var pending = queries.exportStatus(auth, scope, job).block(DEADLINE);
+            assertEquals(article, pending.target().articleId());
+            assertEquals(1L, pending.revisionNo());
+            assertEquals("PENDING", pending.state());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.exportDownload(auth, scope, job).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.exportStatus(otherAuth, scope, job).block(DEADLINE)).code());
+            var different = new Scope(scope.tenantId(), RUN + "-another-space");
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.exportStatus(auth, different, job).block(DEADLINE)).code());
+            db.sql("UPDATE arte_article_export SET state = 'READY', payload = :payload WHERE id = :id")
+                    .bind("id", job).bind("payload", java.nio.ByteBuffer.wrap(bytes)).then().block(DEADLINE);
+            var ready = queries.exportDownload(auth, scope, job).block(DEADLINE);
+            assertEquals("article-r1.md", ready.name());
+            assertEquals("text/plain;charset=UTF-8", ready.mediaType());
+            assertArrayEquals(bytes, ready.bytes());
+            assertEquals("READY", queries.exportStatus(auth, scope, job).block(DEADLINE).state());
+            scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .bind("rules", json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+                            rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                            Set.of(), rules.egressTypes(), rules.shareTargetKinds()))).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class,
+                    () -> queries.exportDownload(auth, scope, job).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class,
+                    () -> queries.exportStatus(auth, scope, job).block(DEADLINE)).code());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                        (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_export", "arte_article_attachment_link",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                    .bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

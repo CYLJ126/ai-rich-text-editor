@@ -7,9 +7,11 @@ import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
+import com.arte.article.application.ArticleFileExchangeService;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
+import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.application.ArticleWhiteboardSource;
@@ -22,6 +24,8 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.Export;
+import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
@@ -1033,6 +1037,41 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                        Long revision, String draftId) {
         return authenticated(authentication, principal -> articles.readAttachment(principal, scope, id, articleId, revision, draftId));
+    }
+
+    @Override
+    public Mono<Export> exportStatus(Authentication authentication, Scope scope, String id) {
+        return displayRead(authentication, principal -> authorizedExport(principal, scope, id));
+    }
+
+    @Override
+    public Mono<Binary> exportDownload(Authentication authentication, Scope scope, String id) {
+        return displayRead(authentication, principal -> authorizedExport(principal, scope, id)
+                .filter(job -> "READY".equals(job.state())).flatMap(job -> database.sql("""
+                                SELECT payload FROM arte_article_export
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND subject_id = :subject
+                                  AND state = 'READY' AND payload IS NOT NULL
+                                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                        .bind("id", id).bind("subject", principal.subjectId()).mapValue(byte[].class).one()
+                        .map(payload -> ArticleFileExchangeService.exportFile(job, payload)))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    private Mono<Export> authorizedExport(Principal principal, Scope scope, String id) {
+        return database.sql("""
+                        SELECT article_id, revision_no, format, state FROM arte_article_export
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND subject_id = :subject
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", id)
+                .bind("subject", principal.subjectId()).map((row, metadata) -> new Export(id,
+                        new Target(scope, row.get("article_id", String.class)), row.get("revision_no", Long.class),
+                        ExportFormat.valueOf(row.get("format", String.class)), row.get("state", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(job -> articles.displayWorkspaces(principal, Set.of(scope))
+                        .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                        .flatMap(snapshot -> articles.requireExportInSnapshot(principal, job.target(), snapshot))
+                        .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                ? new ArticleFailure(ACCESS_DENIED) : failure).thenReturn(job));
     }
 
     @Override

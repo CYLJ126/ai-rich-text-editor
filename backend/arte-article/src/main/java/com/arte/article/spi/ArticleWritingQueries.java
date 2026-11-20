@@ -9,6 +9,7 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleOrganization.DetachedCatalogPage;
@@ -109,6 +110,8 @@ public interface ArticleWritingQueries {
     Mono<Personal> personal(Authentication authentication, Target target);
     Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                 Long revision, String draftId);
+    Mono<Export> exportStatus(Authentication authentication, Scope scope, String id);
+    Mono<Binary> exportDownload(Authentication authentication, Scope scope, String id);
     Mono<List<Delivery>> deliveries(Authentication authentication, Container source, DeliveryKind kind);
     Mono<PolicyView> deliveryPolicy(Authentication authentication, Scope scope);
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
