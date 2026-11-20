@@ -2,6 +2,7 @@ package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
+import com.arte.app.platform.tag.R2dbcResourceTagCommands;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.api.tag.ResourceTagService;
 import com.arte.core.pojo.ResultContext;
@@ -39,11 +40,14 @@ public class ResourceTagController {
     private final PlatformAuthenticatedExecutor executor;
     private final ResourceTagService tags;
     private final R2dbcResourceTagQueries queries;
+    private final R2dbcResourceTagCommands commands;
 
-    public ResourceTagController(PlatformAuthenticatedExecutor executor, ResourceTagService tags, R2dbcResourceTagQueries queries) {
+    public ResourceTagController(PlatformAuthenticatedExecutor executor, ResourceTagService tags, R2dbcResourceTagQueries queries,
+                                 R2dbcResourceTagCommands commands) {
         this.executor = executor;
         this.tags = tags;
         this.queries = queries;
+        this.commands = commands;
     }
 
     @PostMapping("/tree/list")
@@ -71,7 +75,7 @@ public class ResourceTagController {
     public Mono<ResultContext<CommandReceipt<Node>>> create(Authentication auth, @Valid @RequestBody Create request,
                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
         var meta = meta(key, http);
-        return call(auth, actor -> tags.create(actor, request.scope(), request.parentId(), request.name(), meta));
+        return commands.create(auth, request.scope(), request.parentId(), request.name(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/rename")
@@ -94,15 +98,15 @@ public class ResourceTagController {
     public Mono<ResultContext<CommandReceipt<Node>>> archive(Authentication auth, @Valid @RequestBody Archive request,
                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
         var meta = meta(key, http);
-        return call(auth, actor -> tags.archive(actor, request.scope(), request.tagId(), request.expectedVersion(), meta));
+        return commands.archive(auth, request.scope(), request.tagId(), request.expectedVersion(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/restore")
     public Mono<ResultContext<CommandReceipt<Node>>> restore(Authentication auth, @Valid @RequestBody Restore request,
                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
         var meta = meta(key, http);
-        return call(auth, actor -> tags.restore(actor, request.scope(), request.tagId(), request.targetParentId(),
-                request.expectedVersion(), meta));
+        return commands.restore(auth, request.scope(), request.tagId(), request.targetParentId(), request.expectedVersion(), meta)
+                .map(ResultContext::success);
     }
 
     @PostMapping("/bindings/get")

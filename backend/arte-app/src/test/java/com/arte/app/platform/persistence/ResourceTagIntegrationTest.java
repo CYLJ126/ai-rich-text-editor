@@ -3,6 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.tag.PlatformTagConfiguration;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
+import com.arte.app.platform.tag.R2dbcResourceTagCommands;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
@@ -63,6 +64,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -326,6 +328,7 @@ class ResourceTagIntegrationTest {
             webContext.setParent(context);
             webContext.registerBean(PlatformAuthenticatedExecutor.class, () -> executor);
             webContext.registerBean(R2dbcResourceTagQueries.class, () -> queryFixture(executor, tags));
+            webContext.registerBean(R2dbcResourceTagCommands.class, () -> commandFixture(executor, tags));
             webContext.register(ResourceTagController.class);
             webContext.refresh();
             var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
@@ -374,6 +377,17 @@ class ResourceTagIntegrationTest {
         when(queries.listArchived(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
                 tags.listArchived(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
         return queries;
+    }
+
+    static R2dbcResourceTagCommands commandFixture(PlatformAuthenticatedExecutor executor, ResourceTagService tags) {
+        var commands = mock(R2dbcResourceTagCommands.class);
+        when(commands.create(any(), any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.create(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(commands.archive(any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.archive(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(commands.restore(any(), any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.restore(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5))));
+        return commands;
     }
 
     private MvcResult http(MockMvc mvc, String action, String body, String key, String user, int status) throws Exception {

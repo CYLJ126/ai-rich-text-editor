@@ -9,6 +9,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.tag.ResourceTags.Node;
@@ -32,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
@@ -106,15 +108,19 @@ public final class R2dbcResourceTagQueries {
 
     public Mono<Node> get(Authentication auth, Scope scope, String tagId) {
         ResourceTags.tagId(tagId, "tagId");
-        return read(auth, scope, false, () -> find(scope, tagId).flatMap(row -> withPath(scope, row, new HashMap<>())));
+        return read(auth, scope, false, () -> getInCurrentTransaction(scope, tagId));
     }
 
     private <T> Mono<T> read(Authentication auth, Scope scope, boolean manage, Supplier<Mono<T>> query) {
+        return authorized(auth, scope, manage, ignored -> query.get());
+    }
+
+    <T> Mono<T> authorized(Authentication auth, Scope scope, boolean manage, Function<Principal, Mono<T>> work) {
         var identity = identities.requireCurrentActor(auth);
         return transactions.required(() -> identity.flatMap(actor -> access.currentSnapshot(actor.actor().principal(), scope).flatMap(snapshot -> {
             var reason = DefaultRolePermissions.workspace(manage ? WORKSPACE_TAG_MANAGE : WORKSPACE_READ, snapshot);
             return switch (reason) {
-                case ALLOWED -> query.get();
+                case ALLOWED -> work.apply(actor.actor().principal());
                 case LIFECYCLE_DENIED -> Mono.error(failure(SPACE_READ_ONLY));
                 default -> Mono.error(failure(ACCESS_DENIED));
             };
@@ -133,9 +139,13 @@ public final class R2dbcResourceTagQueries {
         }));
     }
 
-    private Mono<Node> find(Scope scope, String id) {
+    Mono<Node> find(Scope scope, String id) {
         return scope(scope, SELECT + SCOPE + " AND t.id = :id FOR SHARE").bind("id", id).map((row, metadata) -> node(row))
                 .one().switchIfEmpty(Mono.error(() -> failure(NOT_FOUND)));
+    }
+
+    Mono<Node> getInCurrentTransaction(Scope scope, String id) {
+        return find(scope, id).flatMap(row -> withPath(scope, row, new HashMap<>()));
     }
 
     private Mono<Node> withPath(Scope scope, Node row, Map<String, Node> ancestors) {

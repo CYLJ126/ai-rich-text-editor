@@ -5495,6 +5495,8 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, rules);
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
+        var tagWrites = new com.arte.app.platform.tag.R2dbcResourceTagCommands(db, tags, new R2dbcCommandReceiptStore(db, transactions, json),
+                context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), Clock.systemUTC());
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-tag-tenant", RUN + "-tag-space");
@@ -5527,11 +5529,48 @@ class R2dbcMySqlIT {
             assertEquals(archive, tags.listArchived(auth, scope, "ＰＡＳＴ", page).block(DEADLINE).records().getFirst().id());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> tags.list(auth, scope, archive, page)
                     .block(DEADLINE)).getCode());
+            var createMeta = new CommandMeta(RUN + "-tag-create", RUN);
+            assertEquals(PlatformErrorCodeEnum.TAG_NAME_CONFLICT, assertThrows(PlatformException.class, () ->
+                    tagWrites.create(auth, scope, root, "ＢＵＤＧＥＴ＿％", createMeta).block(DEADLINE)).getCode());
+            var created = Mono.zip(tagWrites.create(auth, scope, plain, "New", createMeta), tagWrites.create(auth, scope, plain, "New", createMeta))
+                    .block(FIXTURE_DEADLINE);
+            var tag = created.getT1().value();
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(created.getT1().delivery(), created.getT2().delivery()));
+            assertEquals(created.getT1().operationId(), created.getT2().operationId());
+            assertEquals(List.of(new com.arte.core.pojo.tag.ResourceTags.BranchChange(plain, 1, 0, true)), tag.branchChanges());
+            assertEquals(0L, tag.rank());
+            var archiveMeta = new CommandMeta(RUN + "-tag-archive-new", RUN);
+            assertEquals(PlatformErrorCodeEnum.TAG_HAS_ACTIVE_CHILDREN, assertThrows(PlatformException.class, () ->
+                    tagWrites.archive(auth, scope, plain, 0, archiveMeta).block(DEADLINE)).getCode());
+            assertEquals("tag archive rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    tagWrites.archive(auth, scope, tag.id(), 0, archiveMeta).then(Mono.error(new IllegalStateException("tag archive rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(tags.get(auth, scope, plain).block(DEADLINE).hasChildren());
+            var archived = tagWrites.archive(auth, scope, tag.id(), 0, archiveMeta).block(DEADLINE);
+            assertEquals(1L, archived.resultVersion());
+            assertNotNull(archived.value().archivedAt());
+            assertFalse(archived.value().branchChanges().getFirst().hasChildren());
+            var restoreMeta = new CommandMeta(RUN + "-tag-restore-new", RUN);
+            assertEquals(PlatformErrorCodeEnum.TAG_INVALID_PARENT, assertThrows(PlatformException.class, () ->
+                    tagWrites.restore(auth, scope, tag.id(), tag.id(), 1, restoreMeta).block(DEADLINE)).getCode());
+            var restored = tagWrites.restore(auth, scope, tag.id(), root, 1, restoreMeta).block(DEADLINE);
+            assertEquals(2L, restored.resultVersion());
+            assertEquals(root, restored.value().parentId());
+            assertNull(restored.value().archivedAt());
+            assertEquals(3L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(3L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(3L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('tag:tree:create', 'tag:tree:archive', 'tag:tree:restore')
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = :member WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .bind("member", WorkspaceRoleEnum.MEMBER.getValue()).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> tags.listArchived(auth, scope, null, page)
                     .block(DEADLINE)).getCode());
-            assertEquals(4L, tags.search(auth, scope, null, true, page).block(DEADLINE).total());
+            assertEquals(5L, tags.search(auth, scope, null, true, page).block(DEADLINE).total());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    tagWrites.restore(auth, scope, tag.id(), root, 1, restoreMeta).block(DEADLINE)).getCode());
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> tags.get(auth, scope, child).block(DEADLINE)).getCode());
