@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.pojo.model.ModelAclScope;
+import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelResource;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Associate;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Create;
@@ -29,6 +30,8 @@ import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.workspace.MembershipStateEnum;
+import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.AccessDecision;
@@ -55,6 +58,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -72,6 +76,7 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -92,6 +97,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_VALIDATE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
@@ -155,6 +161,59 @@ public final class R2dbcModelAclOperations {
 
     public Mono<ManagedModel> managedModel(Authentication authentication, Scope scope, ResourceRef ref) {
         return transactions.required(() -> readManagementModel(authentication, scope, ref, true));
+    }
+
+    public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked -> {
+            if (locked.model().ownership().workspaceId() != null) return Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
+            String subject = locked.snapshot().tenant().principal().subjectId();
+            return requireModelAction(locked, MODEL_READ).then(Mono.defer(() -> sharingPolicy(ref, true)))
+                    .flatMap(policy -> credentialView(scope, ref, subject).flatMap(credential -> requireModelAction(locked, RESOURCE_ACCESS_MANAGE)
+                            .thenReturn(true).onErrorResume(PlatformException.class, failure -> Set.of(PlatformErrorCodeEnum.ACCESS_DENIED,
+                                    PlatformErrorCodeEnum.POLICY_DENIED, PlatformErrorCodeEnum.NOT_FOUND).contains(failure.getCode())
+                                    ? Mono.just(false) : Mono.error(failure))
+                            .map(manage -> new ManagedSharing(policy, credential, manage))));
+        }));
+    }
+
+    private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject) {
+        return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
+                .bind("key", resourceKey(ref)).map((row, metadata) -> {
+                    var credential = json.read(row.get("payload", String.class), ModelDrafts.Credential.class);
+                    if (!ref.equals(credential.resource()) || !scope.equals(credential.scope()) || credential.version() != row.get("version", Long.class)) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    }
+                    return new ModelDrafts.CredentialView(ref.resourceId(), credential.revoked() ? "REVOKED" : "CONFIGURED", credential.version(),
+                            credential.responsibleSubjectId().equals(subject), credential.kind().name());
+                }).one().defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, "TENANT"));
+    }
+
+    public Mono<PageResult<TenantMembership>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return workspaces.lockGovernanceScopes(principal, List.of(scope))
+                    .then(workspaces.currentTenantSnapshot(principal, scope.tenantId())).flatMap(snapshot -> {
+                        var decision = DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot);
+                        if (decision != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(decision));
+                        return sharingMemberPage(scope.tenantId(), page);
+                    });
+        }));
+    }
+
+    private Mono<PageResult<TenantMembership>> sharingMemberPage(String tenant, PageQuery page) {
+        return database.sql("SELECT COUNT(*) FROM arte_platform_tenant_member WHERE tenant_id = :tenant")
+                .bind("tenant", tenant).mapValue(Long.class).one().flatMap(total -> database.sql("""
+                        SELECT id, subject_id, role, state, generation, version FROM arte_platform_tenant_member
+                        WHERE tenant_id = :tenant ORDER BY id LIMIT :size OFFSET :offset
+                        """).bind("tenant", tenant).bind("size", page.size()).bind("offset", Math.multiplyExact(page.current() - 1, page.size()))
+                .map((row, metadata) -> {
+                    var role = Arrays.stream(TenantRoleEnum.values()).filter(value -> value.getValue().equals(row.get("role", Integer.class)))
+                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    var state = Arrays.stream(MembershipStateEnum.values()).filter(value -> value.getValue().equals(row.get("state", Integer.class)))
+                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    return new TenantMembership(row.get("id", String.class), tenant, row.get("subject_id", String.class), role, state,
+                            row.get("generation", Long.class), row.get("version", Long.class));
+                }).all().collectList().map(records -> new PageResult<>(page.current(), page.size(), total, records)));
     }
 
     public Mono<PageResult<ModelResourceVersion>> managedVersions(Authentication authentication, Scope scope, ResourceRef ref, PageQuery page) {
@@ -498,6 +557,15 @@ public final class R2dbcModelAclOperations {
      * @since 2026/11/20 21:30 ✾
      */
     public record ManagedModel(ModelResource resource, List<String> actions) {
+    }
+
+    /**
+     * 租户共享策略、脱敏凭据状态和当前范围管理资格。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 21:57 ✾
+     */
+    public record ManagedSharing(ModelSharingPolicy policy, ModelDrafts.CredentialView credential, boolean mayManageScopes) {
     }
 
     /**

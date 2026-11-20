@@ -5480,9 +5480,30 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "tenant_id", scope.tenantId()));
             var tenantReceipt = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
             assertEquals("TENANT", tenantReceipt.value().ownershipType());
-            String modelKey = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), type, tenantReceipt.value().resourceId()));
+            var tenantRef = new ResourceRef(scope.tenantId(), type, tenantReceipt.value().resourceId());
+            String modelKey = PlatformJson.resourceKey(tenantRef);
             assertEquals(8L, countOrganizationRows("arte_platform_resource_grant", "resource_key", modelKey));
             assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
+            var sharingHttp = new com.arte.app.web.controller.platform.ModelSharingController(null, null, queries);
+            var target = new com.arte.app.web.controller.platform.ModelSharingController.Get(scope, tenantRef.resourceId());
+            var sharing = sharingHttp.get(auth, target, locale).block(DEADLINE).getData();
+            assertEquals(List.of(scope.workspaceId()), sharing.policy().workspaceIds());
+            assertTrue(sharing.mayManageScopes());
+            assertEquals("MISSING", sharing.credential().state());
+            var personalTarget = new com.arte.app.web.controller.platform.ModelSharingController.Get(scope, personalReceipt.value().resourceId());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    sharingHttp.get(auth, personalTarget, locale).block(DEADLINE)).getCode());
+            var list = new com.arte.app.web.controller.platform.ModelSharingController.Members(scope, 1L);
+            var candidates = sharingHttp.members(auth, list, locale).block(DEADLINE).getData();
+            assertEquals(1L, candidates.total());
+            assertEquals(subject, candidates.records().getFirst().subjectId());
+            assertEquals("OWNER", candidates.records().getFirst().role());
+            var credential = new ModelDrafts.Credential(tenantRef, scope, new DefinitionRef("secret", RUN + "-opaque-reference", "v1"),
+                    subject, "fixture-cipher-key", "fixture-ciphertext", false, 1, clock.instant(), ModelDrafts.CredentialKind.TENANT);
+            db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
+                    .bind("key", modelKey).bind("payload", json.write(credential)).then().block(DEADLINE);
+            var displayed = sharingHttp.get(auth, target, locale).block(DEADLINE).getData().credential();
+            assertEquals(new ModelDrafts.CredentialView(tenantRef.resourceId(), "CONFIGURED", 1, true, "TENANT"), displayed);
             var replayed = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
             assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
             assertEquals(tenantReceipt.operationId(), replayed.operationId());
@@ -5491,8 +5512,11 @@ class R2dbcMySqlIT {
             var tenantId = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", tenantId).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_ai_model_use_scope",
-                                    "arte_ai_model_sharing", "arte_ai_model_resource"))
+                                    "arte_ai_model_sharing"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenantId).then(), 1))
+                    .then(db.sql("DELETE FROM arte_ai_model_credential WHERE resource_key IN (SELECT resource_key FROM arte_ai_model_resource WHERE tenant_id = :tenant)")
+                            .bind("tenant", tenantId).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE tenant_id = :tenant").bind("tenant", tenantId).then())
                     .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation' AND target = 'tenantModel:create'")
                             .bind("account", ACTOR).then())
                     .then(purgeWorkspaceTenant(tenantId, subject)).block(FIXTURE_DEADLINE);

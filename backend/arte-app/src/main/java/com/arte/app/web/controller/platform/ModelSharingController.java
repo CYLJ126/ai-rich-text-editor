@@ -3,6 +3,7 @@ package com.arte.app.web.controller.platform;
 import com.arte.ainew.application.model.DefaultModelSharingService;
 import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.PlatformHttpContext;
@@ -17,6 +18,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -41,10 +43,17 @@ public class ModelSharingController {
 
     private final PlatformAuthenticatedExecutor executor;
     private final DefaultModelSharingService sharing;
+    private final R2dbcModelAclOperations queries;
 
     public ModelSharingController(PlatformAuthenticatedExecutor executor, DefaultModelSharingService sharing) {
+        this(executor, sharing, null);
+    }
+
+    @Autowired
+    public ModelSharingController(PlatformAuthenticatedExecutor executor, DefaultModelSharingService sharing, R2dbcModelAclOperations queries) {
         this.executor = executor;
         this.sharing = sharing;
+        this.queries = queries;
     }
 
     public record Get(@NotNull Scope scope, @NotBlank String resourceId) implements StrictPlatformRequest {
@@ -97,16 +106,20 @@ public class ModelSharingController {
 
     @PostMapping("/listTenantModelMembers")
     public Mono<ResultContext<PageResult<Member>>> members(Authentication auth, @Valid @RequestBody Members request, Locale locale) {
-        return executor.call(auth, actor -> PlatformHttpViews.page(sharing.members(actor, request.scope(), new PageQuery(request.current(), 100)),
-                value -> new Member(value.subjectId(), value.role().name(), value.state().name()))).map(v -> ok(v, locale));
+        var page = new PageQuery(request.current(), 100);
+        var result = queries == null ? executor.call(auth, actor -> sharing.members(actor, request.scope(), page))
+                : queries.sharingMembers(auth, request.scope(), page);
+        return result.map(values -> ok(PlatformHttpViews.page(values,
+                value -> new Member(value.subjectId(), value.role().name(), value.state().name())), locale));
     }
 
     @PostMapping("/getModelSharing")
     public Mono<ResultContext<View>> get(Authentication auth, @Valid @RequestBody Get request, Locale locale) {
-        return executor.call(auth, actor -> {
-            com.arte.core.pojo.access.ResourceRef ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
-            return new View(Policy.from(sharing.get(actor, request.scope(), ref)), sharing.credential(actor, request.scope(), ref), sharing.mayManageScopes(actor, request.scope(), ref));
-        }).map(v -> ok(v, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var result = queries == null ? executor.call(auth, actor -> new View(Policy.from(sharing.get(actor, request.scope(), ref)),
+                sharing.credential(actor, request.scope(), ref), sharing.mayManageScopes(actor, request.scope(), ref)))
+                : queries.managedSharing(auth, request.scope(), ref).map(value -> new View(Policy.from(value.policy()), value.credential(), value.mayManageScopes()));
+        return result.map(value -> ok(value, locale));
     }
 
     @PostMapping("/updateModelUseScopes")
