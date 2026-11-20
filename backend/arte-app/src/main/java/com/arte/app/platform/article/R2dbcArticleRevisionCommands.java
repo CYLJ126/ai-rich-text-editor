@@ -340,9 +340,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Folder> redactFolderParent(Principal principal, Folder folder, WorkspaceSnapshot snapshot) {
         if (folder.parentId() == null) return Mono.just(folder);
-        return access.requireFolderRead(principal, new Target(folder.scope(), folder.parentId()), snapshot).thenReturn(folder)
-                .onErrorResume(PlatformException.class, ignored -> Mono.just(new Folder(folder.scope(), folder.id(), null,
-                        folder.name(), folder.rank(), folder.version())));
+        return folderReadable(principal, new Target(folder.scope(), folder.parentId()), snapshot)
+                .map(readable -> readable ? folder : new Folder(folder.scope(), folder.id(), null, folder.name(), folder.rank(), folder.version()));
+    }
+
+    Mono<Boolean> folderReadable(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireFolderRead(principal, target, snapshot).thenReturn(true)
+                .onErrorResume(PlatformException.class, ignored -> Mono.just(false));
+    }
+
+    Mono<WorkspaceSnapshot> articleReadSnapshot(Principal principal, Target target) {
+        return access.readSnapshot(principal, target).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {

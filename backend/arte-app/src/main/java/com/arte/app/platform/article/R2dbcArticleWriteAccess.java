@@ -241,7 +241,11 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Void> requireRead(Principal principal, Target target) {
-        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot));
+        return readSnapshot(principal, target).then();
+    }
+
+    Mono<WorkspaceSnapshot> readSnapshot(Principal principal, Target target) {
+        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot).thenReturn(snapshot));
     }
 
     Mono<Set<Action>> readableActions(Principal principal, Target target, List<Action> actions) {

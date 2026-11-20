@@ -23,6 +23,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
+import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -141,6 +142,20 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<Folder> folder(Authentication authentication, Scope scope, String folderId) {
         var target = new Target(scope, folderId);
         return authenticated(authentication, principal -> articles.folder(principal, target));
+    }
+
+    @Override
+    public Mono<Position> position(Authentication authentication, Target target) {
+        return authenticated(authentication, principal -> articles.articleReadSnapshot(principal, target).flatMap(snapshot -> scoped(target, """
+                        SELECT folder_id, sort_rank, version FROM arte_article_location
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article FOR SHARE
+                        """).map((row, metadata) -> new Position(target.articleId(), row.get("folder_id", String.class),
+                        row.get("sort_rank", Long.class), row.get("version", Long.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(position -> {
+                    if (position.folderId() == null) return Mono.just(position);
+                    return articles.folderReadable(principal, new Target(target.scope(), position.folderId()), snapshot)
+                            .map(readable -> readable ? position : new Position(target.articleId(), null, 0, position.version()));
+                })));
     }
 
     @Override

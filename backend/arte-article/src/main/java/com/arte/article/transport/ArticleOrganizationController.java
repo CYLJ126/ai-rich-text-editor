@@ -184,8 +184,8 @@ public class ArticleOrganizationController {
 
     /** 读取文章的当前目录位置。 */
     @PostMapping("/articles/position")
-    public ResultContext<?> position(@RequestBody Target target) {
-        return ResultContext.success(organization.position(actors.currentActor(), target));
+    public Mono<ResultContext<?>> position(Authentication authentication, @RequestBody Target target) {
+        return queries.position(authentication, target).map(ResultContext::success);
     }
 
     /** 移动文章或变更目录排序。 */

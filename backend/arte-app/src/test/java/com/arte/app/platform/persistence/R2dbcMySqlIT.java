@@ -896,6 +896,11 @@ class R2dbcMySqlIT {
             var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
                     json, false);
             var target = new ArticleWriting.Target(scope, article);
+            scopeSql(scope, """
+                    UPDATE arte_article_location SET sort_rank = 9, version = 3
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                    """).bind("article", article).then().block(DEADLINE);
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, folder, 9, 3), queries.position(auth, target).block(DEADLINE));
             var anchor = new com.arte.article.contract.ArticleCollaboration.Anchor(1, "p1", 0, 1, ContentDigests.sha256("新"));
             String thread = RUN + "-display-thread";
             String deleted = RUN + "-deleted-thread";
@@ -999,8 +1004,11 @@ class R2dbcMySqlIT {
             assertEquals(2L, members.members().total());
             assertEquals(article, members.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", folderKey).then().block(DEADLINE);
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 3), queries.position(auth, target).block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
-            assertTrue(queries.folders(auth, scope, folder, new PageQuery(1, 10), false).block(DEADLINE).articles().isEmpty());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.position(auth, target).block(DEADLINE)).code());
             var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
             assertEquals(4L, remaining.membershipVersion());
             assertEquals(1L, remaining.members().total());
