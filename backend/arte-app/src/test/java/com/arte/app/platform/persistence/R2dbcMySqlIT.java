@@ -1969,7 +1969,8 @@ class R2dbcMySqlIT {
                             """).bind("key", folderKey).bind("type", folderType.value()).bind("folder", folder).bind("payload", json.write(folderAcl)).then())
                     .thenMany(Flux.just(com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ,
                                     com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT,
-                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_SHARE).concatMap(action -> {
+                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_SHARE,
+                                    com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE).concatMap(action -> {
                                 var grant = new ResourceGrant(UUID.randomUUID().toString(), ref, recipient, action, GrantStateEnum.ACTIVE, null,
                                         GrantSourceEnum.CREATION, RUN, subject, Instant.now(), 0);
                                 return db.sql("""
@@ -1987,6 +1988,18 @@ class R2dbcMySqlIT {
             var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
                     json, false);
             var folderContainer = new com.arte.article.contract.ArticleOrganization.Container(scope, ref);
+            var resourceBeans = new StaticListableBeanFactory();
+            resourceBeans.addBean("articleQueries", queries);
+            var resourceController = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null,
+                    resourceBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class));
+            var httpTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, folderType.value(), folder);
+            var getAccess = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(httpTarget);
+            var listGrants = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(httpTarget, 1L, 2L);
+            var locale = java.util.Locale.CHINA;
+            assertEquals(ref, resourceController.getResourceAccess(auth, getAccess, locale).block(DEADLINE).getData().resource());
+            var folderGrants = resourceController.listResourceGrants(auth, listGrants, locale).block(DEADLINE).getData();
+            assertEquals(2, folderGrants.records().size());
+            assertTrue(folderGrants.total() > folderGrants.records().size());
             var join = queries.joinPreview(auth, folderContainer).block(DEADLINE);
             assertEquals(confirmation, join.confirmation());
             assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.Recipient(
@@ -2032,6 +2045,8 @@ class R2dbcMySqlIT {
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
             assertEquals(List.of(shareStatus.rule()), queries.sharingRules(auth, folderContainer).block(DEADLINE));
             assertEquals(ref, queries.shareAccess(auth, folderContainer).block(DEADLINE).resource());
+            assertThrows(PlatformException.class, () -> resourceController.getResourceAccess(auth, getAccess, locale).block(DEADLINE));
+            assertEquals(folderGrants, resourceController.listResourceGrants(auth, listGrants, locale).block(DEADLINE).getData());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.joinPreview(auth, folderContainer).block(DEADLINE)).code());
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);

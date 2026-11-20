@@ -65,6 +65,8 @@ public interface ArticleWritingQueries {
 
     Mono<AccessView> shareAccess(Authentication authentication, Container container);
 
+    Mono<AccessView> managedResourceAccess(Authentication authentication, Container container);
+
     Mono<PageResult<GrantView>> shareGrants(Authentication authentication, Container container, PageQuery page, boolean issued);
 
     Mono<GrantResult> ownShareGrants(Authentication authentication, Container container);

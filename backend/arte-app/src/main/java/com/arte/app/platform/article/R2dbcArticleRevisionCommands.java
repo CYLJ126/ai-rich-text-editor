@@ -738,6 +738,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(access.currentResourceAccess(container.scope(), container.resource())).map(DefaultResourceAccessService::view);
     }
 
+    Mono<AccessView> managedResourceAccess(Principal principal, Container container) {
+        var scope = container.scope();
+        var ref = container.resource();
+        return access.currentWorkspace(principal, scope)
+                .flatMap(snapshot -> access.requireResourceAction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE)
+                        .then(access.currentResourceAccess(scope, ref)))
+                .map(DefaultResourceAccessService::view);
+    }
+
     Mono<PageResult<GrantView>> shareGrants(Principal principal, Container container, PageQuery page, boolean issued) {
         var ref = container.resource();
         return access.requireGrantView(principal, container.scope(), ref, issued)

@@ -5,7 +5,9 @@ import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
 import com.arte.app.web.platform.ResourceAccessPayload;
 import com.arte.app.web.platform.ResourceAccessPayload.*;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.enums.ResultCodeEnum;
@@ -58,20 +60,22 @@ public class ResourceAccessController {
     private final ResourceAccessService resources;
     private final AuthorizationService authorization;
     private final ObjectProvider<ArticleRevisionCommands> articles;
+    private final ObjectProvider<ArticleWritingQueries> articleQueries;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
-        this(executor, resources, authorization, null);
+        this(executor, resources, authorization, null, null);
     }
 
     @Autowired
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                    ObjectProvider<ArticleRevisionCommands> articles) {
+                                    ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
         this.articles = articles;
+        this.articleQueries = articleQueries;
     }
 
     /**
@@ -79,7 +83,12 @@ public class ResourceAccessController {
      */
     @PostMapping("/getResourceAccess")
     public Mono<ResultContext<Access>> getResourceAccess(Authentication auth, @Valid @RequestBody GetRequest request, Locale locale) {
-        return executor.call(auth, actor -> Access.from(resources.getAccess(actor, request.target().scope(), request.target().ref())))
+        var scope = request.target().scope();
+        var ref = request.target().ref();
+        var queries = articleQueries(ref);
+        var result = queries == null ? executor.call(auth, actor -> resources.getAccess(actor, scope, ref))
+                : queries.managedResourceAccess(auth, new Container(scope, ref));
+        return result.map(Access::from)
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -88,8 +97,13 @@ public class ResourceAccessController {
      */
     @PostMapping("/listResourceGrants")
     public Mono<ResultContext<PageResult<Grant>>> listResourceGrants(Authentication auth, @Valid @RequestBody ListRequest request, Locale locale) {
-        return executor.call(auth, actor -> PlatformHttpViews.page(resources.listGrants(actor, request.target().scope(), request.target().ref(),
-                        new PageQuery(request.current(), request.size())), Grant::from))
+        var scope = request.target().scope();
+        var ref = request.target().ref();
+        var page = new PageQuery(request.current(), request.size());
+        var queries = articleQueries(ref);
+        var result = queries == null ? executor.call(auth, actor -> resources.listGrants(actor, scope, ref, page))
+                : queries.shareGrants(auth, new Container(scope, ref), page, false);
+        return result.map(value -> PlatformHttpViews.page(value, Grant::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -169,6 +183,14 @@ public class ResourceAccessController {
     }
 
     private ArticleRevisionCommands articleCommands(ResourceRef ref) {
-        return articles != null && Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(ref.type()) ? articles.getIfAvailable() : null;
+        return articles != null && articleResource(ref) ? articles.getIfAvailable() : null;
+    }
+
+    private ArticleWritingQueries articleQueries(ResourceRef ref) {
+        return articleQueries != null && articleResource(ref) ? articleQueries.getIfAvailable() : null;
+    }
+
+    private static boolean articleResource(ResourceRef ref) {
+        return Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(ref.type());
     }
 }

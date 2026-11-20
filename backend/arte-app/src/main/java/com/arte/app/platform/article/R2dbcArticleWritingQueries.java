@@ -340,6 +340,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     @Override
+    public Mono<AccessView> managedResourceAccess(Authentication authentication, Container container) {
+        return authenticated(authentication, principal -> articles.managedResourceAccess(principal, container));
+    }
+
+    @Override
     public Mono<PageResult<GrantView>> shareGrants(Authentication authentication, Container container, PageQuery page, boolean issued) {
         return authenticated(authentication, principal -> articles.shareGrants(principal, container, page, issued));
     }
