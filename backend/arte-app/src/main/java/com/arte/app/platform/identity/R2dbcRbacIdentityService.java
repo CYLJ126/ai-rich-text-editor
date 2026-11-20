@@ -114,6 +114,12 @@ public final class R2dbcRbacIdentityService {
         return Flux.fromIterable(subjects).concatMap(this::lockRelated, 1).collectMap(Principal::subjectId);
     }
 
+    /** 后台任务按稳定主体顺序锁定已绑定的账户。 */
+    public Mono<Map<String, Principal>> lockCurrentSubjects(Collection<String> subjects) {
+        return transactions.requireWritable()
+                .then(Mono.defer(() -> lockRelatedSubjects(subjects.stream().distinct().sorted().toList())));
+    }
+
     private <T> Mono<T> withSnapshot(Authentication authentication, Function<Authentication, Mono<T>> work) {
         final Authentication snapshot;
         try {

@@ -13,6 +13,7 @@ import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
+import com.arte.article.infrastructure.ArticleSharingStore.Job;
 import com.arte.article.infrastructure.ArticleSharingStore.Source;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
@@ -207,11 +208,14 @@ final class R2dbcArticleContainerSharing {
     }
 
     Mono<ShareRule> rule(Scope scope, String id, boolean lock) {
+        return findRule(scope, id, lock).switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)));
+    }
+
+    Mono<ShareRule> findRule(Scope scope, String id, boolean lock) {
         return scoped(scope, """
                         SELECT id, container_kind, container_id, recipient_kind, recipient_value, mode, expires_at, version
                         FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id
-                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).map((row, metadata) -> shareRule(scope, row)).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)));
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).map((row, metadata) -> shareRule(scope, row)).one();
     }
 
     Mono<RuleStatus> status(ShareRule observed, Function<String, Mono<Boolean>> articleReadable) {
@@ -314,6 +318,39 @@ final class R2dbcArticleContainerSharing {
                         VALUES (:id, :tenant, :space, :rule, :article, :generation, :version, :subject, :now, :now, 0, 'PENDING')
                         """).bind("id", ids.nextId()).bind("rule", rule.id()).bind("article", target.articleId()).bind("version", rule.version())
                 .bind("subject", subject).bind("generation", generation).bind("now", now).then());
+    }
+
+    Mono<List<Job>> readyJobs(Instant now) {
+        if (!enabled) return Mono.just(List.of());
+        return database.sql("""
+                        SELECT id, tenant_id, workspace_id, rule_id, article_id, relation_generation, rule_version, actor_id,
+                            accepted_at, attempts, state, reason
+                        FROM arte_article_share_job WHERE state = 'PENDING' AND next_attempt <= :now ORDER BY next_attempt, id LIMIT 20
+                        """).bind("now", now).map((row, metadata) -> job(row)).all().collectList();
+    }
+
+    Mono<Job> currentJob(Job candidate) {
+        return scoped(candidate.scope(), """
+                        SELECT id, tenant_id, workspace_id, rule_id, article_id, relation_generation, rule_version, actor_id,
+                            accepted_at, attempts, state, reason
+                        FROM arte_article_share_job WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id FOR UPDATE
+                        """).bind("id", candidate.id()).map((row, metadata) -> job(row)).one()
+                .filter(current -> "PENDING".equals(current.state()) && current.attempts() == candidate.attempts());
+    }
+
+    Mono<Void> finish(Job job, String state, String reason, Instant nextAttempt) {
+        var update = scoped(job.scope(), """
+                        UPDATE arte_article_share_job SET state = :state, reason = :reason, next_attempt = :next, attempts = attempts + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND state = 'PENDING' AND attempts = :attempts
+                        """).bind("id", job.id()).bind("state", state).bind("next", nextAttempt).bind("attempts", job.attempts());
+        return reason == null ? update.bindNull("reason", String.class).then() : update.bind("reason", reason).then();
+    }
+
+    private static Job job(Row row) {
+        return new Job(row.get("id", String.class), new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
+                row.get("rule_id", String.class), row.get("article_id", String.class), row.get("relation_generation", Long.class),
+                row.get("rule_version", Long.class), row.get("actor_id", String.class), row.get("accepted_at", Instant.class),
+                row.get("attempts", Integer.class), row.get("state", String.class), row.get("reason", String.class));
     }
 
     /**

@@ -24,7 +24,6 @@ import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import java.time.Instant;
 import java.util.*;
@@ -440,7 +439,6 @@ public final class ArticleSharingService {
         }
     }
 
-    @Scheduled(fixedDelay = 2500)
     public void processPending() {
         for (Job job : transactions.readOnly(() -> store.ready(commands.now()))) {
             try {

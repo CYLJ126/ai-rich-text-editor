@@ -3,6 +3,7 @@ package com.arte.app.platform.article;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleSharingService;
+import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
@@ -20,7 +21,6 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
@@ -434,19 +434,24 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Void> requireShareSelection(Principal principal, WorkspaceSnapshot snapshot, Target target, long articleVersion, long aclVersion) {
+        return currentShareSelection(principal, snapshot, target, 0)
+                .filter(selection -> selection.articleVersion() == articleVersion && selection.aclVersion() == aclVersion)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT))).then();
+    }
+
+    Mono<Selection> currentShareSelection(Principal principal, WorkspaceSnapshot snapshot, Target target, long generation) {
         var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         return head(target, ref).flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records ->
                 requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
-                        .then(Mono.defer(() -> head.descriptor().version() == articleVersion && acl.aclVersion() == aclVersion
-                                ? Mono.empty() : Mono.error(new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))))));
+                        .thenReturn(new Selection(target.articleId(), generation, head.descriptor().version(), acl.aclVersion())))));
     }
 
-    Mono<Boolean> shareRestrictionBlocks(Target target, GrantTarget recipient) {
+    Mono<Boolean> shareRestrictionBlocks(Target target, String subject) {
         var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         return head(target, ref).flatMap(head -> {
             if ("UNRESTRICTED".equals(head.restriction())) return Mono.just(false);
-            return recipient instanceof GrantTarget.Subject subject
-                    ? restrictionAllows(subject.subjectId(), target, head.restriction(), true).map(allowed -> !allowed) : Mono.just(true);
+            return subject == null ? Mono.just(true)
+                    : restrictionAllows(subject, target, head.restriction(), true).map(allowed -> !allowed);
         });
     }
 

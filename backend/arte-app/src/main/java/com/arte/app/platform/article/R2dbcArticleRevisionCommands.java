@@ -48,6 +48,7 @@ import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.SharePreview;
 import com.arte.article.contract.ArticleOrganization.ShareItem;
 import com.arte.article.contract.ArticleOrganization.Recipient;
+import com.arte.article.contract.ArticleOrganization.RecipientKind;
 import com.arte.article.contract.ArticleOrganization.Exclusion;
 import com.arte.article.contract.ArticleOrganization.RuleResult;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
@@ -68,6 +69,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.infrastructure.ArticleSharingStore;
+import com.arte.article.infrastructure.ArticleSharingStore.Job;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -123,11 +125,14 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -212,6 +217,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @Component
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleRevisionCommands implements ArticleRevisionCommands {
+    private static final Logger LOG = LoggerFactory.getLogger(R2dbcArticleRevisionCommands.class);
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
     private static final String TRASH_ARTICLES = "article:trash";
     private static final String RESTORE_ARTICLE = "article:restore";
@@ -801,6 +807,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<ShareItem> previewShareRecipient(Principal principal, WorkspaceSnapshot snapshot, Target target, ShareItem item,
                                                   GrantTarget recipient, Map<String, Principal> principals) {
         var scope = target.scope();
+        String subjectId = recipient instanceof GrantTarget.Subject direct ? direct.subjectId() : null;
         Mono<Optional<Boolean>> readable = recipient instanceof GrantTarget.Subject subject
                 ? Mono.defer(() -> {
                     var reader = principals.get(subject.subjectId());
@@ -809,7 +816,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 }) : Mono.just(Optional.empty());
         return requireRuleReadGrant(principal, snapshot, target, recipient)
                 .then(readable)
-                .flatMap(alreadyReadable -> access.shareRestrictionBlocks(target, recipient).map(blocked ->
+                .flatMap(alreadyReadable -> access.shareRestrictionBlocks(target, subjectId).map(blocked ->
                         new ShareItem(item.articleId(), item.generation(), item.articleVersion(), item.aclVersion(),
                                 !blocked, blocked ? "ARTICLE_RESTRICTED" : null, item.title(), alreadyReadable.orElse(null))))
                 .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
@@ -899,7 +906,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var rule = new ShareRule(ids.nextId(), container, recipient, mode, expiresAt, 0, omitted);
             return sharing.insertRule(rule, principal.subjectId())
                     .thenMany(Flux.fromIterable(selection).concatMap(item ->
-                            deliverShareSelection(principal, rule, grantTarget, item, identity, meta), 1)).collectList()
+                            deliverShareSelection(principal, rule, Mono.just(grantTarget), item, identity, meta), 1)).collectList()
                     .flatMap(results -> publishSharingRule(identity, meta, rule, "article:sharing:created", operation, accepted)
                             .then(saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, rule, List.copyOf(results))));
         });
@@ -1007,6 +1014,69 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, rule, List.of()));
     }
 
+    @Scheduled(fixedDelay = 2500)
+    public Mono<Void> processPendingSharing() {
+        return Mono.defer(() -> sharing.readyJobs(PlatformTimes.businessNow(clock))
+                .flatMapMany(Flux::fromIterable).concatMap(job -> processSharingJob(job).onErrorResume(failure -> {
+                    boolean denial = failure instanceof PlatformException platform && ArticleSharingService.isItemDenial(platform);
+                    if (!denial) {
+                        LOG.warn("Article share job {} failed", job.id(), failure);
+                    }
+                    var reason = denial ? ((PlatformException) failure).getCode().name() : "AUTHORITY_UNAVAILABLE";
+                    boolean retry = !denial && job.attempts() < 4;
+                    return transactions.required(() -> sharing.finish(job, retry ? "PENDING" : "FAILED", reason,
+                            PlatformTimes.businessNow(clock).plusSeconds(retry ? 1L << (job.attempts() + 1) : 0L)));
+                }), 1).then());
+    }
+
+    private Mono<Void> processSharingJob(Job candidate) {
+        var scope = candidate.scope();
+        var target = new Target(scope, candidate.articleId());
+        return transactions.required(() -> sharing.findRule(scope, candidate.ruleId(), false).singleOptional().flatMap(observed -> {
+            var subjects = new ArrayList<>(List.of(candidate.actor()));
+            observed.map(ShareRule::recipient).filter(recipient -> recipient.kind() == RecipientKind.SUBJECT)
+                    .ifPresent(recipient -> subjects.add(recipient.value()));
+            return identities.lockCurrentSubjects(subjects).flatMap(principals -> {
+                var actor = principals.get(candidate.actor());
+                var now = PlatformTimes.businessNow(clock);
+                if (actor == null || actor.status() != PrincipalStatusEnum.ACTIVE) {
+                    return sharing.finish(candidate, "FAILED", "ACTOR_UNAVAILABLE", now);
+                }
+                if (observed.isEmpty()) return sharing.finish(candidate, "SKIPPED", "SOURCE_CHANGED", now);
+                return access.currentWorkspace(actor, scope).flatMap(snapshot ->
+                        access.currentShareSelection(actor, snapshot, target, candidate.generation()).flatMap(selection ->
+                                sharing.currentJob(candidate).flatMap(job ->
+                                        applySharingJob(job, observed.orElseThrow(), actor, snapshot, principals, target, selection))));
+            });
+        }));
+    }
+
+    private Mono<Void> applySharingJob(Job job, ShareRule observed, Principal actor, WorkspaceSnapshot snapshot,
+                                       Map<String, Principal> principals, Target target, Selection selection) {
+        var scope = job.scope();
+        var now = PlatformTimes.businessNow(clock);
+        return sharing.findRule(scope, job.ruleId(), true)
+                .filter(rule -> rule.container().equals(observed.container()) && rule.recipient().equals(observed.recipient())
+                        && rule.mode() == ShareMode.AUTOMATIC && rule.version() == job.ruleVersion()
+                        && (rule.expiresAt() == null || rule.expiresAt().isAfter(now)))
+                .filterWhen(rule -> sharing.relationGeneration(rule.container(), job.articleId()).filter(generation -> generation == job.generation()).hasElement())
+                .singleOptional().flatMap(current -> {
+                    if (current.isEmpty()) return sharing.finish(job, "SKIPPED", "SOURCE_CHANGED", now);
+                    var rule = current.orElseThrow();
+                    return sharing.hasSource(target, rule.id(), job.generation()).flatMap(exists -> {
+                        if (exists) return sharing.finish(job, "SHARED", null, now);
+                        var identity = new CommandIdentity(actor.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                                "article:sharing:worker", job.id());
+                        var meta = new CommandMeta(job.id(), job.id());
+                        return sharing.ruleWithExclusions(rule).flatMap(eligible -> deliverShareSelection(actor, eligible,
+                                        Mono.defer(() -> grantTarget(snapshot, rule.recipient().grantRecipient(scope), principals, rule.expiresAt())),
+                                        selection, identity, meta))
+                                .flatMap(result -> sharing.finish(job, result.shareable() ? "SHARED" : "SKIPPED", result.reason(),
+                                        PlatformTimes.businessNow(clock)));
+                    });
+                });
+    }
+
     private Mono<CommandReceipt<RuleResult>> saveSharingRule(Principal principal, WorkspaceSnapshot snapshot, CommandIdentity identity,
                                                             String digest, CommandMeta meta, String operation, Instant accepted, ShareRule rule,
                                                             List<ShareItem> results) {
@@ -1015,24 +1085,24 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .flatMap(visible -> save(identity, digest, meta, operation, accepted, RULE_RESULT, new RuleResult(visible, results), rule.version()));
     }
 
-    private Mono<ShareItem> deliverShareSelection(Principal principal, ShareRule rule, GrantTarget recipient, Selection item,
+    private Mono<ShareItem> deliverShareSelection(Principal principal, ShareRule rule, Mono<GrantTarget> recipient, Selection item,
                                                   CommandIdentity identity, CommandMeta meta) {
         var scope = rule.container().scope();
         var target = new Target(scope, item.articleId());
-        String subject = recipient instanceof GrantTarget.Subject direct ? direct.subjectId() : null;
+        String subject = rule.recipient().kind() == RecipientKind.SUBJECT ? rule.recipient().value() : null;
         if (ArticleSharingStore.excluded(rule, item.articleId(), subject)) return Mono.just(shareOutcome(item, "EXCLUDED"));
-        return access.shareRestrictionBlocks(target, recipient).flatMap(blocked -> {
+        return access.shareRestrictionBlocks(target, subject).flatMap(blocked -> {
             if (blocked) return Mono.just(shareOutcome(item, "ARTICLE_RESTRICTED"));
             var ref = new ResourceRef(scope.tenantId(), ARTICLE, item.articleId());
-            return access.currentWorkspace(principal, scope).flatMap(snapshot ->
-                    requireRuleReadGrant(principal, snapshot, target, recipient).then(Mono.defer(() -> {
+            return recipient.flatMap(resolved -> access.currentWorkspace(principal, scope).flatMap(snapshot ->
+                    requireRuleReadGrant(principal, snapshot, target, resolved).then(Mono.defer(() -> {
                         var now = PlatformTimes.businessNow(clock);
-                        var grant = new ResourceGrant(ids.nextId(), ref, recipient, ARTICLE_READ, GrantStateEnum.ACTIVE, rule.expiresAt(),
+                        var grant = new ResourceGrant(ids.nextId(), ref, resolved, ARTICLE_READ, GrantStateEnum.ACTIVE, rule.expiresAt(),
                                 GrantSourceEnum.COLLECTION, rule.id(), principal.subjectId(), now, 0);
                         return insertGrant(grant, meta).then(Mono.defer(() ->
                                 changeResourceAcl(target, ref, identity, meta, snapshot, rule.id(), now, "resource:granted")))
                                 .then(sharing.insertSource(rule, grant.id(), item.articleId(), item.generation()));
-                    }))).thenReturn(shareOutcome(item, null))
+                    })))).thenReturn(shareOutcome(item, null))
                     .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
                             ? Mono.just(shareOutcome(item, failure.getCode().name())) : Mono.error(failure));
         });

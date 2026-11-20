@@ -2303,6 +2303,19 @@ class R2dbcMySqlIT {
             assertEquals(retried.operationId(), service.retrySharingRule(auth, retryMeta, container, collectionRule, 2, another)
                     .block(DEADLINE).operationId());
             assertEquals(4L, countOrganizationRows("arte_article_share_job", "rule_id", collectionRule));
+            var workerRule = service.createSharingRule(auth, new CommandMeta(RUN + "-worker-share", RUN), container, selfRecipient,
+                    autoMode, null, 4, List.of(), List.of()).block(DEADLINE).value().rule();
+            var enabledWorkerRule = service.updateSharingRule(auth, new CommandMeta(RUN + "-worker-share-enable", RUN),
+                    container, workerRule.id(), 0, autoMode, List.of()).block(DEADLINE).value().rule();
+            service.retrySharingRule(auth, new CommandMeta(RUN + "-worker-share-queue", RUN), container,
+                    enabledWorkerRule.id(), 1, another).block(DEADLINE);
+            Mono.when(service.processPendingSharing(), service.processPendingSharing()).block(FIXTURE_DEADLINE);
+            assertEquals("SHARED", queries.sharingRuleStatus(auth, scope, enabledWorkerRule.id()).block(DEADLINE).attempts().getFirst().state());
+            assertEquals(1L, countOrganizationRows("arte_article_share_rule_grant", "rule_id", enabledWorkerRule.id()));
+            assertEquals(1, db.sql("SELECT attempts FROM arte_article_share_job WHERE rule_id = :rule")
+                    .bind("rule", enabledWorkerRule.id()).mapValue(Integer.class).one().block(DEADLINE));
+            assertTrue(queries.sharingRuleStatus(auth, scope, collectionRule).block(DEADLINE).attempts().stream()
+                    .anyMatch(job -> "SKIPPED".equals(job.state()) && "SOURCE_CHANGED".equals(job.reason())));
             var rootMove = new CommandMeta(RUN + "-move-to-root", RUN);
             assertEquals("position rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null)
