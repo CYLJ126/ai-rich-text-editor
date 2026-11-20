@@ -16,7 +16,7 @@ import java.util.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 12:50 ✾
  */
-final class ArticleAnchors {
+public final class ArticleAnchors {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -27,7 +27,7 @@ final class ArticleAnchors {
         return validSegments(anchor, JSON.readTree(canonical)).size() == anchor.additionalSegments().size() + 1;
     }
 
-    static List<Integer> validSegments(Anchor anchor, JsonNode document) {
+    public static List<Integer> validSegments(Anchor anchor, JsonNode document) {
         Map<String, Integer> indices = new HashMap<>();
         List<AnchorSegment> segments = anchor.segments();
         for (int i = 0; i < segments.size(); i++) indices.put(segments.get(i).nodeId(), i);
@@ -36,7 +36,7 @@ final class ArticleAnchors {
         return valid.stream().sorted().toList();
     }
 
-    static JsonNode document(String canonical) {
+    public static JsonNode document(String canonical) {
         return JSON.readTree(canonical);
     }
 

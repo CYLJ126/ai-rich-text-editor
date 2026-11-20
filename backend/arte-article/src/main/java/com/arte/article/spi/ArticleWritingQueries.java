@@ -2,6 +2,8 @@ package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Binary;
+import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleWriting.Draft;
@@ -12,6 +14,7 @@ import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
@@ -30,6 +33,8 @@ public interface ArticleWritingQueries {
     Mono<Detail> locate(Authentication authentication, String articleId);
     Mono<Folder> folder(Authentication authentication, Scope scope, String folderId);
     Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating);
+    Mono<List<Discussion>> threads(Authentication authentication, Target target, PageQuery page, String selectedThreadId);
+    Mono<List<Comment>> replies(Authentication authentication, Target target, PageQuery page, String threadId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);
     Mono<Revision> revision(Authentication authentication, Target target, long number);
     Mono<Draft> draft(Authentication authentication, Target target, String id);

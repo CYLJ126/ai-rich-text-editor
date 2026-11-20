@@ -8,6 +8,7 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
@@ -18,7 +19,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -50,10 +53,11 @@ public class ArticleCollaborationController {
     private final ArticleRemoteImageService remote;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
+    private final ArticleWritingQueries queries;
 
     public ArticleCollaborationController(ArticleCollaborationService collaboration, ArticleAttachmentService attachments,
                                           ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImageService remote,
-                                          ArticleActorResolver actors, JdbcTransactionRunner tx) {
+                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries) {
         this.collaboration = collaboration;
         this.attachments = attachments;
         this.deliveries = deliveries;
@@ -61,6 +65,7 @@ public class ArticleCollaborationController {
         this.remote = remote;
         this.actors = actors;
         this.tx = tx;
+        this.queries = queries;
     }
 
     /**
@@ -226,14 +231,14 @@ public class ArticleCollaborationController {
 
     /** 分页读取文章的批注线程。 */
     @PostMapping("/comments/listThreads")
-    public ResultContext<?> threads(@RequestBody DiscussionPage body) {
-        return ResultContext.success(collaboration.threads(actors.currentActor(), body.target(), page(body.page()), body.threadId()));
+    public Mono<ResultContext<?>> threads(Authentication authentication, @RequestBody DiscussionPage body) {
+        return queries.threads(authentication, body.target(), page(body.page()), body.threadId()).map(ResultContext::success);
     }
 
     /** 分页读取指定线程中的评论。 */
     @PostMapping("/comments/listReplies")
-    public ResultContext<?> replies(@RequestBody DiscussionPage body) {
-        return ResultContext.success(collaboration.replies(actors.currentActor(), body.target(), body.threadId(), page(body.page())));
+    public Mono<ResultContext<?>> replies(Authentication authentication, @RequestBody DiscussionPage body) {
+        return queries.replies(authentication, body.target(), page(body.page()), body.threadId()).map(ResultContext::success);
     }
 
     /** 在固定修订的选区创建批注。 */

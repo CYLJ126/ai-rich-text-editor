@@ -893,14 +893,52 @@ class R2dbcMySqlIT {
                             .bind("key", key).mapValue(Integer.class).one().block(DEADLINE));
             assertTrue(service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-creation-confirm-read", RUN), scope, article, 1,
                     ArticleContracts.SaveReason.AUTO_SAVE, "新文章", document)).block(DEADLINE).value().noChange());
+            var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
+                    json, false);
+            var target = new ArticleWriting.Target(scope, article);
+            var anchor = new com.arte.article.contract.ArticleCollaboration.Anchor(1, "p1", 0, 1, ContentDigests.sha256("新"));
+            String thread = RUN + "-display-thread";
+            String deleted = RUN + "-deleted-thread";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_comment_thread (id, tenant_id, workspace_id, article_id, anchor_json, creator, state, version, created_at)
+                    VALUES (:thread, :tenant, :workspace, :article, :anchor, :subject, 'OPEN', 0, '2026-01-01'),
+                           (:deleted, :tenant, :workspace, :article, :anchor, :subject, 'DELETED', 1, '2026-01-01')
+                    """).bind("thread", thread).bind("deleted", deleted).bind("article", article).bind("anchor", json.write(anchor))
+                    .bind("subject", subject).then().then(scopeSql(scope, """
+                            INSERT INTO arte_article_comment (id, tenant_id, workspace_id, article_id, thread_id, author_id, body, state, version,
+                                created_at, updated_at)
+                            VALUES (:first, :tenant, :workspace, :article, :thread, :subject, 'first', 'ACTIVE', 0, '2026-01-01', '2026-01-01'),
+                                   (:second, :tenant, :workspace, :article, :thread, :subject, 'second', 'ACTIVE', 0, '2026-01-02', '2026-01-02'),
+                                   (:third, :tenant, :workspace, :article, :thread, :subject, 'deleted', 'DELETED', 1, '2026-01-01', '2026-01-01')
+                            """).bind("first", RUN + "-comment-1").bind("second", RUN + "-comment-2").bind("third", RUN + "-comment-3")
+                            .bind("article", article).bind("thread", thread).bind("subject", subject).then()).block(DEADLINE);
+            var threads = queries.threads(auth, target, new PageQuery(1, 20), null).block(DEADLINE);
+            assertEquals(1, threads.size());
+            var firstThread = threads.getFirst();
+            assertEquals(thread, firstThread.thread().id());
+            assertEquals(List.of(0), firstThread.validSegments());
+            assertFalse(firstThread.thread().anchorNeedsConfirmation());
+            assertEquals(List.of("first", "second"), firstThread.comments().stream().map(comment -> comment.body()).toList());
+            assertEquals("second", queries.replies(auth, target, new PageQuery(2, 1), thread).block(DEADLINE).getFirst().body());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.replies(auth, target, new PageQuery(1, 20), deleted).block(DEADLINE)).code());
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-advance-discussion", RUN), scope, article, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "新文章", ResourceAclIntegrationTest.articleDocument("替换后的正文"))).block(DEADLINE);
+            var changed = queries.threads(auth, target, new PageQuery(1, 20), thread).block(DEADLINE).getFirst();
+            assertTrue(changed.thread().anchorNeedsConfirmation());
+            assertEquals(2L, changed.checkedRevisionNo());
+            assertTrue(changed.validSegments().isEmpty());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.threads(auth, target, new PageQuery(1, 20), null).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
-                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_share_job", "arte_article_share_rule",
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_comment", "arte_article_comment_thread",
+                            "arte_article_share_job", "arte_article_share_rule",
                             "arte_article_notice", "arte_article_search_work", "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))

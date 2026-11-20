@@ -3,6 +3,7 @@ package com.arte.app.platform.article;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleFeedCursor;
@@ -10,6 +11,10 @@ import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Binary;
+import com.arte.article.contract.ArticleCollaboration.Anchor;
+import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.Discussion;
+import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -36,6 +41,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -90,6 +96,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcArticleRevisionCommands articles;
     private final R2dbcArticleCanvasWriteStore canvases;
+    private final PlatformJson json;
     private final boolean canvasEnabled;
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
@@ -101,6 +108,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.identities = identities;
         this.receipts = receipts;
         this.articles = articles;
+        this.json = json;
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.canvasEnabled = canvasEnabled;
     }
@@ -162,6 +170,103 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private String folderCursor(Scope scope, String subject, String id) {
         return folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, id), subject, List.of(scope));
     }
+
+    @Override
+    public Mono<List<Discussion>> threads(Authentication authentication, Target target, PageQuery page, String selectedThreadId) {
+        return inArticle(authentication, target, principal -> discussionRevision(target).flatMap(revision ->
+                        discussionThreads(target, page, selectedThreadId).flatMap(threads -> discussionComments(target, threads)
+                                .map(comments -> new DiscussionRows(revision, threads, comments)))))
+                .publishOn(Schedulers.parallel()).map(rows -> {
+                    var canonical = ArticleAnchors.document(rows.revision().canonical());
+                    return rows.threads().stream().map(thread -> {
+                        var valid = ArticleAnchors.validSegments(thread.anchor(), canonical);
+                        var view = new ThreadView(thread.id(), target, thread.anchor(), thread.creator(), thread.state(),
+                                valid.size() != thread.anchor().additionalSegments().size() + 1, thread.version(), thread.createdAt());
+                        return new Discussion(view, rows.comments().getOrDefault(thread.id(), List.of()), rows.revision().number(), valid);
+                    }).toList();
+                });
+    }
+
+    @Override
+    public Mono<List<Comment>> replies(Authentication authentication, Target target, PageQuery page, String threadId) {
+        return inArticle(authentication, target, principal -> Mono.defer(() -> thread(target, threadId)).then(scoped(target, """
+                        SELECT id, thread_id, author_id, body, state, version, created_at, updated_at FROM arte_article_comment
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND thread_id = :thread
+                          AND state = 'ACTIVE' ORDER BY created_at, id LIMIT :limit OFFSET :offset FOR SHARE
+                        """).bind("thread", threadId).bind("limit", page.size()).bind("offset", (page.current() - 1) * page.size())
+                        .map((row, metadata) -> comment(row)).all().collectList()));
+    }
+
+    private Mono<DiscussionRevision> discussionRevision(Target target) {
+        return scoped(target, """
+                        SELECT r.revision_no, r.canonical_json FROM arte_article_document d
+                        JOIN arte_article_revision r ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id
+                            AND r.article_id = d.id AND r.revision_no = d.current_revision
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article FOR SHARE
+                        """).map((row, metadata) -> new DiscussionRevision(row.get("revision_no", Long.class), row.get("canonical_json", String.class)))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<List<ThreadView>> discussionThreads(Target target, PageQuery page, String selectedThreadId) {
+        if (selectedThreadId != null) return thread(target, selectedThreadId).map(List::of);
+        return scoped(target, """
+                        SELECT id, anchor_json, creator, state, version, created_at FROM arte_article_comment_thread
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND state <> 'DELETED'
+                        ORDER BY created_at, id LIMIT :limit OFFSET :offset FOR SHARE
+                        """).bind("limit", page.size()).bind("offset", (page.current() - 1) * page.size())
+                .map((row, metadata) -> threadRow(target, row)).all().collectList();
+    }
+
+    private Mono<ThreadView> thread(Target target, String threadId) {
+        ArticleContracts.resourceId(threadId);
+        return scoped(target, """
+                        SELECT id, anchor_json, creator, state, version, created_at FROM arte_article_comment_thread
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread
+                          AND state <> 'DELETED' FOR SHARE
+                        """).bind("thread", threadId).map((row, metadata) -> threadRow(target, row)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private ThreadView threadRow(Target target, Row row) {
+        return new ThreadView(row.get("id", String.class), target, json.read(row.get("anchor_json", String.class), Anchor.class),
+                row.get("creator", String.class), row.get("state", String.class), false, row.get("version", Long.class), row.get("created_at", Instant.class));
+    }
+
+    private Mono<Map<String, List<Comment>>> discussionComments(Target target, List<ThreadView> threads) {
+        if (threads.isEmpty()) return Mono.just(Map.of());
+        return scoped(target, """
+                        SELECT id, thread_id, author_id, body, state, version, created_at, updated_at FROM (
+                            SELECT id, thread_id, author_id, body, state, version, created_at, updated_at,
+                                   ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY created_at, id) AS position_in_thread
+                            FROM arte_article_comment WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                              AND thread_id IN (:threads) AND state = 'ACTIVE'
+                        ) discussion_comment WHERE position_in_thread <= 50 ORDER BY thread_id, position_in_thread
+                        """).bind("threads", threads.stream().map(ThreadView::id).toList()).map((row, metadata) -> comment(row)).all()
+                .collect(java.util.HashMap::new, (result, comment) ->
+                        result.computeIfAbsent(comment.threadId(), ignored -> new ArrayList<>()).add(comment));
+    }
+
+    private static Comment comment(Row row) {
+        return new Comment(row.get("id", String.class), row.get("thread_id", String.class), row.get("author_id", String.class),
+                row.get("body", String.class), row.get("state", String.class), row.get("version", Long.class),
+                row.get("created_at", Instant.class), row.get("updated_at", Instant.class));
+    }
+
+    /**
+     * 批注锚点校对使用的文章正文及其修订号。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:07 ✾
+     */
+    private record DiscussionRevision(long number, String canonical) { }
+
+    /**
+     * 在同一事务内读取的正文修订、批注线程和回复。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:07 ✾
+     */
+    private record DiscussionRows(DiscussionRevision revision, List<ThreadView> threads, Map<String, List<Comment>> comments) { }
 
     @Override
     public Mono<Detail> locate(Authentication authentication, String articleId) {
