@@ -2,6 +2,7 @@ package com.arte.ainew.spi.auth;
 
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
@@ -78,10 +79,14 @@ public interface AiControlConfigurationSource {
     /**
      * 已有执行结算的精确历史费率；数据库来源必须读取发布权威，不依赖当前用户调用资格。
      */
-    default ControlConfiguration.Rate historicalRate(com.arte.core.pojo.reference.DefinitionRef reference) {
+    default ControlConfiguration.Rate historicalRate(DefinitionRef reference) {
         reference.requireType("rate");
         return definitions().rates().stream().filter(rate -> rate.definition().equals(reference)).findFirst()
                 .orElseThrow(() -> new com.arte.ainew.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_RATE_MISMATCH));
+    }
+
+    default Mono<ControlConfiguration.Rate> historicalRateReactive(DefinitionRef reference, Scheduler legacyScheduler) {
+        return Mono.fromCallable(() -> historicalRate(reference)).subscribeOn(legacyScheduler);
     }
 
     ControlConfiguration.Grant grant(ExecutionContext context);

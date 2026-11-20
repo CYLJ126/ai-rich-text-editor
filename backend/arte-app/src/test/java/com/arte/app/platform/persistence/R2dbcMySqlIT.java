@@ -6077,6 +6077,53 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiHistoricalSettlementRateUsesExactR2dbcRevisionWithoutCurrentActorScope() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var modelBeans = new StaticListableBeanFactory();
+        var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
+                new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
+                workspaceAiGovernance(json, clock, identities), modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class),
+                json, new NewAiProperties(true, null, "fixture-release", null, null), false);
+        var beans = new StaticListableBeanFactory(Map.of("admission", admission));
+        var source = org.mockito.Mockito.mock(DatabaseAiControlService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.invokeMethod(source, "reactiveControl", beans.getBeanProvider(R2dbcModelDispatchControl.class),
+                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcAiAdmissionPreparation.class));
+        var authorization = new AdmissionAuthorization(source, clock, source, Schedulers.immediate(), null);
+        var reader = new com.arte.ainew.infrastructure.control.SourceControlReadAdapter(source, Schedulers.immediate(), authorization);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var name = RUN + "-historical-rate";
+        var currency = Currency.getInstance("CNY");
+        var old = new ControlConfiguration.Rate(new DefinitionRef("rate", name, "v1"),
+                new Money(BigDecimal.ONE, currency), new Money(BigDecimal.TWO, currency), null);
+        var newer = new ControlConfiguration.Rate(new DefinitionRef("rate", name, "v2"),
+                new Money(BigDecimal.TEN, currency), new Money(new BigDecimal("20"), currency), null);
+        var empty = new AiControlData.Preset(false, List.of(), List.of());
+        var first = new AiControlData.Catalog(List.of(), List.of(), List.of(), List.of(old), List.of(), List.of(), empty);
+        var next = new AiControlData.Catalog(List.of(), List.of(), List.of(), List.of(old, newer), List.of(), List.of(), empty);
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedDispatchCatalog(first, subject, json).then(seedDispatchCatalog(next, subject, json))
+                        .then(reader.historicalRate(old.definition()).doOnNext(rate -> {
+                            assertEquals(old.definition(), rate.definition());
+                            assertEquals(old.inputPerMillion(), rate.inputPerMillion());
+                            assertEquals(old.outputPerMillion(), rate.outputPerMillion());
+                        }))
+                        .then(reader.historicalRate(newer.definition()).doOnNext(rate -> assertEquals(newer.inputPerMillion(), rate.inputPerMillion())))
+                        .then(reader.historicalRate(new DefinitionRef("rate", name, "missing"))
+                                .flatMap(unexpected -> Mono.error(new AssertionError("Exact historical rate must exist")))
+                                .onErrorResume(AdmissionException.class, failure -> {
+                                    assertEquals(ResultCodeEnum.AI_RATE_MISMATCH, failure.getResultCode());
+                                    return Mono.empty();
+                                }))
+                        .then(Mono.error(new IllegalStateException("historical rate fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("historical rate fixture rollback", rollback.getMessage());
+        org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).historicalRate(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void aiReadAuthorizationSnapshotReadsCommittedWorkspaceWithConfigurationOptional() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

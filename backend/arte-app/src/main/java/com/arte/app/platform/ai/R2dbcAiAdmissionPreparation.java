@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.model.DefaultModelPublicationService;
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
@@ -13,6 +14,7 @@ import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
@@ -114,6 +116,20 @@ public final class R2dbcAiAdmissionPreparation {
         }).switchIfEmpty(Mono.error(R2dbcAiAdmissionPreparation::denied))
                 .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
                 ? failure : new AccessDeniedException("Workspace AI access denied", failure));
+    }
+
+    Mono<ControlConfiguration.Rate> historicalRate(DefinitionRef reference) {
+        reference.requireType("rate");
+        return transactions.isTransactionActive().flatMap(active -> active
+                ? historicalRateInSnapshot(reference) : transactions.readOnly(() -> historicalRateInSnapshot(reference)));
+    }
+
+    private Mono<ControlConfiguration.Rate> historicalRateInSnapshot(DefinitionRef reference) {
+        return R2dbcModelDispatchControl.catalog(database, json, false).flatMap(current -> {
+            if (current.getT1() == 0) return Mono.error(unavailable());
+            return Mono.justOrEmpty(current.getT2().rates().stream().filter(rate -> rate.definition().equals(reference)).findFirst())
+                    .switchIfEmpty(Mono.error(() -> new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH)));
+        });
     }
 
     private Mono<Snapshot> snapshot(Mono<R2dbcRbacIdentityService.CurrentActor> actor, Scope scope, Set<String> actions, boolean includeConfiguration) {

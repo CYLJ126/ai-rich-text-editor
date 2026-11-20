@@ -8,9 +8,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 /**
- * 现有数据库控制面桥接适配器
- * <p>
- * 阻塞来源始终在专用数据库调度器读取。
+ * 数据库控制面读取适配器，同步来源使用专用数据库调度器。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 12:18 ✾
@@ -28,12 +26,13 @@ public final class SourceControlReadAdapter extends ControlReadAdapter {
 
     @Override
     public Mono<RateDefinition> historicalRate(DefinitionRef reference) {
-        return Mono.fromCallable(() -> {
+        return Mono.defer(() -> {
             reference.requireType("rate");
-            var value = source.historicalRate(reference);
+            return source.historicalRateReactive(reference, scheduler);
+        }).map(value -> {
             if (!reference.equals(value.definition()))
                 throw new IllegalStateException("Historical rate reference mismatch");
             return rate(value);
-        }).subscribeOn(scheduler);
+        });
     }
 }

@@ -262,6 +262,13 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                 .orElseThrow(() -> new com.arte.ainew.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_RATE_MISMATCH)));
     }
 
+    @Override
+    public Mono<ControlConfiguration.Rate> historicalRateReactive(DefinitionRef reference, Scheduler legacyScheduler) {
+        var reactive = reactivePreparation();
+        return reactive == null ? AiControlConfigurationSource.super.historicalRateReactive(reference, legacyScheduler)
+                : reactive.historicalRate(reference);
+    }
+
     private TrustedActor actor(String name) {
         var principal = identities.resolveAuthenticatedName(name).filter(p -> p.status() == PrincipalStatusEnum.ACTIVE)
                 .orElseThrow(() -> new AccessDeniedException("Account unavailable"));
