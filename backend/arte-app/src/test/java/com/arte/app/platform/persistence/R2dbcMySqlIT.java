@@ -5931,6 +5931,44 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiControlStartupReadsR2dbcHeadAndRejectsInvalidRevision() {
+        var json = new PlatformJson();
+        var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
+        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacyControl", legacy));
+        var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(beans.getBeanProvider(DatabaseAiControlService.class),
+                beans.getBeanProvider(DatabaseClient.class), json, new NewAiProperties(true, null, "fixture-release", null, null), new MockEnvironment());
+        var auth = authentication(actorCreatedAt, "user:list");
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC()));
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        Mono<Void> check = ReflectionTestUtils.invokeMethod(startup, "verifyDatabase", db);
+        assertNotNull(check);
+        var head = db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one();
+        var invalid = json.write(Map.of("capabilities", List.of(), "bindings", List.of(), "connections", List.of(), "rates", List.of(),
+                "legacyGrants", List.of(), "legacyBudgets", List.of(), "defaults", new AiControlData.Preset(false, List.of(), List.of())));
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                db.sql("UPDATE arte_ai_control_head SET version = 0 WHERE id = 1").then()
+                        .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[]' WHERE id = 1").then())
+                        .then(check)
+                        .then(seedDispatchCatalog(AiControlData.Catalog.empty(), subject, json))
+                        .then(check)
+                        .then(head)
+                        .flatMap(version -> db.sql("UPDATE arte_ai_control_revision SET payload = :payload WHERE version = :version")
+                                .bind("payload", invalid).bind("version", version).then()
+                                .then(check.then(Mono.error(new AssertionError("Expected invalid reviewed catalog to block startup")))
+                                        .onErrorResume(IllegalStateException.class, failure -> {
+                                            assertTrue(failure.getMessage().contains("修订 " + version));
+                                            assertTrue(failure.getMessage().contains("reviewedPlans"));
+                                            return Mono.empty();
+                                        }))
+                                .then(db.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :version")
+                                        .bind("version", version).mapValue(String.class).one().doOnNext(payload -> assertEquals(invalid, payload))))
+                        .then(Mono.error(new IllegalStateException("AI control startup fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("AI control startup fixture rollback", rollback.getMessage());
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+    }
+
+    @Test
     void modelQuoteAndTransportUseCurrentR2dbcEgressPolicy() {
         var json = new PlatformJson();
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);

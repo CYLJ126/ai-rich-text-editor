@@ -179,11 +179,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     /**
      * 读取精确目录载荷，旧格式或损坏数据明确拒绝，不补空审核方案或覆盖历史。
      *
+     * @param json    平台 JSON 编解码器
      * @param version 持久化目录的精确修订版本，用于定位失败数据
      * @param payload 该版本的原始载荷；缺失时报告权威不可用
      * @return 当前结构的完整目录
      */
-    private Catalog readCatalog(long version, String payload) {
+    static Catalog readCatalog(PlatformJson json, long version, String payload) {
         if (payload == null) {
             throw unavailable();
         }
@@ -209,7 +210,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (version == 0) throw unavailable();
         String payload = mapper.revision(version);
         if (payload == null) throw unavailable();
-        return new Published(version, readCatalog(version, payload));
+        return new Published(version, readCatalog(json, version, payload));
     }
 
     /**
@@ -220,7 +221,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (version == null || version == 0) throw unavailable();
         String payload = mapper.revision(version);
         if (payload == null) throw unavailable();
-        return new Published(version, readCatalog(version, payload));
+        return new Published(version, readCatalog(json, version, payload));
     }
 
     /**
@@ -230,10 +231,10 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     public ControlConfiguration definitions() {
         var published = published(false);
         Catalog data = published == null ? Catalog.empty() : published.catalog();
-        return nonGenerationDefinitions(data);
+        return nonGenerationDefinitions(data, infrastructure);
     }
 
-    private ControlConfiguration nonGenerationDefinitions(Catalog data) {
+    static ControlConfiguration nonGenerationDefinitions(Catalog data, NewAiProperties infrastructure) {
         Catalog safe = new Catalog(data.capabilities(), data.bindings().stream()
                 .filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList(),
                 data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans());
@@ -651,7 +652,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             if (payload == null) {
                 throw unavailable();
             }
-            Catalog catalog = readCatalog(revision, payload);
+            Catalog catalog = readCatalog(json, revision, payload);
             WorkspaceConfiguration config = mapper.workspace(scope.tenantId(), scope.workspaceId()) == null ? null : ownConfiguration(scope);
             if (config == null) {
                 return new UsageBudget(ModelUsagePreparation.State.BLOCKED, "WORKSPACE_AI_NOT_PREPARED", List.of(), null);
@@ -756,7 +757,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (version == null) {
             throw unavailable();
         }
-        return new CatalogView(version, version == 0 ? null : readCatalog(version, mapper.revision(version)));
+        return new CatalogView(version, version == 0 ? null : readCatalog(json, version, mapper.revision(version)));
     }
 
     Preset workspaceTemplate(long version) {
@@ -764,7 +765,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (payload == null) {
             throw unavailable();
         }
-        return readCatalog(version, payload).defaults();
+        return readCatalog(json, version, payload).defaults();
     }
 
     /**
