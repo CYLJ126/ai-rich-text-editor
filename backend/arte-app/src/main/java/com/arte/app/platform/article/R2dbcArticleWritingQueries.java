@@ -38,6 +38,7 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.spi.ArticleWritingQueries;
+import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
@@ -65,6 +66,7 @@ import reactor.core.scheduler.Schedulers;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -189,6 +191,66 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private static String collectionId(CollectionView view) {
         return view.collection().resource().resourceId();
+    }
+
+    @Override
+    public Mono<MemberPage> collectionMembers(Authentication auth, Container container, PageQuery page) {
+        return authenticated(auth, principal -> collectionMembers(container, page, principal));
+    }
+
+    @Override
+    public Mono<Map<String, String>> collectionMemberTitles(Authentication auth, Container container, PageQuery page) {
+        return authenticated(auth, principal -> collectionMembers(container, page, principal).flatMap(members -> {
+            var ids = members.members().records().stream().map(ResourceRef::resourceId).toList();
+            if (ids.isEmpty()) return Mono.just(Map.of());
+            var scope = container.scope();
+            return database.sql("""
+                            SELECT id, title FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space
+                              AND id IN (:ids) FOR SHARE
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids)
+                    .map((row, metadata) -> Map.entry(row.get("id", String.class), row.get("title", String.class))).all()
+                    .collectMap(Map.Entry::getKey, Map.Entry::getValue).map(titles -> {
+                        if (titles.size() != ids.size()) throw new ArticleFailure(NOT_FOUND);
+                        Map<String, String> ordered = new LinkedHashMap<>();
+                        ids.forEach(id -> ordered.put(id, titles.get(id)));
+                        return ordered;
+                    });
+        }));
+    }
+
+    private Mono<MemberPage> collectionMembers(Container input, PageQuery page, Principal principal) {
+        var ref = input.resource();
+        if (!COLLECTION.equals(ref.type())) return Mono.error(new IllegalArgumentException("collection resource required"));
+        var target = new Target(input.scope(), ref.resourceId());
+        return articles.requireCollectionRead(principal, input.scope(), ref).flatMap(snapshot -> scoped(target, """
+                        SELECT membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR SHARE
+                        """).mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(version -> collectionMembers(target, principal, snapshot, page, 0, 0, new ArrayList<>(Math.toIntExact(page.size())))
+                        .map(members -> new MemberPage(version, members))));
+    }
+
+    private Mono<PageResult<ResourceRef>> collectionMembers(Target container, Principal principal, WorkspaceSnapshot snapshot, PageQuery page,
+                                                            long offset, long total, List<ResourceRef> selected) {
+        long start = (page.current() - 1) * page.size();
+        var scope = container.scope();
+        return scoped(container, """
+                        SELECT article_id FROM arte_article_collection_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND active_slot = 1
+                        ORDER BY sort_rank, article_id LIMIT :limit OFFSET :offset FOR SHARE
+                        """).bind("limit", COLLECTION_BATCH).bind("offset", offset).mapValue(String.class).all().collectList()
+                .flatMap(rows -> Flux.fromIterable(rows).concatMap(id -> articles.requireRead(principal, new Target(scope, id), snapshot)
+                                .thenReturn(id).onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND ? Mono.empty() : Mono.error(error)), 1)
+                        .collectList().flatMap(allowed -> {
+                            long visible = total;
+                            for (String id : allowed) {
+                                if (visible++ >= start && selected.size() < page.size()) {
+                                    selected.add(new ResourceRef(scope.tenantId(), ARTICLE, id));
+                                }
+                            }
+                            return rows.size() < COLLECTION_BATCH ? Mono.just(new PageResult<>(page.current(), page.size(), visible, selected))
+                                    : collectionMembers(container, principal, snapshot, page, offset + COLLECTION_BATCH, visible, selected);
+                        }));
     }
 
     @Override

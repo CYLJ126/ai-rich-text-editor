@@ -527,8 +527,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
      */
     private record CurrentCollection(CollectionView view, String state) { }
 
-    Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef resource) {
+    Mono<WorkspaceSnapshot> requireCollectionRead(Principal principal, Scope scope, ResourceRef resource) {
         return access.requireCollectionRead(principal, scope, resource).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireRead(principal, target, snapshot).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
     @Override

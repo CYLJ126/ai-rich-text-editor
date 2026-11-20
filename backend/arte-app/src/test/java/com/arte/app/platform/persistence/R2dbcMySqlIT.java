@@ -928,7 +928,32 @@ class R2dbcMySqlIT {
             assertTrue(changed.thread().anchorNeedsConfirmation());
             assertEquals(2L, changed.checkedRevisionNo());
             assertTrue(changed.validSegments().isEmpty());
+            String another = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-another-article", RUN), scope, null,
+                    "Another", ResourceAclIntegrationTest.articleDocument("另一个正文"))).block(DEADLINE).value().articleId();
+            var collection = service.createCollection(auth, new CommandMeta(RUN + "-article-members", RUN), scope, "Members", null, null)
+                    .block(DEADLINE).value().collection();
+            var container = new com.arte.article.contract.ArticleOrganization.Container(scope, collection.resource());
+            String collectionId = collection.resource().resourceId();
+            scopeSql(scope, """
+                    INSERT INTO arte_article_collection_item (tenant_id, workspace_id, collection_id, article_id, relation_generation,
+                        active_slot, sort_rank, added_by, added_at)
+                    VALUES (:tenant, :workspace, :collection, :first, 1, 1, 0, :actor, UTC_TIMESTAMP(6)),
+                           (:tenant, :workspace, :collection, :second, 1, NULL, 0, :actor, UTC_TIMESTAMP(6)),
+                           (:tenant, :workspace, :collection, :second, 2, 1, 1, :actor, UTC_TIMESTAMP(6))
+                    """).bind("collection", collectionId).bind("first", article).bind("second", another).bind("actor", subject).then()
+                    .then(db.sql("UPDATE arte_article_collection SET membership_version = 3 WHERE id = :id").bind("id", collectionId).then())
+                    .block(DEADLINE);
+            var members = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
+            assertEquals(3L, members.membershipVersion());
+            assertEquals(2L, members.members().total());
+            assertEquals(article, members.members().records().getFirst().resourceId());
+            assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
+            assertEquals(3L, remaining.membershipVersion());
+            assertEquals(1L, remaining.members().total());
+            assertEquals(another, remaining.members().records().getFirst().resourceId());
+            assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(1, 10)).block(DEADLINE));
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.threads(auth, target, new PageQuery(1, 20), null).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
@@ -938,7 +963,7 @@ class R2dbcMySqlIT {
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_comment", "arte_article_comment_thread",
-                            "arte_article_share_job", "arte_article_share_rule",
+                            "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",
                             "arte_article_notice", "arte_article_search_work", "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))

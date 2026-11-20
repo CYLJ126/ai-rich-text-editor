@@ -103,8 +103,8 @@ final class R2dbcArticleWriteAccess {
         return requireCreate(principal, scope, null, COLLECTION_CREATE);
     }
 
-    Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef collection) {
-        return requireCollectionAction(principal, scope, collection, COLLECTION_READ).then();
+    Mono<WorkspaceSnapshot> requireCollectionRead(Principal principal, Scope scope, ResourceRef collection) {
+        return requireCollectionAction(principal, scope, collection, COLLECTION_READ);
     }
 
     Mono<Void> requireCollectionRead(Principal principal, WorkspaceSnapshot snapshot, ResourceRef collection) {

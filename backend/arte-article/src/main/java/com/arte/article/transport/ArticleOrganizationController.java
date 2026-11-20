@@ -257,18 +257,14 @@ public class ArticleOrganizationController {
 
     /** 分页读取集合中的可见成员。 */
     @PostMapping("/collections/items")
-    public ResultContext<?> collectionItems(@RequestBody CollectionItems body) {
-        return ResultContext.success(collections.listMembers(actors.currentActor(), body.target().scope(),
-                body.target().resource(), page(body.page())));
+    public Mono<ResultContext<?>> collectionItems(Authentication authentication, @RequestBody CollectionItems body) {
+        return queries.collectionMembers(authentication, body.target(), page(body.page())).map(ResultContext::success);
     }
 
     /** 读取指定集合成员的文章标题。 */
     @PostMapping("/collections/memberTitles")
-    public ResultContext<?> memberTitles(@RequestBody CollectionItems body) {
-        TrustedActor actor = actors.currentActor();
-        Scope scope = body.target().scope();
-        List<ResourceRef> members = collections.listMembers(actor, scope, body.target().resource(), page(body.page())).members().records();
-        return ResultContext.success(organization.titles(actor, scope, members));
+    public Mono<ResultContext<?>> memberTitles(Authentication authentication, @RequestBody CollectionItems body) {
+        return queries.collectionMemberTitles(authentication, body.target(), page(body.page())).map(ResultContext::success);
     }
 
     /** 添加、删除或重排集合成员。 */

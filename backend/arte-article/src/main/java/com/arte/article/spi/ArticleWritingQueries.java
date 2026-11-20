@@ -15,6 +15,7 @@ import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
@@ -23,6 +24,7 @@ import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 文章修订、私有草稿及操作回执的响应式读取。
@@ -38,6 +40,8 @@ public interface ArticleWritingQueries {
     Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating);
     Mono<CollectionView> collection(Authentication authentication, Container target);
     Mono<PageResult<CollectionView>> collections(Authentication authentication, Scope scope, PageQuery page, boolean trashed);
+    Mono<MemberPage> collectionMembers(Authentication authentication, Container target, PageQuery page);
+    Mono<Map<String, String>> collectionMemberTitles(Authentication authentication, Container target, PageQuery page);
     Mono<List<Discussion>> threads(Authentication authentication, Target target, PageQuery page, String selectedThreadId);
     Mono<List<Comment>> replies(Authentication authentication, Target target, PageQuery page, String threadId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);
