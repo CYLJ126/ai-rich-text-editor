@@ -19,6 +19,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceAccessCommands;
+import com.arte.core.pojo.access.ResourceAccessViews;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceRef;
@@ -136,8 +137,16 @@ public class ResourceAccessController {
                                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.GrantResource command = new ResourceAccessCommands.GrantResource(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), request.recipient().recipient(request.target().scope()), ResourceAccessPayload.actionSet(request.actions()), request.expiresAt());
-        var reactive = articleCommands(command.resource());
-        var receipt = reactive == null ? executor.call(auth, actor -> resources.grant(actor, command)) : reactive.grantShare(auth, command);
+        var article = articleCommands(command.resource());
+        var model = modelAcl(command.resource());
+        Mono<CommandReceipt<ResourceAccessViews.GrantResult>> receipt;
+        if (article != null) {
+            receipt = article.grantShare(auth, command);
+        } else if (model != null) {
+            receipt = model.grant(auth, command);
+        } else {
+            receipt = executor.call(auth, actor -> resources.grant(actor, command));
+        }
         return receipt.map(value -> PlatformHttpViews.receipt(value, GrantResult::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

@@ -6,18 +6,28 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.GrantRecipient;
+import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.Row;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
@@ -94,6 +104,63 @@ public final class R2dbcResourceAcl {
                         """).bind("key", key).bind("id", id).map((row, metadata) -> grant(ref, key, row)).one();
     }
 
+    public Mono<GrantTarget> resolveRecipient(WorkspaceSnapshot snapshot, boolean tenantOwned, GrantRecipient recipient,
+                                               Map<String, Principal> principals, Instant expiry) {
+        var scope = snapshot.workspace().scope();
+        Mono<GrantTarget> resolved = switch (recipient) {
+            case GrantRecipient.Subject subject -> {
+                var principal = principals.get(subject.subjectId());
+                if (principal == null) yield Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
+                if (principal.status() != PrincipalStatusEnum.ACTIVE) yield Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                yield grantGeneration(scope, subject.subjectId(), tenantOwned).map(generation -> new GrantTarget.Subject(subject.subjectId(),
+                        new CommandScope(scope.tenantId(), tenantOwned ? null : scope.workspaceId()), generation));
+            }
+            case GrantRecipient.SpaceRole role -> scope.equals(role.scope()) ? Mono.just(new GrantTarget.SpaceRole(scope, role.role()))
+                    : Mono.error(error(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+            case GrantRecipient.Space space -> scope.equals(space.scope()) ? Mono.just(new GrantTarget.Space(scope))
+                    : Mono.error(error(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        };
+        return resolved.flatMap(target -> {
+            if (!snapshot.policy().rules().shareTargetKinds().contains(target.kind())
+                    || !snapshot.tenant().policy().rules().shareTargetKinds().contains(target.kind())) {
+                return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+            }
+            if (expiry != null && !expiry.isAfter(clock.instant())) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+            return Mono.just(target);
+        });
+    }
+
+    private Mono<Long> grantGeneration(Scope scope, String subject, boolean tenantOwned) {
+        var tenant = activeGeneration(database.sql("""
+                        SELECT state, generation FROM arte_platform_tenant_member
+                        WHERE tenant_id = :tenant AND subject_id = :subject FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("subject", subject));
+        if (tenantOwned) return tenant;
+        return tenant.then(activeGeneration(database.sql("""
+                        SELECT state, generation FROM arte_platform_workspace_member
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", subject)));
+    }
+
+    private static Mono<Long> activeGeneration(DatabaseClient.GenericExecuteSpec query) {
+        return query.map((row, metadata) -> {
+            if (!MembershipStateEnum.ACTIVE.getValue().equals(row.get("state", Integer.class))) {
+                throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+            }
+            return row.get("generation", Long.class);
+        }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    public Mono<Void> insertGrant(ResourceGrant grant) {
+        return database.sql("""
+                        INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                        VALUES (:id, :key, :source, :payload, :version)
+                        """).bind("id", grant.id()).bind("key", resourceKey(grant.resource())).bind("source", resourceGrantSourceKey(grant))
+                .bind("payload", json.write(grant)).bind("version", grant.version()).fetch().rowsUpdated()
+                .filter(updated -> updated == 1).switchIfEmpty(Mono.error(R2dbcResourceAcl::unavailable)).then()
+                .onErrorMap(DuplicateKeyException.class, ignored -> conflict());
+    }
+
     private ResourceGrant grant(ResourceRef ref, String key, Row row) {
         var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
         if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
@@ -124,10 +191,14 @@ public final class R2dbcResourceAcl {
     }
 
     private static PlatformException conflict() {
-        return new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "resource-acl");
+        return error(PlatformErrorCodeEnum.VERSION_CONFLICT);
     }
 
     private static PlatformException unavailable() {
-        return new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "resource-acl");
+        return error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+    }
+
+    private static PlatformException error(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "resource-acl");
     }
 }

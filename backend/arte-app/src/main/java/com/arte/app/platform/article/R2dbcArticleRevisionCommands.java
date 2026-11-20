@@ -2,6 +2,7 @@ package com.arte.app.platform.article;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
@@ -242,6 +243,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcArticleWriteAccess access;
+    private final R2dbcResourceAcl resourceAcl;
     private final R2dbcArticleRevisionBindings bindings;
     private final R2dbcArticleRevisionProjections projections;
     private final R2dbcArticleContainerSharing sharing;
@@ -275,6 +277,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.receipts = receipts;
         this.access = new R2dbcArticleWriteAccess(database, new R2dbcWorkspaceAccessStore(database, transactions, json, clock), json, clock,
                 organizationEnabled);
+        this.resourceAcl = new R2dbcResourceAcl(database, json, clock);
         this.bindings = new R2dbcArticleRevisionBindings(database, access, collaborationEnabled);
         this.projections = new R2dbcArticleRevisionProjections(database, searchEnabled, searchEnabled && elasticsearchEnabled, collaborationEnabled);
         this.sharing = new R2dbcArticleContainerSharing(database, ids, clock, organizationEnabled);
@@ -1487,47 +1490,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<GrantTarget> grantTarget(WorkspaceSnapshot snapshot, GrantRecipient recipient, Map<String, Principal> principals, Instant expiry) {
-        var scope = snapshot.workspace().scope();
-        Mono<GrantTarget> target = switch (recipient) {
-            case GrantRecipient.Subject subject -> {
-                var principal = principals.get(subject.subjectId());
-                if (principal == null) yield Mono.error(resourceError(PlatformErrorCodeEnum.NOT_FOUND));
-                if (principal.status() != PrincipalStatusEnum.ACTIVE) yield Mono.error(resourceError(PlatformErrorCodeEnum.ACCESS_DENIED));
-                yield grantMembership(scope, subject.subjectId()).map(generation -> new GrantTarget.Subject(subject.subjectId(),
-                        new CommandScope(scope.tenantId(), scope.workspaceId()), generation));
-            }
-            case GrantRecipient.SpaceRole role -> scope.equals(role.scope()) ? Mono.just(new GrantTarget.SpaceRole(scope, role.role()))
-                    : Mono.error(resourceError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
-            case GrantRecipient.Space space -> scope.equals(space.scope()) ? Mono.just(new GrantTarget.Space(scope))
-                    : Mono.error(resourceError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
-        };
-        return target.flatMap(resolved -> {
-            if (!snapshot.policy().rules().shareTargetKinds().contains(resolved.kind())
-                    || !snapshot.tenant().policy().rules().shareTargetKinds().contains(resolved.kind())) {
-                return Mono.error(resourceError(PlatformErrorCodeEnum.POLICY_DENIED));
-            }
-            if (expiry != null && !expiry.isAfter(clock.instant())) return Mono.error(resourceError(PlatformErrorCodeEnum.INVALID_ARGUMENT));
-            return Mono.just(resolved);
-        });
-    }
-
-    private Mono<Long> grantMembership(Scope scope, String subject) {
-        return database.sql("""
-                        SELECT state FROM arte_platform_tenant_member WHERE tenant_id = :tenant AND subject_id = :subject FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("subject", subject).mapValue(Integer.class).one()
-                .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.NOT_FOUND)))
-                .filter(MembershipStateEnum.ACTIVE.getValue()::equals)
-                .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED)))
-                .then(database.sql("""
-                        SELECT state, generation FROM arte_platform_workspace_member
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("subject", subject)
-                        .map((row, metadata) -> {
-                            if (!MembershipStateEnum.ACTIVE.getValue().equals(row.get("state", Integer.class))) {
-                                throw resourceError(PlatformErrorCodeEnum.ACCESS_DENIED);
-                            }
-                            return row.get("generation", Long.class);
-                        }).one().switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.NOT_FOUND))));
+        return resourceAcl.resolveRecipient(snapshot, false, recipient, principals, expiry);
     }
 
     private Mono<CommandReceipt<GrantResult>> saveGrant(Target target, GrantResource command, WorkspaceSnapshot snapshot,

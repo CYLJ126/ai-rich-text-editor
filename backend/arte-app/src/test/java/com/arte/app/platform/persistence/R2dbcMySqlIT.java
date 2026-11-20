@@ -3039,13 +3039,16 @@ class R2dbcMySqlIT {
                 com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var tenantRef = new ResourceRef(scope.tenantId(), ref.type(), RUN + "-tenant-model");
         var tenantOwnership = new ResourceOwnership(ResourceOwnershipTypeEnum.TENANT, scope.tenantId(), null);
-        var tenantResource = new ModelResource(tenantRef, tenantOwnership, "Tenant fixture", subject, ModelResource.State.DRAFT, null, 0, at, scope);
+        var tenantResource = new ModelResource(tenantRef, tenantOwnership, "Tenant fixture", subject, ModelResource.State.PUBLISHED,
+                RUN + "-tenant-model-family", 0, at, scope);
         var tenantAcl = new ResourceAccess(tenantRef, tenantOwnership, ResourceVisibilityEnum.EXPLICIT, 0);
         var tenantManage = new ResourceGrant(RUN + "-tenant-model-manage", tenantRef,
                 new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), null), 0),
                 com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var tenantUse = new ResourceGrant(RUN + "-tenant-model-use", tenantRef, tenantManage.target(),
+                com.arte.core.constant.platform.PlatformActions.MODEL_USE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var managedQueries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, Clock.systemUTC(),
-                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString());
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
         var aclBeans = new StaticListableBeanFactory(Map.of("modelAclOperations", managedQueries));
         var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
                 aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class));
@@ -3066,10 +3069,18 @@ class R2dbcMySqlIT {
         var check = store.requireUse(actor, binding, connection);
         var approvedBudget = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rateRef, rate.inputPerMillion())), 0);
         var marker = prepareModelDispatchMarker(json, control, store, actor, binding, connection, release, resource, rate);
+        var shareRecipient = new com.arte.core.pojo.access.GrantRecipient.Subject(subject);
+        var grantWorkspace = new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(
+                new CommandMeta(RUN + "-workspace-model-grant", RUN), scope, ref, 0, shareRecipient,
+                Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
+        var grantTenant = new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(
+                new CommandMeta(RUN + "-tenant-model-grant", RUN), scope, tenantRef, 0, shareRecipient,
+                Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
+        var tenantSharing = com.arte.ainew.pojo.model.ModelSharingPolicy.initial(tenantResource);
         var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-workspace-model-revoke", RUN),
-                scope, ref, manage.id(), 0, 0);
+                scope, ref, manage.id(), 1, 0);
         var revokeTenant = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-tenant-model-revoke", RUN),
-                scope, tenantRef, tenantManage.id(), 0, 0);
+                scope, tenantRef, tenantManage.id(), 1, 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json)
                         .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
@@ -3143,14 +3154,44 @@ class R2dbcMySqlIT {
                                 """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                                 .bind("payload", json.write(grant)).then())
                         .then(marker)
-                        .then(managedQueries.revoke(authentication, revoke).doOnNext(applied -> assertEquals(1L, applied.resultVersion())))
+                        .then(managedQueries.grant(authentication, grantWorkspace).doOnNext(applied -> {
+                            assertEquals(1L, applied.resultVersion());
+                            assertEquals(GrantSourceEnum.MANAGEMENT, applied.value().grants().getFirst().source());
+                        }))
+                        .then(managedQueries.grant(authentication, grantWorkspace)
+                                .doOnNext(replayed -> assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery())))
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", tenantUse.id()).bind("key", PlatformJson.resourceKey(tenantRef))
+                                .bind("source", PlatformJson.resourceGrantSourceKey(tenantUse)).bind("payload", json.write(tenantUse)).then())
+                        .then(managedQueries.grant(authentication, grantTenant).doOnNext(unexpected -> fail("Tenant model scope is required"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_model_sharing (resource_key, tenant_id, payload, version)
+                                VALUES (:key, :tenant, :payload, 0)
+                                """).bind("key", PlatformJson.resourceKey(tenantRef)).bind("tenant", scope.tenantId())
+                                .bind("payload", json.write(tenantSharing)).then())
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :workspace)
+                                """).bind("key", PlatformJson.resourceKey(tenantRef)).then())
+                        .then(managedQueries.grant(authentication, grantTenant).flatMap(applied -> {
+                            assertEquals(1L, applied.resultVersion());
+                            return db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id")
+                                    .bind("id", applied.value().grants().getFirst().id()).mapValue(String.class).one()
+                                    .doOnNext(value -> assertEquals(tenantManage.target(), json.read(value, ResourceGrant.class).target()));
+                        }))
+                        .then(managedQueries.revoke(authentication, revoke).doOnNext(applied -> assertEquals(2L, applied.resultVersion())))
                         .then(managedQueries.revoke(authentication, revoke).doOnNext(replayed -> assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery())))
                         .then(db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id").bind("id", manage.id())
                                 .mapValue(String.class).one().doOnNext(payload -> assertEquals(GrantStateEnum.REVOKED, json.read(payload, ResourceGrant.class).state())))
                         .then(check.doOnNext(result -> assertEquals(publication, result)))
-                        .then(managedQueries.revoke(authentication, revokeTenant).doOnNext(applied -> assertEquals(1L, applied.resultVersion())))
+                        .then(managedQueries.revoke(authentication, revokeTenant).doOnNext(applied -> assertEquals(2L, applied.resultVersion())))
                         .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
-                                .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(1L, saved)))
+                                .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(2L, saved)))
                         .then(Mono.error(new IllegalStateException("rollback model publication fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback model publication fixture", rollback.getMessage());
         assertEquals(0L, countOrganizationRows("arte_ai_model_resource", "resource_key", resourceKey));
