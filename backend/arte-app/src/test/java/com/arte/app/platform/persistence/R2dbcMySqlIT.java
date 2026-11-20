@@ -4777,6 +4777,67 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void chatConfirmationTicketsKeepOwnerExpiryAndRevocationVersion() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
+        var owner = new ExecutionOwner(RUN + "-confirm-tenant", RUN + "-confirm-space", RUN + "-confirm-subject");
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var conversation = new Conversation(RUN + "-confirm-chat", owner, "发送确认", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var other = new Conversation(conversation.conversationId(), new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-owner"),
+                conversation.title(), 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        String id = CanonicalJson.key(conversation.conversationId());
+        String creation = RUN + "-confirm-create";
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String lock = CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(creation));
+        String first = RUN + "-first-confirmation";
+        String second = RUN + "-second-confirmation";
+        var binding = new DefinitionRef("binding", "confirmation-model", "1");
+        var settings = new ChatCommands.Settings(null, List.of());
+        var intent = new ChatCommands.Intent(conversation.conversationId(), 0, 0, "确认预检", binding,
+                new DefinitionRef("capability", "generation", "1"), "confirm-budget", 512, new GenerationOptions(64, null, null, List.of()),
+                15, null, null, null, List.of(), Map.of());
+        String digest = CanonicalJson.sha256("chat confirmation fixture");
+        var plan = new ChatCommands.Plan(intent, settings, AcceptedExecution.Kind.INVOCATION, digest, digest, List.of(), List.of(),
+                3, digest, List.of(), null);
+        var confirmed = new ChatCommands.ConfirmedScope(1, digest, settings, binding, List.of(), List.of(), now);
+        try {
+            states.createConversationOnce(conversation, creation, digest).block(DEADLINE);
+            db.sql("INSERT INTO arte_ai_chat_confirmation_scope (conversation_key, version_no, payload) VALUES (:id, 1, :value)")
+                    .bind("id", id).bind("value", codec.encode(confirmed)).then().block(DEADLINE);
+            assertEquals(confirmed, states.confirmedScope(conversation).block(DEADLINE));
+            var ticket = states.saveTicket(conversation, first, plan, now.plus(Duration.ofMinutes(6))).block(DEADLINE);
+            assertEquals(1L, ticket.scopeVersion());
+            assertEquals(ticket, states.ticket(conversation, first).block(DEADLINE));
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () -> states.ticket(other, first).block(DEADLINE)).getResultCode());
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    states.revokeScope(conversation, 0, transactions::requireWritable).block(DEADLINE)).getResultCode());
+            var rollback = new IllegalStateException("confirmation revocation rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    states.revokeScope(conversation, 1, transactions::requireWritable).then(Mono.error(rollback))).block(DEADLINE)));
+            assertEquals(confirmed, states.confirmedScope(conversation).block(DEADLINE));
+            assertTrue(states.revokeScope(conversation, 1, transactions::requireWritable).block(DEADLINE));
+            assertNull(states.confirmedScope(conversation).block(DEADLINE));
+            assertTrue(states.revokeScope(conversation, 1, transactions::requireWritable).block(DEADLINE));
+            assertEquals(2L, states.saveTicket(conversation, second, plan, now.plus(Duration.ofMinutes(6))).block(DEADLINE).scopeVersion());
+            db.sql("UPDATE arte_ai_chat_confirmation SET expires_ms = 1 WHERE ticket_key = :id").bind("id", CanonicalJson.key(first)).then().block(DEADLINE);
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () -> states.ticket(conversation, first).block(DEADLINE)).getResultCode());
+            assertEquals(ResultCodeEnum.AI_DEADLINE_EXCEEDED, assertThrows(AdmissionException.class, () ->
+                    states.saveTicket(conversation, first, plan, Instant.EPOCH).block(DEADLINE)).getResultCode());
+        } finally {
+            db.sql("DELETE FROM arte_ai_chat_confirmation WHERE ticket_key IN (:ids)")
+                    .bind("ids", List.of(CanonicalJson.key(first), CanonicalJson.key(second))).then()
+                    .then(db.sql("DELETE FROM arte_ai_chat_confirmation_scope WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
                                                     ArticleContracts.DocumentInput source, String editor, String text) {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();

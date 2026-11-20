@@ -461,7 +461,7 @@ public class NewAiAdmissionConfiguration {
                                           AdmissionAuthorization authorization, AiAdmissionAuthorizationGuard guard,
                                           AiResourceEntitlementService entitlements, PublishedAiCatalog catalog, AiExecutionPolicyProvider policies,
                                           ObjectProvider<ModelGateway> gateways, MybatisExecutionPersistence budgets,
-                                          ObjectProvider<ChatCommandService.ReactiveDefaults> reactiveDefaults,
+                                          ObjectProvider<ChatCommandService.ReactiveChatPreparation> reactivePreparation,
                                           @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                           @Qualifier("newAiClock") Clock clock, NewAiProperties properties,
@@ -469,7 +469,7 @@ public class NewAiAdmissionConfiguration {
                                           NewAiExecutionProperties execution) {
         return new ChatCommandService(commands, conversations, chat, coordinator, tools, toolSets, assistants,
                 authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(), scheduler, budgets, clock, properties.limits(), enabled && execution.enabled())
-                .reactiveDefaults(reactiveDefaults.getIfAvailable());
+                .reactivePreparation(reactivePreparation.getIfAvailable());
     }
 
     @Bean

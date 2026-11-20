@@ -151,6 +151,11 @@ public final class ChatCommands {
 
     public record ConfirmedScope(long version, String scopeDigest, Settings effective, DefinitionRef binding,
                                  List<Money> fees, List<String> accountRefs, Instant grantedAt) {
+        public boolean matches(Plan plan) {
+            return scopeDigest.equals(plan.reusableScopeDigest())
+                    && plan.fees().stream().allMatch(fee -> fees.stream().anyMatch(allowed ->
+                    allowed.currency().equals(fee.currency()) && allowed.amount().compareTo(fee.amount()) >= 0));
+        }
     }
 
     public record Ticket(String ownerKey, Plan plan, Instant expiresAt, long scopeVersion) {

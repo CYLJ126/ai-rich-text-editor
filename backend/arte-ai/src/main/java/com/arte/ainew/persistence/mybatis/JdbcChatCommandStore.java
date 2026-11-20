@@ -182,7 +182,7 @@ public final class JdbcChatCommandStore {
                 var plan = ticket.plan();
                 check(plan.reusableScopeDigest() != null, AI_CHAT_SELECTION_NOT_SUPPORTED);
                 if (mode == Confirmation.REUSE) {
-                    check(matching(scope.confirmed(), plan), AI_VERSION_CONFLICT);
+                    check(scope.confirmed() != null && scope.confirmed().matches(plan), AI_VERSION_CONFLICT);
                 } else {
                     var confirmed = new ConfirmedScope(scope.version() + 1, plan.reusableScopeDigest(), plan.settings(),
                             plan.intent().binding(), plan.fees(), plan.accountRefs(), now);
@@ -336,12 +336,6 @@ public final class JdbcChatCommandStore {
         else
             jdbc.update("UPDATE arte_ai_chat_confirmation_scope SET version_no=?,payload=? WHERE conversation_key=?",
                     version, payload, key(c.conversationId()));
-    }
-
-    public static boolean matching(ConfirmedScope scope, Plan plan) {
-        return scope != null && scope.scopeDigest().equals(plan.reusableScopeDigest())
-                && plan.fees().stream().allMatch(fee -> scope.fees().stream().anyMatch(allowed ->
-                allowed.currency().equals(fee.currency()) && allowed.amount().compareTo(fee.amount()) >= 0));
     }
 
     private Defaults defaults(Conversation c, boolean lock) {
