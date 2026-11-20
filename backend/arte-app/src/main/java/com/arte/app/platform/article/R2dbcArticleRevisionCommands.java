@@ -152,7 +152,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -1375,6 +1377,119 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, revision, accepted,
                         Map.of("resourceId", target.articleId())))))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, EXPORT_RESULT, job, revision)));
+    }
+
+    @Scheduled(fixedDelay = 3000)
+    public Mono<Void> generateExports() {
+        if (!attachmentsEnabled) return Mono.empty();
+        return Mono.defer(() -> database.sql("""
+                        SELECT id, tenant_id, workspace_id, article_id, revision_no, format, state, subject_id
+                        FROM arte_article_export WHERE state = 'PENDING' ORDER BY created_at, id LIMIT 4
+                        """).map((row, metadata) -> new PendingExport(
+                        new Export(row.get("id", String.class),
+                                new Target(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
+                                        row.get("article_id", String.class)), row.get("revision_no", Long.class),
+                                ExportFormat.valueOf(row.get("format", String.class)), row.get("state", String.class)),
+                        row.get("subject_id", String.class))).all().collectList().flatMapMany(Flux::fromIterable)
+                .concatMap(pending -> processExport(pending.job(), pending.subject()), 1).then());
+    }
+
+    Mono<Void> processExport(Export job, String subject) {
+        var target = job.target();
+        return transactions.readOnly(() -> identities.findExecutionActorInSnapshot(subject)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                        .map(current -> current.actor().principal())
+                        .flatMap(principal -> access.displayWorkspaces(principal, Set.of(target.scope()))
+                                .flatMap(snapshots -> snapshots.getOrDefault(target.scope(), Mono.empty()))
+                                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                                .flatMap(snapshot -> requireExportInSnapshot(principal, target, snapshot)))
+                        .then(revision(target, job.revisionNo(), false))
+                        .flatMap(fixed -> exportAttachments(job, fixed.content().json())
+                                .map(files -> new PreparedExport(fixed, files))))
+                .flatMap(prepared -> Mono.fromCallable(() -> ArticleFileExchangeService.renderExport(job,
+                                prepared.fixed().snapshot().title(), prepared.fixed().content().json(),
+                                prepared.fixed().content().plainText(), prepared.files()::get))
+                        .subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(payload -> transactions.required(() -> identities.requireCurrentExecutionActor(subject)
+                        .flatMap(current -> access.requireActions(current.actor().principal(), target, List.of(ARTICLE_READ, ARTICLE_EXPORT)))
+                        .then(finishExport(job, subject, "READY", payload))))
+                .onErrorResume(RuntimeException.class, failure -> {
+                    if (failure instanceof DataAccessException) return Mono.empty();
+                    String state = failure instanceof ArticleFailure || failure instanceof PlatformException
+                            || failure instanceof AccessDeniedException ? "DENIED" : "FAILED";
+                    return transactions.required(() -> finishExport(job, subject, state, null));
+                });
+    }
+
+    private Mono<Map<String, Binary>> exportAttachments(Export job, String canonical) {
+        if (job.format() != ExportFormat.ZIP) return Mono.just(Map.of());
+        return Mono.fromCallable(() -> ArticleFileExchangeService.attachmentIds(canonical)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(ids -> {
+                    Map<String, Binary> files = new LinkedHashMap<>();
+                    Map<String, byte[]> payloads = new HashMap<>();
+                    return Flux.fromIterable(ids).concatMap(id -> linkedExportAttachment(job, id).flatMap(content -> {
+                        if (content.size() > ArticleAttachmentService.packagedLimit(content.mediaType())) {
+                            return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+                        }
+                        byte[] cached = payloads.get(content.digest());
+                        if (cached != null) {
+                            if (cached.length != content.size()) return Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
+                            files.put(id, new Binary(content.name(), content.mediaType(), cached));
+                            return Mono.empty();
+                        }
+                        long otherBytes = payloads.values().stream().mapToLong(bytes -> bytes.length).sum();
+                        if (content.size() > ArticleFileExchangeService.MAX_BYTES - 64 * 1024L - otherBytes) {
+                            return Mono.error(new IllegalArgumentException("article package exceeds size limit"));
+                        }
+                        var target = new Target(job.target().scope(), id);
+                        return attachmentDownload.range(target, content, 0, content.size()).publishOn(Schedulers.boundedElastic(), 1)
+                                .collect(() -> new ByteArrayOutputStream(Math.toIntExact(content.size())), ByteArrayOutputStream::writeBytes)
+                                .map(ByteArrayOutputStream::toByteArray).doOnNext(bytes -> {
+                                    if (!ContentDigests.sha256(bytes).equals(content.digest())) throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                                    payloads.put(content.digest(), bytes);
+                                    files.put(id, new Binary(content.name(), content.mediaType(), bytes));
+                                }).then();
+                    }), 1).then(Mono.fromSupplier(() -> files));
+                });
+    }
+
+    private Mono<Content> linkedExportAttachment(Export job, String id) {
+        return scoped(job.target(), """
+                        SELECT attachment_id FROM arte_article_attachment_link
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND reference_kind = 'REVISION' AND reference_id = :article AND reference_version = :revision
+                          AND attachment_id = :id LIMIT 1
+                        """).bind("id", id).bind("revision", job.revisionNo()).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(attachment -> attachmentDownload.contents(new Target(job.target().scope(), attachment)));
+    }
+
+    private Mono<Void> finishExport(Export job, String subject, String state, byte[] payload) {
+        var query = scoped(job.target(), """
+                        UPDATE arte_article_export SET state = :state, payload = :payload
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id
+                          AND revision_no = :revision AND format = :format AND subject_id = :subject AND state = 'PENDING'
+                        """).bind("id", job.id()).bind("revision", job.revisionNo()).bind("format", job.format().name())
+                .bind("subject", subject).bind("state", state);
+        return (payload == null ? query.bindNull("payload", ByteBuffer.class) : query.bind("payload", ByteBuffer.wrap(payload))).then();
+    }
+
+    /**
+     * 待生成的导出及其请求主体。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 18:29 ✾
+     */
+    private record PendingExport(Export job, String subject) {
+    }
+
+    /**
+     * 只读快照取得的固定修订及已复核的附件。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 18:29 ✾
+     */
+    private record PreparedExport(Revision fixed, Map<String, Binary> files) {
     }
 
     Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
@@ -4263,10 +4378,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Revision> revision(Target target, long revision) {
+        return revision(target, revision, true);
+    }
+
+    private Mono<Revision> revision(Target target, long revision, boolean lock) {
         return scoped(target, """
                 SELECT document_schema, canonical_json, content_digest, plain_text, metadata_snapshot
-                FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision FOR UPDATE
-                """).bind("revision", revision).map((row, metadata) -> {
+                FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                """ + (lock ? " FOR UPDATE" : "")).bind("revision", revision).map((row, metadata) -> {
             var document = new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class));
             return new Revision(ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)), new Document(document.canonicalJson(),
                     row.get("content_digest", String.class), row.get("plain_text", String.class), document.schemaVersion()));

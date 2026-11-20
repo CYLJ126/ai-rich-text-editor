@@ -355,6 +355,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -3301,7 +3302,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveArticleExportCreatesAtomicJobAndRechecksAccessBeforeReading() {
+    void reactiveArticleExportCreatesGeneratesAndReadsFixedFiles() throws java.io.IOException {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null,
@@ -3309,7 +3310,7 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, provider);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
-                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
                 true, true, false, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
@@ -3322,15 +3323,27 @@ class R2dbcMySqlIT {
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
             var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
-            var exportRules = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+            var allowedCreation = new HashSet<>(rules.allowedCreationTypes());
+            allowedCreation.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
+            var exportRules = json.write(new PolicyRules(allowedCreation, rules.extraCreationRoles(), rules.guestAiAllowed(),
                     rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
                     Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
             db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
                     .bind("tenant", scope.tenantId()).bind("rules", exportRules).then()
                     .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                             .bind("rules", exportRules).then()).block(FIXTURE_DEADLINE);
-            var create = new ArticleContracts.Create(new CommandMeta(RUN + "-export-create", RUN), scope, null, "固定修订",
-                    ResourceAclIntegrationTest.articleDocument("固定正文"));
+            byte[] png = java.util.Base64.getDecoder().decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+            var fileMeta = new CommandMeta(RUN + "-export-image", RUN);
+            var attachment = service.createAttachmentTicket(auth, fileMeta, scope, "tiny.png", "image/png", png.length,
+                    ContentDigests.sha256(png)).block(DEADLINE).value();
+            service.completeAttachment(auth, fileMeta, scope, attachment.id(), new java.io.ByteArrayInputStream(png), png.length)
+                    .block(DEADLINE);
+            var document = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                    {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p-image"}},
+                    {"type":"image","attrs":{"nodeId":"media-image","attachmentId":"%s"}}]}
+                    """.formatted(attachment.id()));
+            var create = new ArticleContracts.Create(new CommandMeta(RUN + "-export-create", RUN), scope, null, "固定修订", document);
             String article = service.create(auth, create).block(DEADLINE).value().articleId();
             var target = new ArticleWriting.Target(scope, article);
             var meta = new CommandMeta(RUN + "-export-request", RUN);
@@ -3379,6 +3392,29 @@ class R2dbcMySqlIT {
             assertEquals("text/plain;charset=UTF-8", ready.mediaType());
             assertArrayEquals(bytes, ready.bytes());
             assertEquals("READY", queries.exportStatus(auth, scope, job).block(DEADLINE).state());
+            var zipFormat = com.arte.article.contract.ArticleCollaboration.ExportFormat.ZIP;
+            var zipJob = service.createExport(auth, new CommandMeta(RUN + "-zip-export", RUN), target, 1, zipFormat)
+                    .block(DEADLINE).value();
+            var deniedJob = service.createExport(auth, new CommandMeta(RUN + "-denied-export", RUN), target, 1, text)
+                    .block(DEADLINE).value();
+            Mono<Void> generate = ReflectionTestUtils.invokeMethod(service, "processExport", zipJob, subject);
+            generate.block(DEADLINE);
+            var packed = queries.exportDownload(auth, scope, zipJob.id()).block(DEADLINE);
+            assertEquals("article-r1.zip", packed.name());
+            assertEquals("application/zip", packed.mediaType());
+            Map<String, byte[]> files = new LinkedHashMap<>();
+            try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(packed.bytes()))) {
+                java.util.zip.ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    files.put(entry.getName(), zip.readAllBytes());
+                }
+            }
+            assertEquals(Set.of("article.json", "manifest.json", "attachments/" + ContentDigests.sha256(png)), files.keySet());
+            assertArrayEquals(png, files.get("attachments/" + ContentDigests.sha256(png)));
+            assertTrue(new String(files.get("article.json"), StandardCharsets.UTF_8).contains("固定修订"));
+            assertTrue(new String(files.get("manifest.json"), StandardCharsets.UTF_8).contains(attachment.id()));
+            generate.block(DEADLINE);
+            assertArrayEquals(packed.bytes(), queries.exportDownload(auth, scope, zipJob.id()).block(DEADLINE).bytes());
             scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .bind("rules", json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
                             rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
@@ -3389,13 +3425,18 @@ class R2dbcMySqlIT {
                     () -> queries.exportStatus(auth, scope, job).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class,
                     () -> service.createExport(auth, meta, target, 1, markdown).block(DEADLINE)).getCode());
+            Mono<Void> refuse = ReflectionTestUtils.invokeMethod(service, "processExport", deniedJob, subject);
+            refuse.block(DEADLINE);
+            assertEquals("DENIED", db.sql("SELECT state FROM arte_article_export WHERE id = :id")
+                    .bind("id", deniedJob.id()).mapValue(String.class).one().block(DEADLINE));
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_export", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision",
+                            "arte_article_attachment", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
                                     .bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))

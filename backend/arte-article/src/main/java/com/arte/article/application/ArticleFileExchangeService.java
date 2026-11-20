@@ -22,7 +22,6 @@ import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DataAccessException;
-import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
@@ -37,6 +36,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -391,7 +391,6 @@ public final class ArticleFileExchangeService {
         return new Binary("article-r" + job.revisionNo() + "." + extension, media, payload);
     }
 
-    @Scheduled(fixedDelay = 3000)
     public void process() {
         for (ArticleExportStore.Row row : tx.readOnly(exports::pending)) {
             Export job = row.view();
@@ -419,17 +418,23 @@ public final class ArticleFileExchangeService {
 
     private byte[] render(Export job) {
         ArticleJdbcStore.RevisionData revision = revision(job.target(), job.revisionNo());
-        String canonical = revision.view().document().canonicalJson();
-        Portable portable = new Portable(SCHEMA_VERSION, revision.view().summary().title(), JSON.readTree(canonical));
+        return renderExport(job, revision.view().summary().title(), revision.view().document().canonicalJson(),
+                revision.plainText(), id -> attachments.requireReference(job.target(), id, job.revisionNo(), null));
+    }
+
+    /** 将固定修订及其附件编码为导出任务选择的格式。 */
+    public static byte[] renderExport(Export job, String title, String canonical, String plainText,
+                                      Function<String, Binary> files) {
+        Portable portable = new Portable(SCHEMA_VERSION, title, JSON.readTree(canonical));
         return switch (job.format()) {
-            case TEXT -> revision.plainText().getBytes(StandardCharsets.UTF_8);
+            case TEXT -> plainText.getBytes(StandardCharsets.UTF_8);
             case MARKDOWN -> ArticlePortableDocument.markdown(canonical).getBytes(StandardCharsets.UTF_8);
             case JSON -> JSON.writeValueAsBytes(portable);
-            case ZIP -> zip(job, canonical, portable);
+            case ZIP -> zip(canonical, portable, files);
         };
     }
 
-    private byte[] zip(Export job, String canonical, Portable portable) {
+    private static byte[] zip(String canonical, Portable portable, Function<String, Binary> files) {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(buffer, StandardCharsets.UTF_8)) {
             byte[] document = JSON.writeValueAsBytes(portable);
@@ -438,7 +443,7 @@ public final class ArticleFileExchangeService {
             List<Entry> manifest = new ArrayList<>();
             Set<String> written = new HashSet<>();
             for (String id : attachmentIds(canonical)) {
-                Binary file = attachments.requireReference(job.target(), id, job.revisionNo(), null);
+                Binary file = files.apply(id);
                 String digest = ArticleAnchors.digest(file.bytes());
                 if (written.add(digest)) {
                     size += file.bytes().length;
@@ -560,7 +565,8 @@ public final class ArticleFileExchangeService {
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     }
 
-    private static Set<String> attachmentIds(String canonical) {
+    /** 按正文出现顺序去重取得附件标识。 */
+    public static Set<String> attachmentIds(String canonical) {
         Set<String> ids = new LinkedHashSet<>();
         ArticleAttachmentService.references(canonical).forEach(reference -> ids.add(reference.attachmentId()));
         return ids;
