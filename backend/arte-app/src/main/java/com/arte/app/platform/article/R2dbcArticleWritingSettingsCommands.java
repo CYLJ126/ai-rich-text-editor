@@ -34,6 +34,7 @@ import com.arte.article.contract.ArticleGovernance.Notice;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.NoticeView;
 import com.arte.article.contract.ArticleGovernance.Profile;
+import com.arte.article.contract.ArticleGovernance.RequestReview;
 import com.arte.article.contract.ArticleGovernance.Review;
 import com.arte.article.contract.ArticleGovernance.ReviewNote;
 import com.arte.article.contract.ArticleGovernance.ReviewState;
@@ -281,7 +282,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
             var principal = current.actor().principal();
             return articleAccess.requireActions(principal, target, List.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_EXPORT))
                     .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:create", "article:template:created",
-                            input, null, () -> reusableRevision(source).then(Mono.defer(() -> insertTemplate(source, name))))));
+                            input, null, ignored -> reusableRevision(source).then(Mono.defer(() -> insertTemplate(source, name))))));
         }));
     }
 
@@ -295,7 +296,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                         var target = existing.source().target();
                         return articleAccess.requireReadAndEdit(principal, target)
                                 .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:disable",
-                                        "article:template:disabled", input, input.id(), () -> disableTemplate(input, target))));
+                                        "article:template:disabled", input, input.id(), ignored -> disableTemplate(input, target))));
                     });
         }));
     }
@@ -489,6 +490,43 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.just(false)).defaultIfEmpty(false);
     }
 
+    @Override
+    public Mono<CommandReceipt<Changed>> requestReview(Authentication authentication, CommandMeta meta, RequestReview input) {
+        var fixed = input.fixed();
+        var target = fixed.target();
+        PlatformChecks.id(input.reviewer(), "reviewer");
+        String instruction = ArticleGovernanceService.normalizeReviewInstruction(input.instruction());
+        if (fixed.nodeId() != null) return Mono.error(new IllegalArgumentException("Invalid review request"));
+        return transactions.required(() -> identities.requireCurrentActor(authentication, input.reviewer()).flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            if (principal.subjectId().equals(input.reviewer())) return Mono.error(new IllegalArgumentException("Invalid review request"));
+            return articleAccess.requireReadAndEdit(principal, target)
+                    .then(Mono.defer(() -> executeChange(principal, meta, target, "article:review:create", "article:review:requested",
+                            input, null, operation -> fixedTitle(fixed).then(requireReviewer(pair, target))
+                                    .then(Mono.defer(() -> createReview(principal, fixed, input.reviewer(), instruction, operation))))));
+        }));
+    }
+
+    private Mono<Void> requireReviewer(R2dbcRbacIdentityService.PairedActor pair, Target target) {
+        return Mono.justOrEmpty(pair.related()).filter(reviewer -> reviewer.status() == PrincipalStatusEnum.ACTIVE)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .flatMap(reviewer -> articleAccess.requireActions(reviewer, target, List.of(ARTICLE_READ, ARTICLE_COMMENT))).then();
+    }
+
+    private Mono<Changed> createReview(Principal principal, Fixed fixed, String reviewer, String instruction, String operation) {
+        var target = fixed.target();
+        String id = ids.nextId();
+        return article(target, """
+                        INSERT INTO arte_article_review (id, tenant_id, workspace_id, article_id, revision_no,
+                            requester, reviewer, instruction, state, version, updated_at)
+                        VALUES (:id, :tenant, :workspace, :article, :revision, :requester, :reviewer, :instruction, 'REQUESTED', 1, :now)
+                        """).bind("id", id).bind("revision", fixed.revisionNo()).bind("requester", principal.subjectId()).bind("reviewer", reviewer)
+                .bind("instruction", instruction).bind("now", PlatformTimes.businessNow(clock)).then()
+                .then(Mono.defer(() -> muted(target.scope(), reviewer).filter(muted -> !muted)
+                        .flatMap(ignored -> notice(reviewer, target, NoticeKind.REVIEW_REQUEST, id, operation))))
+                .thenReturn(new Changed(id, 1));
+    }
+
     private Mono<List<LinkView>> links(Principal principal, WorkspaceSnapshot snapshot, Target target, boolean incoming,
                                        String after, int pagesLeft, List<LinkView> visible) {
         String column = incoming ? "source_id" : "article_id";
@@ -579,13 +617,13 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
             var principal = current.actor().principal();
             return articleAccess.requireReadAndEdit(principal, target)
                     .then(Mono.defer(() -> checkSource.apply(principal)))
-                    .then(Mono.defer(() -> executeChange(principal, meta, target, type, event, body, resultId, change)));
+                    .then(Mono.defer(() -> executeChange(principal, meta, target, type, event, body, resultId, ignored -> change.get())));
         }));
     }
 
     private Mono<CommandReceipt<Changed>> executeChange(Principal principal, CommandMeta meta, Target target,
                                                          String type, String event, Object body, String resultId,
-                                                         Supplier<Mono<Changed>> change) {
+                                                         Function<String, Mono<Changed>> change) {
         var scope = target.scope();
         String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(body)));
         var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
@@ -594,7 +632,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 .switchIfEmpty(Mono.defer(() -> {
                     var accepted = PlatformTimes.businessNow(clock);
                     var operation = ids.nextId();
-                    return change.get().flatMap(changed -> finishChange(target, identity, digest, meta, operation, event, accepted, changed));
+                    return change.apply(operation).flatMap(changed -> finishChange(target, identity, digest, meta, operation, event, accepted, changed));
                 }));
     }
 

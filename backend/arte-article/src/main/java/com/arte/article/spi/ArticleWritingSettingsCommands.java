@@ -47,6 +47,9 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<List<String>> reviewers(Authentication authentication, Target target, long page);
 
+    Mono<CommandReceipt<ArticleGovernance.Changed>> requestReview(Authentication authentication, CommandMeta meta,
+                                                                  ArticleGovernance.RequestReview input);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

@@ -273,7 +273,7 @@ public final class ArticleGovernanceService {
         Target target = input.fixed().target();
         String reviewer = input.reviewer();
         PlatformChecks.id(reviewer, "reviewer");
-        String instruction = text(input.instruction(), 1000, false);
+        String instruction = normalizeReviewInstruction(input.instruction());
         if (input.fixed().nodeId() != null || reviewer.equals(subject(actor))) {
             throw new IllegalArgumentException("Invalid review request");
         }
@@ -287,6 +287,10 @@ public final class ArticleGovernanceService {
                     commands.changed(actor, target.scope(), "article:review:requested", operation, target.articleId(), 1);
                     return new Changed(review.id(), 1);
                 }));
+    }
+
+    public static String normalizeReviewInstruction(String input) {
+        return text(input, 1000, false);
     }
 
     public CommandReceipt<Changed> updateReview(TrustedActor actor, UpdateReview input, CommandMeta meta) {

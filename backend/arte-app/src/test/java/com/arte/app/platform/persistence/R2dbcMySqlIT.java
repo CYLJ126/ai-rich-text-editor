@@ -1563,6 +1563,28 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, settings.unlink(auth, unlink, target, linkId).block(DEADLINE).delivery());
             assertTrue(settings.links(auth, sourceTarget).block(DEADLINE).incoming().isEmpty());
 
+            var requestReviewMeta = new CommandMeta(RUN + "-request-review", RUN);
+            var requestReview = new ArticleGovernance.RequestReview(new ArticleGovernance.Fixed(target, 1, null), other, "  校对固定修订  ");
+            assertThrows(IllegalArgumentException.class, () -> settings.requestReview(auth, requestReviewMeta,
+                    new ArticleGovernance.RequestReview(requestReview.fixed(), subject, "自审")).block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_article_review", "article_id", article));
+            assertEquals("review rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.requestReview(auth, requestReviewMeta, requestReview).then(Mono.error(new IllegalStateException("review rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_article_review", "article_id", article));
+            settings.saveProfile(otherAuth, new ArticleGovernance.ChangeProfile(scope, 1, ArticleGovernanceService.EMPTY_PROFILE),
+                    new CommandMeta(RUN + "-review-notifications-enabled", RUN)).block(DEADLINE);
+            var requestedReview = settings.requestReview(auth, requestReviewMeta, requestReview).block(DEADLINE);
+            String newReview = requestedReview.value().id();
+            assertEquals(1L, requestedReview.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.requestReview(auth, requestReviewMeta, requestReview).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", requestedReview.operationId()));
+            assertEquals(1L, countOrganizationRows("arte_article_inbox", "reference_id", newReview));
+            var requestedView = settings.reviews(otherAuth, target).block(DEADLINE).stream()
+                    .filter(value -> newReview.equals(value.review().id())).findFirst().orElseThrow();
+            assertEquals(ArticleGovernance.ReviewState.REQUESTED, requestedView.review().state());
+            assertEquals("校对固定修订", requestedView.review().instruction());
+
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject

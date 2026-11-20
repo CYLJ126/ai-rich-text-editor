@@ -110,8 +110,9 @@ public class ArticleGovernanceController {
 
     /** 为固定文章修订发起审阅。 */
     @PostMapping("/reviews/create")
-    public ResultContext<?> requestReview(@RequestBody RequestReview input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.requestReview(actor, input, meta(key)));
+    public Mono<ResultContext<?>> requestReview(Authentication authentication, @RequestBody RequestReview input,
+                                                  @RequestHeader("Idempotency-Key") String key) {
+        return settings.requestReview(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 提交审阅意见或变更审阅状态。 */
