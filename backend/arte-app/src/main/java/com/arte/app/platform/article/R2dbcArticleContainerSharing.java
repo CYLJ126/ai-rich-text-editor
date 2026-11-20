@@ -12,6 +12,7 @@ import com.arte.article.contract.ArticleOrganization.RecipientKind;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.access.ResourceType;
@@ -28,6 +29,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 
 /**
  * 复核目录或集合的自动共享确认值，并在成员写入事务登记共享任务。
@@ -58,6 +61,35 @@ final class R2dbcArticleContainerSharing {
     Mono<JoinPreview> joinPreview(Scope scope, ResourceType kind, String container, String subject) {
         return automaticRules(scope, kind, container, false).map(rules ->
                 new JoinPreview(rules.stream().map(Rule::recipient).distinct().toList(), confirmation(scope, kind, container, subject, rules)));
+    }
+
+    Mono<Long> containerVersion(Container container, boolean lock) {
+        String sql = ARTICLE_FOLDER.equals(container.resource().type())
+                ? "SELECT version FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id"
+                : "SELECT membership_version FROM arte_article_collection WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id";
+        return scoped(container.scope(), sql + (lock ? " FOR UPDATE" : ""))
+                .bind("id", container.resource().resourceId()).mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)));
+    }
+
+    Mono<List<Relation>> previewRelations(Container container) {
+        String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
+                SELECT l.article_id, COALESCE(g.generation, 0) AS generation, l.sort_rank
+                FROM arte_article_location l
+                JOIN arte_article_document d ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
+                LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
+                WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND d.state = 'ACTIVE'
+                ORDER BY l.sort_rank, l.article_id LIMIT 10001
+                """ : """
+                SELECT article_id, relation_generation AS generation, sort_rank FROM arte_article_collection_item
+                WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :id AND active_slot = 1
+                ORDER BY sort_rank, article_id LIMIT 10001
+                """;
+        return scoped(container.scope(), sql).bind("id", container.resource().resourceId())
+                .map((row, metadata) -> new Relation(row.get("article_id", String.class), row.get("generation", Long.class),
+                        row.get("sort_rank", Long.class))).all().collectList()
+                .filter(relations -> relations.size() <= 10000)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.LIMIT_EXCEEDED)));
     }
 
     private Mono<List<Rule>> automaticRules(Scope scope, ResourceType kind, String container, boolean lock) {

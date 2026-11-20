@@ -44,6 +44,7 @@ import com.arte.article.contract.ArticleOrganization.Positions;
 import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.RestrictionMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
+import com.arte.article.contract.ArticleOrganization.SharePreview;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
@@ -731,6 +732,22 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var scope = container.scope();
         return access.requireShareReduction(principal, scope, container.resource())
                 .flatMap(snapshot -> sharing.rules(container, id -> sharingArticleReadable(principal, snapshot, new Target(scope, id))));
+    }
+
+    Mono<SharePreview> sharingPreview(Principal principal, Container container, long page) {
+        var scope = container.scope();
+        return access.displayWorkspaces(principal, Set.of(scope)).flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .flatMap(snapshot -> access.requireContainerShareInSnapshot(principal, snapshot, container.resource())
+                        .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                ? new ArticleFailure(NOT_FOUND) : failure)
+                        .then(sharing.containerVersion(container, false)).flatMap(version -> sharing.previewRelations(container)
+                                .flatMapMany(Flux::fromIterable).concatMap(relation -> access.previewShareItem(principal, snapshot,
+                                                new Target(scope, relation.articleId()), relation.generation())
+                                        .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                                ? Mono.empty() : Mono.error(failure)), 1)
+                                .skip((page - 1) * 100).take(100).collectList()
+                                .map(items -> new SharePreview(version, List.copyOf(items)))))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     Mono<AccessView> shareAccess(Principal principal, Container container) {

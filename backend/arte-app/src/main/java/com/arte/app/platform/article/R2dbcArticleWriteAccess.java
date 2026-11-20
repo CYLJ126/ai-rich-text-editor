@@ -2,8 +2,10 @@ package com.arte.app.platform.article;
 
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.contract.ArticleOrganization.ShareMode;
+import com.arte.article.contract.ArticleOrganization.ShareItem;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
@@ -402,6 +404,30 @@ final class R2dbcArticleWriteAccess {
         }
         if (!COLLECTION.equals(resource.type())) return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
         return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_EDIT, "article-collection"), false);
+    }
+
+    Mono<Void> requireContainerShareInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource) {
+        var scope = snapshot.workspace().scope();
+        if (ARTICLE_FOLDER.equals(resource.type())) {
+            return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(ARTICLE_FOLDER_SHARE), false);
+        }
+        return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_SHARE, "article-sharing"), false);
+    }
+
+    Mono<ShareItem> previewShareItem(Principal principal, WorkspaceSnapshot snapshot, Target target, long generation) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return head(target, ref, false).flatMap(head -> access(head.descriptor(), false).flatMap(acl -> grants(ref, false)
+                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ, false)
+                        .thenMany(Flux.just(ARTICLE_SHARE, RESOURCE_ACCESS_MANAGE).concatMap(action ->
+                                requireAction(principal, target, snapshot, head, acl, records, action, false).thenReturn(true)
+                                        .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                                ? Mono.just(false) : Mono.error(failure)), 1))
+                        .any(Boolean::booleanValue)
+                        .flatMap(shareable -> scope(target, """
+                                        SELECT title FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                                        """).mapValue(String.class).one().map(title -> new ShareItem(ref.resourceId(), generation,
+                                        head.descriptor().version(), acl.aclVersion(), shareable,
+                                        shareable ? null : "NO_SHARE_PERMISSION", title, null))))));
     }
 
     private Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request, boolean lock) {

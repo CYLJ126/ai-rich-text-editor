@@ -38,6 +38,7 @@ import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
+import com.arte.article.contract.ArticleOrganization.SharePreview;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -118,6 +119,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
@@ -327,6 +329,16 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<List<ShareRule>> sharingRules(Authentication authentication, Container container) {
         return authenticated(authentication, principal -> articles.sharingRules(principal, container));
+    }
+
+    @Override
+    public Mono<SharePreview> sharingPreview(Authentication authentication, Container container, long page) {
+        if (page < 1 || page > 100) throw new IllegalArgumentException("invalid preview page");
+        var type = container.resource().type();
+        if (!ARTICLE_FOLDER.equals(type) && !COLLECTION.equals(type)) {
+            throw new IllegalArgumentException("sharing container must be a folder or collection");
+        }
+        return displayRead(authentication, principal -> articles.sharingPreview(principal, container, page));
     }
 
     @Override

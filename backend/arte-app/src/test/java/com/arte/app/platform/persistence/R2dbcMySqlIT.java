@@ -2020,6 +2020,12 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, service.create(auth, command).block(DEADLINE).delivery());
             String article = saved.value().articleId();
             String key = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), articleType, article));
+            var preview = queries.sharingPreview(auth, folderContainer, 1).block(DEADLINE);
+            assertEquals(1L, preview.containerVersion());
+            assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.ShareItem(article, 0L, 1L, 0L, true, null, "新文章", null)),
+                    preview.items());
+            assertTrue(queries.sharingPreview(auth, folderContainer, 2).block(DEADLINE).items().isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> queries.sharingPreview(auth, folderContainer, 101));
             assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(1L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
@@ -2047,6 +2053,8 @@ class R2dbcMySqlIT {
             assertEquals(ref, queries.shareAccess(auth, folderContainer).block(DEADLINE).resource());
             assertThrows(PlatformException.class, () -> resourceController.getResourceAccess(auth, getAccess, locale).block(DEADLINE));
             assertEquals(folderGrants, resourceController.listResourceGrants(auth, listGrants, locale).block(DEADLINE).getData());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.sharingPreview(auth, folderContainer, 1).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.joinPreview(auth, folderContainer).block(DEADLINE)).code());
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);

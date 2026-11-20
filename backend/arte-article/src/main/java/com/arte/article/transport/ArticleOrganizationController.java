@@ -357,9 +357,13 @@ public class ArticleOrganizationController {
 
     /** 预览共享规则会影响的文章和接收对象。 */
     @PostMapping({"/sharing/preview", "/sharing/rules/preview"})
-    public ResultContext<?> preview(@RequestBody RulePreview body) {
-        return ResultContext.success(sharing.preview(actors.currentActor(), body.container(), body.page() == null ? 1 : body.page(),
-                body.recipient(), body.expiresAt()));
+    public Mono<ResultContext<?>> preview(Authentication authentication, @RequestBody RulePreview body) {
+        long page = body.page() == null ? 1 : body.page();
+        if (body.recipient() == null) {
+            return queries.sharingPreview(authentication, body.container(), page).map(ResultContext::success);
+        }
+        return Mono.just(ResultContext.success(sharing.preview(actors.currentActor(), body.container(), page,
+                body.recipient(), body.expiresAt())));
     }
 
     /** 为目录或集合建立共享规则。 */

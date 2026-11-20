@@ -15,6 +15,7 @@ import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
+import com.arte.article.contract.ArticleOrganization.SharePreview;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -60,6 +61,8 @@ public interface ArticleWritingQueries {
     Mono<JoinPreview> joinPreview(Authentication authentication, Container container);
 
     Mono<List<ShareRule>> sharingRules(Authentication authentication, Container container);
+
+    Mono<SharePreview> sharingPreview(Authentication authentication, Container container, long page);
 
     Mono<RuleStatus> sharingRuleStatus(Authentication authentication, Scope scope, String id);
 
