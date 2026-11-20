@@ -347,8 +347,8 @@ public class ArticleOrganizationController {
 
     /** 读取文章当前的访问限制。 */
     @PostMapping("/sharing/restrictions/preview")
-    public ResultContext<?> restriction(@RequestBody Target target) {
-        return ResultContext.success(organization.restriction(actors.currentActor(), target));
+    public Mono<ResultContext<?>> restriction(Authentication authentication, @RequestBody Target target) {
+        return queries.restriction(authentication, target).map(ResultContext::success);
     }
 
     /** 设置或取消文章访问限制。 */

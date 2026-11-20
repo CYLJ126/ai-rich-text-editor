@@ -38,6 +38,8 @@ import com.arte.article.contract.ArticleGovernance.Profile;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
+import com.arte.article.contract.ArticleOrganization.Restriction;
+import com.arte.article.contract.ArticleOrganization.RestrictionMode;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
@@ -163,6 +165,7 @@ import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
+import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -548,6 +551,26 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<WorkspaceSnapshot> articleReadSnapshot(Principal principal, Target target) {
         return access.readSnapshot(principal, target).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Restriction> restriction(Principal principal, Target target) {
+        return access.requireActions(principal, target, List.of(RESOURCE_ACCESS_MANAGE)).then(lockedRestriction(target));
+    }
+
+    private Mono<Restriction> lockedRestriction(Target target) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return scoped(target, """
+                        SELECT d.access_restriction_mode, d.version, a.acl_version
+                        FROM arte_article_document d JOIN arte_platform_resource_access a ON a.resource_key = :key
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article FOR UPDATE
+                        """).bind("key", PlatformJson.resourceKey(ref)).map((row, metadata) -> new Restriction(target.articleId(),
+                        RestrictionMode.valueOf(row.get("access_restriction_mode", String.class)), List.of(), row.get("version", Long.class),
+                        row.get("acl_version", Long.class))).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(current -> scoped(target, """
+                                SELECT subject_id FROM arte_article_access_restriction_subject
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article ORDER BY subject_id FOR UPDATE
+                                """).mapValue(String.class).all().collectList().map(subjects -> new Restriction(current.articleId(),
+                                current.mode(), List.copyOf(subjects), current.articleVersion(), current.aclVersion())));
     }
 
     Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes) {

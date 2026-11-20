@@ -34,6 +34,7 @@ import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
+import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -428,6 +429,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Detail> get(Authentication authentication, Target target) {
         return authenticated(authentication, principal -> detail(principal, target));
+    }
+
+    @Override
+    public Mono<Restriction> restriction(Authentication authentication, Target target) {
+        return authenticated(authentication, principal -> articles.restriction(principal, target));
     }
 
     @Override

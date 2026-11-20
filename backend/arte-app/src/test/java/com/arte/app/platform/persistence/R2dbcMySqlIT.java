@@ -1268,6 +1268,11 @@ class R2dbcMySqlIT {
                         .bind("payload", json.write(grant)).then();
             }).then().block(DEADLINE);
             assertEquals(article, queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().getFirst().articleId());
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Restriction(article,
+                    com.arte.article.contract.ArticleOrganization.RestrictionMode.UNRESTRICTED, List.of(), 1, 0),
+                    queries.restriction(auth, target).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> queries.restriction(otherAuth, target).block(DEADLINE)).getCode());
             settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
             assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);
@@ -1435,9 +1440,20 @@ class R2dbcMySqlIT {
                     UPDATE arte_article_document SET access_restriction_mode = :mode WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :source
                     """).bind("source", source);
             sourceRestriction.bind("mode", "DENY_LIST").then().block(DEADLINE);
+            scopeSql(scope, """
+                    INSERT INTO arte_article_access_restriction_subject (tenant_id, workspace_id, article_id, subject_id)
+                    VALUES (:tenant, :workspace, :article, :subject)
+                    """).bind("article", source).bind("subject", other).then().block(DEADLINE);
+            var restrictionPreview = queries.restriction(auth, fixedTemplate.target()).block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleOrganization.RestrictionMode.DENY_LIST, restrictionPreview.mode());
+            assertEquals(List.of(other), restrictionPreview.subjects());
             assertEquals(com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class, () ->
                     settings.registerTemplate(auth, templateMeta, createTemplate).block(DEADLINE)).code());
             sourceRestriction.bind("mode", "UNRESTRICTED").then().block(DEADLINE);
+            scopeSql(scope, """
+                    DELETE FROM arte_article_access_restriction_subject
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :source
+                    """).bind("source", source).then().block(DEADLINE);
             assertEquals("template rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     settings.registerTemplate(auth, templateMeta, createTemplate).then(Mono.error(new IllegalStateException("template rollback"))))
                     .block(DEADLINE)).getMessage());
@@ -1758,7 +1774,7 @@ class R2dbcMySqlIT {
                             "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_personal", "arte_article_location", "arte_article_folder_membership",
-                            "arte_article_attachment_link", "arte_article_attachment"))
+                            "arte_article_attachment_link", "arte_article_attachment", "arte_article_access_restriction_subject"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("""
                             DELETE FROM arte_article_copy_decision WHERE article_id IN (SELECT id FROM arte_article_document WHERE tenant_id = :tenant)

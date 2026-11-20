@@ -11,6 +11,7 @@ import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
+import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -47,6 +48,8 @@ public interface ArticleWritingQueries {
     Mono<Feed> feed(Authentication authentication, HomeQuery query, FeedView view, String tag, TagSelection selection);
 
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
+
+    Mono<Restriction> restriction(Authentication authentication, Target target);
 
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 
