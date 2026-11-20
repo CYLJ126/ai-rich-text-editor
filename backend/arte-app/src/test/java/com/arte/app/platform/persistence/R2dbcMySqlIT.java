@@ -3077,8 +3077,17 @@ class R2dbcMySqlIT {
                 new CommandMeta(RUN + "-tenant-model-grant", RUN), scope, tenantRef, 0, shareRecipient,
                 Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
         var tenantSharing = com.arte.ainew.pojo.model.ModelSharingPolicy.initial(tenantResource);
+        var visibilityGrant = new com.arte.core.pojo.access.VisibilityGrant(new com.arte.core.pojo.access.GrantRecipient.Space(scope),
+                Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
+        var visibilityMeta = new CommandMeta(RUN + "-model-visibility-shared", RUN);
+        var sharedMode = new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(visibilityMeta, scope, ref,
+                1, ResourceVisibilityEnum.SPACE_SHARED, List.of(visibilityGrant));
+        var duplicateMode = new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(visibilityMeta, scope, ref,
+                1, ResourceVisibilityEnum.SPACE_SHARED, List.of(visibilityGrant, visibilityGrant));
+        var explicitMode = new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(new CommandMeta(RUN + "-model-visibility-explicit", RUN),
+                scope, ref, 2, ResourceVisibilityEnum.EXPLICIT, List.of());
         var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-workspace-model-revoke", RUN),
-                scope, ref, manage.id(), 1, 0);
+                scope, ref, manage.id(), 3, 0);
         var revokeTenant = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-tenant-model-revoke", RUN),
                 scope, tenantRef, tenantManage.id(), 1, 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -3184,7 +3193,30 @@ class R2dbcMySqlIT {
                                     .bind("id", applied.value().grants().getFirst().id()).mapValue(String.class).one()
                                     .doOnNext(value -> assertEquals(tenantManage.target(), json.read(value, ResourceGrant.class).target()));
                         }))
-                        .then(managedQueries.revoke(authentication, revoke).doOnNext(applied -> assertEquals(2L, applied.resultVersion())))
+                        .then(managedQueries.changeVisibility(authentication, duplicateMode).doOnNext(unexpected -> fail("Duplicate model share rule"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(managedQueries.changeVisibility(authentication, sharedMode).doOnNext(applied -> {
+                            assertEquals(ResourceVisibilityEnum.SPACE_SHARED, applied.value().visibility());
+                            assertEquals(2L, applied.resultVersion());
+                        }))
+                        .then(managedQueries.changeVisibility(authentication, sharedMode)
+                                .doOnNext(replay -> assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery())))
+                        .then(managedQueries.changeVisibility(authentication, explicitMode).doOnNext(applied -> {
+                            assertEquals(ResourceVisibilityEnum.EXPLICIT, applied.value().visibility());
+                            assertEquals(3L, applied.resultVersion());
+                        }))
+                        .then(managedQueries.list(authentication, scope, ref, new PageQuery(1, 100)).doOnNext(page -> {
+                            assertEquals(4L, page.total());
+                            assertTrue(page.records().stream().anyMatch(saved -> saved.source() == GrantSourceEnum.SHARE
+                                    && saved.state() == GrantStateEnum.REVOKED));
+                            assertEquals(2L, page.records().stream()
+                                    .filter(saved -> saved.action().equals(com.arte.core.constant.platform.PlatformActions.MODEL_USE)
+                                            && saved.state() == GrantStateEnum.ACTIVE).count());
+                        }))
+                        .then(managedQueries.revoke(authentication, revoke).doOnNext(applied -> assertEquals(4L, applied.resultVersion())))
                         .then(managedQueries.revoke(authentication, revoke).doOnNext(replayed -> assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery())))
                         .then(db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id").bind("id", manage.id())
                                 .mapValue(String.class).one().doOnNext(payload -> assertEquals(GrantStateEnum.REVOKED, json.read(payload, ResourceGrant.class).state())))

@@ -181,8 +181,16 @@ public class ResourceAccessController {
                                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.ChangeVisibility command = new ResourceAccessCommands.ChangeVisibility(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), ResourceVisibilityEnum.valueOf(request.visibility()), request.sharedGrants().stream().map(value -> value.toGrant(request.target().scope())).toList());
-        var reactive = articleCommands(command.resource());
-        var receipt = reactive == null ? executor.call(auth, actor -> resources.changeVisibility(actor, command)) : reactive.changeShareVisibility(auth, command);
+        var article = articleCommands(command.resource());
+        var model = modelAcl(command.resource());
+        Mono<CommandReceipt<AccessView>> receipt;
+        if (article != null) {
+            receipt = article.changeShareVisibility(auth, command);
+        } else if (model != null) {
+            receipt = model.changeVisibility(auth, command);
+        } else {
+            receipt = executor.call(auth, actor -> resources.changeVisibility(actor, command));
+        }
         return receipt.map(value -> PlatformHttpViews.receipt(value, Access::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

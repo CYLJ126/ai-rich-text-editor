@@ -26,6 +26,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
@@ -57,8 +58,11 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
@@ -258,6 +262,71 @@ public final class R2dbcModelAclOperations {
         if (!"resource:grant:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof GrantResult value) || receipt.resultVersion() != value.aclVersion()
                 || value.grants().stream().anyMatch(grant -> !ref.equals(grant.resource()))) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,
+                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    public Mono<CommandReceipt<AccessView>> changeVisibility(Authentication authentication, ChangeVisibility command) {
+        var scope = command.scope();
+        var meta = command.meta();
+        var ref = command.resource();
+        String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.changeVisibilityFields(command));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "resource:visibility", meta.operationKey());
+            return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> scopedModel(scope, ref).flatMap(model ->
+                    currentAccess(model).flatMap(root -> acl.currentGrants(ref).flatMap(grants ->
+                            requireAction(model, root, snapshot, grants, RESOURCE_ACCESS_MANAGE).then(receipts.findCurrent(identity))
+                                    .flatMap(saved -> replayVisibility(saved, ref, digest, meta))
+                                    .switchIfEmpty(Mono.defer(() -> applyVisibility(model, root, snapshot, grants, command, identity, digest)))))));
+        }));
+    }
+
+    private Mono<CommandReceipt<AccessView>> applyVisibility(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot,
+                                                             List<ResourceGrant> grants, ChangeVisibility command, CommandIdentity identity,
+                                                             String digest) {
+        if (root.aclVersion() != command.expectedAclVersion()) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        var at = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var ref = root.resource();
+        var seen = new HashMap<GrantTarget, Set<Action>>();
+        return Flux.fromIterable(command.sharedGrants()).concatMap(shared ->
+                        acl.resolveRecipient(snapshot, root.ownership().workspaceId() == null, shared.recipient(), Map.of(), shared.expiresAt())
+                                .flatMapMany(target -> Flux.fromIterable(shared.actions()).concatMap(action -> {
+                                    var definition = ACTIONS.find(action).orElseThrow(() -> error(PlatformErrorCodeEnum.UNKNOWN_ACTION));
+                                    if (!definition.resourceTypes().contains(ref.type()) || !definition.shareDelegable()) {
+                                        return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                                    }
+                                    return requireAction(model, root, snapshot, grants, action).then(Mono.fromSupplier(() -> {
+                                        if (!seen.computeIfAbsent(target, ignored -> new HashSet<>()).add(action)) {
+                                            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+                                        }
+                                        return new ResourceGrant(ids.nextId(), ref, target, action, GrantStateEnum.ACTIVE, shared.expiresAt(),
+                                                GrantSourceEnum.SHARE, ResourceAclSupport.VISIBILITY_SOURCE + operation,
+                                                identity.actorSubjectId(), PlatformTimes.businessNow(clock), 0);
+                                    }));
+                                }, 1)), 1).collectList()
+                .flatMap(pending -> Flux.fromIterable(grants)
+                        .filter(grant -> grant.state() == GrantStateEnum.ACTIVE && grant.source() == GrantSourceEnum.SHARE
+                                && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
+                        .concatMap(acl::revokeGrant, 1).thenMany(Flux.fromIterable(pending).concatMap(acl::insertGrant, 1)).then())
+                .then(Mono.defer(() -> acl.advance(root, command.visibility())))
+                .flatMap(version -> publishChange(root, snapshot, identity, "resource:visibility:changed", operation, at, version)
+                        .then(Mono.defer(() -> saveReceipt(identity, "resource:access:v1", digest, operation, at,
+                                new AccessView(ref, root.ownership(), command.visibility(), version), version))));
+    }
+
+    private static Mono<CommandReceipt<AccessView>> replayVisibility(StoredCommandReceipt stored, ResourceRef ref, String digest,
+                                                                     CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!"resource:access:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof AccessView value) || !ref.equals(value.resource()) || receipt.resultVersion() != value.aclVersion()) {
             return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
         }
         return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,

@@ -5,6 +5,7 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.GrantStateEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
@@ -181,7 +182,11 @@ public final class R2dbcResourceAcl {
     }
 
     public Mono<Long> advance(ResourceAccess old) {
-        var next = new ResourceAccess(old.resource(), old.ownership(), old.visibility(), Math.incrementExact(old.aclVersion()));
+        return advance(old, old.visibility());
+    }
+
+    public Mono<Long> advance(ResourceAccess old, ResourceVisibilityEnum visibility) {
+        var next = new ResourceAccess(old.resource(), old.ownership(), visibility, Math.incrementExact(old.aclVersion()));
         return database.sql("""
                         UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
                         WHERE resource_key = :key AND acl_version = :expected
