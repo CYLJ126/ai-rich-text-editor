@@ -278,7 +278,8 @@ public final class R2dbcWorkspaceClosureService {
 
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
         PlatformChecks.id(operationId, "operationId");
-        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
             var principal = current.actor().principal();
             return receipts.findWorkspaceLifecycleReceipt(operationId).<CommandReceipt<?>>flatMap(located -> {
                 var identity = located.identity();

@@ -10,6 +10,7 @@ import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.application.workspace.WorkspaceViewMapper;
@@ -59,6 +60,7 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.core.utils.ContentDigests;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
@@ -144,6 +146,36 @@ public final class R2dbcWorkspaceWriteService {
 
     public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {
         return readSnapshot(authentication, scope).map(WorkspaceSnapshot::verified);
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> receipts.findWorkspaceChangeReceipt(operationId).flatMap(located -> {
+            var principal = current.actor().principal();
+            var identity = located.identity();
+            if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(receiptError(PlatformErrorCodeEnum.NOT_FOUND));
+            var scope = DefaultCommandReceiptQueryService.validateAndTargets(located).iterator().next();
+            return currentSnapshot(principal, scope).onErrorMap(PlatformException.class, failure -> switch (failure.getCode()) {
+                        case NOT_FOUND, ACCESS_DENIED, POLICY_DENIED, TENANT_INACTIVE, SPACE_READ_ONLY, SPACE_CLOSING ->
+                                receiptError(PlatformErrorCodeEnum.NOT_FOUND);
+                        default -> failure;
+                    }).then(receipts.findCurrent(identity).switchIfEmpty(Mono.error(() -> receiptError(PlatformErrorCodeEnum.NOT_FOUND))))
+                    .<CommandReceipt<?>>map(stored -> {
+                        if (!stored.equals(located) || !operationId.equals(stored.receipt().operationId())) {
+                            throw receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                        }
+                        return DefaultCommandReceiptQueryService.replay(stored.receipt());
+                    });
+        }))).onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
+            var unavailable = receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            unavailable.initCause(failure);
+            return unavailable;
+        });
+    }
+
+    private static PlatformException receiptError(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "command-receipt");
     }
 
     private Mono<WorkspaceSnapshot> readSnapshot(Authentication authentication, Scope scope) {

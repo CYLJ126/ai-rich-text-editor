@@ -59,6 +59,12 @@ public final class R2dbcCommandReceiptStore {
                 """).bind("operation", operationId).map((row, metadata) -> read(row)).one());
     }
 
+    public Mono<StoredCommandReceipt> findWorkspaceChangeReceipt(String operationId) {
+        return transactions.requireWritable().then(database.sql(SELECT + """
+                 WHERE operation_id = :operation AND command_type IN ('workspace:create', 'workspace:rename')
+                """).bind("operation", operationId).map((row, metadata) -> read(row)).one());
+    }
+
     public Mono<Boolean> insertIfAbsent(StoredCommandReceipt receipt) {
         return transactions.requireWritable().then(Mono.defer(() -> {
             PlatformTimePrecision.requireMicros(receipt.receipt().acceptedAt());

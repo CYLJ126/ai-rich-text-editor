@@ -16,6 +16,7 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
@@ -50,11 +51,13 @@ class ReactiveWorkspaceOperationsTest {
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
         var executor = new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class));
         var directory = mock(R2dbcWorkspaceDirectoryService.class);
+        var writes = mock(R2dbcWorkspaceWriteService.class);
+        when(writes.receipt(org.mockito.ArgumentMatchers.nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
         return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
                 directory, interfaceMock(AuthorizationService.class), receipts, mock(R2dbcWorkspacePolicyService.class),
                 new WorkspaceDirectoryBrowser(directory,
                         interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class)),
-                mock(R2dbcWorkspaceWriteService.class), null);
+                writes, null);
     }
 
     @Test

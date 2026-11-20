@@ -18,6 +18,7 @@ import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 
 import javax.sql.DataSource;
 import java.time.Duration;
@@ -103,6 +104,7 @@ final class PlatformServiceTestFactory {
     static R2dbcWorkspaceWriteService workspaceWriteFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces,
             com.arte.core.api.workspace.ScopeResolver scopes) {
         var writes = mock(R2dbcWorkspaceWriteService.class);
+        when(writes.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
         when(writes.get(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> workspaces.get(actor, call.getArgument(1))));
         when(writes.verifyScope(nullable(Authentication.class), any())).thenAnswer(call ->

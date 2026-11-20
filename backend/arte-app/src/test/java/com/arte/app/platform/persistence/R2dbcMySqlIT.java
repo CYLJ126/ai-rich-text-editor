@@ -5433,6 +5433,9 @@ class R2dbcMySqlIT {
             var scope = first.value().scope();
             assertEquals(tenant, scope.tenantId());
             assertEquals(first.value(), service.get(auth, scope).block(DEADLINE));
+            var history = service.receipt(auth, first.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, history.delivery());
+            assertEquals(first.value(), history.value());
             assertEquals(scope, service.verifyScope(auth, scope).block(DEADLINE).scope());
             var inherited = scopeSql(scope, """
                     SELECT policy.rules AS workspace_rules, parent.rules AS tenant_rules,
@@ -6109,6 +6112,8 @@ class R2dbcMySqlIT {
                 defaults, List.of());
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var otherAuth = authenticationFor(TARGET);
+        String otherSubject = transactions.required(() -> identity.requireCurrentActor(otherAuth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-rename-tenant", RUN + "-rename-space");
         var command = new RenameWorkspace(new CommandMeta(RUN + "-rename", RUN), scope, 0, "new name", "new description");
         try {
@@ -6123,6 +6128,13 @@ class R2dbcMySqlIT {
             assertEquals(first.acceptedAt(), second.acceptedAt());
             assertEquals(1L, first.resultVersion());
             assertWorkspaceRenameWrites(scope, subject, first.operationId());
+            var history = service.receipt(auth, first.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, history.delivery());
+            assertEquals(first.value(), history.value());
+            assertEquals(first.completedAt(), history.completedAt());
+            assertNull(service.receipt(auth, UUID.randomUUID().toString()).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.receipt(otherAuth, first.operationId()).block(DEADLINE)).getCode());
 
             var conflict = new RenameWorkspace(command.meta(), scope, 0, "different", "new description");
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
@@ -6152,12 +6164,17 @@ class R2dbcMySqlIT {
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.SPACE_READ_ONLY,
                     assertThrows(PlatformException.class, () -> service.rename(auth, rejected).block(DEADLINE)).getCode());
+            assertEquals(history, service.receipt(auth, first.operationId()).block(DEADLINE));
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
                     assertThrows(PlatformException.class, () -> service.rename(auth, command).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, first.operationId()).block(DEADLINE)).getCode());
         } finally {
-            purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+            purgeWorkspaceTenant(scope.tenantId(), subject)
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", otherSubject).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

@@ -140,12 +140,12 @@ public final class DefaultCommandReceiptQueryService implements CommandReceiptQu
         });
     }
 
-    private static CommandReceipt<?> replay(CommandReceipt<?> receipt) {
+    public static CommandReceipt<?> replay(CommandReceipt<?> receipt) {
         return new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
                 receipt.value(), receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt());
     }
 
-    private Set<Scope> validateAndTargets(StoredCommandReceipt stored) {
+    public static Set<Scope> validateAndTargets(StoredCommandReceipt stored) {
         var receipt = stored.receipt();
         if (receipt.status() != CommandStatusEnum.APPLIED) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
         var identityScope = stored.identity().scope();
