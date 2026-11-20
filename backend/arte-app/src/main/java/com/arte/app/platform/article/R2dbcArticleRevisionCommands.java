@@ -187,6 +187,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
@@ -900,15 +901,77 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .thenMany(Flux.fromIterable(selection).concatMap(item ->
                             deliverShareSelection(principal, rule, grantTarget, item, identity, meta), 1)).collectList()
                     .flatMap(results -> publishSharingRule(identity, meta, rule, "article:sharing:created", operation, accepted)
-                            .thenMany(Flux.fromIterable(omitted).concatMap(exclusion -> exclusion.articleId() == null ? Mono.just(exclusion)
-                                    : sharingArticleReadable(principal, snapshot, new Target(scope, exclusion.articleId()))
-                                            .filter(Boolean::booleanValue).map(allowed -> exclusion), 1))
-                            .collectList().flatMap(visible -> {
-                                var displayed = new ShareRule(rule.id(), container, recipient, mode, expiresAt, 0, List.copyOf(visible));
-                                return save(identity, digest, meta, operation, accepted, RULE_RESULT,
-                                        new RuleResult(displayed, List.copyOf(results)), 0);
-                            }));
+                            .then(saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, rule, List.copyOf(results))));
         });
+    }
+
+    @Override
+    public Mono<CommandReceipt<RuleResult>> updateSharingRule(Authentication authentication, CommandMeta meta, Container container,
+                                                             String id, long expectedVersion, ShareMode mode, List<Exclusion> requested) {
+        ArticleContracts.resourceId(id);
+        ArticleContracts.version(expectedVersion);
+        var exclusions = requested == null ? null : ArticleSharingService.normalizeExclusions(requested, 10000);
+        String digest = DefaultCommandExecutor.digest(ArticleSharingService.updateFields(container, id, expectedVersion, mode, exclusions));
+        var scope = container.scope();
+        var ref = container.resource();
+        boolean revoke = mode == ShareMode.REVOKED;
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:sharing:update", meta.operationKey());
+            var gate = revoke ? access.requireWorkspaceAction(principal, scope, WORKSPACE_READ)
+                    .then(Mono.defer(() -> access.requireShareReduction(principal, scope, ref)))
+                    : access.currentWorkspace(principal, scope).flatMap(snapshot ->
+                            access.requireResourceAction(principal, snapshot, ref, ArticleSharingService.shareAction(container)).thenReturn(snapshot));
+            return gate.flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(saved -> replaySharingRule(principal, snapshot, container, saved, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> sharing.rule(scope, id, true).filter(rule -> container.equals(rule.container()))
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                            .filter(rule -> rule.version() == expectedVersion)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                            .flatMap(sharing::ruleWithExclusions)
+                            .flatMap(rule -> applySharingRuleUpdate(principal, snapshot, rule, mode, exclusions, identity, digest, meta)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<RuleResult>> applySharingRuleUpdate(Principal principal, WorkspaceSnapshot snapshot, ShareRule current,
+                                                                    ShareMode mode, List<Exclusion> requested, CommandIdentity identity,
+                                                                    String digest, CommandMeta meta) {
+        if (current.mode() == ShareMode.REVOKED || mode == ShareMode.AUTOMATIC && current.mode() != ShareMode.AUTOMATIC) {
+            return Mono.error(new IllegalArgumentException("invalid share mode transition"));
+        }
+        var container = current.container();
+        var scope = container.scope();
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var exclusions = requested == null || mode == ShareMode.REVOKED ? Mono.just(current.exclusions())
+                : validateShareExclusions(principal, snapshot, scope, requested)
+                        .thenMany(Flux.fromIterable(current.exclusions()).filter(exclusion -> exclusion.articleId() != null)
+                                .concatMap(exclusion -> sharingArticleReadable(principal, snapshot, new Target(scope, exclusion.articleId()))
+                                        .filter(allowed -> !allowed).map(allowed -> exclusion), 1))
+                        .collectList().map(hidden -> Stream.concat(requested.stream(), hidden.stream()).distinct().toList());
+        return exclusions.flatMap(omitted -> {
+            if (current.mode() == mode && Set.copyOf(current.exclusions()).equals(Set.copyOf(omitted))) {
+                return saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, current, List.of());
+            }
+            long nextVersion = Math.incrementExact(current.version());
+            ArticleContracts.version(nextVersion);
+            var updated = new ShareRule(current.id(), container, current.recipient(), mode, current.expiresAt(), nextVersion, omitted);
+            var detach = current.mode() == ShareMode.AUTOMATIC && mode == ShareMode.FIXED
+                    ? sharing.disableDetachedSources(current) : Mono.<Void>empty();
+            var ref = container.resource();
+            return detach.then(sharing.updateRule(updated, current.version()))
+                    .then(Mono.defer(() -> resourceSourceChanged(new Target(scope, ref.resourceId()), ref, identity, meta, snapshot, operation, accepted)))
+                    .then(saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, updated, List.of()));
+        });
+    }
+
+    private Mono<CommandReceipt<RuleResult>> saveSharingRule(Principal principal, WorkspaceSnapshot snapshot, CommandIdentity identity,
+                                                            String digest, CommandMeta meta, String operation, Instant accepted, ShareRule rule,
+                                                            List<ShareItem> results) {
+        var scope = rule.container().scope();
+        return sharing.filterRuleExclusions(rule, article -> sharingArticleReadable(principal, snapshot, new Target(scope, article)))
+                .flatMap(visible -> save(identity, digest, meta, operation, accepted, RULE_RESULT, new RuleResult(visible, results), rule.version()));
     }
 
     private Mono<ShareItem> deliverShareSelection(Principal principal, ShareRule rule, GrantTarget recipient, Selection item,

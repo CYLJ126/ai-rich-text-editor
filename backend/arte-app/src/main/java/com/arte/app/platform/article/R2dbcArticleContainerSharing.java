@@ -13,6 +13,7 @@ import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
+import com.arte.article.infrastructure.ArticleSharingStore.Source;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.access.ResourceType;
@@ -161,10 +162,40 @@ final class R2dbcArticleContainerSharing {
                 .bind("container", container.resource().resourceId()).bind("recipientKind", rule.recipient().kind().name())
                 .bind("recipient", rule.recipient().value()).bind("mode", rule.mode().name()).bind("actor", actor);
         insert = rule.expiresAt() == null ? insert.bindNull("expiry", Instant.class) : insert.bind("expiry", rule.expiresAt());
-        return insert.then().thenMany(Flux.fromIterable(rule.exclusions()).concatMap(exclusion -> database.sql("""
+        return insert.then().then(Mono.defer(() -> insertExclusions(rule)));
+    }
+
+    private Mono<Void> insertExclusions(ShareRule rule) {
+        return Flux.fromIterable(rule.exclusions()).concatMap(exclusion -> database.sql("""
                         INSERT INTO arte_article_share_rule_exclusion (rule_id, article_id, subject_id) VALUES (:rule, :article, :subject)
                         """).bind("rule", rule.id()).bind("article", exclusion.articleId() == null ? "" : exclusion.articleId())
-                .bind("subject", exclusion.subjectId() == null ? "" : exclusion.subjectId()).then(), 1)).then();
+                .bind("subject", exclusion.subjectId() == null ? "" : exclusion.subjectId()).then(), 1).then();
+    }
+
+    Mono<Void> updateRule(ShareRule rule, long previous) {
+        return scoped(rule.container().scope(), """
+                        UPDATE arte_article_share_rule SET mode = :mode, version = :version
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND version = :previous
+                        """).bind("id", rule.id()).bind("mode", rule.mode().name()).bind("version", rule.version()).bind("previous", previous)
+                .fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))
+                .then(database.sql("DELETE FROM arte_article_share_rule_exclusion WHERE rule_id = :rule").bind("rule", rule.id()).then())
+                .then(Mono.defer(() -> insertExclusions(rule)));
+    }
+
+    Mono<Void> disableDetachedSources(ShareRule rule) {
+        var container = rule.container();
+        return scoped(container.scope(), """
+                        SELECT grant_id, article_id, relation_generation FROM arte_article_share_rule_grant
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND rule_id = :rule AND enabled = TRUE
+                        ORDER BY article_id, relation_generation FOR UPDATE
+                        """).bind("rule", rule.id()).map((row, metadata) -> new Source(row.get("grant_id", String.class),
+                        row.get("article_id", String.class), row.get("relation_generation", Long.class), true)).all().collectList()
+                .flatMapMany(Flux::fromIterable).concatMap(source ->
+                        relationGeneration(container, source.articleId()).filter(generation -> generation == source.generation()).hasElement()
+                                .flatMap(current -> current ? Mono.empty() : database.sql("""
+                                                UPDATE arte_article_share_rule_grant SET enabled = FALSE WHERE grant_id = :grant
+                                                """).bind("grant", source.grantId()).then()), 1).then();
     }
 
     Mono<Void> insertSource(ShareRule rule, String grant, String article, long generation) {
@@ -198,13 +229,22 @@ final class R2dbcArticleContainerSharing {
                         .map(jobs -> new RuleStatus(visible, List.copyOf(jobs)))));
     }
 
-    private Mono<ShareRule> visibleRule(ShareRule rule, Function<String, Mono<Boolean>> articleReadable) {
+    Mono<ShareRule> ruleWithExclusions(ShareRule rule) {
         return database.sql("""
                         SELECT article_id, subject_id FROM arte_article_share_rule_exclusion
                         WHERE rule_id = :rule ORDER BY article_id, subject_id FOR UPDATE
                         """).bind("rule", rule.id()).map((row, metadata) ->
                         new Exclusion(optionalSlot(row.get("article_id", String.class)), optionalSlot(row.get("subject_id", String.class))))
-                .all().collectList().flatMapMany(Flux::fromIterable).concatMap(exclusion ->
+                .all().collectList().map(exclusions -> new ShareRule(rule.id(), rule.container(), rule.recipient(), rule.mode(),
+                        rule.expiresAt(), rule.version(), List.copyOf(exclusions)));
+    }
+
+    private Mono<ShareRule> visibleRule(ShareRule rule, Function<String, Mono<Boolean>> articleReadable) {
+        return ruleWithExclusions(rule).flatMap(current -> filterRuleExclusions(current, articleReadable));
+    }
+
+    Mono<ShareRule> filterRuleExclusions(ShareRule rule, Function<String, Mono<Boolean>> articleReadable) {
+        return Flux.fromIterable(rule.exclusions()).concatMap(exclusion ->
                         exclusion.articleId() == null ? Mono.just(exclusion)
                                 : articleReadable.apply(exclusion.articleId()).filter(Boolean::booleanValue).map(allowed -> exclusion), 1)
                 .collectList().map(visible -> new ShareRule(rule.id(), rule.container(), rule.recipient(), rule.mode(), rule.expiresAt(),

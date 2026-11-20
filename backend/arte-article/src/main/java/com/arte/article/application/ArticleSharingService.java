@@ -309,11 +309,7 @@ public final class ArticleSharingService {
         ArticleContracts.version(expected);
         List<Exclusion> exclusions = requested == null ? null : normalizeExclusions(requested, 10000);
         Scope scope = container.scope();
-        List<String> fields = new ArrayList<>(List.of(container.resource().type().value(), container.resource().resourceId(), id,
-                Long.toString(expected), nextMode.name(), exclusions == null ? "KEEP" : "REPLACE"));
-        if (exclusions != null) {
-            appendExclusions(fields, exclusions);
-        }
+        List<String> fields = updateFields(container, id, expected, nextMode, exclusions);
         boolean revoke = nextMode == ShareMode.REVOKED;
         ResourceRef workspace = new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId());
         AccessRequest gate = revoke ? request(scope, workspace, WORKSPACE_READ)
@@ -364,6 +360,15 @@ public final class ArticleSharingService {
                     grants.sourceChanged(actor, scope, container.resource(), operation);
                     return new Result<>(new RuleResult(publicRule(actor, next, true), List.of()), next.version());
                 });
+    }
+
+    public static List<String> updateFields(Container container, String id, long expected, ShareMode nextMode, List<Exclusion> exclusions) {
+        List<String> fields = new ArrayList<>(List.of(container.resource().type().value(), container.resource().resourceId(), id,
+                Long.toString(expected), nextMode.name(), exclusions == null ? "KEEP" : "REPLACE"));
+        if (exclusions != null) {
+            appendExclusions(fields, exclusions);
+        }
+        return fields;
     }
 
     public CommandReceipt<RuleResult> retry(TrustedActor actor, CommandMeta meta, Container container,

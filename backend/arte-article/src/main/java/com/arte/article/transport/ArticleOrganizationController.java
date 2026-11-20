@@ -389,9 +389,9 @@ public class ArticleOrganizationController {
 
     /** 更新或撤回共享规则。 */
     @PostMapping("/sharing/rules/update")
-    public ResultContext<?> updateRule(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleUpdate body) {
-        return mutate(actor -> sharing.update(actor, meta(key), body.container(), body.id(), required(body.expectedVersion()),
-                body.mode(), body.exclusions()));
+    public Mono<ResultContext<?>> updateRule(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleUpdate body) {
+        return revisions.updateSharingRule(authentication, meta(key), body.container(), body.id(), required(body.expectedVersion()),
+                body.mode(), body.exclusions()).map(ResultContext::success);
     }
 
     /** 重新提交失败的共享规则任务。 */

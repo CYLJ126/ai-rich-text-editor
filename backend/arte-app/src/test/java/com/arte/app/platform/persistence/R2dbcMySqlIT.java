@@ -2255,6 +2255,40 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(article, another), automatic.value().rule().exclusions().stream()
                     .map(com.arte.article.contract.ArticleOrganization.Exclusion::articleId).collect(java.util.stream.Collectors.toSet()));
             assertTrue(automatic.value().results().isEmpty());
+            String automaticId = automatic.value().rule().id();
+            var containerAcl = queries.shareAccess(auth, container).block(DEADLINE).aclVersion();
+            var noChangeMeta = new CommandMeta(RUN + "-share-auto-no-change", RUN);
+            assertEquals(0L, service.updateSharingRule(auth, noChangeMeta, container, automaticId, 0, autoMode, null).block(DEADLINE).resultVersion());
+            assertEquals(containerAcl, queries.shareAccess(auth, container).block(DEADLINE).aclVersion());
+            db.sql("""
+                    INSERT INTO arte_article_share_rule_exclusion (rule_id, article_id, subject_id)
+                    VALUES (:rule, 'missing-article', '')
+                    """).bind("rule", automaticId).then().block(DEADLINE);
+            var changeExclusion = new CommandMeta(RUN + "-replace-share-exclusions", RUN);
+            var requestedExclusions = List.of(new com.arte.article.contract.ArticleOrganization.Exclusion(another, null));
+            assertEquals("update rule rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.updateSharingRule(auth, changeExclusion, container, automaticId, 0, autoMode, requestedExclusions)
+                            .then(Mono.error(new IllegalStateException("update rule rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(containerAcl, queries.shareAccess(auth, container).block(DEADLINE).aclVersion());
+            var changedRule = service.updateSharingRule(auth, changeExclusion, container, automaticId, 0, autoMode, requestedExclusions).block(DEADLINE);
+            assertEquals(1L, changedRule.resultVersion());
+            assertEquals(requestedExclusions, changedRule.value().rule().exclusions());
+            assertEquals(2L, countOrganizationRows("arte_article_share_rule_exclusion", "rule_id", automaticId));
+            assertEquals(CommandDeliveryEnum.REPLAYED,
+                    service.updateSharingRule(auth, changeExclusion, container, automaticId, 0, autoMode, requestedExclusions).block(DEADLINE).delivery());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.updateSharingRule(auth, new CommandMeta(RUN + "-stale-share-rule", RUN), container, automaticId, 0, fixed, null)
+                            .block(DEADLINE)).code());
+            var revokeMode = com.arte.article.contract.ArticleOrganization.ShareMode.REVOKED;
+            var retireMeta = new CommandMeta(RUN + "-revoke-share-rule", RUN);
+            currentWorkspaceState.bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
+            var retired = service.updateSharingRule(auth, retireMeta, container, automaticId, 1, revokeMode, null).block(DEADLINE);
+            assertEquals(2L, retired.resultVersion());
+            assertEquals(revokeMode, retired.value().rule().mode());
+            assertEquals(CommandDeliveryEnum.REPLAYED,
+                    service.updateSharingRule(auth, retireMeta, container, automaticId, 1, revokeMode, null).block(DEADLINE).delivery());
+            assertTrue(queries.sharingRules(auth, container).block(DEADLINE).stream().noneMatch(item -> item.id().equals(automaticId)));
+            currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);
             var rootMove = new CommandMeta(RUN + "-move-to-root", RUN);
             assertEquals("position rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null)
