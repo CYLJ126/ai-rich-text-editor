@@ -2,12 +2,11 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.AnchorSegment;
+import com.arte.core.utils.ContentDigests;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /**
@@ -81,11 +80,7 @@ public final class ArticleAnchors {
     }
 
     static String digest(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
-        }
+        return ContentDigests.sha256(bytes);
     }
 
     private static JsonNode find(JsonNode node, String id) {

@@ -305,10 +305,10 @@ public class ArticleCollaborationController {
 
     /** 上传字节并确认附件元数据。 */
     @PostMapping(path = "/attachments/completeUpload", consumes = "application/octet-stream")
-    public ResultContext<?> completeUpload(@RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
-                                           @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) throws IOException {
-        return ResultContext.success(attachments.complete(actors.currentActor(), new Scope(tenantId, workspaceId), meta(key),
-                id, request.getInputStream(), request.getContentLengthLong(), actors::currentActorInTransaction));
+    public Mono<ResultContext<?>> completeUpload(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
+                                                 @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) throws IOException {
+        return revisions.completeAttachment(authentication, meta(key), new Scope(tenantId, workspaceId), id,
+                request.getInputStream(), request.getContentLengthLong()).map(ResultContext::success);
     }
 
     /** 从经校验的远程地址导入图片。 */

@@ -6,6 +6,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
+import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
@@ -141,6 +142,10 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -163,6 +168,8 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH;
+import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
@@ -246,6 +253,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean canvasEnabled;
     private final boolean handwritingEnabled;
     private final boolean attachmentsEnabled;
+    private final ObjectProvider<ArticlePrivateObjectStore> attachmentObjects;
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcWhiteboardAssets whiteboardAssets;
@@ -278,6 +286,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.canvasEnabled = canvasEnabled;
         this.handwritingEnabled = canvasEnabled && handwritingEnabled && collaborationEnabled;
         this.attachmentsEnabled = collaborationEnabled;
+        this.attachmentObjects = objects;
         this.governanceEnabled = governanceEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
@@ -491,6 +500,115 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE_ATTACHMENT, 0, ticket.state(), principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
                 .then(Mono.defer(() -> saveAttachmentCommand(target, identity, request, meta, operation, accepted, ticket, identity.commandType())));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Attachment>> completeAttachment(Authentication authentication, CommandMeta meta, Scope scope, String id,
+                                                             InputStream body, long declaredSize) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        if (declaredSize > ArticleAttachmentService.MAX_BYTES) return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+        var target = new Target(scope, id);
+        var snapshot = transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE)
+                    .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                            ? new ArticleFailure(ACCESS_DENIED) : failure)
+                    .then(ownedAttachment(principal, target));
+        }));
+        return Mono.usingWhen(Mono.just(body), input -> snapshot.flatMap(attachment -> {
+            if (declaredSize >= 0 && attachment.size() != declaredSize) {
+                return Mono.error(new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH));
+            }
+            if (attachment.size() <= ArticleAttachmentService.INLINE_BYTES) {
+                return Mono.fromCallable(() -> {
+                    byte[] bytes = input.readNBytes(Math.toIntExact(attachment.size()) + 1);
+                    ArticleAttachmentService.validateInlineUpload(attachment, bytes);
+                    return bytes;
+                }).subscribeOn(Schedulers.boundedElastic()).onErrorMap(IOException.class, failure -> new ArticleFailure(INVALID_DOCUMENT))
+                        .flatMap(bytes -> completeAttachmentReady(authentication, meta, target, attachment, bytes, Mono.empty()));
+            }
+            return completeStagedAttachment(authentication, meta, target, attachment, input);
+        }), R2dbcArticleRevisionCommands::closeUploadStream);
+    }
+
+    private Mono<CommandReceipt<Attachment>> completeStagedAttachment(Authentication authentication, CommandMeta meta, Target target,
+                                                                   Attachment attachment, InputStream input) {
+        return Mono.usingWhen(Mono.fromCallable(ArticleUploadFile::create).subscribeOn(Schedulers.boundedElastic())
+                        .doOnDiscard(ArticleUploadFile.class, ArticleUploadFile::close),
+                staged -> Mono.fromCallable(() -> {
+                    staged.receive(input, attachment.size(), ArticleAttachmentService.MAX_BYTES);
+                    ArticleAttachmentService.validateStagedUpload(attachment, staged);
+                    return staged;
+                }).subscribeOn(Schedulers.boundedElastic()).onErrorMap(IOException.class, failure -> new ArticleFailure(INVALID_DOCUMENT))
+                        .flatMap(file -> completeAttachmentReady(authentication, meta, target, attachment, null,
+                                writeAttachmentParts(target, attachment, file, meta))),
+                staged -> Mono.fromRunnable(staged::close).subscribeOn(Schedulers.boundedElastic()).then());
+    }
+
+    private Mono<Void> writeAttachmentParts(Target target, Attachment attachment, ArticleUploadFile staged, CommandMeta meta) {
+        var open = Mono.fromCallable(() -> Files.newInputStream(staged.path())).subscribeOn(Schedulers.boundedElastic())
+                .doOnDiscard(InputStream.class, R2dbcArticleRevisionCommands::closeInput);
+        return Mono.usingWhen(open, input -> Flux.range(0, ArticleAttachmentService.partCount(attachment.size())).concatMap(part ->
+                        Mono.fromCallable(() -> {
+                            int size = ArticleAttachmentService.partSize(attachment.size(), part);
+                            byte[] bytes = input.readNBytes(size);
+                            if (bytes.length != size) throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE);
+                            return bytes;
+                        }).subscribeOn(Schedulers.boundedElastic()).flatMap(bytes -> written(database.sql("""
+                                        INSERT INTO arte_article_attachment_part (attachment_id, part_no, digest, payload)
+                                        VALUES (:id, :part, :digest, :payload)
+                                        """).bind("id", target.articleId()).bind("part", part).bind("digest", ContentDigests.sha256(bytes))
+                                .bind("payload", ByteBuffer.wrap(bytes)), meta)), 1).then(), R2dbcArticleRevisionCommands::closeUploadStream)
+                .onErrorMap(IOException.class, failure -> new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE));
+    }
+
+    private static Mono<Void> closeUploadStream(InputStream input) {
+        return Mono.fromRunnable(() -> closeInput(input)).subscribeOn(Schedulers.boundedElastic()).then();
+    }
+
+    private static void closeInput(InputStream input) {
+        try {
+            input.close();
+        } catch (IOException failure) {
+            LOG.warn("Unable to close article upload stream", failure);
+        }
+    }
+
+    private Mono<CommandReceipt<Attachment>> completeAttachmentReady(Authentication authentication, CommandMeta meta, Target target,
+                                                                   Attachment prepared, byte[] payload, Mono<Void> parts) {
+        var scope = target.scope();
+        String request = DefaultCommandExecutor.digest(List.of(target.articleId(), prepared.digest()));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:attachment:complete", meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE)
+                    .then(receipts.findCurrent(identity)).flatMap(stored -> replayAttachment(stored, request, meta, scope, principal))
+                    .switchIfEmpty(Mono.defer(() -> ownedAttachment(principal, target).flatMap(current -> {
+                        var accepted = PlatformTimes.businessNow(clock);
+                        if (!"UPLOADING".equals(current.state()) || !current.expiresAt().isAfter(accepted)
+                                || !current.equals(prepared)) {
+                            return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                        }
+                        String operation = ids.nextId();
+                        return parts.then(Mono.defer(() -> markAttachmentReady(target, payload, accepted)))
+                                .then(ownedAttachment(principal, target)).flatMap(ready ->
+                                        saveAttachmentCommand(target, identity, request, meta, operation, accepted, ready, "article:attachment:ready"));
+                    })));
+        }));
+    }
+
+    private Mono<Void> markAttachmentReady(Target target, byte[] payload, Instant now) {
+        boolean external = attachmentObjects.getIfAvailable() != null;
+        String storage = external ? "PENDING" : "LOCAL";
+        var update = scoped(target, """
+                        UPDATE arte_article_attachment SET state = 'READY', version = version + 1, payload = :payload,
+                            expires_at = :expires, storage_state = :storage
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'UPLOADING' AND version = 0
+                        """).bind("expires", now.plus(1, ChronoUnit.DAYS)).bind("storage", payload == null ? storage + "_PARTS" : storage);
+        update = payload == null ? update.bindNull("payload", ByteBuffer.class) : update.bind("payload", ByteBuffer.wrap(payload));
+        return update.fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
 
     @Override

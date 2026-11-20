@@ -48,6 +48,7 @@ import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
 
@@ -60,6 +61,9 @@ import java.util.List;
 public interface ArticleRevisionCommands {
     Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String mediaType, long size, String digest);
+
+    Mono<CommandReceipt<Attachment>> completeAttachment(Authentication authentication, CommandMeta meta, Scope scope, String id,
+                                                       InputStream body, long declaredSize);
 
     Mono<CommandReceipt<Attachment>> retireAttachment(Authentication authentication, CommandMeta meta, Scope scope, String id, long expectedVersion);
 

@@ -22,9 +22,9 @@ import static com.arte.article.contract.ArticleErrorCode.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/17 13:13 ✾
  */
-record ArticleUploadFile(Path path) implements AutoCloseable {
+public record ArticleUploadFile(Path path) implements AutoCloseable {
 
-    static ArticleUploadFile create() {
+    public static ArticleUploadFile create() {
         try {
             return new ArticleUploadFile(Files.createTempFile("arte-article-upload-", ".tmp"));
         } catch (IOException failure) {
@@ -32,7 +32,7 @@ record ArticleUploadFile(Path path) implements AutoCloseable {
         }
     }
 
-    void receive(InputStream input, long expected, long limit) throws IOException {
+    public void receive(InputStream input, long expected, long limit) throws IOException {
         try (var out = Files.newOutputStream(path)) {
             byte[] buffer = new byte[64 * 1024];
             long received = 0;

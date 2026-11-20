@@ -202,10 +202,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
     private CommandReceipt<Attachment> completeStaged(Supplier<TrustedActor> currentActor, Scope scope, CommandMeta meta,
                                                       Attachment snapshot, ArticleUploadFile staged) throws IOException {
         String id = snapshot.id();
-        if (Files.size(staged.path()) != snapshot.size() || !staged.digest().equals(snapshot.digest())) {
-            throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
-        }
-        inspect(snapshot.mediaType(), staged);
+        validateStagedUpload(snapshot, staged);
         return transactions.required(() -> completeReady(currentActor.get(), scope, meta, id, snapshot.digest(), until -> {
             try (var input = Files.newInputStream(staged.path())) {
                 for (int part = 0; part < partCount(snapshot.size()); part++) {
@@ -219,6 +216,13 @@ public final class ArticleAttachmentService implements AutoCloseable {
                 throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
             }
         }));
+    }
+
+    public static void validateStagedUpload(Attachment attachment, ArticleUploadFile staged) throws IOException {
+        if (Files.size(staged.path()) != attachment.size() || !staged.digest().equals(attachment.digest())) {
+            throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+        }
+        inspect(attachment.mediaType(), staged);
     }
 
     String storePackaged(TrustedActor actor, Scope scope, CommandMeta meta, String name, String media, byte[] bytes) {
@@ -307,13 +311,16 @@ public final class ArticleAttachmentService implements AutoCloseable {
         }
         Row snapshot = transactions.isTransactionActive() ? owned(actor, scope, id, false)
                 : transactions.readOnly(() -> owned(actor, scope, id, false));
-        String digest = ArticleAnchors.digest(bytes);
-        if (snapshot.view().size() != bytes.length || !snapshot.view().digest().equals(digest)) {
+        validateInlineUpload(snapshot.view(), bytes);
+        return completeReady(actor, scope, meta, id, snapshot.view().digest(),
+                until -> store.ready(scope, id, bytes, until, objectStore != null));
+    }
+
+    public static void validateInlineUpload(Attachment attachment, byte[] bytes) {
+        if (attachment.size() != bytes.length || !attachment.digest().equals(ArticleAnchors.digest(bytes))) {
             throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         }
-        inspect(snapshot.view().mediaType(), bytes);
-        return completeReady(actor, scope, meta, id, digest,
-                until -> store.ready(scope, id, bytes, until, objectStore != null));
+        inspect(attachment.mediaType(), bytes);
     }
 
     private CommandReceipt<Attachment> completeReady(TrustedActor actor, Scope scope, CommandMeta meta, String id, String digest,
@@ -646,11 +653,11 @@ public final class ArticleAttachmentService implements AutoCloseable {
         return store.content(scope, id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
-    private static int partCount(long size) {
+    public static int partCount(long size) {
         return (int) ((size + PART_BYTES - 1) / PART_BYTES);
     }
 
-    private static int partSize(long size, int part) {
+    public static int partSize(long size, int part) {
         return (int) Math.min(PART_BYTES, size - (long) part * PART_BYTES);
     }
 

@@ -2590,6 +2590,33 @@ class R2dbcMySqlIT {
                     .block(DEADLINE).value().state());
             assertEquals("UPLOADING", service.createAttachmentTicket(auth, meta, scope, "image.png", "image/png", 3, digest)
                     .block(DEADLINE).value().state());
+            byte[] inline = "abc".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var uploadTicket = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-inline-content-ticket", RUN), scope, "inline.bin",
+                    "application/octet-stream", inline.length, ContentDigests.sha256(inline)).block(DEADLINE).value();
+            var completeMeta = new CommandMeta(RUN + "-inline-complete", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH, assertThrows(ArticleFailure.class,
+                    () -> service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
+                            new java.io.ByteArrayInputStream(new byte[]{0, 1, 2}), 3).block(DEADLINE)).code());
+            assertEquals("UPLOADING", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, uploadTicket.id()));
+            var completed = service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
+                    new java.io.ByteArrayInputStream(inline), inline.length).block(DEADLINE);
+            assertEquals("READY", completed.value().state());
+            assertEquals(1L, completed.resultVersion());
+            assertArrayEquals(inline, jdbc.queryForObject("SELECT payload FROM arte_article_attachment WHERE id = ?", byte[].class, uploadTicket.id()));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
+                    new java.io.ByteArrayInputStream(inline), -1).block(DEADLINE).delivery());
+            byte[] chunked = new byte[com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1];
+            chunked[chunked.length - 1] = 4;
+            var chunkTicket = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-chunked-ticket", RUN), scope, "chunked.bin",
+                    "application/octet-stream", chunked.length, ContentDigests.sha256(chunked)).block(DEADLINE).value();
+            var chunkDone = service.completeAttachment(auth, new CommandMeta(RUN + "-chunked-complete", RUN), scope, chunkTicket.id(),
+                    new java.io.ByteArrayInputStream(chunked), chunked.length).block(FIXTURE_DEADLINE);
+            assertEquals("READY", chunkDone.value().state());
+            assertEquals("LOCAL_PARTS", jdbc.queryForObject("SELECT storage_state FROM arte_article_attachment WHERE id = ?", String.class, chunkTicket.id()));
+            assertEquals(com.arte.article.application.ArticleAttachmentService.partCount(chunked.length),
+                    countOrganizationRows("arte_article_attachment_part", "attachment_id", chunkTicket.id()));
+            assertEquals(chunked.length, db.sql("SELECT SUM(OCTET_LENGTH(payload)) FROM arte_article_attachment_part WHERE attachment_id = :id")
+                    .bind("id", chunkTicket.id()).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
