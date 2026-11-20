@@ -21,11 +21,14 @@ import com.arte.ainew.pojo.entry.ChatCommands.Settings;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
+import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
 import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
+import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -38,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ByteArrayResource;
@@ -70,6 +74,11 @@ class DatabaseAiControlIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity(proxyTargetClass = true)
     static class HttpSecurity {
+        @Bean
+        WorkspaceAiConfigurationController workspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities,
+                                                                               PlatformPersistenceExecutor executor, WorkspaceAiGovernanceService governance) {
+            return new WorkspaceAiConfigurationController(service, identities, executor, governance);
+        }
     }
 
     @BeforeEach
@@ -849,7 +858,7 @@ class DatabaseAiControlIntegrationTest {
     @Test
     void httpEnforcesPlatformPermissionOwnerScopeVersionsAndIdempotency() {
         var scope = f.initialize().value().workspace().scope();
-        context().withUserConfiguration(HttpSecurity.class, com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.class)
+        context().withUserConfiguration(HttpSecurity.class)
                 .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     assertNull(c.getStartupFailure());
@@ -884,7 +893,7 @@ class DatabaseAiControlIntegrationTest {
     @Test
     void httpCatalogIsReadOnlySafeAndRejectsTheFormerFullCatalogWriteRoute() {
         f.initialize();
-        context().withUserConfiguration(HttpSecurity.class, com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.class)
+        context().withUserConfiguration(HttpSecurity.class)
                 .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     try {

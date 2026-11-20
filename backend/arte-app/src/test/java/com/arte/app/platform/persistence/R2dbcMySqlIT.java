@@ -5552,6 +5552,69 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), json, clock);
+        var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
+        var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.CapabilitiesRequest();
+        String permission = "aiSecurity:manageEgress";
+        String actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var capabilities = controller.capabilities(auth, request, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var policy = controller.egressPolicy(auth, request, locale).map(com.arte.core.pojo.ResultContext::getData);
+        try {
+            var ordinary = capabilities.block(DEADLINE);
+            assertTrue(ordinary.available());
+            assertFalse(ordinary.manageConnections());
+            assertFalse(ordinary.manageEgress());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> policy.block(DEADLINE)).getCode());
+            grant(ACTOR, "user_to_operation", permission).block(DEADLINE);
+            var enabled = capabilities.block(DEADLINE);
+            assertTrue(enabled.manageEgress());
+            assertFalse(enabled.managePlans());
+            var initial = policy.block(DEADLINE);
+            var update = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateEgressPolicyRequest(
+                    initial.version(), List.of("https://Z.EXAMPLE:443/", "https://a.example"));
+            var command = controller.updateEgressPolicy(auth, update, RUN + "-model-egress", new org.springframework.mock.web.MockHttpServletRequest(), locale)
+                    .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing model egress receipt")));
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> command.flatMap(applied -> {
+                var expected = new AiControlData.EgressPolicyView(initial.version() + 1, List.of("https://a.example", "https://z.example"));
+                assertEquals(expected, applied.value());
+                return policy.doOnNext(current -> assertEquals(expected, current))
+                        .then(db.sql("""
+                                SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation
+                                  AND action = 'ai:egress:updated' AND tenant_id IS NULL AND workspace_id IS NULL
+                                """).bind("operation", applied.operationId()).mapValue(Long.class).one().doOnNext(total -> assertEquals(1L, total)))
+                        .then(command.doOnNext(replay -> {
+                            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+                            assertEquals(applied.operationId(), replay.operationId());
+                        }))
+                        .then(db.sql("""
+                                DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation' AND target = :permission
+                                """).bind("account", ACTOR).bind("permission", permission).then())
+                        .then(command.doOnNext(ignored -> fail("A revoked operation must not replay the policy"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }));
+            }).then(Mono.error(new IllegalStateException("egress administration fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("egress administration fixture rollback", rollback.getMessage());
+            assertEquals(initial, policy.block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_command WHERE actor_id = :actor")
+                    .bind("actor", actor).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", actor).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelNetworkOriginPreflightReadsCurrentMySqlPolicy() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

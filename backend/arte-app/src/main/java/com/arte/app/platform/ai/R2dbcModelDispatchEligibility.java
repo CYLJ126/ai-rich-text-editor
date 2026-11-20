@@ -248,9 +248,14 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     static Mono<AiControlData.EgressPolicyView> egress(DatabaseClient database, PlatformJson json, boolean lock) {
-        return database.sql("SELECT version, payload FROM arte_ai_model_egress_policy WHERE id = 1" + (lock ? " FOR SHARE" : "")).map((row, metadata) ->
-                new AiControlData.EgressPolicyView(row.get("version", Long.class), List.of(json.read(row.get("payload", String.class), String[].class))
-                        .stream().map(URI::create).map(HttpEgressPolicy::normalizeOrigin).map(URI::toASCIIString).toList()))
+        return storedEgress(database, json, lock).map(policy -> new AiControlData.EgressPolicyView(policy.version(),
+                policy.origins().stream().map(URI::create).map(HttpEgressPolicy::normalizeOrigin).map(URI::toASCIIString).toList()));
+    }
+
+    static Mono<AiControlData.EgressPolicyView> storedEgress(DatabaseClient database, PlatformJson json, boolean lock) {
+        return database.sql("SELECT version, payload FROM arte_ai_model_egress_policy WHERE id = 1" + (lock ? " FOR SHARE" : ""))
+                .map((row, metadata) -> new AiControlData.EgressPolicyView(row.get("version", Long.class),
+                        List.of(json.read(row.get("payload", String.class), String[].class))))
                 .one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 

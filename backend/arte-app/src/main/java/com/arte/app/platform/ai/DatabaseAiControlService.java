@@ -76,7 +76,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 @Import(WorkspaceAiGovernanceConfiguration.class)
 public class DatabaseAiControlService implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
 
-    private static final String MANAGE_EGRESS = "aiSecurity:manageEgress";
+    static final String MANAGE_EGRESS = "aiSecurity:manageEgress";
     private final PlatformAiControlMapper mapper;
     private final PlatformJson json;
     private final RbacIdentityProvider identities;

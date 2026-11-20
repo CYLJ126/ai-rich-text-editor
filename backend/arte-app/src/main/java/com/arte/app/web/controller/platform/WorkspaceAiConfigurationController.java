@@ -4,6 +4,7 @@ import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.ai.DatabaseAiControlService;
+import com.arte.app.platform.ai.R2dbcAiConfigurationService;
 import com.arte.app.platform.ai.ReviewedModelSettings;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -23,6 +24,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -54,12 +56,20 @@ public class WorkspaceAiConfigurationController {
     private final RbacIdentityProvider identities;
     private final PlatformPersistenceExecutor executor;
     private final WorkspaceAiGovernanceService governance;
+    private final R2dbcAiConfigurationService reactiveConfig;
 
     public WorkspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities, PlatformPersistenceExecutor executor, WorkspaceAiGovernanceService governance) {
+        this(service, identities, executor, governance, null);
+    }
+
+    @Autowired
+    public WorkspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
+                                              WorkspaceAiGovernanceService governance, R2dbcAiConfigurationService reactiveConfig) {
         this.service = service;
         this.identities = identities;
         this.executor = executor;
         this.governance = governance;
+        this.reactiveConfig = reactiveConfig;
     }
 
     public record ScopeRequest(@NotNull Scope scope) implements StrictPlatformRequest {
@@ -129,21 +139,25 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<DatabaseAiControlService.ConfigurationCapabilities>> capabilities(Authentication auth,
                                                                                                 @Valid @RequestBody CapabilitiesRequest request,
                                                                                                 Locale locale) {
-        return call(auth, locale, service::configurationCapabilities);
+        return reactiveConfig == null ? call(auth, locale, service::configurationCapabilities)
+                : reactiveConfig.capabilities(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getEgressPolicy")
     public Mono<ResultContext<EgressPolicyView>> egressPolicy(Authentication auth, @Valid @RequestBody CapabilitiesRequest request,
                                                               Locale locale) {
-        return call(auth, locale, service::getEgressPolicy);
+        return reactiveConfig == null ? call(auth, locale, service::getEgressPolicy)
+                : reactiveConfig.egress(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/updateEgressPolicy")
     public Mono<ResultContext<CommandReceipt<EgressPolicyView>>> updateEgressPolicy(
             Authentication auth, @Valid @RequestBody UpdateEgressPolicyRequest request,
             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> service.updateEgressPolicy(actor, new CommandMeta(key, PlatformHttpContext.traceId(http)),
-                request.expectedVersion(), request.origins()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig == null ? call(auth, locale, actor -> service.updateEgressPolicy(actor, meta, request.expectedVersion(), request.origins()))
+                : reactiveConfig.updateEgress(auth, meta, request.expectedVersion(), request.origins())
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listPolicyConnectionOptions")

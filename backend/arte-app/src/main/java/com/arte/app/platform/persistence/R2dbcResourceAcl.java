@@ -232,12 +232,16 @@ public final class R2dbcResourceAcl {
                                    PlatformIdGenerator ids, PublicOutboxStore outbox, Map<String, String> attributes) {
         var scope = identity.scope();
         return Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), scope, event, 1, version, at, attributes)))
-                .then(Mono.defer(() -> database.sql("""
+                .then(Mono.defer(() -> {
+                    var audit = database.sql("""
                         INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
                         VALUES (:id, :actor, :tenant, :workspace, :action, :operation, '', :seconds, :nanos)
-                        """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("tenant", scope.tenantId())
-                        .bind("workspace", scope.workspaceId()).bind("action", event).bind("operation", operation)
-                        .bind("seconds", at.getEpochSecond()).bind("nanos", at.getNano()).then()));
+                        """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("action", event).bind("operation", operation)
+                            .bind("seconds", at.getEpochSecond()).bind("nanos", at.getNano());
+                    audit = scope.tenantId() == null ? audit.bindNull("tenant", String.class) : audit.bind("tenant", scope.tenantId());
+                    audit = scope.workspaceId() == null ? audit.bindNull("workspace", String.class) : audit.bind("workspace", scope.workspaceId());
+                    return audit.then();
+                }));
     }
 
     private Mono<Void> bumpAuthorizationEpoch(ResourceAccess root, WorkspaceSnapshot snapshot) {
