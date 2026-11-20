@@ -20,6 +20,7 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +57,9 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
 
     @Resource
     private PublicTransactionRunner publicTransactionRunner;
+
+    @Resource
+    private PublicOutboxStore publicOutboxStore;
 
     private static final String DISPLAY_COLUMNS = """
             id, menu_code, menu_name, icon, menu_url, father_id, order_id, status,
@@ -114,20 +118,49 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
         return rootList;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean addMenu(MenuDto param) {
-        boolean created = this.save(param);
-        if (created) caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        return created;
+    public Mono<Boolean> addMenu(String actor, MenuDto menu) {
+        var fields = menuFields(menu);
+        if (menu.getId() != null) fields.put("id", menu.getId());
+        fields.put("create_by", actor);
+        fields.put("update_by", actor);
+        String columns = String.join(", ", fields.keySet());
+        String values = fields.keySet().stream().map(column -> ":" + column).collect(Collectors.joining(", "));
+        var statement = databaseClient.sql("INSERT INTO arte_rbac_menu (" + columns + ", create_time, update_time) VALUES ("
+                + values + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").bindValues(fields);
+        return publicTransactionRunner.required(() -> recordMenuWrite(statement));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean updateMenu(MenuDto param) {
-        boolean updated = this.updateById(param);
-        if (updated) caches.record(CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER);
-        return updated;
+    public Mono<Boolean> updateMenu(String actor, MenuDto menu) {
+        var fields = menuFields(menu);
+        var sql = new StringBuilder("UPDATE arte_rbac_menu SET update_by = :actor, update_time = CURRENT_TIMESTAMP");
+        fields.keySet().forEach(column -> sql.append(", ").append(column).append(" = :").append(column));
+        var statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(fields)
+                .bind("actor", actor).bind("id", menu.getId());
+        return publicTransactionRunner.required(() -> recordMenuWrite(statement));
+    }
+
+    private static Map<String, Object> menuFields(MenuDto menu) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("menu_code", menu.getMenuCode());
+        fields.put("menu_name", menu.getMenuName());
+        fields.put("icon", menu.getIcon());
+        fields.put("menu_url", menu.getMenuUrl());
+        fields.put("father_id", menu.getFatherId());
+        fields.put("order_id", menu.getOrderId());
+        fields.put("status", menu.getStatus() == null ? null : menu.getStatus().getValue());
+        fields.put("description", menu.getDescription());
+        fields.put("show_flag", menu.getShowFlag() == null ? null : menu.getShowFlag().getValue().toString());
+        fields.put("row_version", menu.getRowVersion());
+        fields.values().removeIf(Objects::isNull);
+        return fields;
+    }
+
+    private Mono<Boolean> recordMenuWrite(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().flatMap(changed -> changed != 1 ? Mono.just(false)
+                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.MENU, CacheTypeEnum.ROLE, CacheTypeEnum.USER)
+                        .thenReturn(true));
     }
 
     @Override

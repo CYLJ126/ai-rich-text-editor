@@ -461,6 +461,48 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveMenuWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
+        var menus = new MenuServiceImpl();
+        ReflectionTestUtils.setField(menus, "databaseClient", db);
+        ReflectionTestUtils.setField(menus, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(menus, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(menus, "caches", new RbacCaches(null, null, null, true, false));
+        var create = new com.arte.app.pojo.rbac.MenuDto();
+        create.setMenuCode(RUN);
+        create.setMenuName("fixture menu");
+        create.setMenuUrl("/fixture");
+        create.setStatus(StatusEnum.DOING);
+        create.setCreateBy("fixture-body-ignored");
+        try {
+            assertEquals("menu rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    menus.addMenu(ACTOR, create).then(Mono.error(new IllegalStateException("menu rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertNull(menus.getDisplayByCode(RUN).block(DEADLINE));
+            assertTrue(menus.addMenu(ACTOR, create).block(DEADLINE));
+            var current = menus.getDisplayByCode(RUN).block(DEADLINE);
+            assertEquals(ACTOR, current.getCreateBy());
+            assertEquals(YesOrNoEnum.YES, current.getShowFlag());
+            assertEquals(0, current.getRowVersion());
+            var update = new com.arte.app.pojo.rbac.MenuDto();
+            update.setId(current.getId());
+            update.setMenuName("updated menu");
+            update.setOrderId(7);
+            update.setUpdateBy("fixture-body-ignored");
+            assertTrue(menus.updateMenu(TARGET, update).block(DEADLINE));
+            var saved = menus.getDisplayByCode(RUN).block(DEADLINE);
+            assertEquals("updated menu", saved.getMenuName());
+            assertEquals(7, saved.getOrderId());
+            assertEquals("/fixture", saved.getMenuUrl());
+            assertEquals(ACTOR, saved.getCreateBy());
+            assertEquals(TARGET, saved.getUpdateBy());
+            assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_menu WHERE menu_code = :menu").bind("menu", RUN).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveMenuOperationWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
         var operations = new MenuOperationServiceImpl();
         ReflectionTestUtils.setField(operations, "databaseClient", db);

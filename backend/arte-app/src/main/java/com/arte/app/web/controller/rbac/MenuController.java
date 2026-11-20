@@ -14,6 +14,7 @@ import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -47,15 +48,19 @@ public class MenuController {
 
     @PostMapping("/addMenu")
     @PreAuthorize("@pcs.check('menu:add')")
-    public ResultContext<Boolean> addMenu(@RequestBody MenuDto param) {
-        return ResultContext.wrap(param, menuService::addMenu);
+    public Mono<ResultContext<Boolean>> addMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
+        return Mono.defer(() -> menuService.addMenu(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/updateMenu")
     @PreAuthorize("@pcs.check('menu:update')")
-    public ResultContext<Boolean> updateMenu(@RequestBody MenuDto param) {
+    public Mono<ResultContext<Boolean>> updateMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
-        return ResultContext.wrap(param, menuService::updateMenu);
+        return Mono.defer(() -> menuService.updateMenu(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/deactivateMenu")

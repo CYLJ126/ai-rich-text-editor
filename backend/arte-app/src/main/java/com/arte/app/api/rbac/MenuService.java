@@ -22,9 +22,9 @@ public interface MenuService extends IService<MenuDto> {
 
     Mono<List<MenuDto>> listRecursive(MenuDto param);
 
-    Boolean addMenu(MenuDto param);
+    Mono<Boolean> addMenu(String actor, MenuDto param);
 
-    Boolean updateMenu(MenuDto param);
+    Mono<Boolean> updateMenu(String actor, MenuDto param);
 
     Boolean deactivateMenu(MenuParam param);
 
