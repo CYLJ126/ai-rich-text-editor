@@ -80,8 +80,11 @@ public class ModelResourceController {
     public Mono<ResultContext<CommandReceipt<Resource>>> createModelResource(Authentication auth, @Valid @RequestBody CreateRequest request,
                                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ModelResourceCommands.Create command = new ModelResourceCommands.Create(meta(key, http), request.scope(), request.name(), request.modelKind());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(models.create(actor, command), value -> Resource.from(value).withActions(models.actions(actor, value.managementScope(), value.resource()))))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> PlatformHttpViews.receipt(models.create(actor, command),
+                value -> Resource.from(value).withActions(models.actions(actor, value.managementScope(), value.resource()))))
+                : queries.createModel(auth, command).flatMap(receipt -> queries.managedModel(auth, request.scope(), receipt.value().resource())
+                        .map(current -> PlatformHttpViews.receipt(receipt, value -> Resource.from(value).withActions(current.actions()))));
+        return result.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getModelResource")

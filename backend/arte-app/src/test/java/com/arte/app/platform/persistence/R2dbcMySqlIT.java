@@ -5417,6 +5417,77 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelManagementCreatesPrivateAclAndTenantSharingAtomically() {
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-model-create-tenant", RUN + "-model-create-space");
+        var type = com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+        var types = new HashSet<>(defaults.allowedCreationTypes());
+        types.add(type);
+        String allowed = json.write(new PolicyRules(types, defaults.extraCreationRoles(), defaults.guestAiAllowed(),
+                defaults.personalCredentialsAllowed(), defaults.allowedProtocols(), defaults.allowedProviders(), defaults.allowedDestinations(),
+                defaults.exportTypes(), defaults.egressTypes(), defaults.shareTargetKinds()));
+        var http = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, queries);
+        var personal = new com.arte.app.web.platform.ModelResourcePayload.CreateRequest(scope, "个人模型",
+                com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL);
+        var tenant = new com.arte.app.web.platform.ModelResourcePayload.CreateRequest(scope, "租户模型",
+                com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.TENANT);
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var locale = java.util.Locale.CHINA;
+        String personalKey = RUN + "-personal-model-create";
+        String tenantKey = RUN + "-tenant-model-create";
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", allowed).bind("tenant", scope.tenantId()).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", allowed).then()).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE)).getCode());
+            var personalReceipt = http.createModelResource(auth, personal, personalKey, servlet, locale).block(DEADLINE).getData();
+            assertEquals("WORKSPACE", personalReceipt.value().ownershipType());
+            assertEquals("DRAFT", personalReceipt.value().state());
+            assertTrue(personalReceipt.value().allowedActions().contains("model:read"));
+            assertFalse(personalReceipt.value().allowedActions().contains("model:use"));
+            db.sql("""
+                    INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
+                    VALUES (:account, 'user_to_operation', 'tenantModel:create', NOW())
+                    """).bind("account", ACTOR).then().block(DEADLINE);
+            assertEquals("model creation rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    http.createModelResource(auth, tenant, tenantKey, servlet, locale).then(Mono.error(new IllegalStateException("model creation rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_sharing", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "tenant_id", scope.tenantId()));
+            var tenantReceipt = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
+            assertEquals("TENANT", tenantReceipt.value().ownershipType());
+            String modelKey = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), type, tenantReceipt.value().resourceId()));
+            assertEquals(8L, countOrganizationRows("arte_platform_resource_grant", "resource_key", modelKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
+            var replayed = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
+            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+            assertEquals(tenantReceipt.operationId(), replayed.operationId());
+            assertEquals(2L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
+        } finally {
+            var tenantId = scope.tenantId();
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenantId).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_ai_model_use_scope",
+                                    "arte_ai_model_sharing", "arte_ai_model_resource"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenantId).then(), 1))
+                    .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation' AND target = 'tenantModel:create'")
+                            .bind("account", ACTOR).then())
+                    .then(purgeWorkspaceTenant(tenantId, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelManagementDisablesWithAtomicAuditAndReceipt() {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,

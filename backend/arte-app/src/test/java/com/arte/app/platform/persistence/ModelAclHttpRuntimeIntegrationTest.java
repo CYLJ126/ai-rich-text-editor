@@ -49,10 +49,15 @@ class ModelAclHttpRuntimeIntegrationTest {
     @EnableMethodSecurity(proxyTargetClass = true)
     static class MethodSecurity {
         @Bean
-        R2dbcModelAclOperations modelScopeFixture(PlatformAuthenticatedExecutor executor, ModelAclMigrationService migration) {
+        R2dbcModelAclOperations modelScopeFixture(PlatformAuthenticatedExecutor executor, ModelAclMigrationService migration, ModelResourceService models) {
             var queries = org.mockito.Mockito.mock(R2dbcModelAclOperations.class);
             org.mockito.Mockito.when(queries.managedAclScope(org.mockito.ArgumentMatchers.nullable(Authentication.class), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> executor.call(call.getArgument(0), actor -> migration.get(actor, call.getArgument(1)).orElse(null)));
+            org.mockito.Mockito.when(queries.createModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> models.create(actor, call.getArgument(1))));
+            org.mockito.Mockito.when(queries.managedModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> new R2dbcModelAclOperations.ManagedModel(
+                            models.get(actor, call.getArgument(1), call.getArgument(2)), models.actions(actor, call.getArgument(1), call.getArgument(2)))));
             return queries;
         }
     }

@@ -225,9 +225,13 @@ public final class R2dbcResourceAcl {
     public Mono<Void> publishChange(ResourceAccess root, WorkspaceSnapshot snapshot, CommandIdentity identity, String event,
                                     String operation, Instant at, long version, PlatformIdGenerator ids, PublicOutboxStore outbox,
                                     Map<String, String> attributes) {
+        return bumpAuthorizationEpoch(root, snapshot).then(appendChange(identity, event, operation, at, version, ids, outbox, attributes));
+    }
+
+    public Mono<Void> appendChange(CommandIdentity identity, String event, String operation, Instant at, long version,
+                                   PlatformIdGenerator ids, PublicOutboxStore outbox, Map<String, String> attributes) {
         var scope = identity.scope();
-        return bumpAuthorizationEpoch(root, snapshot).then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), scope,
-                        event, 1, version, at, attributes))))
+        return Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), scope, event, 1, version, at, attributes)))
                 .then(Mono.defer(() -> database.sql("""
                         INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
                         VALUES (:id, :actor, :tenant, :workspace, :action, :operation, '', :seconds, :nanos)
