@@ -33,13 +33,6 @@ import org.springframework.context.annotation.Import;
 class ArticleCollaborationConfiguration {
 
     @Bean
-    ArticleCollaborationStore articleCollaborationStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
-        ArticleCollaborationStore store = new ArticleCollaborationStore(context, search.getIfAvailable());
-        store.verifySchema();
-        return store;
-    }
-
-    @Bean
     ArticleAttachmentStore articleAttachmentStore(ArticlePersistenceContext context) {
         return new ArticleAttachmentStore(context);
     }
@@ -72,15 +65,6 @@ class ArticleCollaborationConfiguration {
                                                   ObjectProvider<ArticleGovernanceService> governance) {
         return new ArticleDeliveryService(store, articles, organization, attachments, commands, context.transactions(),
                 workspaces, tenants, guard, grants, identities, governance.getIfAvailable());
-    }
-
-    @Bean
-    ArticleCollaborationService articleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
-                                                            ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
-                                                            ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                                            ArticlePersistenceContext context, ObjectProvider<ArticleGovernanceService> governance) {
-        return new ArticleCollaborationService(store, articles, organization, deliveries, commands, grants, context.transactions(),
-                governance.getIfAvailable());
     }
 
     @Bean
