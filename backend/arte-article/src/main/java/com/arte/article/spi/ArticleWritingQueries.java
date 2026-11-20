@@ -1,5 +1,7 @@
 package com.arte.article.spi;
 
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
@@ -74,6 +76,8 @@ public interface ArticleWritingQueries {
     Mono<AuthorOptions> searchAuthors(Authentication authentication, AuthorsQuery query);
 
     Mono<Results> searchSql(Authentication authentication, Query query);
+
+    Mono<ResourceRetrievalProvider.Candidates> retrieveAiSources(ResourceRetrievalProvider.Query query, ExecutionContext context);
 
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 

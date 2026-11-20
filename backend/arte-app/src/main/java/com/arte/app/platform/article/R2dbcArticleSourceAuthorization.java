@@ -165,8 +165,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         Supplier<Mono<T>> operation = () -> {
             var actor = context.authorization().principal();
             var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-            return identities.findExecutionActorInSnapshot(actor.subjectId()).map(current -> current.actor().principal())
-                    .filter(actor::sameIdentityAs).switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
+            return identities.requireExecutionPrincipalInSnapshot(actor)
                     .flatMap(principal -> workspaces.displaySnapshot(principal, scope)
                             .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
                             .flatMap(snapshot -> work.apply(principal, snapshot)));

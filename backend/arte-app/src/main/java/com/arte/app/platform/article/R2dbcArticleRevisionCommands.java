@@ -253,6 +253,7 @@ import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -1347,6 +1348,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireReadInSnapshot(principal, target, snapshot);
+    }
+
+    Mono<Void> requireRetrievalInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EGRESS));
     }
 
     @Override

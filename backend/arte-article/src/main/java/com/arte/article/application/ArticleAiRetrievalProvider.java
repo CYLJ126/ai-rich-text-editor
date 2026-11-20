@@ -5,6 +5,10 @@ import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.function.BiFunction;
+
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+
 /**
  * 在当前空间内为 AI 检索可用的文章资料。
  *
@@ -13,22 +17,24 @@ import reactor.core.scheduler.Schedulers;
  */
 public final class ArticleAiRetrievalProvider implements ResourceRetrievalProvider {
 
-    private final ArticleSearchService search;
-    private final ArticleAiContextAdapter contextAdapter;
+    private final BiFunction<Query, ExecutionContext, Mono<Candidates>> retrieval;
+
+    public ArticleAiRetrievalProvider(BiFunction<Query, ExecutionContext, Mono<Candidates>> retrieval) {
+        this.retrieval = retrieval;
+    }
 
     public ArticleAiRetrievalProvider(ArticleSearchService search, ArticleAiContextAdapter contextAdapter) {
-        this.search = search;
-        this.contextAdapter = contextAdapter;
+        this((query, context) -> Mono.fromCallable(() -> search.aiCandidates(contextAdapter.actor(context), ArticleAiContextAdapter.scope(context), query))
+                .subscribeOn(Schedulers.boundedElastic()));
     }
 
     @Override
     public String resourceType() {
-        return contextAdapter.resourceType();
+        return ARTICLE.value();
     }
 
     @Override
     public Mono<Candidates> retrieve(Query query, ExecutionContext context) {
-        return Mono.fromCallable(() -> search.aiCandidates(contextAdapter.actor(context), ArticleAiContextAdapter.scope(context), query))
-                .subscribeOn(Schedulers.boundedElastic());
+        return retrieval.apply(query, context);
     }
 }

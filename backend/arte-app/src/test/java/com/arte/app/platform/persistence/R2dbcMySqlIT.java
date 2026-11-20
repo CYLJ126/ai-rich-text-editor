@@ -5492,6 +5492,13 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var authorization = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, Clock.systemUTC(), false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var revisionCommands = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(),
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var readingQueries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, revisionCommands, json, false);
+        var retrieval = new com.arte.article.application.ArticleAiRetrievalProvider(readingQueries::retrieveAiSources);
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var subject = principal.subjectId();
@@ -5532,6 +5539,10 @@ class R2dbcMySqlIT {
                             .bind("converter", ArticleDocumentCodec.CONVERTER_VERSION)
                             .bind("metadata", ArticleJdbcStore.writeRevisionMetadata("source", new ArticleWriting.Metadata("", null, null, null))).then())
                     .then(scopeSql(scope, """
+                            INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
+                            VALUES (:tenant, :workspace, :article, 'REVISION', UTC_TIMESTAMP(6))
+                            """).bind("article", article).then())
+                    .then(scopeSql(scope, """
                             INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
                             VALUES (:key, :tenant, :workspace, :type, :article, :payload, 0)
                             """).bind("key", resourceKey).bind("type", ref.type().value()).bind("article", article).bind("payload", json.write(acl)).then())
@@ -5549,6 +5560,12 @@ class R2dbcMySqlIT {
             assertEquals("固定", authorization.content(pinned, actor).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> authorization.content(mismatched, actor).block(DEADLINE));
             transactions.readOnly(() -> authorization.check(List.of(pinned), Purpose.CONVERSATION, actor)).block(DEADLINE);
+            var recall = new com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Query("source", 5);
+            var candidates = retrieval.retrieve(recall, actor).block(DEADLINE);
+            assertEquals("article-sql-v1", candidates.indexVersion());
+            assertEquals(List.of(new com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Candidate(fixed, 1)), candidates.items());
+            assertTrue(candidates.watermark() > 0);
+            assertFalse(candidates.coverageLimited());
             authorization.check(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE);
             assertThrows(IllegalStateException.class, () ->
                     authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE));
@@ -5563,11 +5580,13 @@ class R2dbcMySqlIT {
                     db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
                             .then(authorization.check(List.of(fixed), Purpose.REPLAY, actor))
                             .then(Mono.fromRunnable(() -> replayAllowed.set(true)))
+                            .then(retrieval.retrieve(recall, actor).doOnNext(hidden -> assertTrue(hidden.items().isEmpty())))
                             .then(authorization.pin(selection, actor))).block(DEADLINE));
             assertTrue(replayAllowed.get());
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :resource").bind("resource", resourceKey).then()
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :resource").bind("resource", resourceKey).then())
+                    .then(scopeSql(scope, "DELETE FROM arte_article_notice WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(scopeSql(scope, "DELETE FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(scopeSql(scope, "DELETE FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(purgeWorkspaceTenantRows(scope.tenantId())).block(FIXTURE_DEADLINE);

@@ -93,8 +93,8 @@ class ArticleSearchConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
-    ArticleAiRetrievalProvider articleAiRetrievalProvider(ArticleSearchService search, ArticleAiContextAdapter adapter) {
-        return new ArticleAiRetrievalProvider(search, adapter);
+    ArticleAiRetrievalProvider articleAiRetrievalProvider(ArticleWritingQueries queries) {
+        return new ArticleAiRetrievalProvider(queries::retrieveAiSources);
     }
 
     @Bean

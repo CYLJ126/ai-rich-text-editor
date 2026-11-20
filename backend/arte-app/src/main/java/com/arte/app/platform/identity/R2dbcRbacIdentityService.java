@@ -204,6 +204,12 @@ public final class R2dbcRbacIdentityService {
                 .filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
     }
 
+    /** 在调用方的快照复核执行主体的类型、稳定标识与启用状态。 */
+    public Mono<Principal> requireExecutionPrincipalInSnapshot(ExecutionPrincipal expected) {
+        return findExecutionActorInSnapshot(expected.subjectId()).map(current -> current.actor().principal())
+                .filter(expected::sameIdentityAs).switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution principal is no longer active")));
+    }
+
     private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
                                      java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
         return database.sql("""
