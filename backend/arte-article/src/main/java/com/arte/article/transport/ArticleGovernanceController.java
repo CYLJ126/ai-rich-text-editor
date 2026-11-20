@@ -141,11 +141,8 @@ public class ArticleGovernanceController {
 
     /** 提交对文章的访问申请。 */
     @PostMapping("/access/request")
-    public ResultContext<?> requestAccess(@RequestBody AccessApplication input) {
-        return write(actor -> {
-            governance.requestAccess(actor, input);
-            return true;
-        });
+    public Mono<ResultContext<Boolean>> requestAccess(Authentication authentication, @RequestBody AccessApplication input) {
+        return settings.requestAccess(authentication, input).thenReturn(ResultContext.success(true));
     }
 
     /** 读取本人写作偏好和空间术语。 */

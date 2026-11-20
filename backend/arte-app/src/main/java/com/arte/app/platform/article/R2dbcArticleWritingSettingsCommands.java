@@ -7,6 +7,7 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleGovernance.AccessApplication;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
@@ -30,6 +31,7 @@ import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -141,6 +143,34 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         }));
     }
 
+    @Override
+    public Mono<Void> requestAccess(Authentication authentication, AccessApplication input) {
+        var target = new Target(input.scope(), input.articleId());
+        return transactions.required(() -> identities.requireCurrentActor(authentication,
+                subject -> activeAuthor(target, false).defaultIfEmpty(subject)).flatMap(pair -> {
+            var actor = pair.current().actor().principal();
+            return readableWorkspace(actor, target.scope()).flatMap(snapshot -> activeAuthor(target, true)
+                    .filter(author -> author.equals(pair.relatedSubject()))
+                    .flatMap(author -> Mono.justOrEmpty(pair.related()))
+                    .filter(author -> author.status() == PrincipalStatusEnum.ACTIVE)
+                    .flatMap(author -> mayRead(actor, target, snapshot).filter(readable -> !readable)
+                            .flatMap(ignored -> readableWorkspace(author, target.scope())
+                                    .flatMap(ownerScope -> mayRead(author, target, ownerScope))
+                                    .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, denied -> Mono.just(false)))
+                            .filter(Boolean::booleanValue)
+                            .flatMap(readable -> muted(target.scope(), author.subjectId()))
+                            .filter(muted -> !muted)
+                            .flatMap(ignored -> notice(author.subjectId(), target, NoticeKind.ACCESS_REQUEST, actor.subjectId(), actor.subjectId()))));
+        }));
+    }
+
+    private Mono<String> activeAuthor(Target target, boolean lock) {
+        return article(target, """
+                SELECT created_by FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :article AND state = 'ACTIVE'
+                """ + (lock ? " FOR UPDATE" : "")).mapValue(String.class).one();
+    }
+
     private Mono<WorkspaceSnapshot> readableWorkspace(Principal principal, Scope scope) {
         return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
             var reason = DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot);
@@ -152,7 +182,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<Boolean> muted(Scope scope, String subject) {
-        return read(scope, subject, Profile.class, EMPTY_PROFILE).map(profile -> profile.value().muted());
+        return read(scope, subject, Profile.class, EMPTY_PROFILE, true).map(profile -> profile.value().muted());
     }
 
     private Mono<List<NoticeView>> inbox(Principal principal, WorkspaceSnapshot snapshot) {
@@ -310,13 +340,18 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<Void> notice(String subject, Target target, NoticeKind kind, Instant fact) {
+        return notice(subject, target, kind, null, fact.toString());
+    }
+
+    private Mono<Void> notice(String subject, Target target, NoticeKind kind, String reference, String fact) {
         var scope = target.scope();
-        String id = ContentDigests.key(scope.tenantId(), scope.workspaceId(), target.articleId(), subject, kind.name(), fact.toString());
-        return article(target, """
-                INSERT INTO arte_article_inbox (id, tenant_id, workspace_id, article_id, recipient, kind, created_at)
-                VALUES (:id, :tenant, :workspace, :article, :recipient, :kind, :created)
+        String id = ContentDigests.key(scope.tenantId(), scope.workspaceId(), target.articleId(), subject, kind.name(), fact);
+        var insert = article(target, """
+                INSERT INTO arte_article_inbox (id, tenant_id, workspace_id, article_id, recipient, kind, reference_id, created_at)
+                VALUES (:id, :tenant, :workspace, :article, :recipient, :kind, :reference, :created)
                 ON DUPLICATE KEY UPDATE id = id
-                """).bind("id", id).bind("recipient", subject).bind("kind", kind.name()).bind("created", PlatformTimes.businessNow(clock)).then();
+                """).bind("id", id).bind("recipient", subject).bind("kind", kind.name()).bind("created", PlatformTimes.businessNow(clock));
+        return (reference == null ? insert.bindNull("reference", String.class) : insert.bind("reference", reference)).then();
     }
 
     private DatabaseClient.GenericExecuteSpec article(Target target, String sql) {
@@ -343,7 +378,11 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue) {
-        return database.sql("SELECT version, profile_json FROM arte_article_writing_profile WHERE id = :id")
+        return read(scope, subject, type, defaultValue, false);
+    }
+
+    private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue, boolean lock) {
+        return database.sql("SELECT version, profile_json FROM arte_article_writing_profile WHERE id = :id" + (lock ? " FOR UPDATE" : ""))
                 .bind("id", ArticleGovernanceStore.profileId(scope, subject))
                 .map((row, metadata) -> new Versioned<>(row.get("version", Long.class),
                         ArticleGovernanceStore.readProfile(row.get("profile_json", String.class), type)))

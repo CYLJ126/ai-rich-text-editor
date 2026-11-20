@@ -21,6 +21,8 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<List<ArticleGovernance.NoticeView>> inbox(Authentication authentication, Scope scope);
 
+    Mono<Void> requestAccess(Authentication authentication, ArticleGovernance.AccessApplication input);
+
     Mono<ArticleGovernance.WritingSettings> settings(Authentication authentication, Scope scope);
 
     Mono<CommandReceipt<ArticleGovernance.Changed>> saveProfile(Authentication authentication, ArticleGovernance.ChangeProfile input, CommandMeta meta);

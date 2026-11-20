@@ -1237,6 +1237,21 @@ class R2dbcMySqlIT {
             assertEquals(List.of(article), queries.feed(auth, feedScope, createdFeed, null, null).block(DEADLINE)
                     .items().stream().map(ArticleWriting.Summary::articleId).toList());
             assertTrue(queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().isEmpty());
+            var requestAccess = new com.arte.article.contract.ArticleGovernance.AccessApplication(scope, article);
+            assertEquals("access application rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.requestAccess(otherAuth, requestAccess).then(Mono.error(new IllegalStateException("access application rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
+            settings.requestAccess(otherAuth, new com.arte.article.contract.ArticleGovernance.AccessApplication(scope, "missing-article")).block(DEADLINE);
+            assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
+            settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
+            settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
+            var applications = settings.inbox(auth, scope).block(DEADLINE);
+            assertEquals(1, applications.size());
+            assertEquals("ACCESS_REQUEST", applications.getFirst().kind().name());
+            assertEquals(other, applications.getFirst().referenceId());
+            assertTrue(settings.inbox(otherAuth, scope).block(DEADLINE).isEmpty());
+            db.sql("DELETE FROM arte_article_inbox WHERE id = :id").bind("id", applications.getFirst().id()).then().block(DEADLINE);
             var watermark = queries.notices(auth, target, null).block(DEADLINE);
             assertTrue(watermark.items().isEmpty());
             assertTrue(watermark.next() > 0);
@@ -1252,6 +1267,8 @@ class R2dbcMySqlIT {
                         .bind("payload", json.write(grant)).then();
             }).then().block(DEADLINE);
             assertEquals(article, queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().getFirst().articleId());
+            settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
+            assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-recent", RUN), target, null).block(DEADLINE);
             assertEquals(article, queries.feed(otherAuth, feedScope, recent, null, null).block(DEADLINE).items().getFirst().articleId());
@@ -1433,6 +1450,8 @@ class R2dbcMySqlIT {
             assertTrue(queries.feed(otherAuth, feedScope, favorites, null, null).block(DEADLINE).items().isEmpty());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> settings.inbox(otherAuth, scope).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> settings.requestAccess(otherAuth, requestAccess).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
