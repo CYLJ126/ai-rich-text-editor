@@ -126,8 +126,11 @@ public class ModelSharingController {
     public Mono<ResultContext<CommandReceipt<Policy>>> scopes(Authentication auth, @Valid @RequestBody UpdateScopes request,
                                                               @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         Set<String> targets = unique(request.workspaceIds());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(sharing.scopes(actor, meta(key, http), request.scope(),
-                ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion(), targets), Policy::from)).map(v -> ok(v, locale));
+        var meta = meta(key, http);
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var result = queries == null ? executor.call(auth, actor -> sharing.scopes(actor, meta, request.scope(), ref, request.expectedVersion(), targets))
+                : queries.updateUseScopes(auth, meta, request.scope(), ref, request.expectedVersion(), targets);
+        return result.map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
     }
 
     @PostMapping("/updateModelCredentialConsumers")

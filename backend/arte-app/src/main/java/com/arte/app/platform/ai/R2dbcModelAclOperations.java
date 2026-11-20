@@ -84,6 +84,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
@@ -116,6 +117,7 @@ public final class R2dbcModelAclOperations {
     private static final List<Action> MANAGEMENT_ACTIONS = List.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_USE);
     private static final String MODEL_DISABLE_RESULT = "model:resource:v1";
     private static final String MODEL_CREATE_RESULT = "model:resource:v2";
+    private static final String MODEL_SHARING_RESULT = "model:sharing:v1";
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -164,8 +166,8 @@ public final class R2dbcModelAclOperations {
     }
 
     public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {
-        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked -> {
-            if (locked.model().ownership().workspaceId() != null) return Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).filter(R2dbcModelAclOperations::tenantModel)
+                .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.NOT_FOUND))).flatMap(locked -> {
             String subject = locked.snapshot().tenant().principal().subjectId();
             return requireModelAction(locked, MODEL_READ).then(Mono.defer(() -> sharingPolicy(ref, true)))
                     .flatMap(policy -> credentialView(scope, ref, subject).flatMap(credential -> requireModelAction(locked, RESOURCE_ACCESS_MANAGE)
@@ -174,6 +176,84 @@ public final class R2dbcModelAclOperations {
                                     ? Mono.just(false) : Mono.error(failure))
                             .map(manage -> new ManagedSharing(policy, credential, manage))));
         }));
+    }
+
+    private static boolean tenantModel(LockedModel locked) {
+        return locked.model().ownership().workspaceId() == null;
+    }
+
+    public Mono<CommandReceipt<ModelSharingPolicy>> updateUseScopes(Authentication auth, CommandMeta meta, Scope scope, ResourceRef ref,
+                                                                    long expected, Set<String> workspaceIds) {
+        if (workspaceIds.size() > 256) return Mono.error(modelSharingError(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        var selected = workspaceIds.stream().sorted().map(id -> new Scope(scope.tenantId(), id)).toList();
+        var scopes = new ArrayList<>(selected);
+        scopes.add(scope);
+        var fields = new ArrayList<>(List.of(ref.resourceId(), Long.toString(expected)));
+        selected.stream().map(Scope::workspaceId).forEach(fields::add);
+        String digest = DefaultCommandExecutor.digest(fields);
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:use-scopes", meta.operationKey());
+            return workspaces.lockGovernanceScopes(principal, scopes).then(workspaces.currentSnapshot(principal, scope))
+                    .flatMap(snapshot -> lockModel(scope, ref, snapshot)).filter(R2dbcModelAclOperations::tenantModel)
+                    .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.NOT_FOUND)))
+                    .flatMap(locked -> {
+                        var visible = Flux.fromIterable(selected).concatMap(target -> workspaces.currentSnapshot(principal, target), 1).then();
+                        return requireModelAction(locked, RESOURCE_ACCESS_MANAGE).then(Mono.defer(() -> changeSharing(locked, identity,
+                                meta, expected, digest, old -> visible.then(Mono.fromSupplier(() -> new ModelSharingPolicy(ref, scope, workspaceIds,
+                                        old.credentialVersion(), old.consumers(), Math.incrementExact(old.version())))))));
+                    });
+        }));
+    }
+
+    private Mono<CommandReceipt<ModelSharingPolicy>> changeSharing(LockedModel locked, CommandIdentity identity, CommandMeta meta,
+            long expected, String digest, Function<ModelSharingPolicy, Mono<ModelSharingPolicy>> change) {
+        var ref = locked.model().resource();
+        var scope = locked.model().managementScope();
+        return receipts.findCurrent(identity).flatMap(stored -> replaySharing(stored, digest, meta, ref, scope))
+                .switchIfEmpty(Mono.defer(() -> sharingPolicy(ref, true).flatMap(old -> {
+                    if (old.version() != expected) return Mono.error(modelSharingError(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                    Instant accepted = PlatformTimes.businessNow(clock);
+                    String operation = ids.nextId();
+                    return change.apply(old).flatMap(next -> replaceSharing(next, expected)
+                            .then(Mono.defer(() -> acl.publishChange(locked.root(), locked.snapshot(), identity, identity.commandType(), operation,
+                                    PlatformTimes.businessNow(clock), next.version(), ids, outbox,
+                                    Map.of("resourceId", ref.resourceId(), "operationId", operation))))
+                            .then(Mono.defer(() -> saveReceipt(identity, MODEL_SHARING_RESULT, digest, operation, accepted, next, next.version()))));
+                })));
+    }
+
+    private static Mono<CommandReceipt<ModelSharingPolicy>> replaySharing(StoredCommandReceipt stored, String digest, CommandMeta meta,
+                                                                           ResourceRef ref, Scope scope) {
+        if (!digest.equals(stored.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!MODEL_SHARING_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ModelSharingPolicy saved) || !ref.equals(saved.resource()) || !scope.equals(saved.managementScope())
+                || saved.version() != receipt.resultVersion()) {
+            return Mono.error(modelSharingError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, saved,
+                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<Void> replaceSharing(ModelSharingPolicy next, long expected) {
+        var key = resourceKey(next.resource());
+        var tenant = next.managementScope().tenantId();
+        return database.sql("""
+                        UPDATE arte_ai_model_sharing SET version = :version, payload = :payload
+                        WHERE resource_key = :key AND tenant_id = :tenant AND version = :expected
+                        """).bind("key", key).bind("tenant", tenant).bind("expected", expected).bind("version", next.version())
+                .bind("payload", json.write(next)).fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .then(database.sql("DELETE FROM arte_ai_model_use_scope WHERE resource_key = :key").bind("key", key).then())
+                .thenMany(Flux.fromIterable(next.workspaceIds().stream().sorted().toList()).concatMap(space -> inserted(database.sql("""
+                                INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :space)
+                                """).bind("key", key).bind("tenant", tenant).bind("space", space)), 1)).then();
+    }
+
+    private static PlatformException modelSharingError(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "model-sharing");
     }
 
     private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject) {

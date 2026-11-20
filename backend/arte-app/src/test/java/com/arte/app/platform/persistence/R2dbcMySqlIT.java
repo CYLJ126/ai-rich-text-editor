@@ -5504,6 +5504,23 @@ class R2dbcMySqlIT {
                     .bind("key", modelKey).bind("payload", json.write(credential)).then().block(DEADLINE);
             var displayed = sharingHttp.get(auth, target, locale).block(DEADLINE).getData().credential();
             assertEquals(new ModelDrafts.CredentialView(tenantRef.resourceId(), "CONFIGURED", 1, true, "TENANT"), displayed);
+            var newScopes = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of());
+            var missing = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of("missing-space"));
+            String scopesKey = RUN + "-model-update-scopes";
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    sharingHttp.scopes(auth, missing, scopesKey, servlet, locale).block(DEADLINE)).getCode());
+            assertEquals("sharing scopes rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).then(Mono.error(new IllegalStateException("sharing scopes rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
+            var replaced = sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).block(DEADLINE).getData();
+            assertEquals(List.of(), replaced.value().workspaceIds());
+            assertEquals(1L, replaced.resultVersion());
+            assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
+            assertEquals(CommandDeliveryEnum.REPLAYED, sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).block(DEADLINE).getData().delivery());
+            var sameKeyChanged = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of(scope.workspaceId()));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    sharingHttp.scopes(auth, sameKeyChanged, scopesKey, servlet, locale).block(DEADLINE)).getCode());
             var replayed = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
             assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
             assertEquals(tenantReceipt.operationId(), replayed.operationId());
