@@ -454,11 +454,11 @@ public class ArticleCollaborationController {
 
     /** 创建公开发布或免登录分享。 */
     @PostMapping({"/{channel:publication}/publish", "/sharing/{channel:links}/create"})
-    public ResponseEntity<ResultContext<?>> createDelivery(@PathVariable String channel, @RequestHeader("Idempotency-Key") String key,
-                                                           @RequestBody DeliveryRequest body) {
-        ResultContext<?> result = mutate(actor -> deliveries.create(actor, meta(key), body.source(), kind(channel), body.mode(),
-                body.expiresAt(), body.label(), list(body.items()), body.allowCopy()));
-        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
+    public Mono<ResponseEntity<ResultContext<?>>> createDelivery(Authentication authentication, @PathVariable String channel,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryRequest body) {
+        return revisions.createDelivery(authentication, meta(key), body.source(), kind(channel), body.mode(),
+                        body.expiresAt(), body.label(), list(body.items()), body.allowCopy())
+                .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 
     /** 更新交付内容、凭据或状态。 */

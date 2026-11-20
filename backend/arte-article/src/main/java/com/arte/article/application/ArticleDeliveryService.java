@@ -280,11 +280,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                          Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy) {
         if (allowCopy) requireSinglePublication(source, kind);
         validateSelection(source, mode, selection);
-        String name = label == null ? "" : label.strip();
-        if (name.length() > 160) {
-            throw new IllegalArgumentException("invalid delivery label");
-        }
-        List<String> fields = fields(source, kind, mode, expiresAt, name, selection);
+        String name = normalizeLabel(label);
+        List<String> fields = deliveryFields(source, kind, mode, expiresAt, name, selection);
         AtomicReference<String> issued = new AtomicReference<>();
         Scope scope = source.scope();
         CommandReceipt<Delivery> receipt = commands.execute(actor, scope, meta, "article:delivery:create", DELIVERY_RESULT,
@@ -491,7 +488,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         store.recordPublicCopy(target, snapshot.delivery(), snapshot.item());
     }
 
-    private static void requireSinglePublication(Container source, DeliveryKind kind) {
+    /** 公开复制只对单篇公开发布开放。 */
+    public static void requireSinglePublication(Container source, DeliveryKind kind) {
         if (kind != DeliveryKind.PUBLICATION || !source.resource().type().equals(ARTICLE)) {
             throw new IllegalArgumentException("copy permission requires a single public article");
         }
@@ -742,15 +740,21 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 Binary original = attachments.requireReference(target, id, item.revisionNo(), null);
                 Binary derivative = raster(original);
                 total += derivative.bytes().length;
-                if (total > ArticleAttachmentService.MAX_PACKAGED_IMAGE_BYTES) {
-                    throw new ArticleFailure(LIMIT_EXCEEDED);
-                }
+                requireDerivativeBudget(total);
                 store.asset(delivery, item, id, derivative);
             }
         }
     }
 
-    private static Binary raster(Binary original) {
+    /** 校验一个交付快照中派生图的总字节数。 */
+    public static void requireDerivativeBudget(long total) {
+        if (total > ArticleAttachmentService.MAX_PACKAGED_IMAGE_BYTES) {
+            throw new ArticleFailure(LIMIT_EXCEEDED);
+        }
+    }
+
+    /** 将允许外发的原始图像编码为交付派生图。 */
+    public static Binary raster(Binary original) {
         if (!DELIVERY_MEDIA.contains(original.mediaType())) {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
         }
@@ -885,7 +889,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     /** 交付修改命令原有的幂等摘要字段顺序。 */
     public static List<String> changeFields(Container source, DeliveryKind kind, String id, long expected, String operation,
                                              DeliveryMode mode, List<ItemSelection> selection, String itemId, Boolean allowCopy) {
-        List<String> fields = new ArrayList<>(fields(source, kind, mode, null, "", selection));
+        List<String> fields = new ArrayList<>(deliveryFields(source, kind, mode, null, "", selection));
         fields.addAll(Arrays.asList(id, Long.toString(expected), operation, itemId));
         if ("setCopy".equals(operation)) {
             requireSinglePublication(source, kind);
@@ -894,8 +898,16 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         return fields;
     }
 
-    private static List<String> fields(Container source, DeliveryKind kind, DeliveryMode mode, Instant expires,
-                                       String label, List<ItemSelection> selection) {
+    /** 规范化交付标签并沿用原有长度限制。 */
+    public static String normalizeLabel(String label) {
+        String name = label == null ? "" : label.strip();
+        if (name.length() > 160) throw new IllegalArgumentException("invalid delivery label");
+        return name;
+    }
+
+    /** 交付创建命令原有的幂等摘要字段顺序。 */
+    public static List<String> deliveryFields(Container source, DeliveryKind kind, DeliveryMode mode, Instant expires,
+                                               String label, List<ItemSelection> selection) {
         List<String> fields = new ArrayList<>(Arrays.asList(source.resource().type().value(), source.resource().resourceId(),
                 kind.name(), Objects.toString(mode, null), Objects.toString(expires, null), label));
         for (ItemSelection item : selection) {

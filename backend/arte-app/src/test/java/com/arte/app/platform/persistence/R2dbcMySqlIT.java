@@ -3671,6 +3671,118 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveDeliveryCreationPublishesAuthorizedSnapshotDerivativesAndOneTimeSecret() throws java.io.IOException {
+        var clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), java.time.ZoneOffset.UTC);
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
+                true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var sessions = new R2dbcArticleReadSessionExchange(db, transactions, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-delivery-create", RUN + "-delivery-workspace");
+        var publication = com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+        var link = com.arte.article.contract.ArticleCollaboration.DeliveryKind.LINK;
+        var fixed = com.arte.article.contract.ArticleCollaboration.DeliveryMode.FIXED;
+        byte[] png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var allowed = new HashSet<>(rules.allowedCreationTypes());
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
+            String policy = json.write(new PolicyRules(allowed, rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
+            var deliveryRules = new Rule(1, true, false, new LinkRules(Duration.ofHours(2), true, false), Set.of());
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", policy).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                            """).bind("rules", json.write(deliveryRules)).then()).block(FIXTURE_DEADLINE);
+            var attachmentMeta = new CommandMeta(RUN + "-public-image", RUN);
+            var attachment = service.createAttachmentTicket(auth, attachmentMeta, scope, "tiny.png", "image/png", png.length,
+                    ContentDigests.sha256(png)).block(DEADLINE).value();
+            service.completeAttachment(auth, attachmentMeta, scope, attachment.id(), new java.io.ByteArrayInputStream(png), png.length)
+                    .block(DEADLINE);
+            var document = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                    {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p-image"}},
+                    {"type":"image","attrs":{"nodeId":"media-image","attachmentId":"%s"}}]}
+                    """.formatted(attachment.id()));
+            String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-public-article", RUN),
+                    scope, null, "固定交付", document)).block(DEADLINE).value().articleId();
+            var source = new Container(scope, new ResourceRef(scope.tenantId(),
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article));
+            var selection = List.of(new com.arte.article.contract.ArticleCollaboration.ItemSelection(article, 1, null));
+            var meta = new CommandMeta(RUN + "-create-public", RUN);
+            assertEquals("publication rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createDelivery(auth, meta, source, publication, fixed, null, "公开", selection, true)
+                            .then(Mono.error(new IllegalStateException("publication rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_delivery", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_article_delivery_item", "tenant_id", scope.tenantId()));
+            var issued = service.createDelivery(auth, meta, source, publication, fixed, null, " 公开 ", selection, true)
+                    .block(DEADLINE);
+            var published = issued.receipt().value();
+            assertNull(issued.secret());
+            assertEquals("公开", published.label());
+            assertTrue(published.allowCopy());
+            assertEquals(1L, published.contentGeneration());
+            assertEquals(0L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", published.id()).mapValue(Long.class).one().block(DEADLINE));
+            var content = sessions.content(publication, published.id(), null).block(DEADLINE);
+            assertEquals("固定交付", content.items().getFirst().title());
+            assertEquals(List.of(attachment.id()), content.items().getFirst().attachments());
+            var asset = sessions.publicAttachment(publication, published.id(), null, 1, article, attachment.id()).block(DEADLINE);
+            assertEquals("image/png", asset.mediaType());
+            var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(asset.bytes()));
+            assertEquals(1, image.getWidth());
+            assertEquals(1, image.getHeight());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.createDelivery(auth, meta, source, publication,
+                    fixed, null, "公开", selection, true).block(DEADLINE).receipt().delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.createDelivery(auth, meta, source, publication, fixed, null, "公开", selection, false)
+                            .block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.createDelivery(auth, new CommandMeta(RUN + "-second-publication", RUN), source, publication, fixed,
+                            null, "", selection, true).block(DEADLINE)).code());
+            var linkMeta = new CommandMeta(RUN + "-create-link", RUN);
+            var share = service.createDelivery(auth, linkMeta, source, link, fixed, null, "", selection, false).block(DEADLINE);
+            String shareId = share.receipt().value().id();
+            assertTrue(ArticleDeliveryService.validSecret(share.secret()));
+            var session = sessions.exchange(shareId, share.secret()).block(DEADLINE);
+            assertEquals(article, sessions.content(link, shareId, session.value()).block(DEADLINE).items().getFirst().articleId());
+            assertNull(service.createDelivery(auth, linkMeta, source, link, fixed, null, "", selection, false).block(DEADLINE).secret());
+            assertEquals(2L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:delivery:created' AND id IN (:events)
+                            """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("DELETE FROM arte_article_link_session WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenant).then()
+                    .then(db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
+                            .bind("tenant", tenant).then())
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_search_work", "arte_article_search_scope", "arte_article_revision", "arte_article_document", "arte_article_attachment"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

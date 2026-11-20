@@ -192,6 +192,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -1436,7 +1437,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .flatMap(ids -> {
                     Map<String, Binary> files = new LinkedHashMap<>();
                     Map<String, byte[]> payloads = new HashMap<>();
-                    return Flux.fromIterable(ids).concatMap(id -> linkedExportAttachment(job, id).flatMap(content -> {
+                    return Flux.fromIterable(ids).concatMap(id -> linkedRevisionAttachment(job.target(), job.revisionNo(), id).flatMap(content -> {
                         if (content.size() > ArticleAttachmentService.packagedLimit(content.mediaType())) {
                             return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
                         }
@@ -1462,15 +1463,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 });
     }
 
-    private Mono<Content> linkedExportAttachment(Export job, String id) {
-        return scoped(job.target(), """
+    private Mono<Content> linkedRevisionAttachment(Target target, long revision, String id) {
+        return scoped(target, """
                         SELECT attachment_id FROM arte_article_attachment_link
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
                           AND reference_kind = 'REVISION' AND reference_id = :article AND reference_version = :revision
                           AND attachment_id = :id LIMIT 1
-                        """).bind("id", id).bind("revision", job.revisionNo()).mapValue(String.class).one()
+                        """).bind("id", id).bind("revision", revision).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                .flatMap(attachment -> attachmentDownload.contents(new Target(job.target().scope(), attachment)));
+                .flatMap(attachment -> attachmentDownload.contents(new Target(target.scope(), attachment)));
     }
 
     private Mono<Void> finishExport(Export job, String subject, String state, byte[] payload) {
@@ -1503,6 +1504,129 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT));
+    }
+
+    @Override
+    public Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
+                                      Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy) {
+        if (allowCopy) ArticleDeliveryService.requireSinglePublication(source, kind);
+        ArticleDeliveryService.validateSelection(source, mode, selection);
+        String name = ArticleDeliveryService.normalizeLabel(label);
+        String digest = DefaultCommandExecutor.digest(ArticleDeliveryService.deliveryFields(source, kind, mode, expiresAt, name, selection));
+        var scope = source.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:delivery:create", meta.operationKey());
+            return access.currentWorkspace(principal, scope)
+                    .flatMap(snapshot -> requireDeliveryChange(principal, snapshot, source, kind).thenReturn(snapshot))
+                    .flatMap(snapshot -> receipts.findCurrent(identity).flatMap(stored -> {
+                        if (!(stored.receipt().value() instanceof Delivery prior)) {
+                            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+                        }
+                        if (allowCopy != prior.allowCopy()) {
+                            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                        }
+                        return replayDeliveryReceipt(stored, source, kind, prior.id(), digest, meta)
+                                .map(receipt -> new Issued(receipt, null));
+                    }).switchIfEmpty(Mono.defer(() -> applyDeliveryCreate(principal, snapshot, source, kind, mode, expiresAt, name,
+                            selection, allowCopy, identity, meta, digest))));
+        }));
+    }
+
+    private Mono<Issued> applyDeliveryCreate(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind,
+                                             DeliveryMode mode, Instant expiresAt, String label, List<ItemSelection> selection,
+                                             boolean allowCopy, CommandIdentity identity, CommandMeta meta, String digest) {
+        var scope = source.scope();
+        if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
+        Instant now = PlatformTimes.businessNow(clock);
+        return deliveryPolicies.read(scope, true).doOnNext(policy ->
+                        ArticleDeliveryService.requireDeliveryRules(policy.effective(), kind, mode, expiresAt, now, true))
+                .then(database.sql("""
+                        SELECT id FROM arte_article_delivery
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                          AND kind = :kind AND state = 'ACTIVE' ORDER BY id LIMIT 100 FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                        .bind("sourceKind", source.resource().type().value()).bind("source", source.resource().resourceId())
+                        .bind("kind", kind.name()).mapValue(String.class).all().count())
+                .flatMap(active -> {
+                    if (active >= 100 || kind == DeliveryKind.PUBLICATION && active != 0) {
+                        return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    }
+                    String operation = ids.nextId();
+                    String secret = kind == DeliveryKind.LINK ? ArticleDeliveryService.randomSecret() : null;
+                    var view = new Delivery(ids.nextId(), source, kind, mode, "ACTIVE", 0, 1, expiresAt, label, now,
+                            null, List.of(), false, allowCopy);
+                    return insertDelivery(view, principal.subjectId(), secret, meta)
+                            .then(writeDeliverySnapshot(principal, snapshot, view, selection))
+                            .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, view.id(), 0, now) : Mono.empty())
+                            .then(audit(scope, principal.subjectId(), "article:delivery:created", operation, view.id(), now, meta))
+                            .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "article:delivery:created", 1,
+                                    0, now, Map.of("resourceId", view.id())))))
+                            .then(Mono.defer(() -> save(identity, digest, meta, operation, now, DELIVERY_RESULT, view, 0)))
+                            .map(receipt -> new Issued(receipt, secret));
+                });
+    }
+
+    private Mono<Void> insertDelivery(Delivery view, String owner, String secret, CommandMeta meta) {
+        var insert = deliveryKey(view.source(), view.kind(), view.id(), """
+                        INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode, mode_epoch,
+                            version, content_generation, credential_generation, secret_digest, expires_at, label, owner_id, follow_actor,
+                            published_at, updated_at, allow_copy)
+                        VALUES (:id, :tenant, :space, :sourceKind, :source, :kind, 'ACTIVE', :mode, 0, 0, 1, 0,
+                            :digest, :expiry, :label, :owner, :follow, :published, :now, :copy)
+                        """).bind("mode", view.mode().name()).bind("label", view.label()).bind("owner", owner)
+                .bind("now", view.updatedAt()).bind("copy", view.allowCopy());
+        insert = secret == null ? insert.bindNull("digest", String.class) : insert.bind("digest", ArticleDeliveryService.digest(secret));
+        insert = view.expiresAt() == null ? insert.bindNull("expiry", Instant.class) : insert.bind("expiry", view.expiresAt());
+        insert = view.mode() == DeliveryMode.FOLLOW ? insert.bind("follow", owner) : insert.bindNull("follow", String.class);
+        insert = view.kind() == DeliveryKind.PUBLICATION ? insert.bind("published", view.updatedAt()) : insert.bindNull("published", Instant.class);
+        return written(insert, meta);
+    }
+
+    private Mono<Void> writeDeliverySnapshot(Principal principal, WorkspaceSnapshot snapshot, Delivery view, List<ItemSelection> selection) {
+        var source = view.source();
+        var scope = source.scope();
+        return Mono.defer(() -> {
+            var bytes = new AtomicLong();
+            return Flux.fromIterable(selection).index().concatMap(entry -> {
+                var item = entry.getT2();
+                return previewDeliveryItem(principal, snapshot, source, view.kind(), item, true).flatMap(current -> {
+                    var insert = database.sql("""
+                                    INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation,
+                                        article_id, revision_no, position_no, relation_generation, revoked)
+                                    VALUES (:tenant, :space, :id, :generation, :article, :revision, :position, :relation, FALSE)
+                                    """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", view.id())
+                            .bind("generation", view.contentGeneration()).bind("article", current.articleId())
+                            .bind("revision", current.revisionNo()).bind("position", Math.toIntExact(entry.getT1()));
+                    insert = item.relationGeneration() == null ? insert.bindNull("relation", Long.class) : insert.bind("relation", item.relationGeneration());
+                    return insert.then().thenMany(Flux.fromIterable(current.attachments()).concatMap(attachment ->
+                            writeDeliveryAsset(view, new Target(scope, current.articleId()), current.revisionNo(), attachment, bytes), 1)).then();
+                });
+            }, 1).then();
+        });
+    }
+
+    private Mono<Void> writeDeliveryAsset(Delivery view, Target article, long revision, String attachment, AtomicLong total) {
+        return linkedRevisionAttachment(article, revision, attachment).flatMap(file -> {
+            if (file.size() > ArticleAttachmentService.packagedLimit(file.mediaType())) {
+                return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+            }
+            var target = new Target(article.scope(), attachment);
+            return attachmentDownload.range(target, file, 0, file.size()).publishOn(Schedulers.boundedElastic(), 1)
+                    .collect(() -> new ByteArrayOutputStream(Math.toIntExact(file.size())), ByteArrayOutputStream::writeBytes)
+                    .map(ByteArrayOutputStream::toByteArray).map(payload -> {
+                        if (!ContentDigests.sha256(payload).equals(file.digest())) throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                        var derivative = ArticleDeliveryService.raster(new Binary(file.name(), file.mediaType(), payload));
+                        ArticleDeliveryService.requireDerivativeBudget(total.addAndGet(derivative.bytes().length));
+                        return derivative;
+                    }).flatMap(derivative -> database.sql("""
+                                    INSERT INTO arte_article_delivery_asset (delivery_id, content_generation, article_id, attachment_id, media_type, payload)
+                                    VALUES (:id, :generation, :article, :attachment, :media, :bytes)
+                                    """).bind("id", view.id()).bind("generation", view.contentGeneration()).bind("article", article.articleId())
+                            .bind("attachment", attachment).bind("media", derivative.mediaType())
+                            .bind("bytes", ByteBuffer.wrap(derivative.bytes())).then());
+        });
     }
 
     @Override

@@ -70,6 +70,9 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
+                                Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy);
+
     Mono<Issued> changeDeliverySettings(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
                                         long expected, String operation, DeliveryMode mode, List<ItemSelection> selection,
                                         String itemId, Boolean allowCopy);
