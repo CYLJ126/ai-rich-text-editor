@@ -213,8 +213,12 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/updateBudgetRules")
     public Mono<ResultContext<CommandReceipt<BudgetRulesView>>> updateBudgetRules(Authentication auth, @Valid @RequestBody RulesRequest request,
                                                                                   @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> governance.updateRules(actor, new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(),
-                request.expectedWorkspaceVersion(), request.expectedRuleVersion(), request.rules().stream().map(DefaultRateCap::preset).toList()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        var rules = request.rules().stream().map(DefaultRateCap::preset).toList();
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.updateRules(actor, meta, request.scope(),
+                request.expectedWorkspaceVersion(), request.expectedRuleVersion(), rules))
+                : reactiveGovernance.updateRules(auth, meta, request.scope(), request.expectedWorkspaceVersion(), request.expectedRuleVersion(), rules)
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getCatalog")

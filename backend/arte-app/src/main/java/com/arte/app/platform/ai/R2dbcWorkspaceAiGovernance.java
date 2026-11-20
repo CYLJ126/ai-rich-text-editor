@@ -1,42 +1,72 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.application.control.BudgetAccountQueryService;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.pojo.budget.BudgetCommands.Account;
+import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
+import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.AiControlData.BudgetPreset;
 import com.arte.app.platform.ai.AiControlData.BudgetRateOptions;
 import com.arte.app.platform.ai.AiControlData.BudgetRules;
 import com.arte.app.platform.ai.AiControlData.BudgetRulesView;
 import com.arte.app.platform.ai.AiControlData.Catalog;
 import com.arte.app.platform.ai.AiControlData.PolicyConnectionOptions;
+import com.arte.app.platform.ai.AiControlData.Preset;
 import com.arte.app.platform.ai.AiControlData.WorkspaceConfiguration;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceDescriptor;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.PolicyRules;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 
 /**
- * 使用 R2DBC 读取和核验租户、工作区的 AI 治理配置。
+ * 使用 R2DBC 管理并核验租户、工作区的 AI 治理配置。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 00:54 ✾
@@ -44,22 +74,41 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_W
 @Component
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceAiGovernance {
+    private static final String UPDATE_RULES = "workspace:ai:rules:update";
+    private static final String RULES_SCHEMA = "workspace:ai:rules:v1";
+
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcCurrentOperations operations;
+    private final R2dbcCommandReceiptStore receipts;
+    private final PublicOutboxStore outbox;
+    private final PlatformIdGenerator ids;
+    private final R2dbcResourceAcl acl;
     private final PlatformJson json;
+    private final ExecutionRecordCodec codec;
+    private final NewAiProperties infrastructure;
+    private final Clock clock;
     private final byte[] cursorSecret = new byte[32];
 
     public R2dbcWorkspaceAiGovernance(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                      PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                      PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
+                                      R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids,
+                                      ExecutionRecordCodec codec, NewAiProperties infrastructure) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.operations = new R2dbcCurrentOperations(database);
         this.json = json;
+        this.clock = clock;
+        this.receipts = receipts;
+        this.outbox = outbox;
+        this.ids = ids;
+        this.acl = new R2dbcResourceAcl(database, json, clock);
+        this.codec = codec;
+        this.infrastructure = infrastructure;
         new SecureRandom().nextBytes(cursorSecret);
     }
 
@@ -95,6 +144,150 @@ public final class R2dbcWorkspaceAiGovernance {
                 .flatMap(current -> templateCaps(state.configuration()).map(template ->
                         new BudgetRulesView(scope, state.rules(), workspace.workspace().version(), true, canRaise,
                                 WorkspaceAiGovernanceService.approvedCaps(template, current.getT2().defaults().budgets(), state.rules())))));
+    }
+
+    public Mono<CommandReceipt<BudgetRulesView>> updateRules(Authentication auth, CommandMeta meta, Scope scope,
+                                                            long expectedWorkspaceVersion, long expectedRuleVersion, List<BudgetPreset> rules) {
+        var proposed = new BudgetRules(scope, rules, Math.incrementExact(expectedRuleVersion));
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expectedWorkspaceVersion), Long.toString(expectedRuleVersion), json.write(proposed)));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(workspace ->
+                        operations.permitted(actor.accountName(), R2dbcAiConfigurationService.CATALOG_OPERATIONS).flatMap(canRaise -> {
+                            var identity = new CommandIdentity(actor.actor().principal().subjectId(),
+                                    new CommandScope(scope.tenantId(), scope.workspaceId()), UPDATE_RULES, meta.operationKey());
+                            return receipts.findCurrent(identity).flatMap(stored -> {
+                                if (!digest.equals(stored.requestDigest())) {
+                                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                                }
+                                var receipt = stored.receipt();
+                                if (!RULES_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                                        || !(receipt.value() instanceof BudgetRulesView saved) || !scope.equals(saved.scope())
+                                        || saved.configuration() == null || !scope.equals(saved.configuration().scope())
+                                        || saved.configuration().version() != receipt.resultVersion()) {
+                                    return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                }
+                                if (saved.canRaiseBudget() && !canRaise) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                                return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                                        saved, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+                            }).switchIfEmpty(Mono.defer(() -> applyRules(identity, digest, workspace, canRaise, proposed, expectedWorkspaceVersion, expectedRuleVersion)));
+                        }))));
+    }
+
+    private Mono<CommandReceipt<BudgetRulesView>> applyRules(CommandIdentity identity, String digest, WorkspaceSnapshot snapshot,
+                                                           boolean canRaise, BudgetRules proposed, long expectedWorkspaceVersion, long expectedRuleVersion) {
+        Scope scope = proposed.scope();
+        return configurationState(scope).flatMap(state -> {
+            if (state.rules() == null) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+            if (state.rules().version() != expectedRuleVersion || snapshot.workspace().version() != expectedWorkspaceVersion) {
+                return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            }
+            return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                    templateCaps(state.configuration()).flatMap(template -> {
+                        var catalog = current.getT2();
+                        DatabaseAiControlService.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
+                        var caps = WorkspaceAiGovernanceService.approvedCaps(template, catalog.defaults().budgets(), state.rules());
+                        boolean exceedsCap = proposed.rules().stream().anyMatch(rule -> rule.limit().amount().compareTo(caps.stream()
+                                .filter(cap -> cap.rate().equals(rule.rate())).map(cap -> cap.limit().amount()).findFirst().orElse(BigDecimal.ZERO)) > 0);
+                        if (exceedsCap && !canRaise) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                        return saveRules(identity, digest, snapshot, canRaise, proposed, expectedRuleVersion, catalog, template);
+                    }));
+        });
+    }
+
+    private Mono<CommandReceipt<BudgetRulesView>> saveRules(CommandIdentity identity, String digest, WorkspaceSnapshot snapshot, boolean canRaise,
+                                                          BudgetRules proposed, long expectedRuleVersion, Catalog catalog, List<BudgetPreset> template) {
+        var old = snapshot.workspace();
+        var scope = old.scope();
+        long workspaceVersion = Math.incrementExact(old.version());
+        long epoch = Math.incrementExact(old.authEpoch());
+        String operation = ids.nextId();
+        var accepted = PlatformTimes.businessNow(clock);
+        return writeOne(scopeSql(scope, """
+                        UPDATE arte_ai_workspace_budget_rule SET payload = :payload, version = :version
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
+                        """).bind("payload", json.write(proposed)).bind("version", proposed.version()).bind("expected", expectedRuleVersion))
+                .then(adjustExistingAccounts(scope, proposed.rules()))
+                .then(writeOne(scopeSql(scope, """
+                        UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
+                        WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
+                        """).bind("version", workspaceVersion).bind("epoch", epoch).bind("expected", old.version())
+                        .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, old.updatedAt())))))
+                .then(Mono.defer(() -> acl.appendChange(identity, "workspace:ai:rules:updated", operation, PlatformTimes.businessNow(clock),
+                        proposed.version(), ids, outbox, Map.of("workspaceEpoch", Long.toString(epoch), "operationId", operation))))
+                .then(Mono.defer(() -> acl.saveApplied(receipts, identity, RULES_SCHEMA, digest, operation, accepted,
+                        new BudgetRulesView(scope, proposed, workspaceVersion, true, canRaise,
+                                WorkspaceAiGovernanceService.approvedCaps(template, catalog.defaults().budgets(), proposed)), proposed.version())));
+    }
+
+    private Mono<Void> adjustExistingAccounts(Scope scope, List<BudgetPreset> rules) {
+        var byRate = rules.stream().collect(Collectors.toMap(BudgetPreset::rate, Function.identity()));
+        return scopeSql(scope, """
+                SELECT budget_ref, subject_id, payload, version FROM arte_ai_budget_definition
+                WHERE tenant_id = :tenant AND workspace_id = :workspace ORDER BY budget_ref FOR UPDATE
+                """).map((row, metadata) -> {
+            var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), row.get("subject_id", String.class));
+            var definition = json.read(row.get("payload", String.class), Budget.class);
+            if (!definition.owner().equals(owner) || !definition.budgetRef().equals(row.get("budget_ref", String.class))) {
+                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            }
+            return reactor.util.function.Tuples.of(definition, row.get("version", Long.class));
+        }).all().collectList().flatMapMany(rows -> Flux.fromIterable(rows).concatMap(row -> {
+            var definition = row.getT1();
+            var rule = byRate.get(definition.rate());
+            return rule == null ? Mono.empty() : adjustAccount(definition, row.getT2(), rule);
+        }, 1)).then();
+    }
+
+    private Mono<Void> adjustAccount(Budget definition, long version, BudgetPreset rule) {
+        var owner = definition.owner();
+        String key = DatabaseAiControlService.hash(definition.budgetRef());
+        String ownerKey = DatabaseAiControlService.hash(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id AND owner_key = :owner FOR UPDATE")
+                .bind("id", key).bind("owner", ownerKey).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
+                .map(payload -> codec.decode(payload, Account.class)).flatMap(account -> {
+                    if (!owner.equals(account.owner()) || !definition.budgetRef().equals(account.budgetRef())
+                            || !definition.rate().equals(account.rateVersion()) || !definition.limit().equals(account.limit())) {
+                        return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    }
+                    if (account.limit().equals(rule.limit())) return registerAccount(account);
+                    if (!account.limit().currency().equals(rule.limit().currency())) throw new IllegalArgumentException("Budget currency is immutable");
+                    var updated = new Account(account.budgetRef(), owner, rule.limit(), account.held(), account.charged(),
+                            account.rateVersion(), Math.incrementExact(account.version()));
+                    var nextDefinition = new Budget(definition.budgetRef(), owner, rule.limit(), definition.rate());
+                    return writeOne(database.sql("""
+                                    UPDATE arte_ai_budget_definition SET payload = :payload, version = :version
+                                    WHERE budget_ref = :id AND version = :expected
+                                    """).bind("payload", json.write(nextDefinition)).bind("version", Math.incrementExact(version))
+                                    .bind("id", definition.budgetRef()).bind("expected", version))
+                            .then(writeOne(database.sql("UPDATE arte_ai_account SET workspace_snapshot = :payload WHERE id_key = :id AND owner_key = :owner")
+                                    .bind("payload", codec.encode(updated)).bind("id", key).bind("owner", ownerKey)))
+                            .then(Mono.defer(() -> registerAccount(updated)));
+                });
+    }
+
+    private Mono<Void> registerAccount(Account account) {
+        var ref = BudgetAccountQueryService.accountRef(account);
+        var owner = account.owner();
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, owner.tenantId(), owner.workspaceId());
+        var descriptor = new ResourceDescriptor(ref, ownership, "ACTIVE", 0, owner.subjectId());
+        return acl.currentAccess(descriptor).switchIfEmpty(Mono.defer(() -> {
+            var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+            return writeOne(database.sql("""
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :resource, :payload, 0)
+                            """).bind("key", PlatformJson.resourceKey(ref)).bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId())
+                    .bind("type", ref.type().value()).bind("resource", ref.resourceId()).bind("payload", json.write(root))).thenReturn(root);
+        })).then();
+    }
+
+    private DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
+    }
+
+    private static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).then();
     }
 
     public Mono<BudgetRateOptions> rateOptions(Authentication auth, Scope scope, String cursor) {
