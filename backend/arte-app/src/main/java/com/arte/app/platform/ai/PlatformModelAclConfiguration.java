@@ -33,8 +33,9 @@ public class PlatformModelAclConfiguration {
                                   @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                   TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
                                   @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
-                                  ObjectProvider<com.arte.ainew.spi.model.ModelPublicationRuntime> personal) {
+                                  ObjectProvider<com.arte.ainew.spi.model.ModelPublicationRuntime> personal,
+                                  ObjectProvider<R2dbcModelDispatchEligibility> reactive) {
         return new PlatformModelAclAccess(scopes, models, identity, tx, authorization, tenants, workspaces, tenantMembers, members, preferences, scheduler, clock)
-                .resourceRuntime(personal::getIfAvailable);
+                .resourceRuntime(personal::getIfAvailable).reactive(reactive::getIfAvailable);
     }
 }

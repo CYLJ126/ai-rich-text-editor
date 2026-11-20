@@ -5875,6 +5875,12 @@ class R2dbcMySqlIT {
         var gateway = org.mockito.Mockito.mock(ModelGateway.class);
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
+        var modelEligibility = new R2dbcModelDispatchEligibility(db, transactions,
+                new R2dbcModelDispatchControl(db, transactions, identities, json, clock), json, clock, false,
+                gatewayBeans.getBeanProvider(ModelGateway.class));
+        var entitlementAcl = org.mockito.Mockito.mock(com.arte.app.platform.ai.PlatformModelAclAccess.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        java.util.function.Supplier<R2dbcModelDispatchEligibility> modelAuthorization = () -> modelEligibility;
+        ReflectionTestUtils.invokeMethod(entitlementAcl, "reactive", modelAuthorization);
         var codec = new JacksonExecutionRecordCodec();
         var usage = new com.arte.app.platform.ai.R2dbcModelUsagePreparation(db, transactions, identities, governance, models,
                 json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock,
@@ -5893,6 +5899,14 @@ class R2dbcMySqlIT {
         var budget = new ControlConfiguration.Budget(budgetRef, budgetOwner, price, rate.definition());
         var zero = new Money(BigDecimal.ZERO, price.currency());
         var account = new BudgetCommands.Account(budgetRef, budgetOwner, price, zero, zero, rate.definition(), 0);
+        var candidate = new com.arte.ainew.pojo.model.ModelAccessCandidate(binding, connection, rate, publication.releaseRef());
+        var entitlement = Mono.defer(() -> {
+            var principal = new ExecutionPrincipal(subject, ACTOR, ExecutionPrincipal.Kind.USER);
+            var context = new ExecutionContext(RUN + "-ai-candidate", RUN,
+                    new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), scopes, "workspace-ai:1"),
+                    clock.instant().plusSeconds(600), null, budgetRef, publication.releaseRef(), RUN + "-candidate-proof");
+            return entitlementAcl.check(context, AiEntitlement.Source.DATABASE, List.of(candidate));
+        });
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
                         .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
@@ -6034,6 +6048,16 @@ class R2dbcMySqlIT {
                             assertEquals(Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE), grant.scopes());
                             assertEquals(Set.of(budgetRef), grant.budgetRefs());
                         }))
+                        .then(entitlement.doOnNext(decision -> {
+                            assertTrue(decision.migrated());
+                            assertEquals(Set.of(binding.definition()), decision.resourceBindings());
+                            var proof = decision.allowed().get(binding.definition());
+                            assertNotNull(proof);
+                            assertEquals(ref, proof.resource());
+                            assertEquals(owner, proof.ownership());
+                            assertEquals(0L, proof.versions().aclVersion());
+                            assertEquals(128, proof.maxOutputTokens());
+                        }))
                         .then(Mono.defer(() -> {
                             var principal = new ExecutionPrincipal(subject, ACTOR, ExecutionPrincipal.Kind.USER);
                             var context = new ExecutionContext(RUN + "-ai-source-refresh", RUN,
@@ -6060,6 +6084,11 @@ class R2dbcMySqlIT {
                                     return Mono.empty();
                                 }))
                         .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", use.id()).then())
+                        .then(entitlement.doOnNext(decision -> {
+                            assertTrue(decision.migrated());
+                            assertEquals(Set.of(binding.definition()), decision.resourceBindings());
+                            assertTrue(decision.allowed().isEmpty());
+                        }))
                         .then(prepareBudget.flatMap(unexpected -> Mono.error(new AssertionError("Expected revoked model use to block replay")))
                                 .onErrorResume(PlatformException.class, failure -> {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());

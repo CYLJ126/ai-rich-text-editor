@@ -54,12 +54,18 @@ public final class PlatformModelAclAccess implements ModelAclAccess {
     private final Scheduler scheduler;
     private final Clock clock;
     private Supplier<ModelPublicationRuntime> personal = () -> null;
+    private Supplier<R2dbcModelDispatchEligibility> reactive = () -> null;
 
     /**
      * 延迟安装个人发布门控；未启用时保持旧读取和兼容语义。
      */
     public PlatformModelAclAccess resourceRuntime(Supplier<ModelPublicationRuntime> personal) {
         this.personal = personal;
+        return this;
+    }
+
+    PlatformModelAclAccess reactive(Supplier<R2dbcModelDispatchEligibility> reactive) {
+        this.reactive = reactive;
         return this;
     }
 
@@ -92,6 +98,10 @@ public final class PlatformModelAclAccess implements ModelAclAccess {
     @Override
     public Mono<Decision> check(ExecutionContext context, AiEntitlement.Source source, List<ModelAccessCandidate> candidates) {
         List<ModelAccessCandidate> inputs = List.copyOf(candidates);
+        if (source == AiEntitlement.Source.DATABASE) {
+            var service = reactive.get();
+            if (service != null) return service.checkCandidates(context, inputs);
+        }
         Supplier<Decision> work = () -> {
             Scope scope = scope(context);
             if (source == AiEntitlement.Source.DATABASE) {

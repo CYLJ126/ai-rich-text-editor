@@ -7,6 +7,8 @@ import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.model.ModelAccessCandidate;
+import com.arte.ainew.pojo.model.ModelAccessProof;
 import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelPublication;
 import com.arte.ainew.pojo.model.ModelPublications;
@@ -14,6 +16,7 @@ import com.arte.ainew.pojo.model.ModelResource;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
@@ -22,6 +25,7 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.serialize.CanonicalJson;
@@ -34,6 +38,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 
 import java.net.URI;
 import java.time.Clock;
@@ -58,6 +64,7 @@ public final class R2dbcModelDispatchEligibility {
     private static final int MAX_PUBLICATIONS = 256;
 
     private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
     private final R2dbcModelDispatchControl control;
     private final R2dbcWorkspaceAccessStore workspaces;
     private final PlatformJson json;
@@ -70,6 +77,7 @@ public final class R2dbcModelDispatchEligibility {
                                          @Value("${arte.ai-new-model-sharing.enabled:false}") boolean sharingEnabled,
                                          ObjectProvider<ModelGateway> gateways) {
         this.database = database;
+        this.transactions = transactions;
         this.control = control;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.json = json;
@@ -80,6 +88,46 @@ public final class R2dbcModelDispatchEligibility {
 
     public Mono<ModelPublication> requireUse(ExecutionContext context, ResolvedBinding binding, ConnectionDefinition connection) {
         return control.lock(context).flatMap(facts -> requireUse(facts, binding, connection)).map(LockedModel::publication);
+    }
+
+    Mono<ModelAclAccess.Decision> checkCandidates(ExecutionContext context, List<ModelAccessCandidate> candidates) {
+        var protectedBindings = candidates.stream().map(candidate -> candidate.binding().definition()).filter(ModelPublications::isResourceBinding)
+                .collect(Collectors.toUnmodifiableSet());
+        if (protectedBindings.isEmpty()) return Mono.just(new ModelAclAccess.Decision(true, Map.of(), protectedBindings));
+        return transactions.required(() -> control.lock(context).flatMap(facts -> {
+            var scope = facts.settings().scope();
+            return sharing(scope.tenantId()).flatMap(shares -> selectedPublications(facts, shares).flatMap(selected -> {
+                var selectedVersions = selected.values().stream().map(value -> value.version().publication()).toList();
+                return Flux.fromIterable(candidates).concatMap(candidate ->
+                        Mono.justOrEmpty(selected.get(candidate.binding().definition())).flatMap(publication ->
+                                candidateProof(facts, candidate, publication, shares, selectedVersions)), 1)
+                        .collectMap(Tuple2::getT1, Tuple2::getT2)
+                        .map(allowed -> new ModelAclAccess.Decision(true, allowed, protectedBindings));
+            }));
+        }));
+    }
+
+    private Mono<Tuple2<DefinitionRef, ModelAccessProof>> candidateProof(LockedControl facts, ModelAccessCandidate candidate,
+            SelectedPublication selected, Map<ResourceRef, ModelSharingPolicy> sharing, List<ModelPublication> versions) {
+        var release = selected.release();
+        var publication = selected.version().publication();
+        return workspaces.lockGovernanceScope(facts.principal(), release.scope())
+                .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
+                .flatMap(resource -> {
+                    PlatformModelAclAccess.validate(facts.settings().scope(), candidate, selected.version(), resource);
+                    return requireCurrent(facts, resource, release, publication, sharing.get(resource.resource()), versions);
+                }).flatMap(allowed -> acl.currentAccess(allowed.resource().descriptor())
+                        .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable)).map(root -> {
+                            var resource = allowed.resource();
+                            var current = facts.workspace().verified().versions();
+                            var basis = new AuthorizationVersions(current.tenantEpoch(), current.workspaceEpoch(), current.tenantMembershipGeneration(),
+                                    current.tenantMembershipVersion(), current.workspaceMembershipGeneration(), current.workspaceMembershipVersion(),
+                                    root.aclVersion(), resource.version());
+                            return Tuples.of(release.binding(), new ModelAccessProof(resource.resource(), resource.ownership(), basis,
+                                    Math.max(1, resource.version()), ModelPublication.Source.RESOURCE, release.maxOutputTokens(), resource.name()));
+                        }))
+                .onErrorResume(AdmissionException.class, failure -> failure.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE
+                        ? Mono.empty() : Mono.error(failure));
     }
 
     Mono<LockedModel> requireUse(LockedControl control, ResolvedBinding binding, ConnectionDefinition connection) {
