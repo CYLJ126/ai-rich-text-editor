@@ -420,15 +420,15 @@ final class R2dbcArticleWriteAccess {
         return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_EDIT, "article-collection"), false);
     }
 
-    Mono<Void> requireDeliveryContainerInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource) {
+    Mono<Void> requireDeliveryContainer(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, boolean lock) {
         var scope = snapshot.workspace().scope();
         if (ARTICLE_FOLDER.equals(resource.type())) {
             return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot,
-                    List.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_SHARE), false);
+                    List.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_SHARE), lock);
         }
         if (!COLLECTION.equals(resource.type())) return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
-        return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_READ, "article-organization"), false)
-                .then(require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_SHARE, "article-organization"), false));
+        return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_READ, "article-organization"), lock)
+                .then(require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_SHARE, "article-organization"), lock));
     }
 
     Mono<Void> requireContainerShareInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource) {

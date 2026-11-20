@@ -1506,6 +1506,92 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
+    public Mono<Issued> changeDeliverySettings(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
+                                               long expected, String operation, DeliveryMode mode, List<ItemSelection> selection,
+                                               String itemId, Boolean allowCopy) {
+        ArticleContracts.resourceId(id);
+        ArticleContracts.version(expected);
+        if (itemId != null) ArticleContracts.resourceId(itemId);
+        if (!"rotate".equals(operation) && !"setCopy".equals(operation)) {
+            throw new IllegalArgumentException("unknown delivery settings operation");
+        }
+        boolean rotate = "rotate".equals(operation);
+        String type = rotate ? "article:delivery:rotate" : "article:delivery:set-copy";
+        String digest = DefaultCommandExecutor.digest(
+                ArticleDeliveryService.changeFields(source, kind, id, expected, operation, mode, selection, itemId, allowCopy));
+        var scope = source.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    type, meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, WORKSPACE_READ)
+                    .flatMap(snapshot -> requireDeliveryChange(principal, snapshot, source, kind).thenReturn(snapshot))
+                    .flatMap(snapshot -> receipts.findCurrent(identity).flatMap(stored -> replayDeliveryReceipt(stored, source, kind, id, digest, meta)
+                                    .map(receipt -> new Issued(receipt, null)))
+                            .switchIfEmpty(Mono.defer(() -> applyDeliverySettings(snapshot, source, kind, id, expected,
+                                    rotate, mode, allowCopy, identity, meta, digest))));
+        }));
+    }
+
+    private Mono<Void> requireDeliveryChange(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind) {
+        var ref = source.resource();
+        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainer(principal, snapshot, ref, true);
+        var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
+        return access.requireResourceAction(principal, snapshot, ref, ARTICLE_READ)
+                .then(access.requireResourceAction(principal, snapshot, ref, action));
+    }
+
+    private Mono<Issued> applyDeliverySettings(WorkspaceSnapshot snapshot, Container source, DeliveryKind kind, String id, long expected,
+                                               boolean rotate, DeliveryMode mode, Boolean allowCopy, CommandIdentity identity,
+                                               CommandMeta meta, String digest) {
+        return lockedDelivery(source, kind, id).flatMap(previous -> {
+            if (previous.version() != expected || !"ACTIVE".equals(previous.state())) {
+                return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            }
+            Instant now = PlatformTimes.businessNow(clock);
+            Mono<Void> policy = Mono.empty();
+            if (rotate || Boolean.TRUE.equals(allowCopy)) {
+                if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
+                DeliveryMode selected = rotate ? Objects.requireNonNullElse(mode, previous.mode()) : DeliveryMode.FIXED;
+                policy = deliveryPolicies.read(source.scope(), true).doOnNext(current -> ArticleDeliveryService.requireDeliveryRules(
+                        current.effective(), kind, selected, previous.expiresAt(), now, false)).then();
+            }
+            return policy.then(Mono.defer(() -> writeDeliverySettings(previous, rotate, allowCopy, identity, meta, digest, now)));
+        });
+    }
+
+    private Mono<Issued> writeDeliverySettings(Delivery previous, boolean rotate, Boolean allowCopy, CommandIdentity identity,
+                                               CommandMeta meta, String digest, Instant now) {
+        var source = previous.source();
+        var kind = previous.kind();
+        var scope = source.scope();
+        if (rotate && kind != DeliveryKind.LINK) return Mono.error(new IllegalArgumentException("only links have credentials"));
+        long version = Math.incrementExact(previous.version());
+        ArticleContracts.version(version);
+        String secret = rotate ? ArticleDeliveryService.randomSecret() : null;
+        boolean copy = rotate ? previous.allowCopy() : Boolean.TRUE.equals(allowCopy);
+        String operation = ids.nextId();
+        var view = new Delivery(previous.id(), source, kind, previous.mode(), previous.state(), version, previous.contentGeneration(),
+                previous.expiresAt(), previous.label(), now, null, List.of(), false, copy);
+        var update = deliveryKey(source, kind, previous.id(), """
+                        UPDATE arte_article_delivery SET version = :version, mode_epoch = mode_epoch + :rotation,
+                            credential_generation = credential_generation + :rotation, secret_digest = COALESCE(:digest, secret_digest),
+                            allow_copy = :copy, updated_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                          AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
+                        """).bind("version", version).bind("rotation", rotate ? 1 : 0).bind("copy", copy)
+                .bind("now", now).bind("expected", previous.version());
+        update = secret == null ? update.bindNull("digest", String.class) : update.bind("digest", ArticleDeliveryService.digest(secret));
+        return changedOne(update)
+                .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, previous.id(), version, now) : Mono.empty())
+                .then(audit(scope, identity.actorSubjectId(), identity.commandType(), operation, previous.id(), now, meta))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), identity.commandType(), 1, version,
+                        now, Map.of("resourceId", previous.id())))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, now, DELIVERY_RESULT, view, version)))
+                .map(receipt -> new Issued(receipt, secret));
+    }
+
+    @Override
     public Mono<Issued> revokeDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
                                        long expected, boolean singleItem, DeliveryMode mode, List<ItemSelection> selection, String itemId) {
         ArticleContracts.resourceId(id);
@@ -1523,7 +1609,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return access.requireWorkspaceAction(principal, scope, WORKSPACE_READ)
                     .flatMap(snapshot -> requireDeliveryRevoke(principal, snapshot, source, kind, singleItem ? itemId : null))
                     .then(receipts.findCurrent(identity))
-                    .flatMap(stored -> replayDeliveryRevoke(stored, source, kind, id, digest, meta))
+                    .flatMap(stored -> replayDeliveryReceipt(stored, source, kind, id, digest, meta))
                     .switchIfEmpty(Mono.defer(() -> applyDeliveryRevoke(source, kind, id, expected, singleItem, itemId, identity, meta, digest)))
                     .map(receipt -> new Issued(receipt, null));
         }));
@@ -1540,7 +1626,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireShareReduction(principal, source.scope(), ref).then();
     }
 
-    private Mono<CommandReceipt<Delivery>> replayDeliveryRevoke(StoredCommandReceipt stored, Container source, DeliveryKind kind, String id,
+    private Mono<CommandReceipt<Delivery>> replayDeliveryReceipt(StoredCommandReceipt stored, Container source, DeliveryKind kind, String id,
                                                                    String digest, CommandMeta meta) {
         if (!stored.requestDigest().equals(digest)) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
@@ -1643,7 +1729,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> requireDeliverySource(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind) {
         var ref = source.resource();
-        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainerInSnapshot(principal, snapshot, ref);
+        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainer(principal, snapshot, ref, false);
         var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
         return access.requireActionsInSnapshot(principal, new Target(source.scope(), ref.resourceId()), snapshot, List.of(action));
     }
@@ -1732,7 +1818,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> requireDeliveryList(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind) {
         var ref = source.resource();
-        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainerInSnapshot(principal, snapshot, ref);
+        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainer(principal, snapshot, ref, false);
         var target = new Target(source.scope(), ref.resourceId());
         Action create = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
         Action revoke = kind == DeliveryKind.LINK ? ARTICLE_LINK_REVOKE : ARTICLE_WITHDRAW;

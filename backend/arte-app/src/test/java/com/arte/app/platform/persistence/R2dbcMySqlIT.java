@@ -3529,6 +3529,109 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveDeliverySettingsRotateOneTimeSecretAndKeepCopyPermissionScoped() {
+        Instant now = Instant.parse("2026-11-20T00:00:00Z");
+        var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var sessions = new R2dbcArticleReadSessionExchange(db, transactions, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-delivery-settings", RUN + "-delivery-workspace");
+        var link = com.arte.article.contract.ArticleCollaboration.DeliveryKind.LINK;
+        var publication = com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+        String linkId = RUN + "-rotate-link";
+        String publicId = RUN + "-copy-publication";
+        String initial = ArticleDeliveryService.randomSecret();
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-settings-article", RUN),
+                    scope, null, "外发", ResourceAclIntegrationTest.articleDocument("固定内容"))).block(DEADLINE).value().articleId();
+            var source = new Container(scope, new ResourceRef(scope.tenantId(),
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article));
+            var rules = new Rule(1, true, false, new LinkRules(Duration.ofHours(2), true, false), Set.of());
+            scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                            """).bind("rules", json.write(rules)).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state,
+                                mode, mode_epoch, version, content_generation, credential_generation, expires_at,
+                                secret_digest, label, owner_id, updated_at)
+                            VALUES (:link, :tenant, :workspace, 'article', :article, 'LINK', 'ACTIVE', 'FIXED',
+                                        0, 0, 1, 0, :expiry, :digest, 'link', :owner, UTC_TIMESTAMP(6)),
+                                   (:public, :tenant, :workspace, 'article', :article, 'PUBLICATION', 'ACTIVE', 'FIXED',
+                                        0, 0, 1, 0, NULL, NULL, 'publication', :owner, UTC_TIMESTAMP(6))
+                            """).bind("link", linkId).bind("public", publicId).bind("article", article).bind("owner", subject)
+                            .bind("digest", ArticleDeliveryService.digest(initial)).bind("expiry", now.plusSeconds(3600)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation,
+                                article_id, revision_no, position_no, relation_generation, revoked)
+                            VALUES (:tenant, :workspace, :link, 1, :article, 1, 0, NULL, FALSE),
+                                   (:tenant, :workspace, :public, 1, :article, 1, 0, NULL, FALSE)
+                            """).bind("link", linkId).bind("public", publicId).bind("article", article).then()).block(FIXTURE_DEADLINE);
+            var firstSession = sessions.exchange(linkId, initial).block(DEADLINE);
+            var rotate = new CommandMeta(RUN + "-rotation", RUN);
+            var copy = new CommandMeta(RUN + "-allow-copy", RUN);
+            assertEquals("rotate rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.changeDeliverySettings(auth, rotate, source, link, linkId, 0, "rotate", null, List.of(), null, null)
+                            .then(Mono.error(new IllegalStateException("rotate rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(article, sessions.content(link, linkId, firstSession.value()).block(DEADLINE).items().getFirst().articleId());
+            var rotated = service.changeDeliverySettings(auth, rotate, source, link, linkId, 0, "rotate", null, List.of(), null, null)
+                    .block(DEADLINE);
+            assertTrue(ArticleDeliveryService.validSecret(rotated.secret()) && !initial.equals(rotated.secret()));
+            assertEquals(1, rotated.receipt().resultVersion());
+            assertThrows(ArticleFailure.class, () -> sessions.content(link, linkId, firstSession.value()).block(DEADLINE));
+            assertThrows(ArticleFailure.class, () -> sessions.exchange(linkId, initial).block(DEADLINE));
+            var secondSession = sessions.exchange(linkId, rotated.secret()).block(DEADLINE);
+            assertEquals(article, sessions.content(link, linkId, secondSession.value()).block(DEADLINE).items().getFirst().articleId());
+            var replay = service.changeDeliverySettings(auth, rotate, source, link, linkId, 0, "rotate", null, List.of(), null, null)
+                    .block(DEADLINE);
+            assertNull(replay.secret());
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.receipt().delivery());
+            assertEquals(rotated.receipt().operationId(), replay.receipt().operationId());
+            var enabled = service.changeDeliverySettings(auth, copy, source, publication, publicId, 0, "setCopy", null,
+                    List.of(), null, true).block(DEADLINE);
+            assertTrue(enabled.receipt().value().allowCopy());
+            assertTrue(sessions.content(publication, publicId, null).block(DEADLINE).allowCopy());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.changeDeliverySettings(auth, copy, source, publication, publicId, 0, "setCopy", null,
+                            List.of(), null, false).block(DEADLINE)).getCode());
+            scopeSql(scope, """
+                            UPDATE arte_article_delivery_policy SET rules_json = :rules, version = 2
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND policy_kind = 'WORKSPACE'
+                            """).bind("rules", json.write(new Rule(2, false, false, rules.shareLinks(), Set.of())))
+                    .then().block(DEADLINE);
+            var disabled = service.changeDeliverySettings(auth, new CommandMeta(RUN + "-disable-copy", RUN), source,
+                    publication, publicId, 1, "setCopy", null, List.of(), null, false).block(DEADLINE);
+            assertFalse(disabled.receipt().value().allowCopy());
+            assertEquals(1L, disabled.receipt().value().contentGeneration());
+            assertNull(disabled.secret());
+        } finally {
+            db.sql("DELETE FROM arte_article_link_session WHERE delivery_id = :id").bind("id", linkId).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                    .bind("tenant", scope.tenantId()).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

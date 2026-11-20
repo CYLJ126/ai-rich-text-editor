@@ -70,6 +70,10 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<Issued> changeDeliverySettings(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
+                                        long expected, String operation, DeliveryMode mode, List<ItemSelection> selection,
+                                        String itemId, Boolean allowCopy);
+
     Mono<Issued> revokeDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
                                 long expected, boolean singleItem, DeliveryMode mode, List<ItemSelection> selection, String itemId);
 

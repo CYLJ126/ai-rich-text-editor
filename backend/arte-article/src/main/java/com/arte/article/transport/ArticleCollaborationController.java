@@ -462,13 +462,22 @@ public class ArticleCollaborationController {
     }
 
     /** 更新交付内容、凭据或状态。 */
-    @PostMapping({"/{channel:publication}/{operation:update|setMode|setCopy}",
-            "/sharing/{channel:links}/{operation:update|setMode|rotate}"})
+    @PostMapping({"/{channel:publication}/{operation:update|setMode}",
+            "/sharing/{channel:links}/{operation:update|setMode}"})
     public ResponseEntity<ResultContext<?>> changeDelivery(@PathVariable String channel, @PathVariable String operation,
                                                            @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
         ResultContext<?> result = mutate(actor -> deliveries.change(actor, meta(key), body.source(), kind(channel), body.id(),
                 body.expectedVersion(), operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy()));
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
+    }
+
+    /** 轮换分享凭据或更新公开发布的复制许可。 */
+    @PostMapping({"/{channel:publication}/{operation:setCopy}", "/sharing/{channel:links}/{operation:rotate}"})
+    public Mono<ResponseEntity<ResultContext<?>>> changeDeliverySettings(Authentication authentication, @PathVariable String channel,
+            @PathVariable String operation, @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
+        return revisions.changeDeliverySettings(authentication, meta(key), body.source(), kind(channel), body.id(),
+                        body.expectedVersion(), operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy())
+                .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 
     /** 撤回交付或撤销交付中的一篇文章。 */
