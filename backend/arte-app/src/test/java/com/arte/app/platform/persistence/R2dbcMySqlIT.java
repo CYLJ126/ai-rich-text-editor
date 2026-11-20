@@ -514,6 +514,80 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactivePrivateTagTreeAndWritesStayWithinOwnerAndCommitTogether() {
+        var tags = new com.arte.app.service.base.TagServiceImpl();
+        ReflectionTestUtils.setField(tags, "databaseClient", db);
+        ReflectionTestUtils.setField(tags, "transactions", transactions);
+        var relations = new com.arte.app.service.base.TagRelationServiceImpl();
+        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        ReflectionTestUtils.setField(relations, "transactions", transactions);
+        var root = new com.arte.app.pojo.base.TagDto();
+        root.setName(RUN).setStatus(com.arte.core.enums.StatusEnum.DOING);
+        root.setCreateBy(TARGET);
+        var rootFilter = new com.arte.app.pojo.base.param.TagParam().setName(RUN);
+        try {
+            assertTrue(tags.addTag(ACTOR, root).block(DEADLINE));
+            assertTrue(tags.addTag(TARGET, root).block(DEADLINE));
+            var ownRoot = tags.listTags(ACTOR, rootFilter).block(DEADLINE).getFirst();
+            var foreignRoot = tags.listTags(TARGET, rootFilter).block(DEADLINE).getFirst();
+            assertNotEquals(ownRoot.getId(), foreignRoot.getId());
+            assertEquals(ACTOR, ownRoot.getCreateBy());
+            assertEquals(1, ownRoot.getOrderId());
+            var child = new com.arte.app.pojo.base.TagDto();
+            child.setName(RUN + "-child").setFatherId(foreignRoot.getId());
+            assertFalse(tags.addTag(ACTOR, child).block(DEADLINE));
+            child.setFatherId(ownRoot.getId()).setStatus(com.arte.core.enums.StatusEnum.CLOSED);
+            assertTrue(tags.addTag(ACTOR, child).block(DEADLINE));
+            var sibling = new com.arte.app.pojo.base.TagDto();
+            sibling.setName(RUN + "-sibling").setFatherId(ownRoot.getId());
+            assertTrue(tags.addTag(ACTOR, sibling).block(DEADLINE));
+            var childrenFilter = new com.arte.app.pojo.base.param.TagParam().setFatherIds(Set.of(ownRoot.getId()));
+            var children = tags.listTags(ACTOR, childrenFilter).block(DEADLINE);
+            assertEquals(List.of(1, 2), children.stream().map(tag -> tag.getOrderId()).toList());
+            var ownChild = children.getFirst();
+            var ownSibling = children.getLast();
+            var link = new com.arte.app.pojo.base.TagRelationDto();
+            link.setTagType(com.arte.app.common.enums.TagTypeEnum.STICKY)
+                    .setTagId(ownChild.getId()).setSourceId(ownRoot.getId());
+            assertTrue(relations.addRelation(ACTOR, link).block(DEADLINE));
+            rootFilter.setSourceId(ownRoot.getId()).setStatus(com.arte.core.enums.StatusEnum.DOING);
+            var tree = tags.listRecursive(ACTOR, rootFilter).block(DEADLINE);
+            assertEquals(List.of(ownRoot.getId()), tree.stream().map(tag -> tag.getId()).toList());
+            assertEquals(List.of(ownChild.getId(), ownSibling.getId()),
+                    tree.getFirst().getChildren().stream().map(tag -> tag.getId()).toList());
+            assertTrue(tree.getFirst().getChildren().getFirst().getChecked());
+            var update = new com.arte.app.pojo.base.TagDto();
+            update.setId(ownRoot.getId()).setFatherId(ownChild.getId());
+            assertFalse(tags.updateTag(ACTOR, update).block(DEADLINE));
+            update.setId(ownChild.getId()).setFatherId(null).setDescription("updated");
+            assertFalse(tags.updateTag(TARGET, update).block(DEADLINE));
+            assertTrue(tags.updateTag(ACTOR, update).block(DEADLINE));
+            assertEquals("updated", tags.listTags(ACTOR, childrenFilter).block(DEADLINE).getFirst().getDescription());
+            assertFalse(tags.reorderTags(ACTOR, List.of(ownSibling, foreignRoot)).block(DEADLINE));
+            assertEquals(ownChild.getId(), tags.listTags(ACTOR, childrenFilter).block(DEADLINE).getFirst().getId());
+            assertTrue(tags.reorderTags(ACTOR, List.of(ownSibling, ownChild)).block(DEADLINE));
+            assertEquals(ownSibling.getId(), tags.listTags(ACTOR, childrenFilter).block(DEADLINE).getFirst().getId());
+            assertFalse(tags.removeRecursive(ACTOR, foreignRoot.getId()).block(DEADLINE));
+            assertEquals("tag rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    tags.removeRecursive(ACTOR, ownRoot.getId()).then(Mono.error(new IllegalStateException("tag rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(2, tags.listTags(ACTOR, childrenFilter).block(DEADLINE).size());
+            assertEquals(1, relations.relatedTags(ACTOR, link).block(DEADLINE).size());
+            assertTrue(tags.removeRecursive(ACTOR, ownRoot.getId()).block(DEADLINE));
+            assertTrue(tags.listTags(ACTOR, childrenFilter).block(DEADLINE).isEmpty());
+            assertTrue(relations.relatedTags(ACTOR, link).block(DEADLINE).isEmpty());
+            assertEquals(foreignRoot.getId(), tags.listTags(TARGET, rootFilter).block(DEADLINE).getFirst().getId());
+        } finally {
+            db.sql("""
+                            DELETE FROM arte_base_tag_relation WHERE tag_id IN
+                                (SELECT id FROM arte_base_tag WHERE create_by IN (:owners) AND name LIKE CONCAT(:label, '%'))
+                            """).bind("owners", List.of(ACTOR, TARGET)).bind("label", RUN).then()
+                    .then(db.sql("DELETE FROM arte_base_tag WHERE name LIKE CONCAT(:label, '%') AND create_by IN (:owners)")
+                            .bind("label", RUN).bind("owners", List.of(ACTOR, TARGET)).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveMenuWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
         var menus = new MenuServiceImpl();
         ReflectionTestUtils.setField(menus, "databaseClient", db);
