@@ -1217,7 +1217,24 @@ class R2dbcMySqlIT {
             assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 7), queries.position(auth, target).block(DEADLINE));
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.moveArticles(auth, batchMeta, scope, List.of(firstMove, secondMove), folder, confirmation).block(DEADLINE)).getCode());
+            assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE));
+            var orderedTrash = java.util.stream.Stream.of(article, another).sorted().toList();
+            scopeSql(scope, """
+                    UPDATE arte_article_document SET state = 'TRASHED', deleted_at = UTC_TIMESTAMP(6) WHERE tenant_id = :tenant AND workspace_id = :workspace
+                      AND id IN (:ids)
+                    """).bind("ids", orderedTrash).then().block(DEADLINE);
+            assertEquals(orderedTrash.getFirst(), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE).getFirst().articleId());
+            assertEquals(orderedTrash.getLast(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE).getFirst().articleId());
+            assertEquals(List.of(), queries.trashed(auth, new Scope(RUN + "-foreign-tenant", scope.workspaceId()), new PageQuery(1, 1)).block(DEADLINE));
+
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertEquals(List.of(another), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE).stream()
+                    .map(ArticleWriting.Summary::articleId).toList());
+            assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE));
+            scopeSql(scope, """
+                    UPDATE arte_article_document SET state = 'ACTIVE', deleted_at = NULL WHERE tenant_id = :tenant AND workspace_id = :workspace
+                      AND id IN (:ids)
+                    """).bind("ids", orderedTrash).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.position(auth, target).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,

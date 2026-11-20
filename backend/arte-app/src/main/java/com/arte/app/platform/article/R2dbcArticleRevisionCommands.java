@@ -139,6 +139,7 @@ import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
@@ -395,6 +396,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
         return access.folderOptionsWorkspace(principal, scope, creating);
+    }
+
+    Mono<Void> requireRestorableArticle(Principal principal, WorkspaceSnapshot snapshot, Target target) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return access.require(principal, snapshot, new AccessRequest(target.scope(), ref, ARTICLE_RESTORE, "article-organization"));
     }
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> ids) {

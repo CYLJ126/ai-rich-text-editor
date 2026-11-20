@@ -286,8 +286,8 @@ public class ArticleCollaborationController {
 
     /** 分页查询回收站中可管理的文章。 */
     @PostMapping("/articles/trashed")
-    public ResultContext<?> trashed(@RequestBody ScopedPage body) {
-        return ResultContext.success(collaboration.trash(actors.currentActor(), body.scope(), page(body.page())));
+    public Mono<ResultContext<?>> trashed(Authentication authentication, @RequestBody ScopedPage body) {
+        return queries.trashed(authentication, body.scope(), page(body.page())).map(ResultContext::success);
     }
 
     /** 将指定文章恢复到正式列表。 */

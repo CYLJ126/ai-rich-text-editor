@@ -17,6 +17,7 @@ import com.arte.article.contract.ArticleWriting.DraftSummary;
 import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
+import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -36,6 +37,8 @@ import java.util.Map;
  * @since 2026/11/20 08:04 ✾
  */
 public interface ArticleWritingQueries {
+    Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
+
     Mono<Viewer> session(Authentication authentication);
     Mono<Detail> get(Authentication authentication, Target target);
     Mono<Detail> locate(Authentication authentication, String articleId);

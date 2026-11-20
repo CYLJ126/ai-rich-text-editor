@@ -105,6 +105,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int FOLDER_OPTION_PAGE_SIZE = 30;
     private static final int COLLECTION_BATCH = 100;
     private static final int FOLDER_CONTENT_BATCH = 100;
+    private static final int TRASH_BATCH = 100;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -162,6 +163,39 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Tags> tags(Authentication authentication, Target target) {
         return inArticle(authentication, target, principal -> articles.tags(target));
+    }
+
+    @Override
+    public Mono<List<Summary>> trashed(Authentication auth, Scope scope, PageQuery page) {
+        int limit = Math.toIntExact(page.size());
+        long skip = (page.current() - 1) * page.size();
+        return authenticated(auth, principal -> articles.folderOptionsWorkspace(principal, scope, false)
+                .onErrorResume(PlatformException.class, failure -> switch (failure.getCode()) {
+                    case NOT_FOUND, TENANT_INACTIVE, SPACE_READ_ONLY, ACCESS_DENIED -> Mono.empty();
+                    default -> Mono.error(failure);
+                }).flatMap(snapshot -> trashedPage(principal, snapshot, scope, "", skip, limit, new ArrayList<>(limit)))
+                .defaultIfEmpty(List.of()));
+    }
+
+    private Mono<List<Summary>> trashedPage(Principal principal, WorkspaceSnapshot snapshot, Scope scope, String after,
+                                            long skip, int limit, List<Summary> result) {
+        return database.sql("""
+                        SELECT id, title, author_display, updated_by, version, current_revision, updated_at
+                        FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND state = 'TRASHED'
+                          AND id > :after ORDER BY id LIMIT :limit FOR SHARE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("after", after).bind("limit", TRASH_BATCH)
+                .map((row, metadata) -> new Summary(scope, row.get("id", String.class), row.get("title", String.class),
+                        row.get("author_display", String.class), row.get("updated_by", String.class), row.get("version", Long.class),
+                        row.get("current_revision", Long.class), row.get("updated_at", Instant.class), null))
+                .all().collectList().flatMap(rows -> Flux.fromIterable(rows)
+                        .concatMap(row -> articles.requireRestorableArticle(principal, snapshot, new Target(scope, row.articleId())).thenReturn(row)
+                                .onErrorResume(PlatformException.class, error -> Mono.empty()), 1)
+                        .take(Math.min(skip, rows.size()) + limit - result.size()).collectList().flatMap(visible -> {
+                            int start = Math.toIntExact(Math.min(skip, visible.size()));
+                            result.addAll(visible.subList(start, visible.size()));
+                            return rows.size() < TRASH_BATCH || result.size() == limit ? Mono.just(result)
+                                    : trashedPage(principal, snapshot, scope, rows.getLast().articleId(), skip - start, limit, result);
+                        }));
     }
 
     @Override
