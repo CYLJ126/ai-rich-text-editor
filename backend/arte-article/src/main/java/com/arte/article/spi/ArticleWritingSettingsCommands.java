@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleGovernance;
+import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -39,6 +40,8 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<CommandReceipt<ArticleGovernance.Changed>> disableTemplate(Authentication authentication, CommandMeta meta,
                                                                      ArticleGovernance.DisableTemplate input);
+
+    Mono<CommandReceipt<SaveReceipt>> useTemplate(Authentication authentication, CommandMeta meta, ArticleGovernance.UseTemplate input);
 
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);

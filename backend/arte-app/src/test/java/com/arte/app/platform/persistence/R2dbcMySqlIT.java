@@ -1200,13 +1200,14 @@ class R2dbcMySqlIT {
         var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
-                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                context.getBean(PublicOutboxStore.class), codec, clock,
                 true, true, true, false, false, false, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false);
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, receipts, json,
-                () -> UUID.randomUUID().toString(), clock, true, context.getBean(PublicOutboxStore.class));
+                () -> UUID.randomUUID().toString(), clock, true, context.getBean(PublicOutboxStore.class), codec, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var otherAuth = authenticationFor(TARGET);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -1497,6 +1498,27 @@ class R2dbcMySqlIT {
             var revisedLink = settings.links(auth, target).block(DEADLINE).outgoing().getFirst();
             assertEquals(ArticleGovernance.LinkState.SOURCE_UPDATED, revisedLink.state());
             assertEquals("引用来源", revisedLink.otherTitle());
+            var copyMeta = new CommandMeta(RUN + "-use-template", RUN);
+            var copyInput = new ArticleGovernance.UseTemplate(scope, templateId, 1, null);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    settings.useTemplate(auth, copyMeta, new ArticleGovernance.UseTemplate(scope, disabledId, 2, null)).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    settings.useTemplate(otherAuth, copyMeta, copyInput).block(DEADLINE)).code());
+            assertEquals("template copy rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.useTemplate(auth, copyMeta, copyInput).then(Mono.error(new IllegalStateException("template copy rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_copy_decision", "template_id", templateId));
+            assertEquals(2L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            var copied = settings.useTemplate(auth, copyMeta, copyInput).block(DEADLINE);
+            String copiedArticle = copied.value().articleId();
+            var copyTarget = new ArticleWriting.Target(scope, copiedArticle);
+            assertEquals("固定模板", queries.get(auth, copyTarget).block(DEADLINE).article().title());
+            String copiedContent = queries.get(auth, copyTarget).block(DEADLINE).document().canonicalJson();
+            assertTrue(copiedContent.contains("来源正文"));
+            assertFalse(com.arte.article.application.ArticleAnchors.hasNode(copiedContent, "p1"));
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.useTemplate(auth, copyMeta, copyInput).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_article_copy_decision", "template_id", templateId));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", copied.operationId()));
             var expired = settings.maintenance(auth, target).block(DEADLINE);
             assertEquals(ArticleGovernance.MaintenanceState.EXPIRED, expired.state());
             assertTrue(expired.sourceChanged());
@@ -1554,9 +1576,14 @@ class R2dbcMySqlIT {
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
-                            "arte_article_template", "arte_article_reference", "arte_article_maintenance", "arte_article_review",
+                            "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
-                            "arte_article_personal", "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            "arte_article_personal", "arte_article_location"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_article_copy_decision WHERE article_id IN (SELECT id FROM arte_article_document WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
+                    .thenMany(Flux.fromIterable(List.of("arte_article_template", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
@@ -3186,7 +3213,8 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identity,
                 new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(), false,
-                context.getBean(PublicOutboxStore.class));
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()),
+                org.mockito.Mockito.mock(R2dbcArticleRevisionCommands.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-settings-tenant", RUN + "-settings-space");

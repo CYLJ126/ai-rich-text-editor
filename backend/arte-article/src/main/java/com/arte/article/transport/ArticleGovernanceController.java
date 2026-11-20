@@ -71,8 +71,9 @@ public class ArticleGovernanceController {
 
     /** 按固定模板修订创建私有文章。 */
     @PostMapping("/templates/use")
-    public ResultContext<?> useTemplate(@RequestBody UseTemplate input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.useTemplate(actor, input, meta(key)));
+    public Mono<ResultContext<?>> useTemplate(Authentication authentication, @RequestBody UseTemplate input,
+                                                @RequestHeader("Idempotency-Key") String key) {
+        return settings.useTemplate(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 查询文章的引用和可见反链。 */

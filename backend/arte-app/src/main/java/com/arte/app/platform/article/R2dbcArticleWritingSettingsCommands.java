@@ -8,7 +8,10 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleContracts;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
+import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.AccessApplication;
 import com.arte.article.contract.ArticleGovernance.ChangeMaintenance;
@@ -32,6 +35,7 @@ import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.NoticeView;
 import com.arte.article.contract.ArticleGovernance.Profile;
 import com.arte.article.contract.ArticleGovernance.Template;
+import com.arte.article.contract.ArticleGovernance.UseTemplate;
 import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
 import com.arte.article.contract.ArticleGovernance.WritingSettings;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -94,6 +98,8 @@ import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -125,6 +131,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
     private final PublicOutboxStore outbox;
+    private final ArticleDocumentCodec codec;
+    private final R2dbcArticleRevisionCommands revisions;
     private final Clock clock;
     private String reminderCursor = "";
 
@@ -132,7 +140,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                                                R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                                PlatformJson json, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                                @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
-                                               PublicOutboxStore outbox) {
+                                               PublicOutboxStore outbox, ArticleDocumentCodec codec, R2dbcArticleRevisionCommands revisions) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -141,6 +149,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         this.ids = ids;
         this.clock = clock;
         this.outbox = outbox;
+        this.codec = codec;
+        this.revisions = revisions;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.articleAccess = new R2dbcArticleWriteAccess(database, access, json, clock, organizationEnabled);
     }
@@ -263,7 +273,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
             var principal = current.actor().principal();
             return articleAccess.requireActions(principal, target, List.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_EXPORT))
                     .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:create", "article:template:created",
-                            input, null, () -> requireReusable(source).then(Mono.defer(() -> insertTemplate(source, name))))));
+                            input, null, () -> reusableRevision(source).then(Mono.defer(() -> insertTemplate(source, name))))));
         }));
     }
 
@@ -272,37 +282,116 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         ArticleContracts.resourceId(input.id());
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
-            return template(input.scope(), input.id()).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+            return readableTemplate(principal, input.scope(), input.id())
                     .flatMap(existing -> {
                         var target = existing.source().target();
-                        return articleAccess.requireRead(principal, target)
-                                .onErrorMap(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> new ArticleFailure(NOT_FOUND))
-                                .then(articleAccess.requireReadAndEdit(principal, target))
+                        return articleAccess.requireReadAndEdit(principal, target)
                                 .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:disable",
                                         "article:template:disabled", input, input.id(), () -> disableTemplate(input, target))));
                     });
         }));
     }
 
-    private Mono<Template> template(Scope scope, String id) {
+    @Override
+    public Mono<CommandReceipt<SaveReceipt>> useTemplate(Authentication authentication, CommandMeta meta, UseTemplate input) {
+        ArticleContracts.resourceId(input.id());
+        var scope = input.scope();
+        String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(input)));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:template:use", meta.operationKey());
+            return readableTemplate(principal, scope, input.id()).flatMap(selected -> articleAccess
+                    .requireActions(principal, selected.source().target(), List.of(ARTICLE_READ, ARTICLE_EXPORT))
+                    .then(articleAccess.requireWorkspaceAction(principal, scope, ARTICLE_CREATE))
+                    .then(receipts.findCurrent(identity)).flatMap(saved -> replayTemplateCopy(principal, identity, saved, digest, scope, meta))
+                    .switchIfEmpty(Mono.defer(() -> template(scope, input.id(), true)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                            .filter(locked -> locked.active() && locked.version() == input.version() && locked.source().equals(selected.source()))
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                            .flatMap(locked -> copyTemplate(authentication, locked, input.title(), identity, digest, meta)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> copyTemplate(Authentication authentication, Template template, String title,
+                                                           CommandIdentity identity, String digest, CommandMeta meta) {
+        var source = template.source();
+        var scope = source.target().scope();
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        String chosenTitle = ArticleGovernanceService.templateCopyTitle(title, template.name());
+        return reusableRevision(source).flatMap(reusable -> {
+            var document = reusable.document();
+            var copied = codec.copy(document);
+            var creation = new ArticleContracts.Create(new CommandMeta(ContentDigests.key("template-create", operation), meta.traceId()),
+                    scope, null, chosenTitle, new DocumentInput(document.schemaVersion(), copied.json()));
+            return revisions.create(authentication, creation).flatMap(created -> {
+                var value = created.value();
+                var target = new Target(scope, value.articleId());
+                return database.sql("""
+                                INSERT INTO arte_article_copy_decision (article_id, template_id, source_id, revision_no, source_digest,
+                                    decision, audience, approved_by, approved_at)
+                                VALUES (:article, :template, :source, :revision, :digest, 'COPY_APPROVED', 'TARGET_ACL', :actor, :approved)
+                                """).bind("article", target.articleId()).bind("template", template.id()).bind("source", source.target().articleId())
+                        .bind("revision", source.revisionNo()).bind("digest", reusable.digest()).bind("actor", identity.actorSubjectId())
+                        .bind("approved", PlatformTimes.businessNow(clock)).then()
+                        .then(Mono.defer(() -> emitChange(target, identity, operation, "article:template:copied", accepted, value.articleVersion())))
+                        .then(Mono.defer(() -> storeReceipt(identity, digest, operation, SAVE_RESULT_SCHEMA, value, value.articleVersion(), accepted, meta)));
+            });
+        });
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> replayTemplateCopy(Principal principal, CommandIdentity identity, StoredCommandReceipt saved,
+                                                                 String digest, Scope scope, CommandMeta meta) {
+        if (!saved.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = saved.receipt();
+        if (!identity.equals(saved.identity()) || !SAVE_RESULT_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof SaveReceipt value) || value.articleVersion() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return articleAccess.requireRead(principal, new Target(scope, value.articleId()))
+                .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,
+                        receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<Template> readableTemplate(Principal principal, Scope scope, String id) {
+        return template(scope, id, false).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(template -> articleAccess.requireRead(principal, template.source().target())
+                        .onErrorMap(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> new ArticleFailure(NOT_FOUND))
+                        .thenReturn(template));
+    }
+
+    private Mono<Template> template(Scope scope, String id, boolean lock) {
         return range(scope, """
                         SELECT id, article_id, revision_no, name, active, version FROM arte_article_template
                         WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id
-                        """).bind("id", id).map((row, metadata) -> template(scope, row)).one();
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).map((row, metadata) -> template(scope, row)).one();
     }
 
-    private Mono<Void> requireReusable(Fixed source) {
+    private Mono<ReusableRevision> reusableRevision(Fixed source) {
         return article(source.target(), """
-                        SELECT d.access_restriction_mode, r.canonical_json
+                        SELECT d.access_restriction_mode, r.document_schema, r.canonical_json, r.content_digest
                         FROM arte_article_document d JOIN arte_article_revision r
                           ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
                         WHERE d.tenant_id = :tenant AND d.workspace_id = :workspace AND d.id = :article AND r.revision_no = :revision
                         FOR UPDATE
-                        """).bind("revision", source.revisionNo()).map((row, metadata) -> "UNRESTRICTED".equals(row.get("access_restriction_mode", String.class))
-                        && ArticleAttachmentService.locatedReferences(row.get("canonical_json", String.class)).isEmpty()).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
+                        """).bind("revision", source.revisionNo()).map((row, metadata) -> {
+                    String canonical = row.get("canonical_json", String.class);
+                    if (!"UNRESTRICTED".equals(row.get("access_restriction_mode", String.class))
+                            || !ArticleAttachmentService.locatedReferences(canonical).isEmpty()) throw new ArticleFailure(PROPAGATION_DENIED);
+                    return new ReusableRevision(new DocumentInput(row.get("document_schema", String.class), canonical), row.get("content_digest", String.class));
+                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
+
+    /**
+     * 已通过传播检查的固定来源正文和摘要。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 13:12 ✾
+     */
+    private record ReusableRevision(DocumentInput document, String digest) { }
 
     private Mono<Changed> insertTemplate(Fixed source, String name) {
         String id = ids.nextId();
@@ -501,6 +590,11 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
 
     private Mono<CommandReceipt<Changed>> finishChange(Target target, CommandIdentity identity, String digest, CommandMeta meta,
                                                        String operation, String event, Instant accepted, Changed changed) {
+        return emitChange(target, identity, operation, event, accepted, changed.version())
+                .then(Mono.defer(() -> storeReceipt(identity, digest, operation, changed, accepted, meta)));
+    }
+
+    private Mono<Void> emitChange(Target target, CommandIdentity identity, String operation, String event, Instant accepted, long version) {
         return range(target.scope(), """
                         INSERT INTO arte_platform_audit
                             (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
@@ -508,9 +602,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                         """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("action", event)
                         .bind("operation", operation).bind("resource", target.articleId()).bind("sec", accepted.getEpochSecond())
                         .bind("nanos", accepted.getNano()).then()
-                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, changed.version(), accepted,
-                        Map.of("resourceId", target.articleId())))))
-                .then(Mono.defer(() -> storeReceipt(identity, digest, operation, changed, accepted, meta)));
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, version, accepted,
+                        Map.of("resourceId", target.articleId())))));
     }
 
     private Mono<Void> writeMaintenance(Maintenance plan, long previous) {
@@ -831,9 +924,14 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
 
     private Mono<CommandReceipt<Changed>> storeReceipt(CommandIdentity identity, String digest, String operation, Changed changed,
                                                        Instant accepted, CommandMeta meta) {
+        return storeReceipt(identity, digest, operation, CHANGE_SCHEMA, changed, changed.version(), accepted, meta);
+    }
+
+    private <T> Mono<CommandReceipt<T>> storeReceipt(CommandIdentity identity, String digest, String operation, String schema, T value,
+                                                     long version, Instant accepted, CommandMeta meta) {
         var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
-                changed, changed.version(), accepted, PlatformTimes.notBefore(clock, accepted));
-        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, CHANGE_SCHEMA, receipt, 0))
+                value, version, accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, schema, receipt, 0))
                 .filter(Boolean::booleanValue)
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
                 .thenReturn(receipt);

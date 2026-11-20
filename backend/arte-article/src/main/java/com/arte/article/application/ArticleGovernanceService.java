@@ -155,7 +155,7 @@ public final class ArticleGovernanceService {
                     Template template = store.template(input.scope(), input.id(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     expect(template.active() && template.version() == input.version());
                     RevisionData original = requireReusable(template.source());
-                    String title = input.title() == null || input.title().isBlank() ? template.name() : text(input.title(), 500, true);
+                    String title = templateCopyTitle(input.title(), template.name());
                     ArticleDocumentCodec.Document copy = codec.copy(original.view().document());
                     SaveReceipt receipt = writing.create(actor, new Create(new CommandMeta(ContentDigests.key("template-create", operation), meta.traceId()),
                             input.scope(), null, title, new DocumentInput(original.view().document().schemaVersion(), copy.json()))).value();
@@ -163,6 +163,10 @@ public final class ArticleGovernanceService {
                     commands.changed(actor, input.scope(), "article:template:copied", operation, receipt.articleId(), receipt.articleVersion());
                     return new Result<>(receipt, receipt.articleVersion());
                 });
+    }
+
+    public static String templateCopyTitle(String requested, String templateName) {
+        return requested == null || requested.isBlank() ? templateName : text(requested, 500, true);
     }
 
     private RevisionData requireReusable(Fixed source) {
