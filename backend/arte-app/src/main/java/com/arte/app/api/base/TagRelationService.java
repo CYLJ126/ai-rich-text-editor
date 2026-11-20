@@ -4,7 +4,6 @@ import com.arte.app.pojo.base.TagDto;
 import com.arte.app.pojo.base.TagRelationDto;
 import reactor.core.publisher.Mono;
 
-import java.util.Collection;
 import java.util.List;
 
 /**
@@ -16,10 +15,6 @@ import java.util.List;
  * @since 2025-12-20
  */
 public interface TagRelationService {
-
-    List<TagRelationDto> listTagIds(List<Integer> sourceId);
-
-    List<TagRelationDto> listSourceIds(Collection<Integer> tagId);
 
     Mono<Boolean> addRelation(String owner, TagRelationDto param);
 

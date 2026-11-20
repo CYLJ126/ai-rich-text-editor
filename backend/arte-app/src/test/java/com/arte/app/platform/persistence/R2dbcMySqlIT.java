@@ -347,6 +347,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
@@ -584,6 +585,106 @@ class R2dbcMySqlIT {
                             """).bind("owners", List.of(ACTOR, TARGET)).bind("label", RUN).then()
                     .then(db.sql("DELETE FROM arte_base_tag WHERE name LIKE CONCAT(:label, '%') AND create_by IN (:owners)")
                             .bind("label", RUN).bind("owners", List.of(ACTOR, TARGET)).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void reactiveStickyFiltersAndWritesScopeRowsAndTagTypes() {
+        var stickies = new com.arte.app.service.dw.StickyServiceImpl();
+        ReflectionTestUtils.setField(stickies, "databaseClient", db);
+        ReflectionTestUtils.setField(stickies, "transactions", transactions);
+        var relations = new com.arte.app.service.base.TagRelationServiceImpl();
+        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        ReflectionTestUtils.setField(relations, "transactions", transactions);
+        var command = new com.arte.app.pojo.dw.StickyDto();
+        command.setTitle(RUN).setOrderId(1).setContent("verify sticky").setWidth(200).setHeight(100);
+        command.setCreateBy(TARGET);
+        var tagIds = db.sql("SELECT id FROM arte_base_tag WHERE name IN (:labels) AND create_by IN (:owners)")
+                .bind("labels", List.of(RUN, RUN + "-news")).bind("owners", List.of(ACTOR, TARGET));
+        var filters = new com.arte.app.pojo.dw.param.StickyParam();
+        filters.setTitle(RUN);
+        filters.setContent("verify");
+        filters.setSize(1);
+        var locale = java.util.Locale.SIMPLIFIED_CHINESE;
+        try {
+            var actorSticky = stickies.addSticky(ACTOR, command).block(DEADLINE);
+            var targetSticky = stickies.addSticky(TARGET, command).block(DEADLINE);
+            var second = stickies.addSticky(ACTOR, command).block(DEADLINE);
+            assertNotEquals(actorSticky.getId(), targetSticky.getId());
+            assertEquals(ACTOR, actorSticky.getCreateBy());
+            assertEquals(com.arte.core.enums.YesOrNoEnum.YES, actorSticky.getFoldFlag());
+            assertEquals(com.arte.app.common.enums.DwStickyShowTypeEnum.TEXT, actorSticky.getShowType());
+            assertEquals(LocalDate.now(), actorSticky.getEndDate());
+            assertNull(stickies.getStickyById(TARGET, actorSticky.getId()).block(DEADLINE));
+            var firstPage = stickies.listStickies(ACTOR, filters, locale).block(DEADLINE);
+            assertEquals(2, firstPage.getTotal());
+            assertEquals(List.of(actorSticky.getId()), firstPage.getRecords().stream().map(item -> item.getId()).toList());
+            filters.setCurrent(2);
+            assertEquals(second.getId(), stickies.listStickies(ACTOR, filters, locale).block(DEADLINE)
+                    .getRecords().getFirst().getId());
+            filters.setCurrent(1);
+            db.sql("""
+                            INSERT INTO arte_base_tag (name, status, order_id, create_by, update_by)
+                            VALUES (:label, '1', 1, :actor, :actor), (:label, '1', 1, :target, :target),
+                                   (:news, '1', 2, :actor, :actor)
+                            """).bind("label", RUN).bind("news", RUN + "-news").bind("actor", ACTOR)
+                    .bind("target", TARGET).then().block(DEADLINE);
+            var tag = db.sql("SELECT id FROM arte_base_tag WHERE name = :label AND create_by = :owner");
+            int ownTag = tag.bind("label", RUN).bind("owner", ACTOR).mapValue(Integer.class).one().block(DEADLINE);
+            int foreignTag = tag.bind("label", RUN).bind("owner", TARGET).mapValue(Integer.class).one().block(DEADLINE);
+            int newsTag = tag.bind("label", RUN + "-news").bind("owner", ACTOR).mapValue(Integer.class).one().block(DEADLINE);
+            var link = new com.arte.app.pojo.base.TagRelationDto();
+            link.setTagType(com.arte.app.common.enums.TagTypeEnum.STICKY).setSourceId(actorSticky.getId()).setTagId(ownTag);
+            assertTrue(relations.addRelation(ACTOR, link).block(DEADLINE));
+            link.setTagId(foreignTag);
+            assertTrue(relations.addRelation(TARGET, link).block(DEADLINE));
+            link.setTagId(newsTag).setTagType(com.arte.app.common.enums.TagTypeEnum.NEWS);
+            assertTrue(relations.addRelation(ACTOR, link).block(DEADLINE));
+            assertEquals(List.of(ownTag), stickies.getStickyById(ACTOR, actorSticky.getId()).block(DEADLINE).getTags());
+            filters.setTags(Set.of(foreignTag, newsTag));
+            assertEquals(0, stickies.listStickies(ACTOR, filters, locale).block(DEADLINE).getTotal());
+            filters.setTags(Set.of(ownTag));
+            assertEquals(List.of(actorSticky.getId()), stickies.listStickies(ACTOR, filters, locale).block(DEADLINE)
+                    .getRecords().stream().map(item -> item.getId()).toList());
+
+            var edit = new com.arte.app.pojo.dw.StickyDto();
+            edit.setId(actorSticky.getId()).setTitle(RUN + "-edit").setEndDate(LocalDate.now().plusDays(1))
+                    .setWidth(300).setHeight(250).setOrderId(2).setFoldFlag(com.arte.core.enums.YesOrNoEnum.NO)
+                    .setThemeColor("#abcdef");
+            assertFalse(stickies.deleteSticky(TARGET, edit).block(DEADLINE));
+            assertFalse(stickies.updateSticky(TARGET, edit).block(DEADLINE));
+            assertEquals("sticky rollback", assertThrows(IllegalStateException.class, () ->
+                    transactions.required(() -> stickies.resizeSticky(ACTOR, edit)
+                            .then(stickies.deleteSticky(ACTOR, edit))
+                            .then(Mono.error(new IllegalStateException("sticky rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(200, stickies.getStickyById(ACTOR, actorSticky.getId()).block(DEADLINE).getWidth());
+            assertTrue(stickies.updateSticky(ACTOR, edit).block(DEADLINE));
+            assertTrue(stickies.resizeSticky(ACTOR, edit).block(DEADLINE));
+            assertTrue(stickies.orderSticky(ACTOR, edit).block(DEADLINE));
+            assertTrue(stickies.foldSticky(ACTOR, edit).block(DEADLINE));
+            assertTrue(stickies.switchThemeColor(ACTOR, edit).block(DEADLINE));
+            var saved = stickies.getStickyById(ACTOR, actorSticky.getId()).block(DEADLINE);
+            assertEquals(edit.getTitle(), saved.getTitle());
+            assertNull(saved.getContent());
+            assertEquals(edit.getEndDate(), saved.getEndDate());
+            assertEquals(300, saved.getWidth());
+            assertEquals(250, saved.getHeight());
+            assertEquals(2, saved.getOrderId());
+            assertEquals(com.arte.core.enums.YesOrNoEnum.NO, saved.getFoldFlag());
+            assertEquals("abcdef", saved.getThemeColor());
+            assertTrue(stickies.deleteSticky(ACTOR, edit).block(DEADLINE));
+            assertEquals(com.arte.core.enums.StatusEnum.CLOSED,
+                    stickies.getStickyById(ACTOR, actorSticky.getId()).block(DEADLINE).getStatus());
+            filters.setContent(null);
+            assertEquals(0, stickies.listStickies(ACTOR, filters, locale).block(DEADLINE).getTotal());
+        } finally {
+            tagIds.mapValue(Integer.class).all().collectList()
+                    .filter(ids -> !ids.isEmpty())
+                    .flatMap(ids -> db.sql("DELETE FROM arte_base_tag_relation WHERE tag_id IN (:ids)").bind("ids", ids).then()
+                            .then(db.sql("DELETE FROM arte_base_tag WHERE id IN (:ids)").bind("ids", ids).then()))
+                    .then(db.sql("DELETE FROM arte_dw_sticky WHERE title IN (:titles) AND create_by IN (:owners)")
+                            .bind("titles", List.of(RUN, RUN + "-edit")).bind("owners", List.of(ACTOR, TARGET)).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

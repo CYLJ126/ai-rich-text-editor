@@ -1,12 +1,8 @@
 package com.arte.app.service.base;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.base.TagRelationService;
-import com.arte.app.mapper.base.TagRelationMapper;
 import com.arte.app.pojo.base.TagDto;
 import com.arte.app.pojo.base.TagRelationDto;
-import com.arte.app.pojo.base.TagRelationPo;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -18,7 +14,6 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 
 /**
@@ -30,26 +25,12 @@ import java.util.List;
  * @since 2025-12-20
  */
 @Service
-public class TagRelationServiceImpl extends ServiceImpl<TagRelationMapper, TagRelationDto> implements TagRelationService {
+public class TagRelationServiceImpl implements TagRelationService {
     @Resource
     private DatabaseClient databaseClient;
 
     @Resource
     private PublicTransactionRunner transactions;
-
-    @Override
-    public List<TagRelationDto> listTagIds(List<Integer> sourceId) {
-        QueryWrapper<TagRelationDto> tagIdsQueryWrapper = new QueryWrapper<>();
-        tagIdsQueryWrapper.in(TagRelationPo.COL_SOURCE_ID, sourceId);
-        return list(tagIdsQueryWrapper);
-    }
-
-    @Override
-    public List<TagRelationDto> listSourceIds(Collection<Integer> tags) {
-        QueryWrapper<TagRelationDto> sourceIdsQueryWrapper = new QueryWrapper<>();
-        sourceIdsQueryWrapper.in(TagRelationPo.COL_TAG_ID, tags);
-        return list(sourceIdsQueryWrapper);
-    }
 
     @Override
     public Mono<Boolean> addRelation(String owner, TagRelationDto param) {
