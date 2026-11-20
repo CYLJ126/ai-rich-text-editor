@@ -124,8 +124,8 @@ public class ModelResourceController {
     public Mono<ResultContext<CommandReceipt<Resource>>> disableModelResource(Authentication auth, @Valid @RequestBody DisableRequest request,
                                                                               @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ModelResourceCommands.Disable command = new ModelResourceCommands.Disable(meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(models.disable(actor, command), Resource::from))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> models.disable(actor, command)) : queries.disableModel(auth, command);
+        return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, Resource::from), ResultCodeEnum.SUCCESS, locale));
     }
 
     /**

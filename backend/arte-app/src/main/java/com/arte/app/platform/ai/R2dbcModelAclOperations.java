@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
@@ -100,6 +101,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 public final class R2dbcModelAclOperations {
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
     private static final List<Action> MANAGEMENT_ACTIONS = List.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_USE);
+    private static final String MODEL_DISABLE_RESULT = "model:resource:v1";
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -190,27 +192,80 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<ManagedModel> readManagementModel(Authentication authentication, Scope scope, ResourceRef ref, boolean includeActions) {
+        return lockManagementModel(authentication, scope, ref).flatMap(locked -> requireModelAction(locked, MODEL_READ)
+                .then(includeActions ? modelActions(locked) : Mono.just(List.<String>of()))
+                .map(actions -> new ManagedModel(locked.model(), actions)));
+    }
+
+    private Mono<LockedModel> lockManagementModel(Authentication authentication, Scope scope, ResourceRef ref) {
         return identities.requireCurrentActor(authentication).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
                 .flatMap(snapshot -> currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope()))
                         .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
-                        .flatMap(model -> currentAccess(model).flatMap(root -> acl.currentGrants(ref).flatMap(grants ->
-                                requireModelAction(model, root, snapshot, grants, MODEL_READ)
-                                        .then(includeActions ? modelActions(model, root, snapshot, grants) : Mono.just(List.<String>of()))
-                                        .map(actions -> new ManagedModel(model, actions)))))));
+                        .flatMap(model -> currentAccess(model).flatMap(root -> acl.currentGrants(ref)
+                                .map(grants -> new LockedModel(model, snapshot, root, grants))))));
     }
 
-    private Mono<List<String>> modelActions(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants) {
-        return Flux.fromIterable(MANAGEMENT_ACTIONS).concatMap(action -> requireModelAction(model, root, snapshot, grants, action)
+    private Mono<List<String>> modelActions(LockedModel locked) {
+        return Flux.fromIterable(MANAGEMENT_ACTIONS).concatMap(action -> requireModelAction(locked, action)
                 .thenReturn(action.value()).onErrorResume(PlatformException.class, failure ->
                         failure.getCode() == PlatformErrorCodeEnum.ACCESS_DENIED || failure.getCode() == PlatformErrorCodeEnum.POLICY_DENIED
                                 ? Mono.empty() : Mono.error(failure)), 1).collectList().map(List::copyOf);
     }
 
-    private Mono<Void> requireModelAction(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants, Action action) {
-        var policy = ResourceAclSupport.policy(action, snapshot, false);
-        var decision = policy == AccessReasonEnum.ALLOWED ? grantDecision(model, root, snapshot, action, grants, true)
+    private Mono<Void> requireModelAction(LockedModel locked, Action action) {
+        var policy = ResourceAclSupport.policy(action, locked.snapshot(), false);
+        var decision = policy == AccessReasonEnum.ALLOWED ? grantDecision(locked.model(), locked.root(), locked.snapshot(), action, locked.grants(), true)
                 : Mono.just(denied(policy));
         return decision.flatMap(verified -> verified.allowed() ? Mono.empty() : Mono.error(actionDenied(verified.reason())));
+    }
+
+    public Mono<CommandReceipt<ModelResource>> disableModel(Authentication authentication, Disable command) {
+        var ref = command.resource();
+        var scope = command.scope();
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(ref.type().value(), ref.resourceId(), Long.toString(command.expectedVersion())));
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked -> {
+            var identity = new CommandIdentity(locked.snapshot().tenant().principal().subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:disable", meta.operationKey());
+            return receipts.findCurrent(identity).flatMap(saved -> replayModelDisable(locked, saved, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> requireModelAction(locked, MODEL_DISABLE)
+                            .then(Mono.defer(() -> applyModelDisable(locked, command, identity, digest)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<ModelResource>> replayModelDisable(LockedModel locked, StoredCommandReceipt saved, String digest, CommandMeta meta) {
+        if (!digest.equals(saved.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = saved.receipt();
+        if (!MODEL_DISABLE_RESULT.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ModelResource result) || !locked.model().resource().equals(result.resource())
+                || result.version() != receipt.resultVersion() || result.state() != ModelResource.State.DISABLED) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return requireModelAction(locked, MODEL_DISABLE).thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(),
+                CommandDeliveryEnum.REPLAYED, result, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<ModelResource>> applyModelDisable(LockedModel locked, Disable command, CommandIdentity identity, String digest) {
+        var model = locked.model();
+        if (model.version() != command.expectedVersion()) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        if (model.bindingId() == null) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        if (model.state() == ModelResource.State.DISABLED) {
+            return saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, accepted, model, model.version());
+        }
+        var next = new ModelResource(model.resource(), model.ownership(), model.name(), model.createdBy(), ModelResource.State.DISABLED,
+                model.bindingId(), Math.incrementExact(model.version()), model.createdAt(), model.managementScope());
+        return database.sql("""
+                        UPDATE arte_ai_model_resource SET payload = :payload, version = :version
+                        WHERE resource_key = :key AND version = :expected
+                        """).bind("payload", json.write(next)).bind("version", next.version()).bind("key", resourceKey(model.resource()))
+                .bind("expected", model.version()).fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .then(Mono.defer(() -> acl.publishChange(locked.root(), locked.snapshot(), identity, "model:disabled", operation,
+                        PlatformTimes.businessNow(clock), next.version(), ids, outbox,
+                        Map.of("resourceId", model.resource().resourceId(), "operationId", operation))))
+                .then(Mono.defer(() -> saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, accepted, next, next.version())));
     }
 
     private static PlatformException actionDenied(AccessReasonEnum reason) {
@@ -259,6 +314,15 @@ public final class R2dbcModelAclOperations {
      * @since 2026/11/20 21:30 ✾
      */
     public record ManagedModel(ModelResource resource, List<String> actions) {
+    }
+
+    /**
+     * 同一治理事务内已锁定的模型、空间及访问根。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 21:39 ✾
+     */
+    private record LockedModel(ModelResource model, WorkspaceSnapshot snapshot, ResourceAccess root, List<ResourceGrant> grants) {
     }
 
     public Mono<List<AccessDecision>> check(Authentication authentication, List<AccessRequest> requests) {

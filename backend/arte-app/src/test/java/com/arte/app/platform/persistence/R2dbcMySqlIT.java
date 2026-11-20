@@ -5416,6 +5416,72 @@ class R2dbcMySqlIT {
         assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", CanonicalJson.key(actor.executionId())));
     }
 
+    @Test
+    void modelManagementDisablesWithAtomicAuditAndReceipt() {
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-model-disable-tenant", RUN + "-model-disable-space");
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-disable-model");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var model = new ModelResource(ref, ownership, "Fixture", subject, ModelResource.State.PUBLISHED, RUN + "-bound", 1, at);
+        var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var grant = new ResourceGrant(RUN + "-model-disable-grant", ref,
+                new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0), PlatformActions.MODEL_DISABLE,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        String key = PlatformJson.resourceKey(ref);
+        var ver = db.sql("SELECT version FROM arte_ai_model_resource WHERE resource_key = :key").bind("key", key).mapValue(Long.class).one();
+        var http = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, queries);
+        var disable = new com.arte.app.web.platform.ModelResourcePayload.DisableRequest(scope, ref.resourceId(), 1L);
+        var stale = new com.arte.app.web.platform.ModelResourcePayload.DisableRequest(scope, ref.resourceId(), 0L);
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        String operationKey = RUN + "-model-disable-command";
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :article, :workspace, :payload, 1)
+                            """).bind("key", key).bind("article", ref.resourceId()).bind("payload", json.write(model)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, 'model', :article, :payload, 0)
+                            """).bind("key", key).bind("article", ref.resourceId()).bind("payload", json.write(root)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then()).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    http.disableModelResource(auth, stale, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE)).getCode());
+            assertEquals("disable rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA)
+                            .then(Mono.error(new IllegalStateException("disable rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, ver.block(DEADLINE));
+            var applied = http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE).getData();
+            assertEquals("DISABLED", applied.value().state());
+            assertEquals(2L, applied.resultVersion());
+            assertEquals(2L, ver.block(DEADLINE));
+            var replay = http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE).getData();
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(applied.operationId(), replay.operationId());
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :op AND action = 'model:disabled'")
+                    .bind("op", applied.operationId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    http.disableModelResource(auth, stale, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key").bind("key", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE resource_key = :key").bind("key", key).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private static Mono<Void> prepareModelDispatchMarker(PlatformJson json, R2dbcModelDispatchControl control, R2dbcModelDispatchEligibility models,
                                                          ExecutionContext actor, ResolvedBinding binding, ConnectionDefinition connection,
                                                          ModelPublications.Release release, ModelResource resource, RateDefinition rate) {
