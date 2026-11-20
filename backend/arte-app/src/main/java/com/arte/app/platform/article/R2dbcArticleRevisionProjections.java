@@ -29,10 +29,15 @@ final class R2dbcArticleRevisionProjections {
 
     Mono<Void> search(Target target, long version, Instant now) {
         if (!searchEnabled) return Mono.empty();
-        return semantic(target, version, now).then(metadata(target, version, now)).then(scoped(target, """
+        return semantic(target, version, now).then(metadata(target, version, now)).then(notice(target, "REVISION", now));
+    }
+
+    Mono<Void> notice(Target target, String kind, Instant now) {
+        if (!searchEnabled) return Mono.empty();
+        return scoped(target, """
                 INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
-                VALUES (:tenant, :space, :article, 'REVISION', :now)
-                """).bind("now", now).then());
+                VALUES (:tenant, :space, :article, :kind, :now)
+                """).bind("kind", kind).bind("now", now).then();
     }
 
     Mono<Void> metadata(Target target, long version, Instant now) {

@@ -23,7 +23,7 @@ public final class ArticleAnchors {
     private ArticleAnchors() {
     }
 
-    static boolean matches(Anchor anchor, String canonical) {
+    public static boolean matches(Anchor anchor, String canonical) {
         return validSegments(anchor, JSON.readTree(canonical)).size() == anchor.additionalSegments().size() + 1;
     }
 

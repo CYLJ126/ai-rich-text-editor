@@ -371,7 +371,7 @@ public final class ArticleCollaborationService {
         }
     }
 
-    private static List<String> anchorFields(Anchor anchor) {
+    public static List<String> anchorFields(Anchor anchor) {
         Objects.requireNonNull(anchor);
         var fields = new ArrayList<String>();
         fields.add(Long.toString(anchor.revisionNo()));
@@ -382,7 +382,7 @@ public final class ArticleCollaborationService {
         return fields;
     }
 
-    private static String commentBody(String input) {
+    public static String commentBody(String input) {
         if (input == null || input.isBlank() || input.length() > 8000) {
             throw new IllegalArgumentException("comment length must be 1..8000");
         }

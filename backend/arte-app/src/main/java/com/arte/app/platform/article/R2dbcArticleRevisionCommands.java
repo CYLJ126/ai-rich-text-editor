@@ -5,7 +5,9 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
+import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
+import com.arte.article.application.ArticleCollaborationService;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleCatalogOrder;
 import com.arte.article.application.ArticleWhiteboardSource;
@@ -15,7 +17,10 @@ import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Binary;
+import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -55,6 +60,7 @@ import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
@@ -109,7 +115,10 @@ import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
@@ -121,6 +130,7 @@ import static com.arte.article.application.ArticleCollectionService.COLLECTION_V
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
@@ -1454,6 +1464,145 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
         }
         return replayed(stored, value);
+    }
+
+    @Override
+    public Mono<CommandReceipt<Comment>> editComment(Authentication auth, CommandMeta meta, Target target, String threadId,
+                                                      String commentId, long expected, String body, boolean delete) {
+        String text = delete ? "" : ArticleCollaborationService.commentBody(body);
+        ArticleContracts.version(expected);
+        ArticleContracts.resourceId(commentId);
+        ArticleContracts.resourceId(threadId);
+        String action = delete ? "article:comment:delete" : "article:comment:edit";
+        return discussionCommand(auth, meta, target, action, COMMENT_RESULT, Comment.class,
+                List.of(target.articleId(), threadId, commentId, Long.toString(expected), text),
+                (snapshot, old) -> discussionThread(target, threadId).then(discussionPermission(target, snapshot, old.author(), delete)),
+                snapshot -> discussionThread(target, threadId).then(discussionComment(target, threadId, commentId))
+                        .flatMap(old -> discussionPermission(target, snapshot, old.author(), delete).then(Mono.defer(() -> {
+                            if (old.version() != expected || !"ACTIVE".equals(old.state())) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                            long version = expected + 1;
+                            ArticleContracts.version(version);
+                            var next = new Comment(old.id(), old.threadId(), old.author(), text, delete ? "DELETED" : "ACTIVE",
+                                    version, old.createdAt(), PlatformTimes.businessNow(clock));
+                            return discussionWrite(scoped(target, """
+                                    UPDATE arte_article_comment SET body = :body, state = :state, version = :next, updated_at = :now
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                                      AND thread_id = :thread AND id = :comment AND state = 'ACTIVE' AND version = :expected
+                                    """).bind("body", text).bind("state", next.state()).bind("next", version).bind("now", next.updatedAt())
+                                    .bind("thread", threadId).bind("comment", commentId).bind("expected", expected))
+                                    .thenReturn(new DefaultCommandExecutor.Result<>(next, version));
+                        }))));
+    }
+
+    @Override
+    public Mono<CommandReceipt<ThreadView>> changeThread(Authentication auth, CommandMeta meta, Target target, String threadId,
+                                                        long expected, String operation, Anchor anchor) {
+        ArticleContracts.version(expected);
+        ArticleContracts.resourceId(threadId);
+        String state = switch (operation) {
+            case "resolve" -> "RESOLVED";
+            case "reopen" -> "OPEN";
+            case "reanchor" -> null;
+            case "deleteThread" -> "DELETED";
+            default -> throw new IllegalArgumentException("unknown thread operation");
+        };
+        var fields = new ArrayList<>(List.of(target.articleId(), threadId, Long.toString(expected)));
+        if (anchor != null) fields.addAll(ArticleCollaborationService.anchorFields(anchor));
+        String action = "article:thread:" + ("deleteThread".equals(operation) ? "delete" : operation);
+        return discussionCommand(auth, meta, target, action, THREAD_RESULT, ThreadView.class, fields,
+                (snapshot, old) -> ("DELETED".equals(state) ? Mono.<Void>empty() : discussionThread(target, threadId).then())
+                        .then(discussionPermission(target, snapshot, old.creator(), true)),
+                snapshot -> discussionThread(target, threadId).flatMap(old ->
+                        discussionPermission(target, snapshot, old.creator(), true).then(Mono.defer(() -> {
+                            if (old.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                            var nextAnchor = state == null ? validateDiscussionAnchor(target, Objects.requireNonNull(anchor, "anchor"))
+                                    : Mono.just(old.anchor());
+                            return nextAnchor.flatMap(value -> bumpDiscussionThread(old, value, state == null ? old.state() : state))
+                                    .map(next -> new DefaultCommandExecutor.Result<>(next, next.version()));
+                        }))));
+    }
+
+    private <T> Mono<CommandReceipt<T>> discussionCommand(Authentication auth, CommandMeta meta, Target target, String action,
+                                                          String schema, Class<T> type, List<String> fields,
+                                                          BiFunction<WorkspaceSnapshot, T, Mono<Void>> authorizeReplay,
+                                                          Function<WorkspaceSnapshot, Mono<DefaultCommandExecutor.Result<T>>> write) {
+        var actor = identities.requireCurrentActor(auth);
+        String digest = DefaultCommandExecutor.digest(fields);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var range = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+            var identity = new CommandIdentity(principal.subjectId(), range, action, meta.operationKey());
+            return access.readSnapshot(principal, target).flatMap(snapshot -> receipts.findCurrent(identity).flatMap(stored -> {
+                if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                if (!stored.identity().equals(identity) || !stored.resultSchema().equals(schema)
+                        || stored.receipt().status() != CommandStatusEnum.APPLIED || !type.isInstance(stored.receipt().value())) {
+                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+                }
+                T value = type.cast(stored.receipt().value());
+                return authorizeReplay.apply(snapshot, value).then(replayed(stored, value));
+            }).switchIfEmpty(Mono.defer(() -> {
+                Instant accepted = PlatformTimes.businessNow(clock);
+                String operation = ids.nextId();
+                return write.apply(snapshot).flatMap(result -> {
+                    Instant updated = PlatformTimes.businessNow(clock);
+                    return projections.notice(target, "COMMENT", updated)
+                            .then(emitContainer(target, identity, meta, action, operation, result.version(), updated))
+                            .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, schema, result.value(), result.version())));
+                });
+            })));
+        }));
+    }
+
+    private Mono<Void> discussionPermission(Target target, WorkspaceSnapshot snapshot, String author, boolean permitModerator) {
+        var principal = snapshot.tenant().principal();
+        boolean own = author.equals(principal.subjectId());
+        if (!own && !permitModerator) return Mono.error(new ArticleFailure(ACCESS_DENIED));
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return access.require(principal, snapshot, new AccessRequest(target.scope(), ref, own ? ARTICLE_COMMENT : ARTICLE_EDIT, "article-organization"));
+    }
+
+    private Mono<Anchor> validateDiscussionAnchor(Target target, Anchor anchor) {
+        return head(target).flatMap(head -> {
+            if (head.revision() != anchor.revisionNo()) return Mono.error(new ArticleFailure(STALE_ANCHOR));
+            return revision(target, anchor.revisionNo()).publishOn(Schedulers.parallel())
+                    .filter(revision -> ArticleAnchors.matches(anchor, revision.content().json()))
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).thenReturn(anchor);
+        });
+    }
+
+    private Mono<ThreadView> bumpDiscussionThread(ThreadView old, Anchor anchor, String state) {
+        long version = old.version() + 1;
+        ArticleContracts.version(version);
+        var next = new ThreadView(old.id(), old.target(), anchor, old.creator(), state, false, version, old.createdAt());
+        return discussionWrite(scoped(old.target(), """
+                UPDATE arte_article_comment_thread SET state = :state, anchor_json = :anchor, version = :next
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread AND version = :expected
+                """).bind("state", state).bind("anchor", json.write(anchor)).bind("next", version).bind("thread", old.id())
+                .bind("expected", old.version())).thenReturn(next);
+    }
+
+    private Mono<ThreadView> discussionThread(Target target, String threadId) {
+        return scoped(target, """
+                        SELECT id, anchor_json, creator, state, version, created_at FROM arte_article_comment_thread
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread
+                          AND state <> 'DELETED' FOR UPDATE
+                        """).bind("thread", threadId).map((row, metadata) -> R2dbcArticleWritingQueries.threadRow(target, row, json)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Comment> discussionComment(Target target, String thread, String comment) {
+        return scoped(target, """
+                        SELECT id, thread_id, author_id, body, state, version, created_at, updated_at FROM arte_article_comment
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND thread_id = :thread
+                          AND id = :comment FOR UPDATE
+                        """).bind("thread", thread).bind("comment", comment)
+                .map((row, metadata) -> R2dbcArticleWritingQueries.comment(row)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private static Mono<Void> discussionWrite(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
 
     Mono<Set<Action>> readableActions(Principal principal, Target target, List<Action> actions) {

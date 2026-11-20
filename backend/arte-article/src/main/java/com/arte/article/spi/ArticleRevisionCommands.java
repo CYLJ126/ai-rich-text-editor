@@ -7,6 +7,9 @@ import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.Anchor;
+import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
@@ -72,6 +75,12 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> restore(Authentication authentication, CommandMeta meta, Target target, long expected, long sourceRevision);
 
     Mono<CommandReceipt<Personal>> updatePersonal(Authentication authentication, CommandMeta meta, Target target, Boolean favorite);
+
+    Mono<CommandReceipt<Comment>> editComment(Authentication authentication, CommandMeta meta, Target target, String threadId,
+                                              String commentId, long expected, String body, boolean delete);
+
+    Mono<CommandReceipt<ThreadView>> changeThread(Authentication authentication, CommandMeta meta, Target target, String threadId,
+                                                 long expected, String operation, Anchor anchor);
 
     Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
                                                   long baseVersion, long baseRevision, DocumentInput document);

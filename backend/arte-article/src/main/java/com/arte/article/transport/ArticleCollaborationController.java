@@ -8,6 +8,7 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -54,10 +55,12 @@ public class ArticleCollaborationController {
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
+    private final ArticleRevisionCommands revisions;
 
     public ArticleCollaborationController(ArticleCollaborationService collaboration, ArticleAttachmentService attachments,
                                           ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImageService remote,
-                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries) {
+                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
+                                          ArticleRevisionCommands revisions) {
         this.collaboration = collaboration;
         this.attachments = attachments;
         this.deliveries = deliveries;
@@ -66,6 +69,7 @@ public class ArticleCollaborationController {
         this.actors = actors;
         this.tx = tx;
         this.queries = queries;
+        this.revisions = revisions;
     }
 
     /**
@@ -255,20 +259,20 @@ public class ArticleCollaborationController {
 
     /** 修改或删除评论。 */
     @PostMapping("/comments/{operation:edit|delete}")
-    public ResultContext<?> edit(@RequestHeader("Idempotency-Key") String key, @PathVariable String operation,
-                                 @RequestBody CommentCommand body) {
-        return mutate(actor -> collaboration.edit(actor, body.target(), meta(key), body.threadId(), body.commentId(),
-                body.expectedVersion(), body.body(), operation.equals("delete")));
+    public Mono<ResultContext<?>> edit(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                       @PathVariable String operation, @RequestBody CommentCommand body) {
+        return revisions.editComment(authentication, meta(key), body.target(), body.threadId(), body.commentId(),
+                body.expectedVersion(), body.body(), operation.equals("delete")).map(ResultContext::success);
     }
 
     /**
      * 解决、重开、重新定位或删除批注线程。
      */
     @PostMapping("/comments/{operation:resolve|reopen|reanchor|deleteThread}")
-    public ResultContext<?> transition(@RequestHeader("Idempotency-Key") String key, @PathVariable String operation,
-                                       @RequestBody CommentCommand body) {
-        return mutate(actor -> collaboration.transition(actor, body.target(), meta(key), body.threadId(), body.expectedVersion(),
-                operation, body.anchor()));
+    public Mono<ResultContext<?>> transition(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                             @PathVariable String operation, @RequestBody CommentCommand body) {
+        return revisions.changeThread(authentication, meta(key), body.target(), body.threadId(), body.expectedVersion(),
+                operation, body.anchor()).map(ResultContext::success);
     }
 
     /** 将指定文章移入回收站。 */

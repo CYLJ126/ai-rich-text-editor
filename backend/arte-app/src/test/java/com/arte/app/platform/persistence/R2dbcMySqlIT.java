@@ -939,6 +939,45 @@ class R2dbcMySqlIT {
             assertTrue(changed.thread().anchorNeedsConfirmation());
             assertEquals(2L, changed.checkedRevisionNo());
             assertTrue(changed.validSegments().isEmpty());
+            var edit = new CommandMeta(RUN + "-discussion-edit", RUN);
+            String commentId = RUN + "-comment-1";
+            assertEquals("comment rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.editComment(auth, edit, target, thread, commentId, 0, " edited ", false)
+                            .then(Mono.error(new IllegalStateException("comment rollback")))).block(DEADLINE)).getMessage());
+            assertEquals("first", queries.replies(auth, target, new PageQuery(1, 20), thread).block(DEADLINE).getFirst().body());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_article_notice WHERE article_id = :id AND kind = 'COMMENT'")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
+            var edited = service.editComment(auth, edit, target, thread, commentId, 0, " edited ", false).block(DEADLINE);
+            assertEquals("edited", edited.value().body());
+            assertEquals(1L, edited.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.editComment(auth, edit, target, thread, commentId, 0, "edited", false).block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.editComment(auth, edit, target, thread, commentId, 0, "different", false).block(DEADLINE)).getCode());
+            var deleteComment = new CommandMeta(RUN + "-discussion-delete-comment", RUN);
+            assertEquals("DELETED", service.editComment(auth, deleteComment, target, thread, commentId, 1, null, true).block(DEADLINE).value().state());
+            assertEquals(1, queries.replies(auth, target, new PageQuery(1, 20), thread).block(DEADLINE).size());
+            var resolve = new CommandMeta(RUN + "-discussion-resolve", RUN);
+            assertEquals("RESOLVED", service.changeThread(auth, resolve, target, thread, 0, "resolve", null).block(DEADLINE).value().state());
+            var reopen = new CommandMeta(RUN + "-discussion-reopen", RUN);
+            assertEquals("OPEN", service.changeThread(auth, reopen, target, thread, 1, "reopen", null).block(DEADLINE).value().state());
+            var reanchor = new CommandMeta(RUN + "-discussion-reanchor", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.changeThread(auth, reanchor, target, thread, 2, "reanchor", anchor).block(DEADLINE)).code());
+            var latestAnchor = new com.arte.article.contract.ArticleCollaboration.Anchor(2, "p1", 0, 1, ContentDigests.sha256("替"));
+            assertEquals(latestAnchor, service.changeThread(auth, reanchor, target, thread, 2, "reanchor", latestAnchor).block(DEADLINE).value().anchor());
+            var deleteThread = new CommandMeta(RUN + "-discussion-delete-thread", RUN);
+            assertEquals("DELETED", service.changeThread(auth, deleteThread, target, thread, 3, "deleteThread", null).block(DEADLINE).value().state());
+            assertEquals(CommandDeliveryEnum.REPLAYED,
+                    service.changeThread(auth, deleteThread, target, thread, 3, "deleteThread", null).block(DEADLINE).delivery());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.editComment(auth, edit, target, thread, commentId, 0, "edited", false).block(DEADLINE)).code());
+            assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_article_notice WHERE article_id = :id AND kind = 'COMMENT'")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", edited.operationId()));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:comment:edit'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.resourceId')) = :article
+                    """).bind("article", article).mapValue(Long.class).one().block(DEADLINE));
             var nested = queries.folders(auth, scope, folder, new PageQuery(1, 10), false).block(DEADLINE);
             assertEquals(List.of(article), nested.articles().stream().map(ArticleWriting.Summary::articleId).toList());
             assertEquals(2L, nested.articles().getFirst().revisionNo());

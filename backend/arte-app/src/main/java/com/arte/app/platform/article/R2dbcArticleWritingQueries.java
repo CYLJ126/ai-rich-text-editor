@@ -441,7 +441,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND state <> 'DELETED'
                         ORDER BY created_at, id LIMIT :limit OFFSET :offset FOR SHARE
                         """).bind("limit", page.size()).bind("offset", (page.current() - 1) * page.size())
-                .map((row, metadata) -> threadRow(target, row)).all().collectList();
+                .map((row, metadata) -> threadRow(target, row, json)).all().collectList();
     }
 
     private Mono<ThreadView> thread(Target target, String threadId) {
@@ -450,11 +450,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         SELECT id, anchor_json, creator, state, version, created_at FROM arte_article_comment_thread
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread
                           AND state <> 'DELETED' FOR SHARE
-                        """).bind("thread", threadId).map((row, metadata) -> threadRow(target, row)).one()
+                        """).bind("thread", threadId).map((row, metadata) -> threadRow(target, row, json)).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
-    private ThreadView threadRow(Target target, Row row) {
+    static ThreadView threadRow(Target target, Row row, PlatformJson json) {
         return new ThreadView(row.get("id", String.class), target, json.read(row.get("anchor_json", String.class), Anchor.class),
                 row.get("creator", String.class), row.get("state", String.class), false, row.get("version", Long.class), row.get("created_at", Instant.class));
     }
@@ -473,7 +473,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         result.computeIfAbsent(comment.threadId(), ignored -> new ArrayList<>()).add(comment));
     }
 
-    private static Comment comment(Row row) {
+    static Comment comment(Row row) {
         return new Comment(row.get("id", String.class), row.get("thread_id", String.class), row.get("author_id", String.class),
                 row.get("body", String.class), row.get("state", String.class), row.get("version", Long.class),
                 row.get("created_at", Instant.class), row.get("updated_at", Instant.class));

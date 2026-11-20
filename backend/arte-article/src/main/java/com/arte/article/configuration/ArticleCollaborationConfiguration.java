@@ -6,6 +6,7 @@ import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
 import com.arte.core.api.access.ResourceRegistrationService;
@@ -113,8 +114,9 @@ class ArticleCollaborationConfiguration {
                                                                   ArticleAttachmentService attachments, ArticleDeliveryService delivery,
                                                                   ArticleFileExchangeService files, ArticleRemoteImageService remote,
                                                                   ArticleActorResolver actors,
-                                                                  ArticlePersistenceContext context, ArticleWritingQueries queries) {
-        return new ArticleCollaborationController(collaboration, attachments, delivery, files, remote, actors, context.transactions(), queries);
+                                                                  ArticlePersistenceContext context, ArticleWritingQueries queries,
+                                                                  ArticleRevisionCommands revisions) {
+        return new ArticleCollaborationController(collaboration, attachments, delivery, files, remote, actors, context.transactions(), queries, revisions);
     }
 
     @Bean
