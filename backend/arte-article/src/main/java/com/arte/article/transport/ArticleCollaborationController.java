@@ -247,14 +247,17 @@ public class ArticleCollaborationController {
 
     /** 在固定修订的选区创建批注。 */
     @PostMapping("/comments/createThread")
-    public ResultContext<?> createThread(@RequestHeader("Idempotency-Key") String key, @RequestBody CreateThreadCommand body) {
-        return mutate(actor -> collaboration.create(actor, body.target(), meta(key), body.anchor(), body.body()));
+    public Mono<ResultContext<?>> createThread(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody CreateThreadCommand body) {
+        return revisions.createThread(authentication, meta(key), body.target(), body.anchor(), body.body()).map(ResultContext::success);
     }
 
     /** 向指定线程提交回复。 */
     @PostMapping("/comments/reply")
-    public ResultContext<?> reply(@RequestHeader("Idempotency-Key") String key, @RequestBody CommentCommand body) {
-        return mutate(actor -> collaboration.reply(actor, body.target(), meta(key), body.threadId(), body.expectedVersion(), body.body()));
+    public Mono<ResultContext<?>> reply(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                        @RequestBody CommentCommand body) {
+        return revisions.replyToThread(authentication, meta(key), body.target(), body.threadId(), body.expectedVersion(), body.body())
+                .map(ResultContext::success);
     }
 
     /** 修改或删除评论。 */

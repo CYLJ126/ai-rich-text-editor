@@ -225,6 +225,12 @@ public final class R2dbcWorkspaceAccessStore {
                 .collectMap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
+    /** 在当前事务快照内读取通知接收者的可见范围。 */
+    public Mono<WorkspaceSnapshot> displaySnapshot(Principal principal, Scope scope) {
+        return workspaceRows(principal, List.of(scope), row -> readWorkspaceSnapshot(readTenantSnapshot(principal, row, false), row, false))
+                .singleOrEmpty();
+    }
+
     private <T> Flux<T> workspaceRows(Principal principal, List<Scope> candidates, Function<Row, T> mapper) {
         var scopes = candidates.stream().map(key -> new Object[]{key.tenantId(), key.workspaceId()}).toList();
         return database.sql("""

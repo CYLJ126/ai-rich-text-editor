@@ -261,6 +261,11 @@ final class R2dbcArticleWriteAccess {
         return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot).thenReturn(snapshot));
     }
 
+    Mono<Boolean> recipientMayRead(Principal principal, Target target) {
+        return workspaces.displaySnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot).thenReturn(true))
+                .onErrorReturn(PlatformException.class, false).defaultIfEmpty(false);
+    }
+
     Mono<Set<Action>> readableActions(Principal principal, Target target, List<Action> actions) {
         var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> head(target, ref)

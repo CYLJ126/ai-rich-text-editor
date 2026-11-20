@@ -501,12 +501,15 @@ public final class ArticleGovernanceService {
         if (replyTo != null && !replyTo.equals(subject(actor))) {
             notice(replyTo, target, NoticeKind.COMMENT_REPLY, threadId, operation);
         }
-        List<String> mentions = MENTION.matcher(body).results().map(match -> match.group(1)).distinct().limit(10).toList();
-        for (String mention : mentions) {
+        for (String mention : mentions(body)) {
             if (!mention.equals(subject(actor))) {
                 notice(mention, target, NoticeKind.MENTION, threadId, operation);
             }
         }
+    }
+
+    public static List<String> mentions(String body) {
+        return MENTION.matcher(body).results().map(match -> match.group(1)).distinct().limit(10).toList();
     }
 
     private void notice(String recipient, Target target, NoticeKind kind, String reference, String fact) {

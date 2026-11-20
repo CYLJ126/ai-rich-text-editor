@@ -814,6 +814,106 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void articleDiscussionCommitsThreadReplyAndAuthorizedNoticesTogether() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, true, false, false, false, true,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var otherAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String other = transactions.required(() -> identities.requireCurrentActor(otherAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-discussion-tenant", RUN + "-discussion-workspace");
+        var anchor = new com.arte.article.contract.ArticleCollaboration.Anchor(1, "p1", 1, 3, ContentDigests.sha256("🌱"));
+        var create = new CommandMeta(RUN + "-discussion-create", RUN);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                            VALUES (:id, :tenant, :subject, 2, 0, 0, 0)
+                            """).bind("id", RUN + "-discussion-tm").bind("tenant", scope.tenantId()).bind("subject", other).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                                workspace_created_at, role, state, generation, version)
+                            VALUES (:id, :tenant, :workspace, :subject, :digest, '2025-01-01', 2, 0, 0, 0)
+                            """).bind("id", RUN + "-discussion-wm").bind("subject", other).bind("digest", ContentDigests.sha256(other)).then())
+                    .block(FIXTURE_DEADLINE);
+            String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-discussion-article", RUN), scope, null,
+                    "批注", ResourceAclIntegrationTest.articleDocument("甲🌱乙"))).block(DEADLINE).value().articleId();
+            var target = new ArticleWriting.Target(scope, article);
+            var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article);
+            var grantTarget = new GrantTarget.Subject(other, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
+            String key = PlatformJson.resourceKey(ref);
+            Flux.just(PlatformActions.ARTICLE_READ, PlatformActions.ARTICLE_COMMENT).concatMap(action -> {
+                var grant = new ResourceGrant(UUID.randomUUID().toString(), ref, grantTarget, action, GrantStateEnum.ACTIVE, null,
+                        GrantSourceEnum.MANAGEMENT, RUN, subject, clock.instant(), 0);
+                return db.sql("INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version) VALUES (:id, :key, :source, :payload, 0)")
+                        .bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                        .bind("payload", json.write(grant)).then();
+            }).then().block(DEADLINE);
+            String mention = "@{" + other + "} @{" + other + "} @{" + subject + "} @{unknown-subject}";
+            assertEquals("discussion rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createThread(auth, create, target, anchor, mention)
+                            .then(Mono.error(new IllegalStateException("discussion rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_comment_thread", "article_id", article));
+            assertEquals(0L, countOrganizationRows("arte_article_comment", "article_id", article));
+            assertEquals(0L, countOrganizationRows("arte_article_inbox", "article_id", article));
+            var created = Mono.zip(service.createThread(auth, create, target, anchor, mention),
+                    service.createThread(auth, create, target, anchor, mention)).block(DEADLINE);
+            assertEquals(created.getT1().operationId(), created.getT2().operationId());
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(created.getT1().delivery(), created.getT2().delivery()));
+            String thread = created.getT1().value().id();
+            assertEquals(1L, countOrganizationRows("arte_article_comment", "article_id", article));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'MENTION'
+                    """).bind("article", article).bind("recipient", other).mapValue(Long.class).one().block(DEADLINE));
+
+            var reply = new CommandMeta(RUN + "-discussion-reply", RUN);
+            var posted = service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE);
+            assertEquals(0L, posted.resultVersion());
+            assertEquals(1L, queries.threads(auth, target, new PageQuery(1, 10), thread).block(DEADLINE).getFirst().thread().version());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE).delivery());
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'COMMENT_REPLY'
+                    """).bind("article", article).bind("recipient", subject).mapValue(Long.class).one().block(DEADLINE));
+
+            var muted = new com.arte.article.contract.ArticleGovernance.Profile(false, "", "", "", "", "", true);
+            scopeSql(scope, """
+                    INSERT INTO arte_article_writing_profile (id, tenant_id, workspace_id, version, profile_json)
+                    VALUES (:id, :tenant, :workspace, 1, :profile)
+                    """).bind("id", com.arte.article.infrastructure.ArticleGovernanceStore.profileId(scope, other))
+                    .bind("profile", json.write(muted)).then().block(DEADLINE);
+            service.replyToThread(auth, new CommandMeta(RUN + "-discussion-muted", RUN), target, thread, 1, mention).block(DEADLINE);
+            assertEquals(2L, countOrganizationRows("arte_article_inbox", "article_id", article));
+
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET state = 1
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
+                    """).bind("subject", other).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE)).getCode());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                        (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
+                            "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work",
+                            "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleCreationCommitsInitialAclFolderRulesAndRevisionTogether() {
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
@@ -821,7 +921,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
-                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false,
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -1157,7 +1257,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json,
                 () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()),
-                Clock.systemUTC(), true, false, false, false, false, false,
+                Clock.systemUTC(), true, false, false, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, revisions, json, false);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -1841,7 +1941,7 @@ class R2dbcMySqlIT {
         var objectBeans = new StaticListableBeanFactory(Map.of("objects", objects));
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts,
-                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true,
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true, false,
                 objectBeans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, revisions, json, true);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -5612,7 +5712,7 @@ class R2dbcMySqlIT {
         var bindings = new com.arte.app.platform.article.R2dbcArticleTagBindings(db, transactions, tags, receipts, json, ids,
                 outbox, Clock.systemUTC(), environment);
         var articleWrites = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, ids, outbox,
-                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, false, false,
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();

@@ -76,6 +76,11 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<Personal>> updatePersonal(Authentication authentication, CommandMeta meta, Target target, Boolean favorite);
 
+    Mono<CommandReceipt<ThreadView>> createThread(Authentication authentication, CommandMeta meta, Target target, Anchor anchor, String body);
+
+    Mono<CommandReceipt<Comment>> replyToThread(Authentication authentication, CommandMeta meta, Target target, String threadId,
+                                                long expected, String body);
+
     Mono<CommandReceipt<Comment>> editComment(Authentication authentication, CommandMeta meta, Target target, String threadId,
                                               String commentId, long expected, String body, boolean delete);
 

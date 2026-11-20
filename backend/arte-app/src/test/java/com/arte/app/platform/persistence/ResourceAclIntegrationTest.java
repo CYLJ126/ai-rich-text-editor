@@ -991,9 +991,14 @@ class ResourceAclIntegrationTest {
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class))
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
-            mvc.perform(post("/arte/article/comments/createThread").contextPath("/arte")
-                            .header("Idempotency-Key", "http-comment-create").contentType(MediaType.APPLICATION_JSON).content(json))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.anchor.nodeId").value(node));
+            var revisions = context.getBean(ArticleRevisionCommands.class);
+            org.mockito.Mockito.when(revisions.createThread(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> tx.required(() ->
+                            fixture.collaboration().create(alice, call.getArgument(2), call.getArgument(1), call.getArgument(3), call.getArgument(4)))));
+            var request = mvc.perform(post("/arte/article/comments/createThread").contextPath("/arte")
+                            .header("Idempotency-Key", "http-comment-create").contentType(MediaType.APPLICATION_JSON).content(json)).andReturn();
+            mvc.perform(asyncDispatch(request)).andExpect(status().isOk()).andExpect(jsonPath("$.data.value.anchor.nodeId").value(node));
         }
         assertEquals("选区批注", fixture.collaboration().threads(alice, target, new PageQuery(1, 20))
                 .getFirst().comments().getFirst().body());
