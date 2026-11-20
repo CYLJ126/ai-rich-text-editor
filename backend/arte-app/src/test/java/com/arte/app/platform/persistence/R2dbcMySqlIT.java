@@ -4634,6 +4634,7 @@ class R2dbcMySqlIT {
             assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     operations.link(actor, target, missing).then(Mono.error(rollback))).block(DEADLINE)));
             assertNull(operations.linkedArticle(actor, scope, missing).block(DEADLINE));
+            verifyLinkedArticleConversation(actor, target, operations, now);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
@@ -4643,6 +4644,48 @@ class R2dbcMySqlIT {
                             "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private void verifyLinkedArticleConversation(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, Instant now) {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
+        var owner = new ExecutionOwner(target.scope().tenantId(), target.scope().workspaceId(), actor.principal().subjectId());
+        var conversation = new Conversation(RUN + "-public-article-chat", owner, "文章公共会话", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var settings = new ChatCommands.Settings(null, List.of());
+        String key = RUN + "-public-article-chat-key";
+        String digest = CanonicalJson.sha256("public article chat");
+        String id = CanonicalJson.key(conversation.conversationId());
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String lock = CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(key));
+        java.util.function.Function<Conversation, Mono<Void>> initialize = created -> states.initialize(created, settings)
+                .then(operations.link(actor, target, created.conversationId()));
+        var rollback = new IllegalStateException("linked article conversation rollback");
+        try {
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> states.createLinkedConversation(conversation, key, digest,
+                    transactions::requireWritable, created -> initialize.apply(created).then(Mono.error(rollback))).block(DEADLINE)));
+            assertNull(states.linkedCreation(owner, key, digest).block(DEADLINE));
+            assertNull(operations.linkedArticle(actor, target.scope(), conversation.conversationId()).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_ai_chat_defaults", "conversation_key", id));
+
+            var created = states.createLinkedConversation(conversation, key, digest, transactions::requireWritable, initialize).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, created.code());
+            assertEquals(conversation, created.value());
+            assertEquals(target.articleId(), operations.linkedArticle(actor, target.scope(), conversation.conversationId()).block(DEADLINE));
+            var defaults = db.sql("SELECT payload FROM arte_ai_chat_defaults WHERE conversation_key = :id").bind("id", id)
+                    .mapValue(String.class).one().map(body -> codec.decode(body, ChatCommands.Defaults.class)).block(DEADLINE);
+            assertEquals(new ChatCommands.Defaults(1, settings), defaults);
+            assertEquals(StoreOutcome.Code.REPLAYED, states.createLinkedConversation(conversation, key, digest,
+                    () -> Mono.error(new AssertionError("Replayed conversation rechecked creation authority")),
+                    ignored -> Mono.error(new AssertionError("Replayed conversation initialized again"))).block(DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_chat_defaults WHERE conversation_key = :id").bind("id", id).then()
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
         }
     }
 

@@ -510,6 +510,13 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     @Override
+    public Mono<Void> requireInReactiveTransaction(ExecutionContext context) {
+        var reactive = reactiveControl == null ? null : reactiveControl.getIfAvailable();
+        return reactive == null ? ExecutionReadAuthorizationResolver.super.requireInReactiveTransaction(context)
+                : reactive.requireCurrentAuthorization(context);
+    }
+
+    @Override
     public ControlConfiguration configurationInCurrentTransaction(ExecutionContext context) {
         tx.requireActive();
         if (tx.isReadOnly()) {

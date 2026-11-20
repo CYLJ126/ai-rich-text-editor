@@ -104,6 +104,16 @@ public final class R2dbcModelDispatchControl {
                         ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
+    Mono<Void> requireCurrentAuthorization(ExecutionContext context) {
+        var authorization = context.authorization();
+        var expected = authorization.principal();
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            if (expected.kind() != ExecutionPrincipal.Kind.USER) return Mono.error(denied());
+            return resolveAuthorization(expected.subjectName(), new Scope(authorization.tenantId(), authorization.workspaceId()), authorization.scopes())
+                    .filter(current -> expected.equals(current.principal())).switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied)).then();
+        }));
+    }
+
     static boolean validAdmissionScopes(Set<String> actions) {
         return ADMISSION_SCOPES.containsAll(actions)
                 && !(actions.contains(RECONCILIATION) && (actions.contains(INVOKE) || actions.contains(CONVERSATION)));

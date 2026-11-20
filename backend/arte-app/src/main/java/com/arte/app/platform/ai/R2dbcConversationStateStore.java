@@ -1,5 +1,8 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.application.entry.ChatCommandService.ReactiveLinkedDefaults;
+import com.arte.ainew.pojo.entry.ChatCommands.Defaults;
+import com.arte.ainew.pojo.entry.ChatCommands.Settings;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
@@ -21,6 +24,8 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
@@ -38,7 +43,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcConversationStateStore implements ConversationStateStore {
+public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveLinkedDefaults {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -56,6 +61,15 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotency, String digest) {
+        return createLinkedConversation(conversation, idempotency, digest, Mono::empty, ignored -> Mono.empty());
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> createLinkedConversation(Conversation conversation, String idempotency, String digest,
+                                                                     Supplier<Mono<Void>> requireCurrent,
+                                                                     Function<Conversation, Mono<Void>> initialize) {
+        Objects.requireNonNull(requireCurrent);
+        Objects.requireNonNull(initialize);
         ContractChecks.id(idempotency, "idempotencyKey");
         ContractChecks.digest(digest, "requestDigest");
         ContractChecks.require(conversation.state() == Conversation.State.ACTIVE && conversation.version() == 0, "Conversation must be pristine");
@@ -65,9 +79,17 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         String id = key(conversation.conversationId());
         return transactions.required(() -> locks.lockKey(key("conversation-creation", ownerKey, command))
                         .then(created(owner, command, digest, true))
-                        .switchIfEmpty(Mono.defer(() -> insertConversation(conversation, id, ownerKey, command, digest)
+                        .switchIfEmpty(Mono.defer(() -> requireCurrent.get().then(insertConversation(conversation, id, ownerKey, command, digest))
+                                .then(Mono.defer(() -> initialize.apply(conversation)))
                                 .thenReturn(StoreOutcome.applied(conversation)))))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    @Override
+    public Mono<Void> initialize(Conversation conversation, Settings settings) {
+        return transactions.requireWritable().then(Mono.defer(() -> writeOne(database.sql("""
+                INSERT INTO arte_ai_chat_defaults (conversation_key, payload) VALUES (:conversation, :payload)
+                """).bind("conversation", key(conversation.conversationId())).bind("payload", codec.encode(new Defaults(1, settings))))));
     }
 
     private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {

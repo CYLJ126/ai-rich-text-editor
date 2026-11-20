@@ -275,6 +275,14 @@ public final class AdmissionAuthorization {
         resolver.requireInCurrentTransaction(context);
     }
 
+    public Mono<Void> requireInReactiveTransaction(ExecutionContext context, String scope) {
+        return Mono.defer(() -> {
+            if (!context.authorization().scopes().contains(scope)) return Mono.error(new AccessDeniedException("Execution scope denied"));
+            if (!clock.instant().isBefore(context.deadline())) return Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
+            return resolver.requireInReactiveTransaction(context);
+        });
+    }
+
     /**
      * 使用当前授权和本次订阅内的控制配置执行操作。
      * <p>

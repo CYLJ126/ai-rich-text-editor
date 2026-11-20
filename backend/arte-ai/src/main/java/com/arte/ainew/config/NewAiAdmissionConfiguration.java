@@ -461,13 +461,15 @@ public class NewAiAdmissionConfiguration {
                                           AdmissionAuthorization authorization, AiAdmissionAuthorizationGuard guard,
                                           AiResourceEntitlementService entitlements, PublishedAiCatalog catalog, AiExecutionPolicyProvider policies,
                                           ObjectProvider<ModelGateway> gateways, MybatisExecutionPersistence budgets,
+                                          ObjectProvider<ChatCommandService.ReactiveLinkedDefaults> reactiveLinkedDefaults,
                                           @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                           @Qualifier("newAiClock") Clock clock, NewAiProperties properties,
                                           @org.springframework.beans.factory.annotation.Value("${arte.ai-new-chat-command.send-enabled:false}") boolean enabled,
                                           NewAiExecutionProperties execution) {
         return new ChatCommandService(commands, conversations, chat, coordinator, tools, toolSets, assistants,
-                authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(), scheduler, budgets, clock, properties.limits(), enabled && execution.enabled());
+                authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(), scheduler, budgets, clock, properties.limits(), enabled && execution.enabled())
+                .reactiveLinkedDefaults(reactiveLinkedDefaults.getIfAvailable());
     }
 
     @Bean

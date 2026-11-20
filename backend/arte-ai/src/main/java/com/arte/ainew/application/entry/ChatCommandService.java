@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.Function;
 
 import static com.arte.core.enums.ResultCodeEnum.*;
 
@@ -88,6 +89,27 @@ public final class ChatCommandService {
     private final Clock clock;
     private final NewAiProperties.Limits limits;
     private final boolean newSends;
+    private ReactiveLinkedDefaults reactiveLinkedDefaults;
+
+    /**
+     * 使用会话创建的 R2DBC 事务保存初始聊天设置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 04:16 ✾
+     */
+    @FunctionalInterface
+    public interface ReactiveLinkedDefaults {
+        Mono<Void> initialize(Conversation conversation, Settings settings);
+    }
+
+    public ChatCommandService reactiveLinkedDefaults(ReactiveLinkedDefaults initializer) {
+        this.reactiveLinkedDefaults = initializer;
+        return this;
+    }
+
+    public boolean supportsReactiveLinkedCreation() {
+        return reactiveLinkedDefaults != null;
+    }
 
     public ChatCommandService(JdbcChatCommandStore store, ConversationService conversations, DefaultChatService chat,
                               InvocationCoordinator coordinator, ObjectProvider<ToolChatService> tools,
@@ -141,13 +163,27 @@ public final class ChatCommandService {
     public Mono<Conversation> createLinked(String title, String requestDigest, Settings settings,
                                            ToolManagementAccess.Session session, ExecutionContext context,
                                            java.util.function.Consumer<Conversation> associate) {
+        return createLinked(requestDigest, settings, session, context, () ->
+                conversations.createLinked(title, requestDigest, context, conversation -> {
+                    store.initializeDefaults(conversation, settings);
+                    associate.accept(conversation);
+                }));
+    }
+
+    public Mono<Conversation> createLinkedReactive(String title, String requestDigest, Settings settings,
+                                                   ToolManagementAccess.Session session, ExecutionContext context,
+                                                   Function<Conversation, Mono<Void>> associate) {
+        if (reactiveLinkedDefaults == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+        return createLinked(requestDigest, settings, session, context, () ->
+                conversations.createLinkedReactive(title, requestDigest, context, conversation ->
+                        reactiveLinkedDefaults.initialize(conversation, settings).then(Mono.defer(() -> associate.apply(conversation)))));
+    }
+
+    private Mono<Conversation> createLinked(String requestDigest, Settings settings, ToolManagementAccess.Session session,
+                                            ExecutionContext context, Supplier<Mono<Conversation>> create) {
         return conversations.linkedCreation(requestDigest, context).switchIfEmpty(Mono.defer(() -> {
             require(newSends, AI_DISPATCH_NOT_ENABLED);
-            return validateSettings(settings, session, context).then(Mono.defer(() ->
-                    conversations.createLinked(title, requestDigest, context, conversation -> {
-                        store.initializeDefaults(conversation, settings);
-                        associate.accept(conversation);
-                    })));
+            return validateSettings(settings, session, context).then(Mono.defer(create));
         }));
     }
 

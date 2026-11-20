@@ -8,6 +8,9 @@ import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
+import java.util.function.Function;
+import java.util.function.Supplier;
+
 /**
  * 会话受理和恢复所需的创建回执、会话状态及轮次查询。
  *
@@ -26,6 +29,12 @@ public interface ConversationStateStore {
      * 原会话不存在或归属不匹配返回 NOT_FOUND
      */
     Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotencyKey, String requestDigest);
+
+    default Mono<StoreOutcome<Conversation>> createLinkedConversation(Conversation conversation, String idempotencyKey, String requestDigest,
+                                                                      Supplier<Mono<Void>> requireCurrent,
+                                                                      Function<Conversation, Mono<Void>> initialize) {
+        return Mono.error(new UnsupportedOperationException("Reactive transactional conversation initialization is required"));
+    }
 
     default Mono<StoreOutcome<Conversation>> linkedCreation(ExecutionOwner owner, String idempotencyKey, String digest) {
         return Mono.error(new UnsupportedOperationException("Conversation creation receipts are required"));

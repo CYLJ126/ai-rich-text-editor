@@ -80,13 +80,19 @@ public final class DefaultConversationService implements ConversationService {
     }
 
     private Mono<Conversation> create(String title, DefinitionRef profile, List<ResourceVersionRef> resources, ExecutionContext context, String digest) {
-        return create(title, profile, resources, context, digest, null);
+        return create(title, profile, resources, context, digest, null, null);
     }
 
     @Override
     public Mono<Conversation> createLinked(String title, String digest, ExecutionContext context,
                                            java.util.function.Consumer<Conversation> initialize) {
-        return create(title, null, List.of(), context, digest, java.util.Objects.requireNonNull(initialize));
+        return create(title, null, List.of(), context, digest, java.util.Objects.requireNonNull(initialize), null);
+    }
+
+    @Override
+    public Mono<Conversation> createLinkedReactive(String title, String digest, ExecutionContext context,
+                                                   java.util.function.Function<Conversation, Mono<Void>> initialize) {
+        return create(title, null, List.of(), context, digest, null, java.util.Objects.requireNonNull(initialize));
     }
 
     @Override
@@ -100,7 +106,8 @@ public final class DefaultConversationService implements ConversationService {
     }
 
     private Mono<Conversation> create(String title, DefinitionRef profile, List<ResourceVersionRef> resources,
-                                      ExecutionContext context, String digest, java.util.function.Consumer<Conversation> initialize) {
+                                      ExecutionContext context, String digest, java.util.function.Consumer<Conversation> initialize,
+                                      java.util.function.Function<Conversation, Mono<Void>> initializeReactive) {
         return authorization.requireWrite(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             ContractChecks.text(title, "title", 256);
             List<ResourceVersionRef> selections = ContractChecks.list(resources, "resources", 0, ContractChecks.MAX_ITEMS);
@@ -111,7 +118,10 @@ public final class DefaultConversationService implements ConversationService {
             Instant now = clock.instant();
             Conversation conversation = new Conversation(UUID.randomUUID().toString(), ExecutionOwners.from(current), title, 0, profile,
                     selections, Conversation.State.ACTIVE, now, now);
-            Mono<StoreOutcome<Conversation>> creation = initialize != null
+            Mono<StoreOutcome<Conversation>> creation = initializeReactive != null
+                    ? states.createLinkedConversation(conversation, current.idempotencyKey(), digest, () ->
+                    authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION), initializeReactive)
+                    : initialize != null
                     ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () ->
                     authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION), initialize)
                     : profile == null && selections.isEmpty()

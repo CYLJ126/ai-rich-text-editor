@@ -9,6 +9,7 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 会话服务
@@ -43,6 +44,11 @@ public interface ConversationService {
     default Mono<Conversation> createLinked(String title, String requestDigest, ExecutionContext context,
                                             java.util.function.Consumer<Conversation> initialize) {
         return Mono.error(new UnsupportedOperationException("Transactional conversation initialization is required"));
+    }
+
+    default Mono<Conversation> createLinkedReactive(String title, String requestDigest, ExecutionContext context,
+                                                     Function<Conversation, Mono<Void>> initialize) {
+        return Mono.error(new UnsupportedOperationException("Reactive transactional conversation initialization is required"));
     }
 
     default Mono<Conversation> linkedCreation(String digest, ExecutionContext context) {

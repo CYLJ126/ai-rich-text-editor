@@ -395,7 +395,13 @@ public final class ArticleAiService {
         return requireReadable(actor, target).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current -> {
                     sameActor(actor, current);
-                    return commands.createLinked(request.title(), CanonicalJson.digest(request), request.settings(), session, current,
+                    String digest = CanonicalJson.digest(request);
+                    if (reactiveOperations != null && commands.supportsReactiveLinkedCreation()) {
+                        return commands.createLinkedReactive(request.title(), digest, request.settings(), session, current,
+                                        conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
+                                .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
+                    }
+                    return commands.createLinked(request.title(), digest, request.settings(), session, current,
                             conversation -> {
                                 operations.requireConversationTransaction();
                                 guard.inCurrentTransaction(actor, List.of(read(target)), () -> {

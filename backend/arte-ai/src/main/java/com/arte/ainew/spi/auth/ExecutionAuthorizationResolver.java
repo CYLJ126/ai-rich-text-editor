@@ -27,4 +27,8 @@ public interface ExecutionAuthorizationResolver {
     default void requireInCurrentTransaction(com.arte.ainew.common.execution.ExecutionContext context) {
         throw new UnsupportedOperationException("Transactional identity authorization is required");
     }
+
+    default Mono<Void> requireInReactiveTransaction(com.arte.ainew.common.execution.ExecutionContext context) {
+        return Mono.error(new UnsupportedOperationException("Reactive transactional identity authorization is required"));
+    }
 }
