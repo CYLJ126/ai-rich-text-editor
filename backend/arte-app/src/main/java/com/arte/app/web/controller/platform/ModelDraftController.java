@@ -5,6 +5,7 @@ import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.pojo.model.ModelListFilter;
 import com.arte.ainew.spi.model.ModelConnectionValidator;
+import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelDraftPayload.*;
@@ -54,21 +55,29 @@ public class ModelDraftController {
     private final ModelResourceService models;
     private final ModelConnectionValidator validator;
     private final R2dbcModelAclOperations reactiveModels;
+    private final ModelCredentialCipher cursorCipher;
     private final boolean publicationEnabled;
 
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator, ModelResourceService models) {
-        this(executor, service, validator, models, null, false);
+        this(executor, service, validator, models, null, null, false);
     }
 
     @Autowired
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
-                                ModelResourceService models, R2dbcModelAclOperations reactiveModels,
+                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher,
                                 @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
+        this(executor, service, validator, null, reactiveModels, cursorCipher, publicationEnabled);
+    }
+
+    private ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
+                                 ModelResourceService models, R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher,
+                                 boolean publicationEnabled) {
         this.executor = executor;
         this.service = service;
         this.models = models;
         this.validator = validator;
         this.reactiveModels = reactiveModels;
+        this.cursorCipher = cursorCipher;
         this.publicationEnabled = publicationEnabled;
     }
 
@@ -77,9 +86,15 @@ public class ModelDraftController {
      */
     @PostMapping("/listModelResources")
     public Mono<ResultContext<ModelListView>> list(Authentication auth, @Valid @RequestBody ListRequest request, Locale locale) {
+        var filter = new ModelListFilter(request.search(), request.modelKind(), request.state());
+        if (reactiveModels != null) {
+            return reactiveModels.managedModels(auth, request.scope(), request.cursor(), request.size(), filter, cursorCipher)
+                    .map(page -> new ModelListView(page.records().stream().map(model -> ModelResourcePayload.Resource.from(model.resource())
+                            .withActions(model.actions())).toList(), page.nextCursor()))
+                    .map(value -> ok(value, locale));
+        }
         return executor.call(auth, actor -> {
-            ModelList page = service.list(actor, request.scope(), request.cursor(), request.size(),
-                    new ModelListFilter(request.search(), request.modelKind(), request.state()));
+            ModelList page = service.list(actor, request.scope(), request.cursor(), request.size(), filter);
             return new ModelListView(page.records().stream().map(model -> ModelResourcePayload.Resource.from(model)
                     .withActions(models.actions(actor, request.scope(), model.resource()))).toList(), page.nextCursor());
         }).map(value -> ok(value, locale));

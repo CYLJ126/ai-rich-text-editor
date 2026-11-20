@@ -134,11 +134,9 @@ public final class DefaultModelDraftService implements ModelDraftService {
         }
         return read(actor, scope, () -> {
             workspace(actor, scope);
-            // Keep issued, unfiltered cursors valid. Filtered cursors bind the complete query.
-            String namespace = filter.unfiltered() ? "model-list" : DefaultCommandExecutor.digest(List.of(
-                    "model-list-filter-v1", filter.search(), Objects.toString(filter.modelKind(), ""),
-                    Objects.toString(filter.state(), ""), Integer.toString(size)));
-            String after = cursorKey(actor, scope, cursor, namespace);
+            String namespace = listCursorNamespace(filter, size);
+            String subject = actor.principal().subjectId();
+            String after = cursorKey(cipher, subject, scope, cursor, namespace);
             List<ModelResource> candidates = models.candidates(scope, after, 100);
             List<ModelResource> result = new ArrayList<>();
             String last = after;
@@ -160,21 +158,29 @@ public final class DefaultModelDraftService implements ModelDraftService {
                     break;
                 }
             }
-            String next = scanned < candidates.size() || candidates.size() == 100 ? cursor(actor, scope, last, namespace) : null;
+            String next = scanned < candidates.size() || candidates.size() == 100 ? signedCursor(cipher, subject, scope, last, namespace) : null;
             return new ModelList(result, next);
         });
     }
 
-    private String cursor(TrustedActor actor, Scope scope, String key, String namespace) {
-        return key + "." + cipher.fingerprint(DefaultCommandExecutor.digest(List.of(namespace, actor.principal().subjectId(), scope.tenantId(), scope.workspaceId(), key)));
+    public static String listCursorNamespace(ModelListFilter filter, int size) {
+        // Keep issued, unfiltered cursors valid. Filtered cursors bind the complete query.
+        return filter.unfiltered() ? "model-list" : DefaultCommandExecutor.digest(List.of(
+                "model-list-filter-v1", filter.search(), Objects.toString(filter.modelKind(), ""),
+                Objects.toString(filter.state(), ""), Integer.toString(size)));
     }
 
-    private String cursorKey(TrustedActor actor, Scope scope, String value, String namespace) {
+    public static String signedCursor(ModelCredentialCipher cipher, String subject, Scope scope, String key, String namespace) {
+        return key + "." + cipher.fingerprint(DefaultCommandExecutor.digest(List.of(namespace, subject, scope.tenantId(), scope.workspaceId(), key)));
+    }
+
+    public static String cursorKey(ModelCredentialCipher cipher, String subject, Scope scope, String value, String namespace) {
         if (value == null) {
             return "";
         }
         if (!value.matches("[a-f0-9]{64}\\.[a-f0-9]{64}") || !java.security.MessageDigest.isEqual(
-                cursor(actor, scope, value.substring(0, 64), namespace).getBytes(java.nio.charset.StandardCharsets.UTF_8), value.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                signedCursor(cipher, subject, scope, value.substring(0, 64), namespace).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                value.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
         }
         return value.substring(0, 64);
@@ -274,7 +280,8 @@ public final class DefaultModelDraftService implements ModelDraftService {
             require(actor, scope, resource, MODEL_EDIT);
             ReviewedModelPlanSource.Snapshot snapshot = plans.read();
             String namespace = "reviewed-plans:" + resource.resourceId() + ":" + snapshot.catalogRevision();
-            String after = cursorKey(actor, scope, cursor, namespace);
+            String subject = actor.principal().subjectId();
+            String after = cursorKey(cipher, subject, scope, cursor, namespace);
             List<ReviewedModelPlan> candidates = snapshot.plans().stream()
                     .sorted(Comparator.comparing(this::planKey)).filter(plan -> planKey(plan).compareTo(after) > 0).toList();
             List<ReviewedModelPlan> result = new ArrayList<>();
@@ -296,7 +303,8 @@ public final class DefaultModelDraftService implements ModelDraftService {
                     break;
                 }
             }
-            return new ReviewedPlanList(result, snapshot.catalogRevision(), scanned < candidates.size() ? cursor(actor, scope, last, namespace) : null);
+            String next = scanned < candidates.size() ? signedCursor(cipher, subject, scope, last, namespace) : null;
+            return new ReviewedPlanList(result, snapshot.catalogRevision(), next);
         });
     }
 

@@ -365,6 +365,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Currency;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -5550,6 +5551,73 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelManagementListKeepsSignedCursorAndFiltersUnauthorizedCandidates() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var service = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
+        org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString())).thenAnswer(call ->
+                ContentDigests.sha256("list-cursor-fixture-" + call.<String>getArgument(0)));
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, cipher, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-list-model-tenant", RUN + "-list-model-workspace");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var refs = IntStream.range(0, 3).mapToObj(index -> new ResourceRef(scope.tenantId(),
+                com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-list-model-" + index))
+                .sorted(Comparator.comparing(PlatformJson::resourceKey)).toList();
+        var locale = java.util.Locale.CHINA;
+        var first = new com.arte.app.web.platform.ModelDraftPayload.ListRequest(scope, null, 1, "模型", null, ModelResource.State.DRAFT);
+        try {
+            seedRenameWorkspace(scope, subject, json).thenMany(Flux.range(0, refs.size()).concatMap(index -> {
+                var ref = refs.get(index);
+                String key = PlatformJson.resourceKey(ref);
+                var model = new ModelResource(ref, ownership, "模型 " + index, subject, ModelResource.State.DRAFT, null, 0, at);
+                var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+                var grant = new ResourceGrant(RUN + "-list-model-read-" + index, ref,
+                        new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
+                        PlatformActions.MODEL_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+                var allowed = index == 0 ? Mono.<Void>empty() : db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                        .bind("payload", json.write(grant)).then();
+                return scopeSql(scope, """
+                                INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                                VALUES (:key, :tenant, :id, :workspace, :payload, 0)
+                                """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(model)).then()
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                                """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(root)).then())
+                        .then(allowed);
+            }, 1)).then().block(FIXTURE_DEADLINE);
+
+            var page = http.list(auth, first, locale).block(DEADLINE).getData();
+            assertEquals(List.of(refs.get(1).resourceId()), page.records().stream().map(com.arte.app.web.platform.ModelResourcePayload.Resource::resourceId).toList());
+            assertEquals(List.of("model:read"), page.records().getFirst().allowedActions());
+            assertTrue(page.nextCursor().startsWith(PlatformJson.resourceKey(refs.get(1)) + "."));
+            var second = new com.arte.app.web.platform.ModelDraftPayload.ListRequest(scope, page.nextCursor(), 1, "模型", null, ModelResource.State.DRAFT);
+            var last = http.list(auth, second, locale).block(DEADLINE).getData();
+            assertEquals(refs.get(2).resourceId(), last.records().getFirst().resourceId());
+            assertNull(last.nextCursor());
+            var changed = new com.arte.app.web.platform.ModelDraftPayload.ListRequest(scope, page.nextCursor(), 1, "different", null, ModelResource.State.DRAFT);
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    http.list(auth, changed, locale).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelDraftReadUsesCurrentPermissionAndMaskedCredentialAndReleaseVersions() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
@@ -5557,7 +5625,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
-        var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, null, queries, true);
+        var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, queries, null, true);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-draft-tenant", RUN + "-draft-workspace");

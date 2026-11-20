@@ -1,8 +1,10 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.application.model.DefaultModelDraftService;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelDrafts;
+import com.arte.ainew.pojo.model.ModelListFilter;
 import com.arte.ainew.pojo.model.ModelPublications;
 import com.arte.ainew.pojo.model.ModelResource;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Associate;
@@ -11,6 +13,7 @@ import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -74,6 +77,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuples;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -165,6 +169,53 @@ public final class R2dbcModelAclOperations {
 
     public Mono<ManagedModel> managedModel(Authentication authentication, Scope scope, ResourceRef ref) {
         return transactions.required(() -> readManagementModel(authentication, scope, ref, true));
+    }
+
+    public Mono<ManagedModelList> managedModels(Authentication authentication, Scope scope, String cursor, int size,
+                                                ModelListFilter filter, ModelCredentialCipher cipher) {
+        if (size < 1 || size > 100) {
+            return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        }
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
+                String namespace = DefaultModelDraftService.listCursorNamespace(filter, size);
+                String after = DefaultModelDraftService.cursorKey(cipher, principal.subjectId(), scope, cursor, namespace);
+                return candidateModels(scope, after).collectList().flatMap(candidates ->
+                        Flux.fromIterable(candidates).index().concatMap(indexed -> {
+                            var candidate = indexed.getT2();
+                            return candidateView(snapshot, scope, candidate, filter).map(view -> Tuples.of(indexed.getT1(), view));
+                        }, 1).take(size).collectList().map(matched -> {
+                            int scanned = matched.size() < size ? candidates.size() : Math.toIntExact(matched.getLast().getT1() + 1);
+                            String next = scanned < candidates.size() || candidates.size() == 100
+                                    ? DefaultModelDraftService.signedCursor(cipher, principal.subjectId(), scope,
+                                            resourceKey(candidates.get(scanned - 1).resource()), namespace)
+                                    : null;
+                            return new ManagedModelList(matched.stream().map(view -> view.getT2()).toList(), next);
+                        }));
+            });
+        }));
+    }
+
+    private Flux<ModelResource> candidateModels(Scope scope, String after) {
+        return database.sql("""
+                        SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version FROM arte_ai_model_resource
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND resource_key > :after ORDER BY resource_key LIMIT 100
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("after", after)
+                .map((row, metadata) -> decodeModel(json, new ResourceRef(scope.tenantId(), MODEL, row.get("resource_id", String.class)), row))
+                .all();
+    }
+
+    private Mono<ManagedModel> candidateView(WorkspaceSnapshot snapshot, Scope scope, ModelResource candidate, ModelListFilter filter) {
+        return lockModel(scope, candidate.resource(), snapshot)
+                .flatMap(locked -> requireModelAction(locked, MODEL_READ).thenReturn(locked))
+                .onErrorResume(PlatformException.class, failure -> Set.of(PlatformErrorCodeEnum.ACCESS_DENIED,
+                                PlatformErrorCodeEnum.POLICY_DENIED, PlatformErrorCodeEnum.NOT_FOUND).contains(failure.getCode())
+                        ? Mono.empty() : Mono.error(failure))
+                .flatMap(locked -> {
+                    var current = filter.unfiltered() ? candidate : locked.model();
+                    return filter.matches(current) ? modelActions(locked).map(actions -> new ManagedModel(current, actions)) : Mono.empty();
+                });
     }
 
     public Mono<ModelDrafts.DraftView> managedDraft(Authentication authentication, Scope scope, ResourceRef ref, boolean publicationEnabled) {
@@ -742,6 +793,15 @@ public final class R2dbcModelAclOperations {
     }
 
     /**
+     * 模型管理列表的脱敏元数据、已核验动作和后续候选游标。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 22:45 ✾
+     */
+    public record ManagedModelList(List<ManagedModel> records, String nextCursor) {
+    }
+
+    /**
      * 租户共享策略、脱敏凭据状态和当前范围管理资格。
      *
      * @author CYLJ126 ≧◔◡◔≦
@@ -1099,20 +1159,22 @@ public final class R2dbcModelAclOperations {
     }
 
     private static Mono<ModelResource> model(DatabaseClient database, PlatformJson json, ResourceRef ref, boolean lock) {
-        String key = resourceKey(ref);
         return database.sql("""
                         SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
                         FROM arte_ai_model_resource WHERE resource_key = :key
-                        """ + (lock ? " FOR UPDATE" : "")).bind("key", key).map((row, metadata) -> {
-            var model = json.read(row.get("payload", String.class), ModelResource.class);
-            if (!ref.equals(model.resource()) || !key.equals(row.get("resource_key", String.class))
-                    || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))
-                    || !model.managementScope().workspaceId().equals(row.get("workspace_id", String.class))
-                    || model.version() != row.get("version", Long.class)) {
-                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return model;
-        }).one();
+                        """ + (lock ? " FOR UPDATE" : "")).bind("key", resourceKey(ref))
+                .map((row, metadata) -> decodeModel(json, ref, row)).one();
+    }
+
+    private static ModelResource decodeModel(PlatformJson json, ResourceRef ref, Row row) {
+        var model = json.read(row.get("payload", String.class), ModelResource.class);
+        if (!ref.equals(model.resource()) || !resourceKey(ref).equals(row.get("resource_key", String.class))
+                || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))
+                || !model.managementScope().workspaceId().equals(row.get("workspace_id", String.class))
+                || model.version() != row.get("version", Long.class)) {
+            throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        return model;
     }
 
     private static PlatformException error(PlatformErrorCodeEnum code) {
