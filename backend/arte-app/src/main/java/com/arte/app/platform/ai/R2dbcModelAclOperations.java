@@ -1267,7 +1267,7 @@ public final class R2dbcModelAclOperations {
         return scopedModel(scope, ref).flatMap(this::currentAccess);
     }
 
-    private Mono<ModelResource> scopedModel(Scope scope, ResourceRef ref) {
+    Mono<ModelResource> scopedModel(Scope scope, ResourceRef ref) {
         return currentModel(database, json, ref).filter(model -> inScope(scope, model))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
     }
@@ -1283,8 +1283,19 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelResource> requireCurrentUse(WorkspaceSnapshot snapshot, ResourceRef ref) {
-        return scopedModel(snapshot.workspace().scope(), ref).flatMap(model -> currentAccess(model).flatMap(root ->
-                acl.currentGrants(ref).flatMap(grants -> requireAction(model, root, snapshot, grants, MODEL_USE))).thenReturn(model));
+        return scopedModel(snapshot.workspace().scope(), ref).flatMap(model -> requireCurrentAction(snapshot, model, MODEL_USE).thenReturn(model));
+    }
+
+    Mono<Boolean> allowsCurrentAction(WorkspaceSnapshot snapshot, ModelResource model, Action action) {
+        return requireCurrentAction(snapshot, model, action).thenReturn(true).onErrorResume(PlatformException.class, failure -> switch (failure.getCode()) {
+            case ACCESS_DENIED, POLICY_DENIED, NOT_FOUND, SPACE_READ_ONLY, SPACE_CLOSING -> Mono.just(false);
+            default -> Mono.error(failure);
+        });
+    }
+
+    private Mono<Void> requireCurrentAction(WorkspaceSnapshot snapshot, ModelResource model, Action action) {
+        return currentAccess(model).flatMap(root -> acl.currentGrants(model.resource()).flatMap(grants ->
+                requireAction(model, root, snapshot, grants, action)));
     }
 
     private boolean allowed(ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants, Action action) {

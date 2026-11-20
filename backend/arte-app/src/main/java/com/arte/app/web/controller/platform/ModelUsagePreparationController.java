@@ -69,9 +69,10 @@ public class ModelUsagePreparationController {
 
     @PostMapping("/getModelUsageChecks")
     public Mono<ResultContext<ModelUsageChecks>> checks(Authentication auth, @Valid @RequestBody Request request, Locale locale) {
-        return executor.call(auth, actor -> preparation.checks(actor, request.scope(),
-                        ModelResourcePayload.ref(request.scope(), request.resourceId()), request.binding()))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var checks = reactive == null ? executor.call(auth, actor -> preparation.checks(actor, request.scope(), ref, request.binding()))
+                : reactive.checks(auth, request.scope(), ref, request.binding());
+        return checks.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/prepareModelUsage")

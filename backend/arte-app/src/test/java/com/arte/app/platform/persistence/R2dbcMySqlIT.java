@@ -5801,7 +5801,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiPersonalModelBudgetPreparationUsesCurrentAuthorityAndReplays() {
+    void aiPersonalModelUsageChecksRespectCurrentAuthorityAndBudgetPrivacy() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
@@ -5866,6 +5866,7 @@ class R2dbcMySqlIT {
                 usageBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelUsagePreparation.class));
         var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());
         var status = usageHttp.status(auth, usageRequest, locale).map(result -> result.getData());
+        var checks = usageHttp.checks(auth, usageRequest, locale).map(result -> result.getData());
         var prepareBudget = usageHttp.prepare(auth, usageRequest, RUN + "-ai-view-prepare-budget", servlet, locale).map(result -> result.getData());
         var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         var allowModel = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), true,
@@ -5894,6 +5895,12 @@ class R2dbcMySqlIT {
                                 VALUES (:id, :key, :source, :payload, 0)
                                 """).bind("id", read.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(read))
                                 .bind("payload", json.write(read)).then())
+                        .then(checks.doOnNext(result -> {
+                            var personal = result.personalConditions().stream().map(check -> check.status().name()).toList();
+                            assertEquals(List.of("PASS", "BLOCKED", "UNKNOWN", "UNKNOWN"), personal);
+                            assertEquals("MODEL_USE_DENIED", result.personalConditions().get(1).reason());
+                            assertFalse(result.canConfigureBudget());
+                        }))
                         .then(db.sql("""
                                 INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
                                 VALUES (:id, :key, :source, :payload, 0)
@@ -5981,6 +5988,14 @@ class R2dbcMySqlIT {
                         .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
                                 .bind("key", PlatformJson.resourceKey(BudgetAccountQueryService.accountRef(account))).mapValue(Long.class).one()
                                 .switchIfEmpty(Mono.error(new AssertionError("Missing account ACL root"))).doOnNext(value -> assertEquals(0L, value)))
+                        .then(checks.doOnNext(result -> {
+                            assertTrue(result.spaceConditions().stream().allMatch(check -> "PASS".equals(check.status().name())));
+                            assertTrue(result.personalConditions().stream().allMatch(check -> "PASS".equals(check.status().name())));
+                            assertTrue(result.canConfigureBudget());
+                            assertTrue(result.allowedActions().isEmpty());
+                            assertFalse(json.write(result).contains(budgetRef));
+                            assertFalse(json.write(result).contains(secret.id()));
+                        }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 AND action IN ('workspace:ai:prepared', 'workspace:ai:updated')
@@ -5998,6 +6013,11 @@ class R2dbcMySqlIT {
                         .then(prepareBudget.flatMap(unexpected -> Mono.error(new AssertionError("Expected revoked model use to block replay")))
                                 .onErrorResume(PlatformException.class, failure -> {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(checks.flatMap(unexpected -> Mono.error(new AssertionError("Expected fully revoked model details to be hidden")))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.NOT_FOUND, failure.getCode());
                                     return Mono.empty();
                                 }))
                         .then(Mono.error(new IllegalStateException("workspace AI configuration fixture rollback")))).block(FIXTURE_DEADLINE));
