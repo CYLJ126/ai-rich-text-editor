@@ -24,6 +24,7 @@ import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
+import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -156,6 +157,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     return articles.folderReadable(principal, new Target(target.scope(), position.folderId()), snapshot)
                             .map(readable -> readable ? position : new Position(target.articleId(), null, 0, position.version()));
                 })));
+    }
+
+    @Override
+    public Mono<Tags> tags(Authentication authentication, Target target) {
+        return inArticle(authentication, target, principal -> articles.tags(target));
     }
 
     @Override

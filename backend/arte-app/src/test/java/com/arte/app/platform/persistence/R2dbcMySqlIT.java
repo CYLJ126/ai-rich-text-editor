@@ -1053,6 +1053,21 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_command WHERE tenant_id = :tenant AND command_type = 'article:move'
                       AND operation_key IN (:keys)
                     """).bind("tenant", scope.tenantId()).bind("keys", childKeys).mapValue(Long.class).one().block(DEADLINE));
+            var tagMeta = new CommandMeta(RUN + "-legacy-tags", RUN);
+            var tags = List.of(" Beta ", "alpha", "beta");
+            var savedTags = service.setTags(auth, tagMeta, target, 4, tags).block(DEADLINE);
+            assertEquals(List.of("alpha", "Beta"), savedTags.value().names());
+            assertEquals(5L, savedTags.resultVersion());
+            assertEquals(savedTags.value(), queries.tags(auth, target).block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.setTags(auth, tagMeta, target, 4, tags).block(DEADLINE).delivery());
+            assertEquals(savedTags.value(), service.setTags(auth, new CommandMeta(RUN + "-legacy-tags-no-change", RUN), target, 5,
+                    List.of("ALPHA", "BETA")).block(DEADLINE).value());
+            assertEquals("tag rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.setTags(auth, new CommandMeta(RUN + "-legacy-tags-rollback", RUN), target, 5, List.of())
+                            .then(Mono.error(new IllegalStateException("tag rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(savedTags.value(), queries.tags(auth, target).block(DEADLINE));
+            assertEquals(5L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :id")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", folderKey).then().block(DEADLINE);
             assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 7), queries.position(auth, target).block(DEADLINE));
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
@@ -1060,6 +1075,8 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.position(auth, target).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.tags(auth, target).block(DEADLINE)).code());
             var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
             assertEquals(4L, remaining.membershipVersion());
             assertEquals(1L, remaining.members().total());
@@ -1078,7 +1095,8 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_comment", "arte_article_comment_thread",
                             "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",
-                            "arte_article_notice", "arte_article_search_work", "arte_article_folder_membership", "arte_article_location", "arte_article_revision",
+                            "arte_article_notice", "arte_article_search_work", "arte_article_document_tag", "arte_article_tag", "arte_article_folder_membership",
+                            "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);

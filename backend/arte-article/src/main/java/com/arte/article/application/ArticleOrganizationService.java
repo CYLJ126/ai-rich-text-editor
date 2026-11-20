@@ -671,7 +671,7 @@ public final class ArticleOrganizationService {
                 });
     }
 
-    private void requireLegacyTags() {
+    public void requireLegacyTags() {
         if (articles.publicTags()) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 

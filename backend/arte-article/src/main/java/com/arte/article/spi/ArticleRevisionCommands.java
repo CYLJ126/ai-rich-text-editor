@@ -10,6 +10,7 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
+import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
@@ -47,6 +48,8 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<Positions>> moveArticles(Authentication authentication, CommandMeta meta, Scope scope,
                                                 List<MoveItem> items, String folder, String confirmation);
+
+    Mono<CommandReceipt<Tags>> setTags(Authentication authentication, CommandMeta meta, Target target, long expected, List<String> names);
 
     Mono<CommandReceipt<CollectionView>> createCollection(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String description, String cover);

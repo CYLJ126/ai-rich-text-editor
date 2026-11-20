@@ -1789,14 +1789,23 @@ class ResourceAclIntegrationTest {
         String clear = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 2, "names", List.of()));
         String filter = mapper.writeValueAsString(Map.of("workspaceFilters", List.of(scope), "view", "ALL", "tag", "arte"));
         try (var context = articleContext(Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true"))) {
+            var revisions = context.getBean(ArticleRevisionCommands.class);
+            org.mockito.Mockito.when(revisions.setTags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.organization().setTags(alice,
+                            call.getArgument(2), call.getArgument(1), call.getArgument(3), call.getArgument(4))));
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.tags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.organization().tags(alice, call.getArgument(1))));
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class))
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             var tagsPath = "/arte/article/tags/set";
-            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-add")
-                            .contentType(MediaType.APPLICATION_JSON).content(first))
+            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-add")
+                            .contentType(MediaType.APPLICATION_JSON).content(first)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.articleVersion").value(2));
-            mvc.perform(post("/arte/article/tags/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(targetJson))
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/tags/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                            .content(targetJson)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.names[0]").value("ＡＲＴＥ"));
             assertEquals(List.of("ＡＲＴＥ"), fixture.organization().tags(bob, target).names());
             assertThrows(PlatformException.class, () -> fixture.organization().setTags(bob, target, meta("tag-reader-edit"), 2, List.of()));
@@ -1804,11 +1813,11 @@ class ResourceAclIntegrationTest {
             mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
                     .andExpect(jsonPath("$.data.items[0].articleId").value(id));
-            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-stale")
-                            .contentType(MediaType.APPLICATION_JSON).content(first))
+            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-stale")
+                            .contentType(MediaType.APPLICATION_JSON).content(first)).andReturn()))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
-            mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-clear")
-                            .contentType(MediaType.APPLICATION_JSON).content(clear))
+            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-clear")
+                            .contentType(MediaType.APPLICATION_JSON).content(clear)).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.names").isEmpty())
                     .andExpect(jsonPath("$.data.value.articleVersion").value(3));
             mvc.perform(post("/arte/article/articles/organized").contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(filter))

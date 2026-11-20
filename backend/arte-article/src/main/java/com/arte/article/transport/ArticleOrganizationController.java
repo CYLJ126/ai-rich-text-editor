@@ -116,14 +116,16 @@ public class ArticleOrganizationController {
 
     /** 读取文章标签。 */
     @PostMapping("/tags/get")
-    public ResultContext<?> tags(@RequestBody Target target) {
-        return ResultContext.success(organization.tags(actors.currentActor(), target));
+    public Mono<ResultContext<?>> tags(Authentication authentication, @RequestBody Target target) {
+        organization.requireLegacyTags();
+        return queries.tags(authentication, target).map(ResultContext::success);
     }
 
     /** 替换文章标签。 */
     @PostMapping("/tags/set")
-    public ResultContext<?> tags(@RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
-        return mutate(actor -> organization.setTags(actor, body.target(), meta(key), required(body.expectedVersion()), list(body.names())));
+    public Mono<ResultContext<?>> tags(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
+        organization.requireLegacyTags();
+        return revisions.setTags(authentication, meta(key), body.target(), required(body.expectedVersion()), list(body.names())).map(ResultContext::success);
     }
 
     /** 读取指定目录及其可见内容。 */
