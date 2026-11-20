@@ -55,6 +55,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     private final PlatformJson json;
     private final Scheduler scheduler;
     private final Clock clock;
+    private R2dbcToolUseAuthorization reactive;
 
     /**
      * 组合现有身份、权限、空间门控及配置读取能力；数据库检查由指定调度器执行。
@@ -71,6 +72,11 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         this.clock = clock;
     }
 
+    PlatformToolManagementAccess reactive(R2dbcToolUseAuthorization authorization) {
+        this.reactive = authorization;
+        return this;
+    }
+
     /**
      * 捕获登录身份的必要字段，返回可按目标空间和操作重新检查当前资格的会话。
      */
@@ -85,6 +91,9 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         var captured = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(copy), null, List.of());
         return (scope, operation) -> Mono.defer(() -> {
             var deadline = clock.instant().plus(Duration.ofSeconds(30));
+            if (reactive != null && (operation == Operation.LIST || operation == Operation.RECONCILE))
+                return reactive.checkReviewLogin(captured, scope, operation, deadline).map(value ->
+                        new CurrentPermit(captured, value.getKey(), scope, operation, value.getValue(), deadline));
             // 每次订阅独立授权；仅在本次事务的同步检查内复用身份事实，返回 Permit 前清空。
             return Mono.fromCallable(() -> transactions.required(() -> identities.duringAuthorization(() -> {
                 var actor = identities.actor(captured);
@@ -262,6 +271,14 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
          */
         public void requireInCurrentTransaction(Set<String> requiredScopes) {
             check(login, actor, scope, operation, Set.copyOf(requiredScopes), deadline);
+        }
+
+        @Override
+        public Mono<Void> requireInReactiveTransaction(Set<String> requiredScopes) {
+            if (reactive == null) return Permit.super.requireInReactiveTransaction(requiredScopes);
+            return reactive.requireReviewLogin(login, scope, operation, deadline).doOnNext(value -> {
+                if (!value.getKey().principal().equals(actor.principal()) || !value.getValue().containsAll(requiredScopes)) throw denied();
+            }).then();
         }
     }
 

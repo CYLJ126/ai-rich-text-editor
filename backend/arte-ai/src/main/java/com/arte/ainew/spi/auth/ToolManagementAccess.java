@@ -50,5 +50,9 @@ public interface ToolManagementAccess {
          * requiredScopes 来自服务端读取的固定工具契约，不能由请求体传入。
          */
         void requireInCurrentTransaction(Set<String> requiredScopes);
+
+        default Mono<Void> requireInReactiveTransaction(Set<String> requiredScopes) {
+            return Mono.error(new UnsupportedOperationException("Reactive tool management authorization unavailable"));
+        }
     }
 }

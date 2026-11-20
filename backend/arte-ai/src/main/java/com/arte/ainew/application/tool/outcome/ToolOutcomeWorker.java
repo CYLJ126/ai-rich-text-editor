@@ -29,10 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public final class ToolOutcomeWorker implements SmartLifecycle {
 
-    private final ToolOutcomeStore store;
     private final ToolOutcomeRecoveryStore recovery;
     private final ToolOutcomeClaimStore claims;
     private final ToolOutcomeEvidenceStore evidence;
+    private final java.util.function.Supplier<Mono<Integer>> reviewAlerts;
     private final ToolOutcomeQueryRegistry registry;
     private final NewAiToolOutcomeProperties properties;
     private final Scheduler io;
@@ -59,10 +59,16 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
     public ToolOutcomeWorker(ToolOutcomeStore store, ToolOutcomeRecoveryStore recovery, ToolOutcomeClaimStore claims,
                              ToolOutcomeEvidenceStore evidence, ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties,
                              Scheduler io, Clock clock, boolean automatic) {
-        this.store = store;
+        this(recovery, claims, evidence, store::alertReviews, registry, properties, io, clock, automatic);
+    }
+
+    public ToolOutcomeWorker(ToolOutcomeRecoveryStore recovery, ToolOutcomeClaimStore claims, ToolOutcomeEvidenceStore evidence,
+                             java.util.function.Supplier<Mono<Integer>> reviewAlerts, ToolOutcomeQueryRegistry registry,
+                             NewAiToolOutcomeProperties properties, Scheduler io, Clock clock, boolean automatic) {
         this.recovery = recovery;
         this.claims = claims;
         this.evidence = evidence;
+        this.reviewAlerts = reviewAlerts;
         this.registry = registry;
         this.properties = properties;
         this.io = io;
@@ -73,7 +79,7 @@ public final class ToolOutcomeWorker implements SmartLifecycle {
     public Mono<Integer> pollOnce() {
         return Mono.defer(() -> {
             if (!properties.enabled() || !polling.compareAndSet(false, true)) return Mono.just(0);
-            return recovery.recoverUnknownBatch().then(store.alertReviews()).then(claims.claim(workerId, properties.batchSize())).flatMapMany(Flux::fromIterable).flatMap(claim -> process(claim).onErrorResume(error -> {
+            return recovery.recoverUnknownBatch().then(Mono.defer(reviewAlerts)).then(claims.claim(workerId, properties.batchSize())).flatMapMany(Flux::fromIterable).flatMap(claim -> process(claim).onErrorResume(error -> {
                         log.warn("AI_TOOL_OUTCOME work failed invocationId={} type={}", claim.work().invocationId(), error.getClass().getSimpleName());
                         return Mono.just(0);
                     }), properties.batchSize(), 1)

@@ -150,6 +150,10 @@ import com.arte.ainew.pojo.tool.ToolApprovalCommand;
 import com.arte.app.platform.ai.PlatformPaidToolAccess;
 import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
 import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
+import com.arte.app.platform.ai.R2dbcToolReconciliationStore;
+import com.arte.app.platform.ai.PlatformToolManagementAccess;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ainew.pojo.tool.ToolReconciliation;
 import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
 import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
@@ -2665,6 +2669,9 @@ class R2dbcMySqlIT {
                 new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
                 actor.deadline(), null, null, RUN, RUN + "-tool-admit-key");
         var admission = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
+        var management = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
+        ReflectionTestUtils.invokeMethod(management, "reactive", admission);
+        var reviewSession = management.capture(authentication(actorCreatedAt, "aiTool:reconcile"));
         Mono<Set<String>> verifyToolUse = ReflectionTestUtils.invokeMethod(admission, "require", admissionContext, LocalTextTools.TOOL, Set.of("ai:invoke"));
         Mono<Void> verifyConfirmation = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, true, true, Set.of("ai:invoke"));
         Mono<Void> verifyReviewer = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, false, true, Set.of());
@@ -2683,6 +2690,18 @@ class R2dbcMySqlIT {
                         .then(verifyReviewer.then(Mono.<Void>error(new AssertionError("Independent approval admitted without explicit operation")))
                                 .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
                         .then(grant(ACTOR, "user_to_operation", "aiTool:approve")).then(verifyReviewer)
+                        .then(grant(ACTOR, "user_to_operation", "aiTool:reconcile"))
+                        .then(reviewSession.authorize(scope, ToolManagementAccess.Operation.RECONCILE)).flatMap(permit -> {
+                            assertEquals(owner, permit.owner());
+                            return permit.requireInReactiveTransaction(Set.of("ai:read"))
+                                    .then(db.sql("""
+                                            DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation'
+                                              AND target = 'aiTool:reconcile'
+                                            """).bind("actor", ACTOR).then())
+                                    .then(permit.requireInReactiveTransaction(Set.of("ai:read"))
+                                            .then(Mono.<Void>error(new AssertionError("Revoked reconciliation permission passed")))
+                                            .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()));
+                        })
                         .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.CANCEL))
                         .switchIfEmpty(Mono.error(new AssertionError("Tool cancellation permit was not issued")))
                         .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
@@ -4173,6 +4192,9 @@ class R2dbcMySqlIT {
             public boolean supports(ToolExecutionSnapshot candidate) { return snapshot.equals(candidate); }
             public String operationKey(ToolExecutionSnapshot candidate) { return operation; }
             public Mono<ToolOutcomeEvidence> query(ToolOutcomeCheck.Claim claim) { return Mono.just(ToolOutcomeEvidence.unknown(claim)); }
+            public Mono<ToolOutcomeEvidence> readEvidenceInReactiveTransaction(ToolOutcomeCheck.Claim claim) {
+                return transactions.requireWritable().thenReturn(confirmedToolEvidence(claim));
+            }
         };
         var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "b".repeat(64));
@@ -4238,16 +4260,70 @@ class R2dbcMySqlIT {
         assertEquals(0L, countOrganizationRows("arte_ai_scheduling_permit", "message_key", permitKey));
         assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_evidence", "invocation_key", id));
         assertEquals(1L, countOrganizationRows("arte_ai_result", "invocation_key", id));
+        var manual = new R2dbcToolReconciliationStore(db, transactions, budgets, outbox, claims, registration, evidenceStore, results, registry);
+        verifyManualToolOutcome(manual, originalJob, owner, operation);
+    }
+
+    private void verifyManualToolOutcome(R2dbcToolReconciliationStore store, ToolOutcomeCheck.Case original, ExecutionOwner owner, String operation) {
+        var reviewer = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-reviewer");
+        var permit = fixtureReviewPermit(reviewer);
+        String id = original.invocationKey(), invocation = original.invocationId();
+        assertEquals("rollback manual outcome", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                db.sql("UPDATE arte_ai_tool_outcome_check SET operation_key = :key WHERE invocation_key = :id")
+                        .bind("id", id).bind("key", operation).then()
+                        .then(store.alertReviews()).doOnNext(alerts -> assertEquals(1, alerts))
+                        .then(store.alertReviews()).doOnNext(alerts -> assertEquals(0, alerts))
+                        .then(store.reconciliations(permit, null, 5)).doOnNext(page -> assertEquals(1, page.records().size()))
+                        .then(store.reconciliation(permit, invocation, true)).flatMap(detail -> {
+                            assertTrue(detail.mayClaim());
+                            assertFalse(detail.mayConfirm());
+                            var claim = new ToolReconciliation.Command(invocation, original.attemptId(), operation, detail.work().version(),
+                                    detail.invocation().version(), ToolReconciliation.Action.CLAIM, "独立认领", "核验领域回执", null);
+                            return store.reviewCommand(fixtureReviewPermit(owner), RUN + "-self", claim)
+                                    .then(Mono.<Void>error(new AssertionError("Requester claimed own case")))
+                                    .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty())
+                                    .then(store.reviewCommand(permit, RUN + "-manual-claim", claim)).doOnNext(receipt -> assertEquals("APPLIED", receipt.outcome()));
+                        }).then(store.reconciliation(permit, invocation, true)).flatMap(detail -> {
+                            assertTrue(detail.mayConfirm());
+                            assertEquals(reviewer.subjectId(), detail.review().assignee());
+                            return store.reviewEvidence(permit, invocation).flatMap(evidence -> {
+                                var proposal = new ToolReconciliation.Proposal(ToolReconciliation.Source.DOMAIN_RECEIPT, evidence.decision(),
+                                        evidence.reference(), evidence.digest(), evidence.result().sideEffect(), evidence.result().output(), "权威回执一致");
+                                var confirm = new ToolReconciliation.Command(invocation, original.attemptId(), operation, detail.work().version(),
+                                        detail.invocation().version(), ToolReconciliation.Action.CONFIRM, "确认", "完成核对", proposal);
+                                return store.reviewCommand(permit, RUN + "-manual-confirm", confirm).flatMap(stored -> {
+                                    assertEquals("APPLIED", stored.outcome());
+                                    assertEquals("SUCCEEDED", stored.invocationState());
+                                    return store.reviewCommand(permit, RUN + "-manual-confirm", confirm).doOnNext(replay -> assertEquals(stored, replay));
+                                });
+                            });
+                        }).then(store.reconciliation(permit, invocation, true)).doOnNext(detail -> {
+                            assertEquals(2, detail.history().size());
+                            assertEquals(ToolOutcomeCheck.State.RESOLVED, detail.work().state());
+                            assertFalse(detail.mayClaim());
+                        }).then(Mono.error(new IllegalStateException("rollback manual outcome")))).block(FIXTURE_DEADLINE)).getMessage());
+        assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_review", "invocation_key", id));
+        assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_review_command", "invocation_key", id));
+    }
+
+    private ToolManagementAccess.Permit fixtureReviewPermit(ExecutionOwner owner) {
+        return new ToolManagementAccess.Permit() {
+            public TrustedActor actor() {
+                return new TrustedActor(new com.arte.core.pojo.platform.Principal(owner.subjectId(),
+                        com.arte.core.enums.platform.PrincipalKindEnum.USER, com.arte.core.enums.platform.PrincipalStatusEnum.ACTIVE), Instant.now());
+            }
+            public ExecutionOwner owner() { return owner; }
+            public ToolManagementAccess.Operation operation() { return ToolManagementAccess.Operation.RECONCILE; }
+            public Set<String> executionScopes() { return Set.of("ai:read"); }
+            public void requireInCurrentTransaction(Set<String> required) { throw new AssertionError("JDBC permit invoked"); }
+            public Mono<Void> requireInReactiveTransaction(Set<String> required) { return transactions.requireWritable(); }
+        };
     }
 
     private Mono<Void> verifyToolOutcomeEvidence(JacksonExecutionRecordCodec codec, R2dbcToolOutcomeClaimStore claims,
                                                  R2dbcToolOutcomeEvidenceStore store, ToolOutcomeCheck.Claim claim, boolean confirmed) {
         var job = claim.work();
-        var value = new ToolResult(claim.snapshot().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
-                new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.ONE))),
-                List.of(), List.of(), ExecutionError.SideEffect.NONE, null);
-        var expected = confirmed ? new ToolOutcomeEvidence(claim.owner(), job.invocationId(), job.attemptId(), job.operationKey(),
-                ToolOutcomeEvidence.Decision.CONFIRMED_SUCCEEDED, "fixture-evidence", "e".repeat(64), value) : ToolOutcomeEvidence.unknown(claim);
+        var expected = confirmed ? confirmedToolEvidence(claim) : ToolOutcomeEvidence.unknown(claim);
         return store.query(claim, () -> transactions.requireWritable().thenReturn(expected))
                 .doOnNext(found -> assertEquals(expected, found))
                 .flatMap(found -> store.finish(claim, found, found.decision().name(), false))
@@ -4264,6 +4340,15 @@ class R2dbcMySqlIT {
                 .then(db.sql("SELECT COUNT(*) FROM arte_ai_scheduling_permit WHERE message_key = :id")
                         .bind("id", CanonicalJson.key("tool-outcome-permit", job.invocationId())).mapValue(Long.class).one().single()
                         .doOnNext(count -> assertEquals(0L, count))).then();
+    }
+
+    private static ToolOutcomeEvidence confirmedToolEvidence(ToolOutcomeCheck.Claim claim) {
+        var value = new ToolResult(claim.snapshot().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.ONE))),
+                List.of(), List.of(), ExecutionError.SideEffect.NONE, null);
+        var job = claim.work();
+        return new ToolOutcomeEvidence(claim.owner(), job.invocationId(), job.attemptId(), job.operationKey(),
+                ToolOutcomeEvidence.Decision.CONFIRMED_SUCCEEDED, "fixture-evidence", "e".repeat(64), value);
     }
 
     @Test

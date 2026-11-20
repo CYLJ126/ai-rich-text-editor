@@ -16,6 +16,10 @@ import reactor.core.publisher.Mono;
  */
 public interface ToolReconciliationStore {
 
+    default Mono<Integer> alertReviews() {
+        return Mono.just(0);
+    }
+
     /**
      * 在当前授权范围内读取指定原调用的核对详情、处理进度及可执行的人工操作。
      *

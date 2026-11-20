@@ -128,7 +128,7 @@ public final class R2dbcToolOutcomeClaimStore implements ToolOutcomeClaimStore {
         });
     }
 
-    private Mono<Attempt> claimAttempt(ExecutionFact fact, Case job, String worker, Instant at) {
+    Mono<Attempt> claimAttempt(ExecutionFact fact, Case job, String worker, Instant at) {
         String id = key(job.attemptId());
         return executions.lockAttempt(job.attemptId()).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
                 .flatMap(previous -> database.sql("SELECT purpose FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE")

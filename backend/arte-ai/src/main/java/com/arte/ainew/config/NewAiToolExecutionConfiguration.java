@@ -87,20 +87,22 @@ public class NewAiToolExecutionConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-outcome", name = "enabled", havingValue = "true")
-    com.arte.ainew.application.tool.outcome.ToolOutcomeWorker toolOutcomeWorker(MybatisToolOutcomeStore store, ToolOutcomeRecoveryStore recovery,
+    com.arte.ainew.application.tool.outcome.ToolOutcomeWorker toolOutcomeWorker(ToolOutcomeRecoveryStore recovery,
                                                                                 com.arte.ainew.spi.persistence.ToolOutcomeClaimStore claims,
                                                                                 com.arte.ainew.spi.persistence.ToolOutcomeEvidenceStore evidence,
+                                                                                com.arte.ainew.spi.persistence.ToolReconciliationStore reviews,
                                                                                 com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties,
                                                                                 NewAiExecutionProperties execution, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
-        return new com.arte.ainew.application.tool.outcome.ToolOutcomeWorker(store, recovery, claims, evidence, registry, properties, scheduler, clock, execution.workerEnabled());
+        return new com.arte.ainew.application.tool.outcome.ToolOutcomeWorker(recovery, claims, evidence, reviews::alertReviews,
+                registry, properties, scheduler, clock, execution.workerEnabled());
     }
 
     /**
-     * 与通用 Invocation 共用精确的物理数据源、有界 JDBC 调度器及事务内同步提交方法。
+     * 人工核对与自动任务共用原调用和核对工作项。
      */
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-outcome", name = "enabled", havingValue = "true")
-    com.arte.ainew.application.tool.outcome.ToolReconciliationService toolReconciliationService(MybatisToolOutcomeStore store) {
+    com.arte.ainew.application.tool.outcome.ToolReconciliationService toolReconciliationService(com.arte.ainew.spi.persistence.ToolReconciliationStore store) {
         return new com.arte.ainew.application.tool.outcome.ToolReconciliationService(store);
     }
 

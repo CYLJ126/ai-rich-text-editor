@@ -5,6 +5,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -15,18 +16,22 @@ import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -114,6 +119,33 @@ public final class R2dbcToolUseAuthorization {
         return beforeDeadline(context, () -> requireApproval(context, requester, deciding, required));
     }
 
+    Mono<Map.Entry<TrustedActor, Set<String>>> checkReviewLogin(Authentication login, Scope scope,
+                                                               ToolManagementAccess.Operation operation, Instant deadline) {
+        return beforeDeadline(deadline, () -> requireReviewLogin(login, scope, operation, deadline));
+    }
+
+    Mono<Map.Entry<TrustedActor, Set<String>>> requireReviewLogin(Authentication login, Scope scope,
+                                                                 ToolManagementAccess.Operation operation, Instant deadline) {
+        boolean reconcile = operation == ToolManagementAccess.Operation.RECONCILE;
+        if (!reconcile && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            if (!clock.instant().isBefore(deadline)) return Mono.error(denied());
+            return identities.requireCurrentActor(login).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
+                    .flatMap(workspace -> {
+                        if (DefaultRolePermissions.workspace(WORKSPACE_READ, workspace) != AccessReasonEnum.ALLOWED
+                                || reconcile && DefaultRolePermissions.workspace(WORKSPACE_UPDATE, workspace) != AccessReasonEnum.ALLOWED)
+                            return Mono.error(denied());
+                        var menu = reconcile ? List.of("aiTool:reconcile") : List.of("admin", "aiTool:list");
+                        return operations.permitted(current.accountName(), menu).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
+                                .map(ai -> {
+                                    if (!clock.instant().isBefore(deadline)) throw denied();
+                                    boolean canInvoke = ai && DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) == AccessReasonEnum.ALLOWED;
+                                    return Map.entry(current.actor(), canInvoke ? EXECUTION_SCOPES : Set.of(AdmissionAuthorization.READ));
+                                });
+                    }));
+        })).onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
+    }
+
     Mono<Void> checkApprovalPlan(ExecutionContext context, ToolExecutionSnapshot snapshot, ToolApproval.Plan plan) {
         return beforeDeadline(context, () -> requireApprovalPlan(context, snapshot, plan));
     }
@@ -139,8 +171,12 @@ public final class R2dbcToolUseAuthorization {
     }
 
     <T> Mono<T> beforeDeadline(ExecutionContext context, Supplier<Mono<T>> work) {
+        return beforeDeadline(context.deadline(), work);
+    }
+
+    private <T> Mono<T> beforeDeadline(Instant deadline, Supplier<Mono<T>> work) {
         return Mono.defer(() -> {
-            var remaining = java.time.Duration.between(clock.instant(), context.deadline());
+            var remaining = java.time.Duration.between(clock.instant(), deadline);
             if (remaining.isZero() || remaining.isNegative()) return Mono.error(denied());
             return transactions.required(work).timeout(remaining);
         });
