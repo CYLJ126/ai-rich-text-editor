@@ -148,6 +148,12 @@ public final class R2dbcResourceTagQueries {
         return find(scope, id).flatMap(row -> withPath(scope, row, new HashMap<>()));
     }
 
+    Mono<List<Node>> currentChildren(Scope scope, String parent) {
+        var children = scope(scope, SELECT + SCOPE + " AND t.state = 'ACTIVE' AND t.parent_id <=> :parent ORDER BY t.sort_rank, t.id FOR UPDATE");
+        return (parent == null ? children.bindNull("parent", String.class) : children.bind("parent", parent))
+                .map((row, metadata) -> node(row)).all().collectList();
+    }
+
     private Mono<Node> withPath(Scope scope, Node row, Map<String, Node> ancestors) {
         var visited = new HashSet<>(Set.of(row.id()));
         return path(scope, row.parentId(), ancestors, visited, new ArrayList<>()).map(path -> new Node(row.id(), row.parentId(),

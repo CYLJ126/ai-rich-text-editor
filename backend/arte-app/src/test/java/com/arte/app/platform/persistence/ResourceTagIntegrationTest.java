@@ -383,6 +383,10 @@ class ResourceTagIntegrationTest {
         var commands = mock(R2dbcResourceTagCommands.class);
         when(commands.create(any(), any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
                 tags.create(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(commands.rename(any(), any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.rename(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5))));
+        when(commands.move(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.move(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
         when(commands.archive(any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
                 tags.archive(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
         when(commands.restore(any(), any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->

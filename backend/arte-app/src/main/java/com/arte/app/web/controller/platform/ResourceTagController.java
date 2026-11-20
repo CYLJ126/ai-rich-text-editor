@@ -82,7 +82,7 @@ public class ResourceTagController {
     public Mono<ResultContext<CommandReceipt<Node>>> rename(Authentication auth, @Valid @RequestBody Rename request,
                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
         var meta = meta(key, http);
-        return call(auth, actor -> tags.rename(actor, request.scope(), request.tagId(), request.name(), request.expectedVersion(), meta));
+        return commands.rename(auth, request.scope(), request.tagId(), request.name(), request.expectedVersion(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/move")
@@ -91,7 +91,7 @@ public class ResourceTagController {
         var meta = meta(key, http);
         var command = new Move(request.tagId(), request.expectedVersion(), request.targetParentId(),
                 request.placement(), request.siblingId(), request.expectedSiblingVersion());
-        return call(auth, actor -> tags.move(actor, request.scope(), command, meta));
+        return commands.move(auth, request.scope(), command, meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/archive")

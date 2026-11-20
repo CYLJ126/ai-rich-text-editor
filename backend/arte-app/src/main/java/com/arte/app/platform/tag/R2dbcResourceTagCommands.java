@@ -17,24 +17,31 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.tag.ResourceTags.BranchChange;
+import com.arte.core.pojo.tag.ResourceTags.Move;
 import com.arte.core.pojo.tag.ResourceTags.Node;
+import com.arte.core.pojo.tag.ResourceTags.Placement;
 import com.arte.core.pojo.tag.ResourceTags.State;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 
@@ -61,15 +68,20 @@ public final class R2dbcResourceTagCommands {
     private final PublicOutboxStore outbox;
     private final PlatformIdGenerator ids;
     private final Clock clock;
+    private final boolean articleSearch;
 
     public R2dbcResourceTagCommands(DatabaseClient database, R2dbcResourceTagQueries queries, R2dbcCommandReceiptStore receipts,
-                                     PublicOutboxStore outbox, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                     PublicOutboxStore outbox, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
+                                     Environment environment) {
         this.database = database;
         this.queries = queries;
         this.receipts = receipts;
         this.outbox = outbox;
         this.ids = ids;
         this.clock = clock;
+        this.articleSearch = environment.getProperty("arte.article.writing.enabled", Boolean.class, false)
+                && environment.getProperty("arte.article.organization.enabled", Boolean.class, false)
+                && environment.getProperty("arte.article.search.enabled", Boolean.class, false);
     }
 
     public Mono<CommandReceipt<Node>> create(Authentication auth, Scope scope, String parent, String name, CommandMeta meta) {
@@ -77,7 +89,7 @@ public final class R2dbcResourceTagCommands {
         String display = PlatformChecks.name(name);
         String normalized = DefaultResourceTagService.normalize(display);
         return treeCommand(auth, scope, meta, "tag:tree:create", Arrays.asList(parent, display), (identity, operation) ->
-                checkParents(scope, parent, new HashSet<>()).then(uniqueName(scope, normalized))
+                checkParents(scope, parent, new HashSet<>()).then(uniqueName(scope, normalized, null))
                         .then(appendRank(scope, parent)).flatMap(rank -> {
                             String id = ids.nextId();
                             ResourceTags.tagId(id, "tagId");
@@ -99,6 +111,71 @@ public final class R2dbcResourceTagCommands {
                     if (old.hasChildren()) return Mono.error(failure(TAG_HAS_ACTIVE_CHILDREN));
                     return updateState(scope, identity, operation, old, old.parentId(), old.rank(), State.ARCHIVED, PlatformTimes.businessNow(clock));
                 }));
+    }
+
+    public Mono<CommandReceipt<Node>> rename(Authentication auth, Scope scope, String id, String name, long expected, CommandMeta meta) {
+        validateVersion(id, expected);
+        String display = PlatformChecks.name(name);
+        String normalized = DefaultResourceTagService.normalize(display);
+        return treeCommand(auth, scope, meta, "tag:tree:rename", List.of(id, Long.toString(expected), display), (identity, operation) ->
+                requireVersion(scope, id, expected, State.ACTIVE).flatMap(old -> {
+                    if (old.name().equals(display)) return queries.getInCurrentTransaction(scope, id);
+                    long version = Math.incrementExact(expected);
+                    Instant now = PlatformTimes.businessNow(clock);
+                    var update = scoped(scope, """
+                            UPDATE arte_platform_tag SET name = :name, normalized_name = :normalized, version = :version
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id AND version = :expected AND state = 'ACTIVE'
+                            """).bind("id", id).bind("name", display).bind("normalized", normalized).bind("version", version).bind("expected", expected);
+                    return uniqueName(scope, normalized, id).then(written(update))
+                            .then(Mono.defer(() -> changed(scope, identity, operation, id, version, now)))
+                            .then(Mono.defer(() -> refreshArticleSearch(scope, id, now)))
+                            .then(Mono.defer(() -> queries.getInCurrentTransaction(scope, id)));
+                }));
+    }
+
+    public Mono<CommandReceipt<Node>> move(Authentication auth, Scope scope, Move request, CommandMeta meta) {
+        var fields = Arrays.asList(request.tagId(), Long.toString(request.expectedVersion()), request.targetParentId(),
+                request.placement().name(), request.siblingId(), Objects.toString(request.expectedSiblingVersion(), null));
+        return treeCommand(auth, scope, meta, "tag:tree:move", fields, (identity, operation) ->
+                requireVersion(scope, request.tagId(), request.expectedVersion(), State.ACTIVE).flatMap(old ->
+                        checkParents(scope, request.targetParentId(), new HashSet<>(Set.of(old.id())))
+                                .then(queries.currentChildren(scope, request.targetParentId()))
+                                .flatMap(children -> move(scope, identity, operation, request, old, children))));
+    }
+
+    private Mono<Node> move(Scope scope, CommandIdentity identity, String operation, Move request, Node old, List<Node> children) {
+        var ordered = new ArrayList<>(children);
+        int previous = indexOf(ordered, old.id());
+        if (previous >= 0) ordered.remove(previous);
+        int index = destinationIndex(request, ordered);
+        if (previous == index) return queries.getInCurrentTransaction(scope, old.id());
+        ordered.add(index, old);
+        Set<String> affected = new LinkedHashSet<>();
+        return Flux.range(0, ordered.size()).concatMap(rank -> {
+            var node = ordered.get(rank);
+            if (rank != index && node.rank() == rank) return Mono.empty();
+            if (rank != index) affected.add(node.id());
+            return writeState(scope, node, request.targetParentId(), rank, State.ACTIVE, null)
+                    .flatMap(version -> changed(scope, identity, operation, node.id(), version));
+        }, 1).then(Mono.defer(() -> {
+            if (old.parentId() != null) affected.add(old.parentId());
+            if (request.targetParentId() != null) affected.add(request.targetParentId());
+            return view(scope, old.id(), List.copyOf(affected));
+        }));
+    }
+
+    private static int destinationIndex(Move request, List<Node> nodes) {
+        if (request.placement() == Placement.LAST) return nodes.size();
+        int sibling = indexOf(nodes, request.siblingId());
+        if (sibling < 0 || nodes.get(sibling).version() != request.expectedSiblingVersion()) throw failure(VERSION_CONFLICT);
+        return request.placement() == Placement.BEFORE ? sibling : sibling + 1;
+    }
+
+    private static int indexOf(List<Node> nodes, String id) {
+        for (int i = 0; i < nodes.size(); i++) {
+            if (nodes.get(i).id().equals(id)) return i;
+        }
+        return -1;
     }
 
     public Mono<CommandReceipt<Node>> restore(Authentication auth, Scope scope, String id, String parent, long expected, CommandMeta meta) {
@@ -139,6 +216,11 @@ public final class R2dbcResourceTagCommands {
     }
 
     private Mono<Node> updateState(Scope scope, CommandIdentity identity, String operation, Node old, String parent, long rank, State state, Instant archived) {
+        return writeState(scope, old, parent, rank, state, archived).flatMap(version -> changed(scope, identity, operation, old.id(), version))
+                .then(Mono.defer(() -> view(scope, old.id(), parent)));
+    }
+
+    private Mono<Long> writeState(Scope scope, Node old, String parent, long rank, State state, Instant archived) {
         long version = Math.incrementExact(old.version());
         var update = scoped(scope, """
                 UPDATE arte_platform_tag SET parent_id = :parent, state = :state, sort_rank = :rank, version = :version, archived_at = :archived
@@ -146,18 +228,25 @@ public final class R2dbcResourceTagCommands {
                 """).bind("id", old.id()).bind("state", state.name()).bind("rank", rank).bind("version", version)
                 .bind("expected", old.version()).bind("previous", old.state().name());
         update = archived == null ? update.bindNull("archived", Instant.class) : update.bind("archived", archived);
-        return written(bindParent(update, parent)).then(Mono.defer(() -> changed(scope, identity, operation, old.id(), version)))
-                .then(Mono.defer(() -> view(scope, old.id(), parent)));
+        return written(bindParent(update, parent)).thenReturn(version);
     }
 
     private Mono<Node> view(Scope scope, String id, String changedParent) {
-        return queries.getInCurrentTransaction(scope, id).flatMap(node -> changedParent == null ? Mono.just(node) : queries.find(scope, changedParent)
-                .map(parent -> new Node(node.id(), node.parentId(), node.rank(), node.name(), node.state(), node.version(), node.archivedAt(),
-                        node.hasChildren(), node.path(), List.of(new BranchChange(parent.id(), parent.rank(), parent.version(), parent.hasChildren())))));
+        return view(scope, id, changedParent == null ? List.of() : List.of(changedParent));
+    }
+
+    private Mono<Node> view(Scope scope, String id, List<String> affected) {
+        return queries.getInCurrentTransaction(scope, id).flatMap(node -> Flux.fromIterable(affected).concatMap(part -> queries.find(scope, part)
+                        .map(row -> new BranchChange(row.id(), row.rank(), row.version(), row.hasChildren())), 1).collectList()
+                .map(changes -> new Node(node.id(), node.parentId(), node.rank(), node.name(), node.state(), node.version(), node.archivedAt(),
+                        node.hasChildren(), node.path(), changes)));
     }
 
     private Mono<Void> changed(Scope scope, CommandIdentity identity, String operation, String id, long version) {
-        Instant now = PlatformTimes.businessNow(clock);
+        return changed(scope, identity, operation, id, version, PlatformTimes.businessNow(clock));
+    }
+
+    private Mono<Void> changed(Scope scope, CommandIdentity identity, String operation, String id, long version, Instant now) {
         String type = identity.commandType();
         var audit = scoped(scope, """
                 INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
@@ -165,6 +254,34 @@ public final class R2dbcResourceTagCommands {
                 """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("action", type).bind("operation", operation)
                 .bind("reason", id).bind("sec", now.getEpochSecond()).bind("nano", now.getNano());
         return written(audit).then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), type, 1, version, now, Map.of("tagId", id)))));
+    }
+
+    private Mono<Void> refreshArticleSearch(Scope scope, String tag, Instant now) {
+        if (!articleSearch) return Mono.empty();
+        return scoped(scope, """
+                        SELECT d.id, d.version FROM arte_platform_resource_tag b
+                        JOIN arte_article_document d ON d.tenant_id = b.tenant_id AND d.workspace_id = b.workspace_id AND d.id = b.resource_id
+                        WHERE b.tenant_id = :tenant AND b.workspace_id = :workspace AND b.tag_id = :tag AND b.resource_type = 'article' AND d.state = 'ACTIVE'
+                        ORDER BY d.id FOR UPDATE
+                        """).bind("tag", tag).map((row, metadata) -> Map.entry(row.get("id", String.class), row.get("version", Long.class)))
+                .all().collectList().flatMapMany(Flux::fromIterable)
+                .concatMap(article -> refreshArticleSearch(scope, article.getKey(), article.getValue(), now), 1).then();
+    }
+
+    private Mono<Void> refreshArticleSearch(Scope scope, String article, long version, Instant now) {
+        return database.sql("""
+                        UPDATE arte_article_search_work SET source_version = :version, state = 'PENDING', attempts = 0,
+                            fencing = fencing + 1, run_at = :now, lease_until = NULL, error_code = NULL
+                        WHERE kind = 'PRIVATE' AND resource_id = :id AND source_version <= :version
+                        """).bind("id", article).bind("version", version).bind("now", now).fetch().rowsUpdated().flatMap(updated -> {
+                    if (updated != 0) return Mono.empty();
+                    return database.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :id FOR UPDATE")
+                            .bind("id", article).mapValue(Long.class).one().hasElement().flatMap(exists -> exists ? Mono.empty() :
+                                    scoped(scope, """
+                                            INSERT INTO arte_article_search_work (kind, resource_id, tenant_id, workspace_id, source_version, state,
+                                                attempts, run_at, fencing) VALUES ('PRIVATE', :id, :tenant, :workspace, :version, 'PENDING', 0, :now, 0)
+                                            """).bind("id", article).bind("version", version).bind("now", now).then());
+                });
     }
 
     private Mono<Void> checkParents(Scope scope, String id, Set<String> visited) {
@@ -179,10 +296,10 @@ public final class R2dbcResourceTagCommands {
                 .switchIfEmpty(Mono.error(() -> failure(VERSION_CONFLICT)));
     }
 
-    private Mono<Void> uniqueName(Scope scope, String normalized) {
+    private Mono<Void> uniqueName(Scope scope, String normalized, String ownId) {
         return scoped(scope, """
                         SELECT id FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :workspace AND normalized_name = :name FOR UPDATE
-                        """).bind("name", normalized).mapValue(String.class).one().hasElement()
+                        """).bind("name", normalized).mapValue(String.class).one().filter(id -> !id.equals(ownId)).hasElement()
                 .flatMap(exists -> exists ? Mono.error(failure(TAG_NAME_CONFLICT)) : Mono.empty());
     }
 

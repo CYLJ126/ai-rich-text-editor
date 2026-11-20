@@ -5496,7 +5496,9 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var tagWrites = new com.arte.app.platform.tag.R2dbcResourceTagCommands(db, tags, new R2dbcCommandReceiptStore(db, transactions, json),
-                context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), Clock.systemUTC());
+                context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), Clock.systemUTC(),
+                new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
+                        .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true"));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-tag-tenant", RUN + "-tag-space");
@@ -5564,6 +5566,51 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('tag:tree:create', 'tag:tree:archive', 'tag:tree:restore')
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            var tagMove = new com.arte.core.pojo.tag.ResourceTags.Move(child, 1, root, com.arte.core.pojo.tag.ResourceTags.Placement.AFTER, tag.id(), 2L);
+            var moveMeta = new CommandMeta(RUN + "-tag-move", RUN);
+            assertEquals("tag move rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    tagWrites.move(auth, scope, tagMove, moveMeta).then(Mono.error(new IllegalStateException("tag move rollback"))))
+                    .block(DEADLINE)).getMessage());
+            var moved = tagWrites.move(auth, scope, tagMove, moveMeta).block(DEADLINE);
+            assertEquals(2L, moved.resultVersion());
+            assertEquals(List.of(tag.id(), child), tags.list(auth, scope, root, page).block(DEADLINE).records().stream()
+                    .map(com.arte.core.pojo.tag.ResourceTags.Node::id).toList());
+            assertEquals(List.of(new com.arte.core.pojo.tag.ResourceTags.BranchChange(tag.id(), 0, 3, false),
+                    new com.arte.core.pojo.tag.ResourceTags.BranchChange(root, 2, 1, true)), moved.value().branchChanges());
+            assertEquals(CommandDeliveryEnum.REPLAYED, tagWrites.move(auth, scope, tagMove, moveMeta).block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    tagWrites.move(auth, scope, new com.arte.core.pojo.tag.ResourceTags.Move(child, 2, root,
+                            com.arte.core.pojo.tag.ResourceTags.Placement.BEFORE, tag.id(), 2L), new CommandMeta(RUN + "-tag-stale-sibling", RUN))
+                            .block(DEADLINE)).getCode());
+
+            String article = RUN + "-tag-search-article";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                        created_by, updated_by, created_at, updated_at)
+                    VALUES (:article, :tenant, :workspace, 'ACTIVE', 'Tag scope', :actor, 1, 2, :actor, :actor, '2026-01-01', '2026-01-01')
+                    """).bind("article", article).bind("actor", subject).then().then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_tag (binding_key, tenant_id, workspace_id, resource_type, resource_id, tag_id, bound_by, bound_at)
+                            VALUES (:key, :tenant, :workspace, 'article', :article, :tag, :actor, '2026-01-01')
+                            """).bind("key", ContentDigests.sha256(article)).bind("article", article).bind("tag", tag.id()).bind("actor", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_search_work (kind, resource_id, tenant_id, workspace_id, source_version, state,
+                                attempts, run_at, lease_until, fencing)
+                            VALUES ('PRIVATE', :article, :tenant, :workspace, 2, 'RUNNING', 1, '2026-01-01', '2030-01-01', 5)
+                            """).bind("article", article).then()).block(DEADLINE);
+            var renameMeta = new CommandMeta(RUN + "-tag-rename", RUN);
+            assertEquals("tag rename rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    tagWrites.rename(auth, scope, tag.id(), "Renamed", 3, renameMeta).then(Mono.error(new IllegalStateException("tag rename rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals("New", tags.get(auth, scope, tag.id()).block(DEADLINE).name());
+            assertEquals(5L, db.sql("SELECT fencing FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :article")
+                    .bind("article", article).mapValue(Long.class).one().block(DEADLINE));
+            var renamed = tagWrites.rename(auth, scope, tag.id(), "Renamed", 3, renameMeta).block(DEADLINE);
+            assertEquals("Renamed", renamed.value().name());
+            assertEquals(4L, renamed.resultVersion());
+            assertEquals(Map.of("state", "PENDING", "fencing", 6L, "source_version", 2L), db.sql("""
+                    SELECT state, fencing, source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :article
+                    """).bind("article", article).fetch().one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, tagWrites.rename(auth, scope, tag.id(), "Renamed", 3, renameMeta).block(DEADLINE).delivery());
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = :member WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .bind("member", WorkspaceRoleEnum.MEMBER.getValue()).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> tags.listArchived(auth, scope, null, page)
@@ -5575,7 +5622,10 @@ class R2dbcMySqlIT {
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> tags.get(auth, scope, child).block(DEADLINE)).getCode());
         } finally {
-            scopeSql(scope, "UPDATE arte_platform_tag SET parent_id = NULL WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+            scopeSql(scope, "DELETE FROM arte_platform_resource_tag WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(scopeSql(scope, "DELETE FROM arte_article_search_work WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(scope, "DELETE FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_tag SET parent_id = NULL WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(scopeSql(scope, "DELETE FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
