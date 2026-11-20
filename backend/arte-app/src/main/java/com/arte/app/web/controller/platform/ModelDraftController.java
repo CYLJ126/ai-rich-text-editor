@@ -105,7 +105,10 @@ public class ModelDraftController {
      */
     @PostMapping("/listConnectionTemplates")
     public Mono<ResultContext<List<TemplateView>>> templates(Authentication auth, @Valid @RequestBody ModelResourcePayload.ScopeRequest request, Locale locale) {
-        return executor.call(auth, actor -> service.templates(actor, request.scope())).map(v -> ok(v, locale));
+        Mono<List<TemplateView>> templates = reactiveModels == null
+                ? executor.call(auth, actor -> service.templates(actor, request.scope()))
+                : reactiveModels.connectionTemplates(auth, request.scope());
+        return templates.map(value -> ok(value, locale));
     }
 
     /**

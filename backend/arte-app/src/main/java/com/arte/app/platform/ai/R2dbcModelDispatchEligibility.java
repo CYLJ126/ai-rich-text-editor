@@ -218,7 +218,7 @@ public final class R2dbcModelDispatchEligibility {
         return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))
                 .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(rejected()))
                 .then(requireCredential(model, release, control, sharing))
-                .flatMap(credential -> egress().filter(policy -> HttpEgressPolicy.allows(
+                .flatMap(credential -> currentEgress(database, json).filter(policy -> HttpEgressPolicy.allows(
                                 policy.origins().stream().map(URI::create).toList(), template.endpoint()))
                         .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
                         .map(policy -> new LockedModel(model, release, publication, policy, selectedVersions, credential)));
@@ -243,7 +243,7 @@ public final class R2dbcModelDispatchEligibility {
                 }).switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
     }
 
-    private Mono<AiControlData.EgressPolicyView> egress() {
+    static Mono<AiControlData.EgressPolicyView> currentEgress(DatabaseClient database, PlatformJson json) {
         return database.sql("SELECT version, payload FROM arte_ai_model_egress_policy WHERE id = 1 FOR SHARE").map((row, metadata) ->
                 new AiControlData.EgressPolicyView(row.get("version", Long.class), List.of(json.read(row.get("payload", String.class), String[].class))
                         .stream().map(URI::create).map(HttpEgressPolicy::normalizeOrigin).map(URI::toASCIIString).toList()))

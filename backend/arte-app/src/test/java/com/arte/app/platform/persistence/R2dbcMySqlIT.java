@@ -5551,6 +5551,59 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelTemplatesUseCurrentCatalogAndReturnOnlyAllowedReferences() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, null, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-templates-tenant", RUN + "-templates-space");
+        var templateRef = new DefinitionRef("connection", RUN + "-available", "1");
+        var disabledRef = new DefinitionRef("connection", RUN + "-disabled", "1");
+        var deniedOrigin = new DefinitionRef("connection", RUN + "-blocked", "1");
+        var secret = new DefinitionRef("secret", RUN + "-template-secret", "1");
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        var connections = java.util.stream.Stream.of(templateRef, disabledRef, deniedOrigin).map(ref ->
+                new ConnectionDefinition(ref, "deepseek", protocol, java.net.URI.create(ref.equals(deniedOrigin)
+                        ? "https://example.org/v1" : "https://example.com/v1"), secret, ConnectionDefinition.State.ENABLED,
+                        Duration.ofSeconds(2), Duration.ofSeconds(20), 4096)).toList();
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()));
+        var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+        String allowed = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), true,
+                Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com", "example.org"),
+                rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds()));
+        var view = http.templates(auth, new com.arte.app.web.platform.ModelResourcePayload.ScopeRequest(scope), java.util.Locale.CHINA)
+                .map(com.arte.core.pojo.ResultContext::getData);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", allowed).bind("tenant", scope.tenantId()).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", allowed).then()).block(FIXTURE_DEADLINE);
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("UPDATE arte_ai_control_head SET version = 0 WHERE id = 1").then()
+                            .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                                    .bind("payload", json.write(List.of("https://example.com"))).then())
+                            .then(view.doOnNext(empty -> assertTrue(empty.isEmpty())))
+                            .then(seedDispatchCatalog(catalog, subject, json))
+                            .then(view.doOnNext(options -> {
+                                assertEquals(List.of(new ModelDrafts.TemplateView(templateRef, "deepseek", protocol)), options);
+                                assertFalse(json.write(options).contains(secret.id()));
+                                assertFalse(json.write(options).contains("example.com"));
+                            }))
+                            .then(Mono.error(new IllegalStateException("catalog fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("catalog fixture rollback", rollback.getMessage());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelCredentialRevocationRemainsAvailableToFormerMemberAndIsAtomic() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

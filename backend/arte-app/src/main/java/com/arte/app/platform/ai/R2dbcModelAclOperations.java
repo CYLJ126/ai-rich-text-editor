@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.model.DefaultModelDraftService;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
+import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelListFilter;
@@ -79,6 +80,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.function.Tuples;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -217,6 +219,23 @@ public final class R2dbcModelAclOperations {
                     var current = filter.unfiltered() ? candidate : locked.model();
                     return filter.matches(current) ? modelActions(locked).map(actions -> new ManagedModel(current, actions)) : Mono.empty();
                 });
+    }
+
+    public Mono<List<ModelDrafts.TemplateView>> connectionTemplates(Authentication auth, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current ->
+                        workspaces.currentSnapshot(current.actor().principal(), scope))
+                .flatMap(snapshot -> R2dbcModelDispatchControl.currentCatalog(database, json)
+                        .flatMap(current -> availableTemplates(snapshot, current.getT2()))
+                        .map(connections -> connections.stream().map(connection -> new ModelDrafts.TemplateView(
+                                connection.definition(), connection.providerId(), connection.protocol())).toList())));
+    }
+
+    private Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
+        var candidates = catalog.connections().stream()
+                .filter(connection -> !catalog.disabledConnections().contains(connection.definition().id())).toList();
+        return R2dbcModelDispatchEligibility.currentEgress(database, json).map(egress ->
+                ReviewedModelConnectionTemplates.available(candidates, workspace.tenant().policy().rules(), workspace.policy().rules(),
+                        egress.origins().stream().map(URI::create).toList()));
     }
 
     public Mono<ModelDrafts.DraftView> managedDraft(Authentication authentication, Scope scope, ResourceRef ref, boolean publicationEnabled) {

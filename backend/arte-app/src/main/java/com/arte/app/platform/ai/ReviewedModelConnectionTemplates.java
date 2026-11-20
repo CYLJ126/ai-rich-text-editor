@@ -15,6 +15,7 @@ import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.workspace.PolicyStore;
 
+import java.net.URI;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -43,7 +44,7 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
         this.egress = egress;
     }
 
-    private boolean allowed(PolicyRules r, ConnectionDefinition c) {
+    private static boolean allowed(PolicyRules r, ConnectionDefinition c) {
         return r.connectionRestrictions(c.protocol().id(), c.providerId(), c.endpoint().getHost()).isEmpty();
     }
 
@@ -52,10 +53,14 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
         TenantPolicy tenant = policies.findCurrentTenantPolicy(scope.tenantId()).orElseThrow(ReviewedModelConnectionTemplates::unavailable);
         WorkspacePolicy workspace = policies.findCurrentWorkspacePolicy(scope).orElseThrow(ReviewedModelConnectionTemplates::unavailable);
         var origins = egress.allowedOrigins();
-        return source.get().connections().stream()
+        return available(source.get().connections(), tenant.rules(), workspace.rules(), origins);
+    }
+
+    static List<ConnectionDefinition> available(List<ConnectionDefinition> connections, PolicyRules tenant, PolicyRules workspace, List<URI> origins) {
+        return connections.stream()
                 .filter(c -> c.state() == ConnectionDefinition.State.ENABLED
                         && c.protocol().equals(ChatCompletionsSseProtocolAdapter.DEFINITION)
-                        && allowed(tenant.rules(), c) && allowed(workspace.rules(), c))
+                        && allowed(tenant, c) && allowed(workspace, c))
                 .filter(connection -> HttpEgressPolicy.allows(origins, connection.endpoint()))
                 .map(connectionDefinition -> new ConnectionDefinition(connectionDefinition.definition(),
                         connectionDefinition.providerId(), connectionDefinition.protocol(), connectionDefinition.endpoint(),

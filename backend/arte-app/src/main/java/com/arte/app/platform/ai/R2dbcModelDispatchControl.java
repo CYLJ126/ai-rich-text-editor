@@ -28,6 +28,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 
 import java.time.Clock;
 import java.util.List;
@@ -147,10 +149,18 @@ public final class R2dbcModelDispatchControl {
     }
 
     private Mono<AiControlData.Catalog> catalog() {
+        return currentCatalog(database, json).filter(current -> current.getT1() > 0)
+                .map(Tuple2::getT2).switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
+    }
+
+    static Mono<Tuple2<Long, AiControlData.Catalog>> currentCatalog(DatabaseClient database, PlatformJson json) {
         return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR SHARE").mapValue(Long.class).one()
-                .filter(revision -> revision > 0)
-                .flatMap(revision -> database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :revision")
-                        .bind("revision", revision).mapValue(String.class).one().map(payload -> json.read(payload, AiControlData.Catalog.class)))
+                .flatMap(revision -> {
+                    if (revision == 0) return Mono.just(Tuples.of(revision, AiControlData.Catalog.empty()));
+                    return database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :revision")
+                            .bind("revision", revision).mapValue(String.class).one()
+                            .map(payload -> Tuples.of(revision, json.read(payload, AiControlData.Catalog.class)));
+                })
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
     }
 
