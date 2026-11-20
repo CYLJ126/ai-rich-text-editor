@@ -1,7 +1,9 @@
 package com.arte.app.platform.article;
 
 import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
@@ -13,6 +15,8 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
+import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
+import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -148,13 +152,76 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
                 }));
     }
 
+    @Override
+    public Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit) {
+        Target target = plan.request().target();
+        var prepared = plan.prepared();
+        return write(actor, principal -> {
+            String subject = principal.subjectId();
+            var actions = requireEdit ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
+            return access.requireActions(principal, target, actions)
+                    .then(Mono.defer(() -> sources.requireCurrentBase(target.scope(), plan.target(), plan.request().selection().base(), subject)))
+                    .then(Mono.defer(() -> insertPreparation(ArticleAiStore.preparationKey(subject, target, prepared.prepareId()),
+                            prepared.expiresAt(), () -> ArticleAiStore.encodePlan(plan))));
+        });
+    }
+
+    @Override
+    public Mono<TemplateSource> saveTemplateSource(String sourceId, TemplateSource source, ExecutionContext context) {
+        return transactions.required(() -> {
+            var target = source.target();
+            var scope = target.scope();
+            if (!scope.tenantId().equals(context.authorization().tenantId()) || !scope.workspaceId().equals(context.authorization().workspaceId())
+                    || !target.articleId().equals(source.selected().resourceId())) {
+                return Mono.error(new ArticleFailure(ACCESS_DENIED));
+            }
+            return sources.requireInReactiveTransaction(source.fixedReferences(), Purpose.PREPARE, context)
+                    .then(database.sql("""
+                            SELECT metadata_snapshot FROM arte_article_revision
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", target.articleId())
+                            .bind("revision", source.selection().base().revisionNo()).mapValue(String.class).one())
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .publishOn(Schedulers.boundedElastic()).map(metadata -> source.withTitle(ArticleJdbcStore.readRevisionMetadata(metadata).title()))
+                    .flatMap(fixed -> insertPreparation(ArticleAiStore.templateSourceKey(context.authorization().principal().subjectId(), sourceId),
+                            fixed.expiresAt(), () -> ArticleAiStore.encodeTemplateSource(fixed)).thenReturn(fixed));
+        });
+    }
+
+    @Override
+    public Mono<TemplateSource> templateSource(TrustedActor actor, String sourceId) {
+        return transactions.readOnly(() -> snapshotPrincipal(actor).then(Mono.defer(() -> database.sql("""
+                        SELECT plan_json FROM arte_article_ai_preparation WHERE id = :id AND expires_ms > :now
+                        """).bind("id", ArticleAiStore.templateSourceKey(actor.principal().subjectId(), sourceId))
+                        .bind("now", clock.instant().toEpochMilli()).mapValue(String.class).one()))
+                .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeTemplateSource));
+    }
+
+    private Mono<Void> insertPreparation(String key, Instant expiry, Supplier<String> payload) {
+        long now = clock.instant().toEpochMilli();
+        return Mono.fromCallable(payload::get).subscribeOn(Schedulers.boundedElastic()).flatMap(encoded -> database.sql("""
+                        SELECT id FROM arte_article_ai_preparation WHERE expires_ms <= :now ORDER BY expires_ms, id LIMIT 32
+                        """).bind("now", now).mapValue(String.class).all().collectList()
+                .filter(ids -> !ids.isEmpty()).flatMap(ids -> database.sql("""
+                        DELETE FROM arte_article_ai_preparation WHERE id IN (:ids) AND expires_ms <= :now
+                        """).bind("ids", ids).bind("now", now).then())
+                .then(database.sql("""
+                        INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (:id, :expires, :plan)
+                        """).bind("id", key).bind("expires", expiry.toEpochMilli()).bind("plan", encoded).fetch().rowsUpdated())
+                .filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Article AI preparation registration failed"))).then());
+    }
+
     private <T> Mono<T> read(TrustedActor actor, Target target, Supplier<Mono<T>> work) {
-        return transactions.readOnly(() -> identities.findExecutionActorInSnapshot(actor.principal().subjectId())
-                .map(current -> current.actor().principal()).filter(actor.principal()::equals)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+        return transactions.readOnly(() -> snapshotPrincipal(actor)
                 .flatMap(principal -> workspaces.displaySnapshot(principal, target.scope())
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                         .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot).then(Mono.defer(work)))));
+    }
+
+    private Mono<Principal> snapshotPrincipal(TrustedActor actor) {
+        return identities.findExecutionActorInSnapshot(actor.principal().subjectId()).map(current -> current.actor().principal())
+                .filter(actor.principal()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)));
     }
 
     private <T> Mono<T> write(TrustedActor actor, Function<Principal, Mono<T>> work) {

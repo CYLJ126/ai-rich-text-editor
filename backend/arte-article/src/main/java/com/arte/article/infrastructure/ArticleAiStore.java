@@ -117,6 +117,17 @@ public final class ArticleAiStore {
     public record TemplateSource(Target target, com.arte.article.contract.ArticleAi.Selection selection,
                                  ResourceVersionRef selected, ResourceVersionRef before, ResourceVersionRef after,
                                  List<ResourceVersionRef> references, String title, Instant expiresAt) {
+        public TemplateSource withTitle(String value) {
+            return new TemplateSource(target, selection, selected, before, after, references, value, expiresAt);
+        }
+
+        public List<ResourceVersionRef> fixedReferences() {
+            var refs = new ArrayList<>(references);
+            refs.add(selected);
+            if (before != null) refs.add(before);
+            if (after != null) refs.add(after);
+            return refs.stream().distinct().toList();
+        }
     }
 
     public void saveTemplateSource(String subject, String sourceId, TemplateSource source, Instant now) {
@@ -125,11 +136,11 @@ public final class ArticleAiStore {
 
     public Optional<TemplateSource> templateSource(String subject, String sourceId, Instant now) {
         return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ? AND expires_ms > ?",
-                (r, n) -> JSON.readValue(r.getString(1), TemplateSource.class), templateSourceKey(subject, sourceId), now.toEpochMilli())
+                (r, n) -> decodeTemplateSource(r.getString(1)), templateSourceKey(subject, sourceId), now.toEpochMilli())
                 .stream().findFirst();
     }
 
-    private static String templateSourceKey(String subject, String sourceId) {
+    public static String templateSourceKey(String subject, String sourceId) {
         return ContentDigests.key("article-ai-template-source", subject, sourceId);
     }
 
@@ -401,6 +412,14 @@ public final class ArticleAiStore {
 
     public static String encodePlan(Plan plan) {
         return JSON.writeValueAsString(plan);
+    }
+
+    public static TemplateSource decodeTemplateSource(String body) {
+        return JSON.readValue(body, TemplateSource.class);
+    }
+
+    public static String encodeTemplateSource(TemplateSource source) {
+        return JSON.writeValueAsString(source);
     }
 
     private Row row(ResultSet result) throws SQLException {

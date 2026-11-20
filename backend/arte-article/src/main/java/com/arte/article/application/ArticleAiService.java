@@ -121,6 +121,12 @@ public final class ArticleAiService {
         Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan);
 
         Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted);
+
+        Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit);
+
+        Mono<TemplateSource> saveTemplateSource(String sourceId, TemplateSource source, ExecutionContext context);
+
+        Mono<TemplateSource> templateSource(TrustedActor actor, String sourceId);
     }
 
     public ArticleAiService reactiveOperations(ReactiveOperations store) {
@@ -184,15 +190,13 @@ public final class ArticleAiService {
                 return contexts.prepare(auth, request.target(), ArticleAiExecutionContext.Operation.ACTION, Duration.ofSeconds(request.timeoutSeconds()),
                         request.budgetRef(), properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
-                            return preparedActions.prepare(intent, current).flatMap(preview -> database(() -> tx.required(() ->
-                                    guard.inCurrentTransaction(actor, taskAccess(request), () -> {
-                                        var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
-                                        var plan = new Plan(request.withPrepareId(preview.prepareId()), fixed.target(), fixed.references(),
-                                                preview.contentDigest(), current.executionId(), current.deadline(), guidance, prepared);
-                                        requireBase(actor, plan, true);
-                                        operations.savePreparation(subject(actor), plan, clock.instant());
-                                        return new TaskPreview(request.selection(), preview);
-                                    }))));
+                            return preparedActions.prepare(intent, current).flatMap(preview -> {
+                                var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
+                                var plan = new Plan(request.withPrepareId(preview.prepareId()), fixed.target(), fixed.references(),
+                                        preview.contentDigest(), current.executionId(), current.deadline(), guidance, prepared);
+                                return savePreparation(actor, plan, request.task().insertsAtCursor())
+                                        .thenReturn(new TaskPreview(request.selection(), preview));
+                            });
                         });
             });
         });
@@ -219,17 +223,19 @@ public final class ArticleAiService {
                 .flatMap(fixed -> contexts.prepare(auth, body.target(), ArticleAiExecutionContext.Operation.ACTION,
                         READ_TIMEOUT, null, properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
-                            return database(() -> tx.required(() -> {
-                                var now = clock.instant();
-                                var id = UUID.randomUUID().toString();
+                            var now = clock.instant();
+                            var id = UUID.randomUUID().toString();
+                            var source = new TemplateSource(body.target(), body.selection(), fixed.target(), fixed.before(),
+                                    fixed.after(), fixed.references(), null, now.plus(Duration.ofMinutes(5)));
+                            var saved = reactiveOperations == null ? database(() -> tx.required(() -> {
                                 var title = articles.revision(body.target(), body.selection().base().revisionNo())
                                         .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().summary().title();
-                                var source = new TemplateSource(body.target(), body.selection(), fixed.target(), fixed.before(),
-                                        fixed.after(), fixed.references(), title, now.plus(Duration.ofMinutes(5)));
-                                templateSources.requireInCurrentTransaction(trialReferences(source), Purpose.PREPARE, current);
-                                operations.saveTemplateSource(subject(actor), id, source, now);
-                                return new TrialSourceView(id, body.target().scope(), title, body.selection(), source.expiresAt());
-                            }));
+                                var finalized = source.withTitle(title);
+                                templateSources.requireInCurrentTransaction(finalized.fixedReferences(), Purpose.PREPARE, current);
+                                operations.saveTemplateSource(subject(actor), id, finalized, now);
+                                return finalized;
+                            })) : reactiveOperations.saveTemplateSource(id, source, current);
+                            return saved.map(result -> new TrialSourceView(id, body.target().scope(), result.title(), body.selection(), result.expiresAt()));
                         }));
     }
 
@@ -239,8 +245,10 @@ public final class ArticleAiService {
         var options = Objects.requireNonNull(body.options());
         if (options.timeoutSeconds() < 1 || Duration.ofSeconds(options.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0)
             throw new IllegalArgumentException("Invalid trial timeout");
-        return database(() -> operations.templateSource(subject(actor), body.sourceId(), clock.instant())
-                .orElseThrow(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
+        var sourceLookup = reactiveOperations == null
+                ? database(() -> operations.templateSource(subject(actor), body.sourceId(), clock.instant()).orElse(null))
+                : reactiveOperations.templateSource(actor, body.sourceId());
+        return sourceLookup.switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
                 .flatMap(source -> contexts.prepare(auth, source.target(), ArticleAiExecutionContext.Operation.ACTION,
                         Duration.ofSeconds(options.timeoutSeconds()), options.budgetRef(), properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
@@ -249,7 +257,7 @@ public final class ArticleAiService {
                                     source.references(), Map.of("includeBefore", nodes.booleanNode(source.selection().before()),
                                     "includeAfter", nodes.booleanNode(source.selection().after())), options.instruction(),
                                     options.capability(), options.binding(), options.maxInputTokens(), options.maxOutputTokens());
-                            return templateSources.authorize(trialReferences(source), Purpose.PREPARE, current)
+                            return templateSources.authorize(source.fixedReferences(), Purpose.PREPARE, current)
                                     .then(preparedActions.prepareTemplateTrial(intent, options.variant(), options.compareWithDefault(), source.expiresAt(), current))
                                     .map(value -> value.withSource(new ActionTemplateTrial.Source("ARTICLE", source.title(),
                                             source.selection().base().draftId() == null ? source.selected().version()
@@ -262,14 +270,6 @@ public final class ArticleAiService {
         if (templateSources == null || preparedActions == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
-    private static List<ResourceVersionRef> trialReferences(TemplateSource source) {
-        var refs = new ArrayList<>(source.references());
-        refs.add(source.selected());
-        if (source.before() != null) refs.add(source.before());
-        if (source.after() != null) refs.add(source.after());
-        return refs.stream().distinct().toList();
-    }
-
     public Mono<TaskPreview> prepareRepeat(TrustedActor actor, Authentication auth, Target target, String invocationId) {
         return findInvocation(actor, target, invocationId).filter(row -> row.plan().prepared() != null)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> database(() -> {
@@ -280,17 +280,25 @@ public final class ArticleAiService {
                 Duration.ofSeconds(original.request().timeoutSeconds()), original.request().budgetRef(),
                 properties.releaseRef(), null, current -> {
                     sameActor(actor, current);
-                    return preparedActions.prepareRepeat(invocationId, current).flatMap(preview -> database(() ->
-                            tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-                                requireBase(actor, original, true);
-                                var request = original.request().withPrepareId(preview.prepareId());
-                                var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
-                                var plan = new Plan(request, original.target(), original.references(), preview.contentDigest(),
-                                        current.executionId(), current.deadline(), original.writingGuidance(), prepared);
-                                operations.savePreparation(subject(actor), plan, clock.instant());
-                                return new TaskPreview(request.selection(), preview, request);
-                            }))));
+                    return preparedActions.prepareRepeat(invocationId, current).flatMap(preview -> {
+                        var request = original.request().withPrepareId(preview.prepareId());
+                        var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
+                        var plan = new Plan(request, original.target(), original.references(), preview.contentDigest(),
+                                current.executionId(), current.deadline(), original.writingGuidance(), prepared);
+                        return savePreparation(actor, plan, false).thenReturn(new TaskPreview(request.selection(), preview, request));
+                    });
                 }));
+    }
+
+    private Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit) {
+        if (reactiveOperations != null) return reactiveOperations.savePreparation(actor, plan, requireEdit);
+        var request = plan.request();
+        var access = requireEdit ? taskAccess(request) : List.of(read(request.target()));
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, access, () -> {
+            requireBase(actor, plan, true);
+            operations.savePreparation(subject(actor), plan, clock.instant());
+            return Boolean.TRUE;
+        }))).then();
     }
 
     private String guidance(TrustedActor actor, Submit request) {

@@ -4556,6 +4556,9 @@ class R2dbcMySqlIT {
         var document = ResourceAclIntegrationTest.articleDocument("固定文章动作正文");
         String key = RUN + "-article-ai-operation";
         String prepId = RUN + "-article-ai-prepared";
+        String sourceId = RUN + "-article-ai-trial-source";
+        String sourceKey = ArticleAiStore.templateSourceKey(subject, sourceId);
+        String expiredKey = ContentDigests.sha256(RUN + "-expired-article-ai-preparation");
         String preparationKey = null;
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
@@ -4577,8 +4580,10 @@ class R2dbcMySqlIT {
             assertEquals(ArticleErrorCode.AI_OPERATION_EXPIRED, assertThrows(ArticleFailure.class, () ->
                     operations.registerPrepared(actor, submit, key, digest).block(DEADLINE)).code());
             preparationKey = ArticleAiStore.preparationKey(subject, target, prepId);
-            db.sql("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (:id, :expires, :plan)")
-                    .bind("id", preparationKey).bind("expires", expires.toEpochMilli()).bind("plan", ArticleAiStore.encodePlan(plan)).then().block(DEADLINE);
+            db.sql("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (:id, 1, '{}')")
+                    .bind("id", expiredKey).then().block(DEADLINE);
+            operations.savePreparation(actor, plan, false).block(DEADLINE);
+            assertEquals(0L, countOrganizationRows("arte_article_ai_preparation", "id", expiredKey));
             var row = operations.registerPrepared(actor, submit, key, digest).block(DEADLINE);
             assertEquals(plan, row.plan());
             assertEquals(row, operations.registerPrepared(actor, submit, key, digest).block(DEADLINE));
@@ -4602,10 +4607,23 @@ class R2dbcMySqlIT {
             assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     operations.register(actor, retry, digest, unprepared).then(Mono.error(rollback))).block(DEADLINE)));
             assertNull(operations.find(actor, target, retry).block(DEADLINE));
+
+            var fixedRange = new ResourceVersionRef("article", target.articleId(), "1", null, "p1:0:2", contentDigest);
+            var selected = new ArticleAi.Selection(ArticleAi.Material.RANGE, original.selection().base(),
+                    new ArticleAi.Range("p1", 0, 2), false, false, null);
+            var source = new ArticleAiStore.TemplateSource(target, selected, fixedRange, null, null, List.of(), null, expires);
+            var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+            var execution = new ExecutionContext(RUN + "-article-trial-execution", RUN,
+                    new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
+                    expires, null, null, RUN, null);
+            var saved = operations.saveTemplateSource(sourceId, source, execution).block(DEADLINE);
+            assertEquals("文章 AI 操作", saved.title());
+            assertEquals(saved, operations.templateSource(actor, sourceId).block(DEADLINE));
+            db.sql("UPDATE arte_article_ai_preparation SET expires_ms = 1 WHERE id = :id").bind("id", sourceKey).then().block(DEADLINE);
+            assertNull(operations.templateSource(actor, sourceId).block(DEADLINE));
         } finally {
-            if (preparationKey != null) {
-                db.sql("DELETE FROM arte_article_ai_preparation WHERE id = :id").bind("id", preparationKey).then().block(DEADLINE);
-            }
+            var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
+            db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
             String tenant = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation",
