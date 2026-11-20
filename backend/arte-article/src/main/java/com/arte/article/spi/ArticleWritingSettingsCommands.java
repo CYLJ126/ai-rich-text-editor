@@ -32,6 +32,8 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<CommandReceipt<ArticleGovernance.Changed>> unlink(Authentication authentication, CommandMeta meta, Target target, String id);
 
+    Mono<List<ArticleGovernance.Template>> templates(Authentication authentication, Scope scope);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

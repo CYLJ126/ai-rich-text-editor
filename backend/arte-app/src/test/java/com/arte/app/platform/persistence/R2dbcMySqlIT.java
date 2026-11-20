@@ -1413,6 +1413,16 @@ class R2dbcMySqlIT {
             assertEquals(1, queries.notices(auth, target, eventPage.next()).block(DEADLINE).items().size());
             String source = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-reminder-source", RUN), scope, null,
                     "引用来源", ResourceAclIntegrationTest.articleDocument("来源正文"))).block(DEADLINE).value().articleId();
+            String templateId = RUN + "-active-template";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_template (id, tenant_id, workspace_id, article_id, revision_no, name, active, version, created_at)
+                    VALUES (:active, :tenant, :workspace, :source, 1, '固定模板', TRUE, 1, UTC_TIMESTAMP(6)),
+                           (:disabled, :tenant, :workspace, :source, 1, '停用模板', FALSE, 2, UTC_TIMESTAMP(6))
+                    """).bind("active", templateId).bind("disabled", RUN + "-disabled-template").bind("source", source).then().block(DEADLINE);
+            var fixedTemplate = new ArticleGovernance.Fixed(new ArticleWriting.Target(scope, source), 1, null);
+            assertEquals(List.of(new ArticleGovernance.Template(templateId, fixedTemplate, "固定模板", true, 1)),
+                    settings.templates(auth, scope).block(DEADLINE));
+            assertTrue(settings.templates(otherAuth, scope).block(DEADLINE).isEmpty());
             assertNull(settings.maintenance(auth, target).block(DEADLINE));
             var planMeta = new CommandMeta(RUN + "-maintenance", RUN);
             var plan = new ArticleGovernance.ChangeMaintenance(target, 0, subject, " 解释 ", Instant.parse("2025-06-01T00:00:00Z"), 1L);
@@ -1514,13 +1524,15 @@ class R2dbcMySqlIT {
                     () -> settings.maintenance(otherAuth, target).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> settings.links(otherAuth, target).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> settings.templates(otherAuth, scope).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
-                            "arte_article_reference", "arte_article_maintenance", "arte_article_review",
+                            "arte_article_template", "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_personal", "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))

@@ -47,8 +47,8 @@ public class ArticleGovernanceController {
      * 列出当前空间可用的文章模板。
      */
     @PostMapping("/templates/list")
-    public ResultContext<?> templates(@RequestBody Scope scope) {
-        return ResultContext.success(governance.templates(actors.currentActor(), scope));
+    public Mono<ResultContext<?>> templates(Authentication authentication, @RequestBody Scope scope) {
+        return settings.templates(authentication, scope).map(ResultContext::success);
     }
 
     /**

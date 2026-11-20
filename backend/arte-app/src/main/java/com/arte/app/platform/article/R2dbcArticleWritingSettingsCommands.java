@@ -28,6 +28,7 @@ import com.arte.article.contract.ArticleGovernance.Notice;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.NoticeView;
 import com.arte.article.contract.ArticleGovernance.Profile;
+import com.arte.article.contract.ArticleGovernance.Template;
 import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
 import com.arte.article.contract.ArticleGovernance.WritingSettings;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -106,6 +107,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private static final int INBOX_REFRESH_PAGES = 10;
     private static final int LINKS_PAGE_SIZE = 50;
     private static final int LINKS_SCAN_PAGES = 10;
+    private static final int TEMPLATE_PAGE_SIZE = 50;
+    private static final int TEMPLATE_SCAN_PAGES = 10;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -203,6 +206,44 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 links(principal, snapshot, target, false, "", LINKS_SCAN_PAGES, new ArrayList<>())
                         .flatMap(outgoing -> links(principal, snapshot, target, true, "", LINKS_SCAN_PAGES, new ArrayList<>())
                                 .map(incoming -> new Links(outgoing, incoming))));
+    }
+
+    @Override
+    public Mono<List<Template>> templates(Authentication authentication, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
+            var principal = current.actor().principal();
+            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                    .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, "article-template")))
+                    .then(access.displaySnapshot(principal, scope))
+                    .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "article-template")))
+                    .flatMap(R2dbcArticleWritingSettingsCommands::requireWorkspaceRead)
+                    .flatMap(snapshot -> templates(principal, snapshot, "", TEMPLATE_SCAN_PAGES, new ArrayList<>())));
+        });
+    }
+
+    private Mono<List<Template>> templates(Principal principal, WorkspaceSnapshot snapshot, String after, int pagesLeft,
+                                           List<Template> visible) {
+        var scope = snapshot.workspace().scope();
+        return range(scope, """
+                        SELECT id, article_id, revision_no, name, active, version FROM arte_article_template
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND active = TRUE AND id > :after
+                        ORDER BY id LIMIT :limit
+                        """).bind("after", after).bind("limit", TEMPLATE_PAGE_SIZE).map((row, metadata) -> template(scope, row)).all().collectList()
+                .flatMap(rows -> Flux.fromIterable(rows).concatMap(template -> mayRead(principal, template.source().target(), snapshot, false)
+                                .filter(Boolean::booleanValue).map(allowed -> template), 1)
+                        .take(TEMPLATE_PAGE_SIZE - visible.size()).collectList().flatMap(selected -> {
+                            visible.addAll(selected);
+                            if (visible.size() == TEMPLATE_PAGE_SIZE || rows.size() < TEMPLATE_PAGE_SIZE || pagesLeft == 1) {
+                                return Mono.just(List.copyOf(visible));
+                            }
+                            return templates(principal, snapshot, rows.getLast().id(), pagesLeft - 1, visible);
+                        }));
+    }
+
+    private static Template template(Scope scope, Row row) {
+        var source = new Fixed(new Target(scope, row.get("article_id", String.class)), row.get("revision_no", Long.class), null);
+        return new Template(row.get("id", String.class), source, row.get("name", String.class), row.get("active", Boolean.class),
+                row.get("version", Long.class));
     }
 
     private <T> Mono<T> inArticleSnapshot(Authentication authentication, Target target,
@@ -408,13 +449,15 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<WorkspaceSnapshot> readableWorkspace(Principal principal, Scope scope) {
-        return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
-            var reason = DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot);
-            if (reason == AccessReasonEnum.ALLOWED) return Mono.just(snapshot);
-            var code = reason == AccessReasonEnum.LIFECYCLE_DENIED
-                    ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.ACCESS_DENIED;
-            return Mono.error(new PlatformException(code, "authorization-check"));
-        });
+        return access.currentSnapshot(principal, scope).flatMap(R2dbcArticleWritingSettingsCommands::requireWorkspaceRead);
+    }
+
+    private static Mono<WorkspaceSnapshot> requireWorkspaceRead(WorkspaceSnapshot snapshot) {
+        var reason = DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot);
+        if (reason == AccessReasonEnum.ALLOWED) return Mono.just(snapshot);
+        var code = reason == AccessReasonEnum.LIFECYCLE_DENIED
+                ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.ACCESS_DENIED;
+        return Mono.error(new PlatformException(code, "authorization-check"));
     }
 
     private Mono<Boolean> muted(Scope scope, String subject) {
