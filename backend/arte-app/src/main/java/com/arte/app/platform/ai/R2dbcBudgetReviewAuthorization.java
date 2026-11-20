@@ -14,6 +14,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.access.ResourceAclSupport;
+import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -23,18 +24,23 @@ import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -44,11 +50,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE;
+import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_ASSIGN_RECONCILER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 
 /**
@@ -150,6 +158,48 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
                             && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, clock.instant())))
                     .onErrorReturn(PlatformException.class, false).defaultIfEmpty(false);
         });
+    }
+
+    public Mono<AccessView> managedAccess(Authentication authentication, Scope scope, ResourceRef ref) {
+        return withManagedAccess(authentication, scope, ref, (root, grants) -> DefaultResourceAccessService.view(root));
+    }
+
+    public Mono<PageResult<GrantView>> managedGrants(Authentication authentication, Scope scope, ResourceRef ref, PageQuery query) {
+        return withManagedAccess(authentication, scope, ref, (root, grants) -> {
+            long offset = Math.multiplyExact(query.current() - 1, query.size());
+            var records = grants.stream().skip(offset).limit(query.size()).map(DefaultResourceAccessService::view).toList();
+            return new PageResult<>(query.current(), query.size(), grants.size(), records);
+        });
+    }
+
+    private <T> Mono<T> withManagedAccess(Authentication authentication, Scope scope, ResourceRef ref,
+                                          BiFunction<ResourceAccess, List<ResourceGrant>, T> result) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
+                workspace.currentSnapshot(current.actor().principal(), scope).flatMap(snapshot -> currentManagedAccount(scope, ref)
+                        .flatMap(root -> {
+                            var policy = ResourceAclSupport.policy(BUDGET_ACCOUNT_ASSIGN_RECONCILER, snapshot, false);
+                            if (policy == AccessReasonEnum.LIFECYCLE_DENIED) return Mono.error(error(PlatformErrorCodeEnum.SPACE_READ_ONLY));
+                            return acl.currentGrants(ref).map(grants -> {
+                                var now = clock.instant();
+                                boolean permitted = grants.stream().anyMatch(grant -> BUDGET_ACCOUNT_ASSIGN_RECONCILER.equals(grant.action())
+                                        && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now));
+                                if (!permitted) throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
+                                return result.apply(root, grants);
+                            });
+                        }))));
+    }
+
+    private Mono<ResourceAccess> currentManagedAccount(Scope scope, ResourceRef ref) {
+        return budgets.reviewAccount(ref.resourceId(), true).filter(account ->
+                        ref.equals(BudgetAccountQueryService.accountRef(account)) && scope.tenantId().equals(account.owner().tenantId())
+                                && scope.workspaceId().equals(account.owner().workspaceId()))
+                .flatMap(account -> acl.currentAccess(new ResourceDescriptor(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE,
+                        scope.tenantId(), scope.workspaceId()), "ACTIVE", 0, account.owner().subjectId())))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private static PlatformException error(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "resource-acl");
     }
 
     Mono<WorkspaceSnapshot> lockScope(BudgetReconciliationAccess.Permit permit, ExecutionContext actor) {

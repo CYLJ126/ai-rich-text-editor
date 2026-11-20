@@ -296,7 +296,12 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
     }
 
     Mono<BudgetCommands.Account> reviewAccount(String budgetRef) {
-        return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id", key(budgetRef), BudgetCommands.Account.class)
+        return reviewAccount(budgetRef, false);
+    }
+
+    Mono<BudgetCommands.Account> reviewAccount(String budgetRef, boolean lock) {
+        return snapshot("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id" + (lock ? " FOR UPDATE" : ""),
+                key(budgetRef), BudgetCommands.Account.class)
                 .filter(account -> account.budgetRef().equals(budgetRef));
     }
 

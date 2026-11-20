@@ -1990,7 +1990,7 @@ class R2dbcMySqlIT {
             var resourceBeans = new StaticListableBeanFactory();
             resourceBeans.addBean("articleQueries", queries);
             var resourceController = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null,
-                    resourceBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class), null);
+                    resourceBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class), null, null);
             var httpTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, folderType.value(), folder);
             var getAccess = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(httpTarget);
             var listGrants = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(httpTarget, 1L, 2L);
@@ -3011,7 +3011,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
         var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl));
         var controller = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
-                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class));
+                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null);
         var target = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
         var missingTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), RUN + "-missing-model-check");
         var allowed = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, use.value());
@@ -3111,7 +3111,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
         var aclBeans = new StaticListableBeanFactory(Map.of("modelAclOperations", managedQueries));
         var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
-                aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class));
+                aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null);
         var modelTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
         var getRequest = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(modelTarget);
         var listRequest = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(modelTarget, 2L, 1L);
@@ -5753,6 +5753,9 @@ class R2dbcMySqlIT {
                 GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, reviewer.subjectId(), now, 0);
         var duplicate = new ResourceGrant(RUN + "-handling-duplicate", handlingRef, grant.target(), grant.action(),
                 GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN + "-duplicate", reviewer.subjectId(), now, 0);
+        var manager = new ResourceGrant(RUN + "-budget-acl-manager", ref, grant.target(),
+                com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_ASSIGN_RECONCILER,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, reviewer.subjectId(), now, 0);
         var directPermission = db.sql("""
                 SELECT COUNT(*) FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
                 """).bind("actor", ACTOR).mapValue(Long.class).one().block(DEADLINE);
@@ -5827,6 +5830,27 @@ class R2dbcMySqlIT {
                             """).bind("id", duplicate.id()).bind("key", handlingKey).bind("source", PlatformJson.resourceGrantSourceKey(duplicate))
                     .bind("payload", json.write(duplicate)).then().block(DEADLINE);
             assertEquals("UNASSIGNED", authorization.handling(handlingAccount, reviewScope, false).block(DEADLINE).status());
+            var workspaceState = scopeSql(workspace, "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace");
+            workspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);
+            var managedController = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null, null,
+                    components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
+            var manageAuth = authentication(actorCreatedAt, "user:list");
+            var httpTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(workspace, ref.type().value(), ref.resourceId());
+            var getAccess = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(httpTarget);
+            var locale = java.util.Locale.CHINA;
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    managedController.getResourceAccess(manageAuth, getAccess, locale).block(DEADLINE)).getCode());
+            db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", manager.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(manager))
+                    .bind("payload", json.write(manager)).then().block(DEADLINE);
+            assertEquals(ref, managedController.getResourceAccess(manageAuth, getAccess, locale).block(DEADLINE).getData().resource());
+            var requestGrants = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(httpTarget, 1L, 1L);
+            var pageGrants = managedController.listResourceGrants(manageAuth, requestGrants, locale).block(DEADLINE).getData();
+            assertEquals(2L, pageGrants.total());
+            assertEquals(1, pageGrants.records().size());
+            workspaceState.bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
             var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
             assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
             assertEquals(1L, page.total());
@@ -5886,6 +5910,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", handlingAccountKey).then())
                     .then(db.sql("DELETE FROM arte_platform_audit WHERE operation_id = :id").bind("id", execution).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", manager.id()).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", handlingKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", resourceKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", handlingKey).then())

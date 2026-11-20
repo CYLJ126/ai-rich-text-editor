@@ -1,6 +1,7 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
+import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
@@ -45,6 +46,7 @@ import java.util.Set;
 
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
@@ -67,23 +69,25 @@ public class ResourceAccessController {
     private final ObjectProvider<ArticleRevisionCommands> articles;
     private final ObjectProvider<ArticleWritingQueries> articleQueries;
     private final ObjectProvider<R2dbcModelAclOperations> models;
+    private final ObjectProvider<R2dbcBudgetReviewAuthorization> budgets;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
-        this(executor, resources, authorization, null, null, null);
+        this(executor, resources, authorization, null, null, null, null);
     }
 
     @Autowired
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                     ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
-                                    ObjectProvider<R2dbcModelAclOperations> models) {
+                                    ObjectProvider<R2dbcModelAclOperations> models, ObjectProvider<R2dbcBudgetReviewAuthorization> budgets) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
         this.articles = articles;
         this.articleQueries = articleQueries;
         this.models = models;
+        this.budgets = budgets;
     }
 
     /**
@@ -95,11 +99,14 @@ public class ResourceAccessController {
         var ref = request.target().ref();
         var article = articleQueries(ref);
         var model = modelAcl(ref);
+        var budget = budgetAcl(ref);
         Mono<AccessView> result;
         if (article != null) {
             result = article.managedResourceAccess(auth, new Container(scope, ref));
         } else if (model != null) {
             result = model.get(auth, scope, ref);
+        } else if (budget != null) {
+            result = budget.managedAccess(auth, scope, ref);
         } else {
             result = executor.call(auth, actor -> resources.getAccess(actor, scope, ref));
         }
@@ -117,11 +124,14 @@ public class ResourceAccessController {
         var page = new PageQuery(request.current(), request.size());
         var article = articleQueries(ref);
         var model = modelAcl(ref);
+        var budget = budgetAcl(ref);
         Mono<PageResult<GrantView>> result;
         if (article != null) {
             result = article.shareGrants(auth, new Container(scope, ref), page, false);
         } else if (model != null) {
             result = model.list(auth, scope, ref, page);
+        } else if (budget != null) {
+            result = budget.managedGrants(auth, scope, ref, page);
         } else {
             result = executor.call(auth, actor -> resources.listGrants(actor, scope, ref, page));
         }
@@ -246,6 +256,10 @@ public class ResourceAccessController {
 
     private R2dbcModelAclOperations modelAcl(ResourceRef ref) {
         return models != null && MODEL.equals(ref.type()) ? models.getIfAvailable() : null;
+    }
+
+    private R2dbcBudgetReviewAuthorization budgetAcl(ResourceRef ref) {
+        return budgets != null && BUDGET_ACCOUNT.equals(ref.type()) ? budgets.getIfAvailable() : null;
     }
 
     private static boolean articleResource(ResourceRef ref) {
