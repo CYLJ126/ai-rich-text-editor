@@ -191,7 +191,7 @@ public final class R2dbcResourceTagCommands {
                                                     BiFunction<CommandIdentity, String, Mono<Node>> work) {
         String digest = DefaultCommandExecutor.digest(fields);
         var range = new CommandScope(scope.tenantId(), scope.workspaceId());
-        return queries.authorized(auth, scope, true, principal -> {
+        return queries.authorized(auth, scope, true, (principal, snapshot) -> {
             var identity = new CommandIdentity(principal.subjectId(), range, type, meta.operationKey());
             return receipts.findCurrent(identity).map(stored -> replay(stored, digest)).switchIfEmpty(Mono.defer(() -> {
                 Instant accepted = PlatformTimes.businessNow(clock);

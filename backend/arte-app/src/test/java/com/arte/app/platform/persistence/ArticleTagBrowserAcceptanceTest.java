@@ -104,8 +104,8 @@ class ArticleTagBrowserAcceptanceTest {
                 try {
                     var executor = new PlatformAuthenticatedExecutor(identity, new PlatformPersistenceExecutor(scheduler, fixture.tx));
                     var tagService = articles.getBean(ResourceTagService.class);
-                    var tags = new ResourceTagController(executor, tagService, ResourceTagIntegrationTest.queryFixture(executor, tagService),
-                            ResourceTagIntegrationTest.commandFixture(executor, tagService));
+                    var tags = new ResourceTagController(ResourceTagIntegrationTest.queryFixture(executor, tagService),
+                            ResourceTagIntegrationTest.commandFixture(executor, tagService), ResourceTagIntegrationTest.bindingFixture(executor, tagService));
                     var mvc = standaloneSetup(tags, articles.getBean(ArticleWritingController.class),
                             articles.getBean(ArticleOrganizationController.class), articles.getBean(ArticleSearchController.class),
                             articles.getBean(ArticleCapabilitiesController.class))

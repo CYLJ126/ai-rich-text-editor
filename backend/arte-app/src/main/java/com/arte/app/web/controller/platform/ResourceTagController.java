@@ -1,10 +1,9 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.article.R2dbcArticleTagBindings;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
 import com.arte.app.web.platform.PlatformHttpContext;
-import com.arte.core.api.tag.ResourceTagService;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
@@ -22,7 +21,6 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.function.Function;
 
 /**
  * 工作空间标签目录与资源绑定的公共 HTTP 入口。
@@ -37,17 +35,14 @@ import java.util.function.Function;
         "workspace.enabled"}, havingValue = "true")
 public class ResourceTagController {
 
-    private final PlatformAuthenticatedExecutor executor;
-    private final ResourceTagService tags;
     private final R2dbcResourceTagQueries queries;
     private final R2dbcResourceTagCommands commands;
+    private final R2dbcArticleTagBindings articleTags;
 
-    public ResourceTagController(PlatformAuthenticatedExecutor executor, ResourceTagService tags, R2dbcResourceTagQueries queries,
-                                 R2dbcResourceTagCommands commands) {
-        this.executor = executor;
-        this.tags = tags;
+    public ResourceTagController(R2dbcResourceTagQueries queries, R2dbcResourceTagCommands commands, R2dbcArticleTagBindings articleTags) {
         this.queries = queries;
         this.commands = commands;
+        this.articleTags = articleTags;
     }
 
     @PostMapping("/tree/list")
@@ -111,7 +106,7 @@ public class ResourceTagController {
 
     @PostMapping("/bindings/get")
     public Mono<ResultContext<Bindings>> bindings(Authentication auth, @RequestBody Target target) {
-        return call(auth, actor -> tags.getBindings(actor, target));
+        return articleTags.get(auth, target).map(ResultContext::success);
     }
 
     @PostMapping("/bindings/set")
@@ -119,17 +114,12 @@ public class ResourceTagController {
                                                               @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
         var meta = meta(key, http);
         var target = new Target(request.scope(), request.resource());
-        return call(auth, actor -> tags.setBindings(actor, target, request.tagIds(), request.expectedResourceVersion(), meta));
+        return articleTags.set(auth, target, request.tagIds(), request.expectedResourceVersion(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/bindings/listResources")
     public Mono<ResultContext<PageResult<ResourceRef>>> resources(Authentication auth, @Valid @RequestBody ResourceList request) {
-        return call(auth, actor -> tags.listResources(actor, request.scope(), request.tagId(),
-                request.resourceType(), page(request.page())));
-    }
-
-    private <T> Mono<ResultContext<T>> call(Authentication auth, Function<TrustedActor, T> work) {
-        return executor.call(auth, work).map(ResultContext::success);
+        return articleTags.resources(auth, request.scope(), request.tagId(), request.resourceType(), page(request.page())).map(ResultContext::success);
     }
 
     private static PageQuery page(PageQuery value) {

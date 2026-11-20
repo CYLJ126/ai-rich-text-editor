@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.identity.*;
+import com.arte.app.platform.article.R2dbcArticleTagBindings;
 import com.arte.app.platform.tag.PlatformTagConfiguration;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
@@ -329,6 +330,7 @@ class ResourceTagIntegrationTest {
             webContext.registerBean(PlatformAuthenticatedExecutor.class, () -> executor);
             webContext.registerBean(R2dbcResourceTagQueries.class, () -> queryFixture(executor, tags));
             webContext.registerBean(R2dbcResourceTagCommands.class, () -> commandFixture(executor, tags));
+            webContext.registerBean(R2dbcArticleTagBindings.class, () -> bindingFixture(executor, tags));
             webContext.register(ResourceTagController.class);
             webContext.refresh();
             var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
@@ -392,6 +394,16 @@ class ResourceTagIntegrationTest {
         when(commands.restore(any(), any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
                 tags.restore(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5))));
         return commands;
+    }
+
+    static R2dbcArticleTagBindings bindingFixture(PlatformAuthenticatedExecutor executor, ResourceTagService tags) {
+        var bindings = mock(R2dbcArticleTagBindings.class);
+        when(bindings.get(any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor -> tags.getBindings(actor, call.getArgument(1))));
+        when(bindings.set(any(), any(), any(), anyLong(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.setBindings(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(bindings.resources(any(), any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.listResources(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        return bindings;
     }
 
     private MvcResult http(MockMvc mvc, String action, String body, String key, String user, int status) throws Exception {
