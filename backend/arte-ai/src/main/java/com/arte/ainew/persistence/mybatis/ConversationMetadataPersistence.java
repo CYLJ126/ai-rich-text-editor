@@ -15,11 +15,8 @@ import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -39,7 +36,6 @@ final class ConversationMetadataPersistence {
     private final ExecutionRecordCodec codec;
     private final Consumer<String> lock;
     private final Supplier<Instant> now;
-    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     ConversationMetadataPersistence(ConversationMetadataMapper metadata, AdmissionMapper admission,
                                     ExecutionRecordCodec codec, Consumer<String> lock, Supplier<Instant> now) {
@@ -226,24 +222,8 @@ final class ConversationMetadataPersistence {
                 r.userMessageCount(), last, last, r.createdMicros(), r.statisticsReady()));
     }
 
-    private record Cursor(int version, String owner, boolean pinned, long sortMicros, String conversationId) {
-    }
-
-    private Cursor decode(String cursor, String owner, boolean pinned) {
-        try {
-            var value = JSON.readValue(Base64.getUrlDecoder().decode(cursor), Cursor.class);
-            ContractChecks.id(value.conversationId(), "cursor conversationId");
-            ContractChecks.require(value.version() == 1 && value.owner().equals(owner) && value.pinned() == pinned,
-                    "Cursor scope or filter mismatch");
-            return value;
-        } catch (RuntimeException invalid) {
-            throw new IllegalArgumentException("Invalid conversation cursor", invalid);
-        }
-    }
-
     private String encode(ConversationMetadataMapper.Row row) {
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(JSON.writeValueAsString(
-                new Cursor(1, row.ownerKey(), row.pinned(), row.sortMicros(), row.conversationId())).getBytes(StandardCharsets.UTF_8));
+        return new ConversationList.Cursor(1, row.ownerKey(), row.pinned(), row.sortMicros(), row.conversationId()).encode();
     }
 
     private ConversationList.Page page(String owner, boolean pinned, int size, Long sort, String id,
@@ -257,7 +237,7 @@ final class ConversationMetadataPersistence {
 
     ConversationList.Page list(ExecutionOwner owner, ConversationList.Query query) {
         var scope = ownerKey(owner);
-        var cursor = query.cursor() == null ? null : decode(query.cursor(), scope, query.pinned());
+        var cursor = query.cursor() == null ? null : ConversationList.Cursor.decode(query.cursor(), scope, query.pinned());
         return page(scope, query.pinned(), query.size(), cursor == null ? null : cursor.sortMicros(),
                 cursor == null ? null : cursor.conversationId(), false, query.includeTotal());
     }

@@ -20,6 +20,7 @@ import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationPage;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
@@ -76,6 +77,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     private final ExecutionRecordCodec codec;
     private final R2dbcExecutionOutboxStore locks;
     private final R2dbcBudgetSettlementService execution;
+    private final R2dbcConversationMetadataStore metadata;
 
     public R2dbcConversationStateStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                       R2dbcExecutionOutboxStore locks, R2dbcBudgetSettlementService execution) {
@@ -84,6 +86,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         this.codec = codec;
         this.locks = locks;
         this.execution = execution;
+        this.metadata = new R2dbcConversationMetadataStore(database, transactions, codec);
     }
 
     @Override
@@ -490,6 +493,26 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     @Override
     public Mono<Conversation> findConversation(ExecutionOwner owner, String id) {
         return findConversation(owner, id, false);
+    }
+
+    @Override
+    public Mono<ConversationList.Item> conversationMetadata(ExecutionOwner owner, String conversationId) {
+        return metadata.find(owner, conversationId);
+    }
+
+    @Override
+    public Mono<ConversationList.Page> conversationList(ExecutionOwner owner, ConversationList.Query query) {
+        return metadata.list(owner, query);
+    }
+
+    @Override
+    public Mono<ConversationList.Window> conversationWindow(ExecutionOwner owner, ConversationList.WindowQuery query) {
+        return metadata.window(owner, query);
+    }
+
+    @Override
+    public Mono<ConversationList.CommandResult> conversationMetadataReceipt(ExecutionOwner owner, String command) {
+        return metadata.receipt(owner, command);
     }
 
     private Mono<Conversation> findConversation(ExecutionOwner owner, String id, boolean lock) {

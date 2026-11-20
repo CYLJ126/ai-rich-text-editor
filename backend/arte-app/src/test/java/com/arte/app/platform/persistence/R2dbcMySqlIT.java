@@ -375,6 +375,7 @@ import java.time.ZoneOffset;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Currency;
@@ -4935,6 +4936,65 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void conversationMetadataReadsKeepLegacyCursorScopeAndReceipt() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var states = new R2dbcConversationStateStore(db, transactions, codec,
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var owner = new ExecutionOwner(RUN + "-metadata-tenant", RUN + "-metadata-space", RUN + "-metadata-user");
+        var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-metadata-other");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var names = List.of("new", "old", "pinned", "inactive");
+        var conversations = IntStream.range(0, names.size()).mapToObj(index -> {
+            var name = names.get(index);
+            var at = now.minusSeconds(index);
+            return new Conversation(RUN + "-metadata-" + name, owner, name, 0, null, List.of(), Conversation.State.ACTIVE, at, at);
+        }).toList();
+        var ids = conversations.stream().map(conversation -> CanonicalJson.key(conversation.conversationId())).toList();
+        var locks = new ArrayList<>(ids.stream().map(id -> CanonicalJson.key("conversation-creation", ownerKey, id)).toList());
+        String command = RUN + "-metadata-pin";
+        locks.add(CanonicalJson.key("conversation-pins", ownerKey));
+        locks.add(CanonicalJson.key("conversation-metadata-command", ownerKey, CanonicalJson.key(command)));
+        try {
+            for (var conversation : conversations) {
+                states.createConversationOnce(conversation, conversation.conversationId(), CanonicalJson.sha256(conversation.title())).block(DEADLINE);
+            }
+            String pinned = conversations.get(2).conversationId();
+            String older = conversations.get(1).conversationId();
+            var pin = legacy.changeConversationMetadata(owner, new ConversationList.Command(pinned, 0, null, true, command)).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, pin.code());
+            assertEquals(pin.value(), states.conversationMetadataReceipt(owner, command).block(DEADLINE).receipt());
+            assertNull(states.conversationMetadataReceipt(other, command).block(DEADLINE));
+            db.sql("UPDATE arte_ai_conversation_metadata SET active = FALSE WHERE id_key = :id").bind("id", ids.getLast()).then().block(DEADLINE);
+            assertNull(states.conversationMetadata(owner, conversations.getLast().conversationId()).block(DEADLINE));
+            assertNull(states.conversationMetadata(other, pinned).block(DEADLINE));
+
+            var request = new ConversationList.Query(false, 1, null, true);
+            var first = legacy.conversationList(owner, request).block(DEADLINE);
+            assertEquals(first, states.conversationList(owner, request).block(DEADLINE));
+            assertEquals(2L, first.total());
+            var next = new ConversationList.Query(false, 1, first.nextCursor(), false);
+            assertEquals(older, states.conversationList(owner, next).block(DEADLINE).records().getFirst().conversationId());
+            assertThrows(IllegalArgumentException.class, () -> states.conversationList(other, next).block(DEADLINE));
+            assertThrows(IllegalArgumentException.class, () -> states.conversationList(owner,
+                    new ConversationList.Query(true, 1, first.nextCursor(), false)).block(DEADLINE));
+            var window = states.conversationWindow(owner, new ConversationList.WindowQuery(1, older)).block(DEADLINE);
+            assertEquals(pinned, window.pinned().records().getFirst().conversationId());
+            assertEquals(older, window.anchorConversationId());
+            assertEquals(older, window.normal().records().getFirst().conversationId());
+            assertTrue(states.conversationWindow(owner, new ConversationList.WindowQuery(1, pinned)).block(DEADLINE).anchorFallback());
+        } finally {
+            db.sql("DELETE FROM arte_ai_conversation_metadata_command WHERE owner_key = :owner").bind("owner", ownerKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:ids)").bind("ids", locks).then()).block(FIXTURE_DEADLINE);
         }
     }
 

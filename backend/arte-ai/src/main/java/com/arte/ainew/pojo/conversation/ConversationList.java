@@ -1,8 +1,10 @@
 package com.arte.ainew.pojo.conversation;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 
 /**
@@ -50,6 +52,32 @@ public final class ConversationList {
         public WindowQuery {
             ContractChecks.range(normalSize, "normalSize", 1, 100);
             ContractChecks.optionalId(anchorConversationId, "anchorConversationId");
+        }
+    }
+
+    /**
+     * 通用会话目录的归属和置顶分区游标，保留版本 1 的序列化格式。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 05:25 ✾
+     */
+    public record Cursor(int version, String owner, boolean pinned, long sortMicros, String conversationId) {
+        private static final JsonMapper JSON = JsonMapper.builder().build();
+
+        public static Cursor decode(String cursor, String owner, boolean pinned) {
+            try {
+                var value = JSON.readValue(Base64.getUrlDecoder().decode(cursor), Cursor.class);
+                ContractChecks.id(value.conversationId(), "cursor conversationId");
+                ContractChecks.require(value.version() == 1 && value.owner().equals(owner) && value.pinned() == pinned,
+                        "Cursor scope or filter mismatch");
+                return value;
+            } catch (RuntimeException invalid) {
+                throw new IllegalArgumentException("Invalid conversation cursor", invalid);
+            }
+        }
+
+        public String encode() {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(JSON.writeValueAsBytes(this));
         }
     }
 

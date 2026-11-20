@@ -178,20 +178,20 @@ public final class DefaultConversationService implements ConversationService {
     @Override
     public Mono<ConversationList.Item> metadata(String id, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.conversationMetadata(ExecutionOwners.from(current), id))
+                .flatMap(current -> states.conversationMetadata(ExecutionOwners.from(current), id))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)));
     }
 
     @Override
     public Mono<ConversationList.Page> listCursor(ConversationList.Query query, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.conversationList(ExecutionOwners.from(current), query));
+                .flatMap(current -> states.conversationList(ExecutionOwners.from(current), query));
     }
 
     @Override
     public Mono<ConversationList.Window> listWindow(ConversationList.WindowQuery query, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.conversationWindow(ExecutionOwners.from(current), query));
+                .flatMap(current -> states.conversationWindow(ExecutionOwners.from(current), query));
     }
 
     @Override
@@ -212,7 +212,7 @@ public final class DefaultConversationService implements ConversationService {
     @Override
     public Mono<ConversationList.CommandResult> metadataReceipt(String commandId, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.conversationMetadataReceipt(ExecutionOwners.from(current), commandId))
+                .flatMap(current -> states.conversationMetadataReceipt(ExecutionOwners.from(current), commandId))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
     }
 

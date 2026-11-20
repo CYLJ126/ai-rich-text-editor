@@ -2,6 +2,7 @@ package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationPage;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -57,6 +58,14 @@ public interface ConversationStateStore {
      * @return 会话快照；会话不存在或归属不匹配时返回空 Mono
      */
     Mono<Conversation> findConversation(ExecutionOwner owner, String conversationId);
+
+    Mono<ConversationList.Item> conversationMetadata(ExecutionOwner owner, String conversationId);
+
+    Mono<ConversationList.Page> conversationList(ExecutionOwner owner, ConversationList.Query query);
+
+    Mono<ConversationList.Window> conversationWindow(ExecutionOwner owner, ConversationList.WindowQuery query);
+
+    Mono<ConversationList.CommandResult> conversationMetadataReceipt(ExecutionOwner owner, String command);
 
     /**
      * 同一事务快照读取会话业务版本、活动引用并校验 owner；不存在或不匹配返回空，损坏记录明确失败。
