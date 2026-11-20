@@ -198,6 +198,7 @@ import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
+import com.arte.app.platform.workspace.TenantDirectoryBrowser;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
@@ -213,6 +214,7 @@ import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.JoinOutcomeEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
+import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.enums.workspace.ClosureWorkStateEnum;
@@ -220,6 +222,9 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.pojo.workspace.ClosureOperation;
 import com.arte.core.pojo.workspace.ClosureWorkItem;
+import com.arte.core.pojo.workspace.TenantBrowseQuery;
+import com.arte.core.pojo.workspace.TenantDirectoryViews;
+import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember;
@@ -4672,6 +4677,61 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:first, :second)")
                     .bind("first", firstKey).bind("second", secondKey).then().block(DEADLINE);
+        }
+    }
+
+    @Test
+    void tenantDirectoryResumesPastRevokedMembershipAndEnforcesTheOriginalBudget() {
+        String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(redisUrl != null, "Requires the isolated Redis instance");
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(redisUrl).getHost()));
+        var config = new Config();
+        config.useSingleServer().setAddress(redisUrl).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var redis = Redisson.create(config);
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var governance = new R2dbcTenantGovernanceService(db, transactions, identity,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), json,
+                () -> UUID.randomUUID().toString(), clock, false, null);
+        var cursorPrefix = RUN + ":tenant-directory:";
+        var browser = new TenantDirectoryBrowser(governance, new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(2), cursorPrefix),
+                new WorkspaceBrowseBudget(2, 2, 1, Duration.ofSeconds(1)));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = governance.directoryActor(auth).block(DEADLINE).principal().subjectId();
+        var tenants = List.of(RUN + "-dir-a", RUN + "-dir-b", RUN + "-dir-c", RUN + "-dir-d");
+        var query = new TenantBrowseQuery(1, " FIXTURE ", TenantTypeEnum.ORGANIZATION);
+        try {
+            Flux.fromIterable(tenants).concatMap(tenant -> seedWorkspaceTenant(tenant, subject, json)).then().block(FIXTURE_DEADLINE);
+            db.sql("UPDATE arte_platform_tenant_member SET role = :guest WHERE tenant_id = :id")
+                    .bind("guest", TenantRoleEnum.GUEST.getValue()).bind("id", tenants.get(1)).then().block(DEADLINE);
+            var first = browser.browse(auth, null, query).block(DEADLINE);
+            assertEquals(List.of(tenants.getFirst()), first.records().stream().map(TenantDirectoryViews.Summary::id).toList());
+            assertFalse(first.exhausted());
+            assertThrows(IllegalArgumentException.class, () -> browser.browse(auth, first.nextCursor(),
+                    new TenantBrowseQuery(1, "fixture", TenantTypeEnum.PERSONAL)).block(DEADLINE));
+            db.sql("UPDATE arte_platform_tenant_member SET state = 1 WHERE tenant_id = :id")
+                    .bind("id", tenants.get(2)).then().block(DEADLINE);
+            var hidden = browser.browse(auth, first.nextCursor(), query).block(DEADLINE);
+            assertTrue(hidden.records().isEmpty());
+            assertFalse(hidden.exhausted());
+            var last = browser.browse(auth, hidden.nextCursor(), query).block(DEADLINE);
+            assertEquals(List.of(tenants.getLast()), last.records().stream().map(TenantDirectoryViews.Summary::id).toList());
+            assertTrue(last.exhausted());
+            assertNull(last.nextCursor());
+            db.sql("DELETE FROM arte_platform_tenant_policy WHERE tenant_id = :id").bind("id", tenants.getLast()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class,
+                    () -> browser.browse(auth, hidden.nextCursor(), query).block(DEADLINE)).getCode());
+        } finally {
+            try {
+                Flux.fromIterable(tenants).concatMap(R2dbcMySqlIT::purgeWorkspaceTenantRows).then()
+                        .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                        .block(FIXTURE_DEADLINE);
+            } finally {
+                redis.shutdown();
+            }
         }
     }
 

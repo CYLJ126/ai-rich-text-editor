@@ -275,9 +275,9 @@ public class PlatformWorkspaceConfiguration {
     }
 
     @Bean
-    TenantDirectoryBrowser tenantDirectoryBrowser(TenantQueryService tenants, WorkspaceCursorStore cursors,
-                                                   PlatformPersistenceExecutor executor) {
-        return new TenantDirectoryBrowser(tenants, cursors, executor);
+    TenantDirectoryBrowser tenantDirectoryBrowser(R2dbcTenantGovernanceService tenants, WorkspaceCursorStore cursors,
+                                                  PlatformWorkspaceProperties properties) {
+        return new TenantDirectoryBrowser(tenants, cursors, properties.directory().budget());
     }
 
     @Bean
@@ -286,10 +286,9 @@ public class PlatformWorkspaceConfiguration {
     }
 
     @Bean
-    ReactiveTenantQueries reactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                                TenantDirectoryBrowser browser,
+    ReactiveTenantQueries reactiveTenantQueries(TenantDirectoryBrowser browser,
                                                 R2dbcTenantGovernanceService governance) {
-        return new ReactiveTenantQueries(identities, executor, browser, governance);
+        return new ReactiveTenantQueries(browser, governance);
     }
 
     /**

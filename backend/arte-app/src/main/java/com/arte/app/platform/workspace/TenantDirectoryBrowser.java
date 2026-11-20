@@ -1,11 +1,11 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
-import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.TenantBrowseQuery;
 import com.arte.core.pojo.workspace.TenantDirectoryViews;
+import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
+import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -18,15 +18,14 @@ import java.util.List;
  */
 public final class TenantDirectoryBrowser {
 
-    private final TenantQueryService tenants;
+    private final R2dbcTenantGovernanceService tenants;
     private final WorkspaceCursorStore cursors;
-    private final PlatformPersistenceExecutor executor;
+    private final WorkspaceBrowseBudget budget;
 
-    public TenantDirectoryBrowser(TenantQueryService tenants, WorkspaceCursorStore cursors,
-                                  PlatformPersistenceExecutor executor) {
+    public TenantDirectoryBrowser(R2dbcTenantGovernanceService tenants, WorkspaceCursorStore cursors, WorkspaceBrowseBudget budget) {
         this.tenants = tenants;
         this.cursors = cursors;
-        this.executor = executor;
+        this.budget = budget;
     }
 
     public record Page(List<TenantDirectoryViews.Summary> records, String nextCursor, boolean exhausted) {
@@ -36,7 +35,11 @@ public final class TenantDirectoryBrowser {
         }
     }
 
-    public Mono<Page> browse(TrustedActor actor, String token, TenantBrowseQuery query) {
+    public Mono<Page> browse(Authentication authentication, String token, TenantBrowseQuery query) {
+        return tenants.directoryActor(authentication).flatMap(actor -> browseAs(actor, token, query));
+    }
+
+    private Mono<Page> browseAs(TrustedActor actor, String token, TenantBrowseQuery query) {
         if (token == null) {
             return browseFrom(actor, query, null);
         }
@@ -49,7 +52,7 @@ public final class TenantDirectoryBrowser {
     }
 
     private Mono<Page> browseFrom(TrustedActor actor, TenantBrowseQuery query, String after) {
-        return executor.read(() -> tenants.browseAccessible(actor, query, after)).flatMap(result -> {
+        return tenants.browseDirectory(actor, query, budget, after).flatMap(result -> {
             if (result.exhausted()) return Mono.just(new Page(result.records(), null, true));
             return cursors.saveTenant(new WorkspaceCursorStore.TenantCursor(actor.principal().subjectId(),
                             1, query.size(), query.search(), query.type(), result.nextBoundary()))

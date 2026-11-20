@@ -93,8 +93,13 @@ final class PlatformServiceTestFactory {
     }
 
     static R2dbcTenantGovernanceService tenantGovernanceFixture(PlatformAuthenticatedExecutor authenticated,
-                                                           TenantQueryService queries, TenantGovernanceService governance) {
+                                                               PlatformPersistenceExecutor executor,
+                                                               TenantQueryService queries, TenantGovernanceService governance) {
         var reactive = mock(R2dbcTenantGovernanceService.class);
+        when(reactive.directoryActor(nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
+        when(reactive.browseDirectory(any(), any(), any(), nullable(String.class))).thenAnswer(call ->
+                executor.read(() -> queries.browseAccessible(call.getArgument(0), call.getArgument(1), call.getArgument(3))));
         when(reactive.detail(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> queries.getTenant(actor, call.getArgument(1))));
         when(reactive.creationOptions(nullable(Authentication.class))).thenAnswer(call ->

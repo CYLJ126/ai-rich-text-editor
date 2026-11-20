@@ -22,13 +22,19 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
+import com.arte.core.pojo.workspace.TenantBrowseQuery;
 import com.arte.core.pojo.workspace.TenantCommands;
+import com.arte.core.pojo.workspace.TenantDirectoryViews.BrowseResult;
 import com.arte.core.pojo.workspace.TenantDirectoryViews.CreationOptions;
 import com.arte.core.pojo.workspace.TenantDirectoryViews.Detail;
+import com.arte.core.pojo.workspace.TenantDirectoryViews.Summary;
 import com.arte.core.pojo.workspace.TenantDirectoryViews.ViewLevel;
+import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -43,10 +49,13 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
@@ -119,6 +128,60 @@ public final class R2dbcTenantGovernanceService {
         }));
     }
 
+    public Mono<TrustedActor> directoryActor(Authentication authentication) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.map(R2dbcRbacIdentityService.CurrentActor::actor));
+    }
+
+    public Mono<BrowseResult> browseDirectory(TrustedActor actor, TenantBrowseQuery query, WorkspaceBrowseBudget budget, String after) {
+        if (after != null) PlatformChecks.id(after, "afterTenantId");
+        return transactions.readOnly(() -> identities.displayName(actor.principal().subjectId())
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "tenant-directory")))
+                .flatMap(ignored -> scanDirectory(actor.principal(), query, budget, after, 0, 0,
+                        System.nanoTime(), new ArrayList<>())));
+    }
+
+    private Mono<BrowseResult> scanDirectory(Principal principal, TenantBrowseQuery query, WorkspaceBrowseBudget budget,
+                                              String after, int batches, int processed, long started, List<Summary> records) {
+        if (batches >= budget.maxBatches() || processed >= budget.maxCandidates()
+                || (batches > 0 && System.nanoTime() - started >= budget.maxWorkTime().toNanos())) {
+            return Mono.just(new BrowseResult(records, after, false));
+        }
+        int desired = batches == 0 ? Math.min(query.size() * 2, budget.batchSize()) : budget.batchSize();
+        int limit = Math.min(desired, budget.maxCandidates() - processed);
+        return access.tenantCandidates(principal, after, limit).flatMap(page -> {
+            if (page.records().isEmpty()) return Mono.just(new BrowseResult(records, null, true));
+            byte[] previous = after == null ? null : after.getBytes(StandardCharsets.UTF_8);
+            for (String candidate : page.records()) {
+                byte[] next = candidate.getBytes(StandardCharsets.UTF_8);
+                if (previous != null && Arrays.compareUnsigned(next, previous) <= 0) throw directoryUnavailable(null);
+                previous = next;
+            }
+            return access.directoryTenants(principal, page.records()).collectMap(snapshot -> snapshot.tenant().id()).flatMap(visible -> {
+                int consumed = 0;
+                for (String candidate : page.records()) {
+                    consumed++;
+                    var snapshot = visible.get(candidate);
+                    if (snapshot != null && (query.type() == null || query.type() == snapshot.tenant().type())
+                            && snapshot.tenant().name().toLowerCase(Locale.ROOT).contains(query.search())) {
+                        records.add(directorySummary(snapshot));
+                        if (records.size() == query.size()) break;
+                    }
+                }
+                boolean exhausted = page.exhausted() && consumed == page.records().size();
+                String boundary = exhausted ? null : page.records().get(consumed - 1);
+                if (exhausted || records.size() == query.size()) return Mono.just(new BrowseResult(records, boundary, exhausted));
+                return scanDirectory(principal, query, budget, boundary, batches + 1, processed + consumed, started, records);
+            });
+        }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcTenantGovernanceService::directoryUnavailable);
+    }
+
+    private static PlatformException directoryUnavailable(Throwable cause) {
+        var error = new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "tenant-directory");
+        if (cause != null) error.initCause(cause);
+        return error;
+    }
+
     public Mono<Detail> detail(Authentication authentication, String tenantId) {
         PlatformChecks.id(tenantId, "tenantId");
         var actor = identities.requireCurrentActor(authentication);
@@ -137,14 +200,20 @@ public final class R2dbcTenantGovernanceService {
     }
 
     private static Detail directoryDetail(TenantSnapshot snapshot, boolean governance, boolean mayRename) {
-        var tenant = snapshot.tenant();
+        var tenant = directorySummary(snapshot);
         var actions = new ArrayList<String>();
         actions.add(TENANT_READ.value());
         if (governance) actions.add(TENANT_POLICY_WRITE.value());
         if (mayRename) actions.add(TENANT_UPDATE.value());
         if (DefaultRolePermissions.mayCreateWorkspace(snapshot)) actions.add(TENANT_WORKSPACE_CREATE.value());
-        return new Detail(tenant.id(), tenant.name(), tenant.type(), tenant.state(), snapshot.member().role(), tenant.version(),
-                snapshot.principal().subjectId().equals(tenant.personalSubjectId()), governance ? ViewLevel.GOVERNANCE : ViewLevel.BASIC, actions);
+        return new Detail(tenant.id(), tenant.name(), tenant.type(), tenant.state(), tenant.currentRole(), tenant.version(),
+                tenant.isPersonal(), governance ? ViewLevel.GOVERNANCE : ViewLevel.BASIC, actions);
+    }
+
+    private static Summary directorySummary(TenantSnapshot snapshot) {
+        var tenant = snapshot.tenant();
+        return new Summary(tenant.id(), tenant.name(), tenant.type(), tenant.state(), snapshot.member().role(), tenant.version(),
+                snapshot.principal().subjectId().equals(tenant.personalSubjectId()));
     }
 
     public Mono<CommandReceipt<TenantView>> create(Authentication authentication, TenantCommands.CreateOrganization command) {

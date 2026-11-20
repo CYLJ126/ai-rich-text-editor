@@ -15,6 +15,7 @@ import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.workspace.TenantCandidatePage;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Tenant;
 import com.arte.core.pojo.workspace.TenantMembership;
@@ -25,10 +26,12 @@ import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
@@ -111,14 +114,59 @@ public final class R2dbcWorkspaceAccessStore {
                         SELECT id, name, type, personal_subject_id, state, created_by, version, auth_epoch, created_at, updated_at
                         FROM arte_platform_tenant WHERE id = :tenant FOR UPDATE
                         """).bind("tenant", tenantId)
-                .map((row, metadata) -> new Tenant(row.get("id", String.class), row.get("name", String.class),
-                        value(TenantTypeEnum.values(), TenantTypeEnum::getValue, row.get("type", Integer.class)),
-                        row.get("personal_subject_id", String.class),
-                        value(TenantStateEnum.values(), TenantStateEnum::getValue, row.get("state", Integer.class)),
-                        row.get("created_by", String.class), row.get("version", Long.class), row.get("auth_epoch", Long.class),
-                        PlatformUtcTimes.decode(row.get("created_at", LocalDateTime.class)),
-                        PlatformUtcTimes.decode(row.get("updated_at", LocalDateTime.class)))).one()
+                .map((row, metadata) -> readTenant(row)).one()
                 .switchIfEmpty(Mono.error(R2dbcWorkspaceAccessStore::missing));
+    }
+
+    Mono<TenantCandidatePage> tenantCandidates(Principal principal, String after, int limit) {
+        String where = after == null ? "" : " AND tenant_id > :after";
+        var query = database.sql("SELECT tenant_id FROM arte_platform_tenant_member WHERE subject_id = :subject"
+                        + where + " ORDER BY tenant_id LIMIT :limit")
+                .bind("subject", principal.subjectId()).bind("limit", limit + 1);
+        if (after != null) query = query.bind("after", after);
+        return query.mapValue(String.class).all().collectList()
+                .map(rows -> new TenantCandidatePage(rows.subList(0, Math.min(limit, rows.size())), rows.size() <= limit));
+    }
+
+    Flux<TenantSnapshot> directoryTenants(Principal principal, List<String> candidates) {
+        return database.sql("""
+                        SELECT t.id, t.name, t.type, t.personal_subject_id, t.state, t.created_by, t.version, t.auth_epoch,
+                               t.created_at, t.updated_at, m.id AS member_id, m.role, m.state AS member_state, m.generation,
+                               m.version AS member_version, p.tenant_id AS policy_tenant_id, p.rules, p.members_may_create_workspace,
+                               p.policy_schema_version, p.role_preset_version, p.version AS policy_version, p.personal_template_version
+                        FROM arte_platform_tenant t
+                        JOIN arte_platform_tenant_member m ON m.tenant_id = t.id AND m.subject_id = :subject
+                        LEFT JOIN arte_platform_tenant_policy p ON p.tenant_id = t.id
+                        WHERE t.id IN (:candidates)
+                        """).bind("subject", principal.subjectId()).bind("candidates", candidates)
+                .map((row, metadata) -> directoryTenant(principal, row)).all().handle((tenant, sink) -> tenant.ifPresent(sink::next));
+    }
+
+    private Optional<TenantSnapshot> directoryTenant(Principal principal, Row row) {
+        var tenant = readTenant(row);
+        var member = new TenantMembership(row.get("member_id", String.class), tenant.id(), principal.subjectId(),
+                value(TenantRoleEnum.values(), TenantRoleEnum::getValue, row.get("role", Integer.class)),
+                value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("member_state", Integer.class)),
+                row.get("generation", Long.class), row.get("member_version", Long.class));
+        try {
+            return Optional.of(WorkspaceAccessSupport.validateTenantSnapshot(principal, tenant.id(), tenant, member,
+                    () -> readTenantPolicy(row, "policy_tenant_id", "policy_version").get(), true));
+        } catch (PlatformException failure) {
+            if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.TENANT_INACTIVE) {
+                return Optional.empty();
+            }
+            throw failure;
+        }
+    }
+
+    private static Tenant readTenant(Row row) {
+        return new Tenant(row.get("id", String.class), row.get("name", String.class),
+                value(TenantTypeEnum.values(), TenantTypeEnum::getValue, row.get("type", Integer.class)),
+                row.get("personal_subject_id", String.class),
+                value(TenantStateEnum.values(), TenantStateEnum::getValue, row.get("state", Integer.class)),
+                row.get("created_by", String.class), row.get("version", Long.class), row.get("auth_epoch", Long.class),
+                PlatformUtcTimes.decode(row.get("created_at", LocalDateTime.class)),
+                PlatformUtcTimes.decode(row.get("updated_at", LocalDateTime.class)));
     }
 
     Mono<Workspace> lockWorkspace(Scope scope) {
@@ -163,17 +211,20 @@ public final class R2dbcWorkspaceAccessStore {
                                role_preset_version, version, personal_template_version
                         FROM arte_platform_tenant_policy WHERE tenant_id = :tenant FOR UPDATE
                         """).bind("tenant", tenantId)
-                .<Supplier<TenantPolicy>>map((row, metadata) -> {
-                    String id = row.get("tenant_id", String.class);
-                    String rules = row.get("rules", String.class);
-                    boolean membersMayCreate = row.get("members_may_create_workspace", Boolean.class);
-                    int schemaVersion = row.get("policy_schema_version", Integer.class);
-                    int presetVersion = row.get("role_preset_version", Integer.class);
-                    long version = row.get("version", Long.class);
-                    Long templateVersion = row.get("personal_template_version", Long.class);
-                    return () -> new TenantPolicy(id, json.read(rules, PolicyRules.class), membersMayCreate,
-                            schemaVersion, presetVersion, version, templateVersion);
-                }).one();
+                .map((row, metadata) -> readTenantPolicy(row, "tenant_id", "version")).one();
+    }
+
+    private Supplier<TenantPolicy> readTenantPolicy(Row row, String tenantColumn, String versionColumn) {
+        String id = row.get(tenantColumn, String.class);
+        if (id == null) throw unavailable();
+        String rules = row.get("rules", String.class);
+        boolean membersMayCreate = row.get("members_may_create_workspace", Boolean.class);
+        int schemaVersion = row.get("policy_schema_version", Integer.class);
+        int presetVersion = row.get("role_preset_version", Integer.class);
+        long version = row.get(versionColumn, Long.class);
+        Long templateVersion = row.get("personal_template_version", Long.class);
+        return () -> new TenantPolicy(id, json.read(rules, PolicyRules.class), membersMayCreate,
+                schemaVersion, presetVersion, version, templateVersion);
     }
 
     private Mono<Supplier<WorkspacePolicy>> workspacePolicy(Scope scope) {

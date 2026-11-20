@@ -169,7 +169,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                          TenantQueryService queries,
                                                          @Qualifier("tenantGovernanceService") TenantGovernanceService governance) {
             return PlatformServiceTestFactory.tenantGovernanceFixture(
-                    new PlatformAuthenticatedExecutor(identity, executor), queries, governance);
+                    new PlatformAuthenticatedExecutor(identity, executor), executor, queries, governance);
         }
     }
 
