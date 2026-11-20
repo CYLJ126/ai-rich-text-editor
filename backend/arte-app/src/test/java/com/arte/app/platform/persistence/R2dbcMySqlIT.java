@@ -3981,6 +3981,91 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveArticleImportRemapsPackagedAttachmentsAndRollsBackTogether() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-import-tenant", RUN + "-import-workspace");
+        var format = com.arte.article.contract.ArticleCollaboration.ExportFormat.ZIP;
+        var fake = new com.arte.article.contract.ArticleCollaboration.Export(RUN + "-archive-image", new ArticleWriting.Target(scope, "archive-source"),
+                1, format, "READY");
+        String canonical = """
+                {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p-image"}},
+                {"type":"image","attrs":{"nodeId":"media-image","attachmentId":"fixture-image"}}]}
+                """;
+        byte[] png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        byte[] archive = com.arte.article.application.ArticleFileExchangeService.renderExport(fake, "包内标题", canonical, "",
+                ignored -> new com.arte.article.contract.ArticleCollaboration.Binary("tiny.png", "image/png", png));
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var allowed = new HashSet<>(rules.allowedCreationTypes());
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
+            String policy = json.write(new PolicyRules(allowed, rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds()));
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", policy).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then()).block(FIXTURE_DEADLINE);
+            var preview = service.previewImport(auth, scope, format, archive).block(DEADLINE);
+            assertEquals(1, preview.attachmentCount());
+            assertEquals("包内标题", preview.title());
+            var meta = new CommandMeta(RUN + "-single-import", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.importArticle(auth, meta, scope, format, archive, "a".repeat(64), "导入标题", null, null)
+                            .block(DEADLINE)).code());
+            assertEquals("import rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.importArticle(auth, meta, scope, format, archive, preview.digest(), "导入标题", null, null)
+                            .then(Mono.error(new IllegalStateException("import rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_attachment", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_article_attachment_link", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            var saved = service.importArticle(auth, meta, scope, format, archive, preview.digest(), "导入标题", null, null).block(DEADLINE);
+            String article = saved.value().articleId();
+            assertEquals(1L, saved.resultVersion());
+            String remapped = scopeSql(scope, """
+                            SELECT attachment_id FROM arte_article_attachment_link WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND article_id = :article AND reference_kind = 'REVISION' AND reference_version = 1
+                            """).bind("article", article).mapValue(String.class).one().block(DEADLINE);
+            assertNotEquals("fixture-image", remapped);
+            var persisted = queries.attachmentDownload(auth, scope, remapped, article, 1L, null).block(DEADLINE);
+            assertArrayEquals(png, Flux.from(persisted.bytes().apply(0L, (long) png.length)).blockLast(DEADLINE));
+            assertEquals("导入标题", queries.get(auth, new ArticleWriting.Target(scope, article)).block(DEADLINE).article().title());
+            var replay = service.importArticle(auth, meta, scope, format, archive, preview.digest(), "导入标题", null, null).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(saved.value(), replay.value());
+            assertEquals(1L, countOrganizationRows("arte_article_attachment", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.importArticle(auth, meta, scope, format, archive, preview.digest(), "另一个标题", null, null)
+                            .block(DEADLINE)).getCode());
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_revision", "arte_article_document", "arte_article_attachment"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

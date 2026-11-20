@@ -46,6 +46,7 @@ import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.ItemSelection;
+import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -170,6 +171,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -242,6 +244,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_PUBLISH;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_WITHDRAW;
@@ -1331,6 +1334,72 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireReadInSnapshot(principal, target, snapshot);
+    }
+
+    @Override
+    public Mono<ImportPreview> previewImport(Authentication authentication, Scope scope, ExportFormat format, byte[] bytes) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
+            var principal = current.actor().principal();
+            return transactions.readOnly(() -> access.displayWorkspaces(principal, Set.of(scope))
+                            .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                            .filter(snapshot -> DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                            .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                                    ? new ArticleFailure(ACCESS_DENIED) : failure))
+                    .then(Mono.fromCallable(() -> ArticleFileExchangeService.parseImport(codec, format, bytes).preview())
+                            .subscribeOn(Schedulers.boundedElastic()));
+        });
+    }
+
+    @Override
+    public Mono<CommandReceipt<SaveReceipt>> importArticle(Authentication authentication, CommandMeta meta, Scope scope,
+            ExportFormat format, byte[] bytes, String digest, String title, String folder, String sharingConfirmation) {
+        return Mono.fromCallable(() -> ArticleFileExchangeService.parseImportCommit(codec, format, bytes, digest))
+                .subscribeOn(Schedulers.boundedElastic()).flatMap(input -> {
+                    String request = DefaultCommandExecutor.digest(Arrays.asList(format.name(), digest, title, folder, sharingConfirmation));
+                    return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+                        var principal = current.actor().principal();
+                        var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                                "article:import", meta.operationKey());
+                        return access.requireWorkspaceAction(principal, scope, ARTICLE_CREATE).flatMap(snapshot -> {
+                            Mono<Void> attachmentAccess = input.files().isEmpty() ? Mono.empty()
+                                    : access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE).then();
+                            return attachmentAccess.then(receipts.findCurrent(identity)).flatMap(stored -> {
+                                var result = savedSave(stored, request, meta);
+                                return access.requireRead(principal, new Target(scope, result.articleId()), snapshot).then(replayed(stored, result));
+                            }).switchIfEmpty(Mono.defer(() -> applyImport(authentication, meta, scope, title, folder,
+                                    sharingConfirmation, input, identity, request)));
+                        });
+                    }));
+                });
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> applyImport(Authentication authentication, CommandMeta meta, Scope scope, String title,
+            String folder, String sharingConfirmation, ArticleFileExchangeService.Parsed input, CommandIdentity identity, String request) {
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        return Flux.fromIterable(input.files()).concatMap(file -> {
+                    var entry = file.entry();
+                    var fileMeta = ArticleFileExchangeService.derived(operation, entry.id(), meta);
+                    return storePackagedAttachment(authentication, scope, fileMeta, entry.name(), entry.mediaType(), file.payload())
+                            .map(id -> Map.entry(entry.id(), id));
+                }, 1).collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                .publishOn(Schedulers.boundedElastic())
+                .flatMap(attachments -> create(authentication, new Create(ArticleFileExchangeService.derived(operation, "create", meta),
+                        scope, folder, title, ArticleFileExchangeService.remapImport(input.preview().canonicalJson(), attachments),
+                        sharingConfirmation))).map(CommandReceipt::value)
+                .flatMap(saved -> save(identity, request, meta, operation, accepted, SAVE_RESULT_SCHEMA, saved, saved.articleVersion()));
+    }
+
+    private Mono<String> storePackagedAttachment(Authentication authentication, Scope scope, CommandMeta meta, String name,
+                                                 String media, byte[] bytes) {
+        if (bytes.length > ArticleAttachmentService.packagedLimit(media)) {
+            return Mono.error(new IllegalArgumentException("invalid upload manifest"));
+        }
+        return Mono.fromCallable(() -> ContentDigests.sha256(bytes)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> createAttachmentTicket(authentication, meta, scope, name, media, bytes.length, digest))
+                .flatMap(ticket -> completeAttachment(authentication, meta, scope, ticket.value().id(),
+                        new ByteArrayInputStream(bytes), bytes.length)).map(completed -> completed.value().id());
     }
 
     @Override

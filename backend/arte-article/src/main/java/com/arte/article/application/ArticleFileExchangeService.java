@@ -147,7 +147,7 @@ public final class ArticleFileExchangeService {
      * @param entry 清单中的对应记录
      * @param payload 本次处理的原始正文或文件数据
      */
-    private record ImportedFile(Entry entry, byte[] payload) {
+    public record ImportedFile(Entry entry, byte[] payload) {
     }
 
     /**
@@ -156,26 +156,20 @@ public final class ArticleFileExchangeService {
      * @param preview 向用户显示的操作结果预览
      * @param files 导入包中的附件清单或已读取文件
      */
-    private record Parsed(ImportPreview preview, List<ImportedFile> files) {
+    public record Parsed(ImportPreview preview, List<ImportedFile> files) {
     }
 
     public ImportPreview preview(TrustedActor actor, Scope scope, ExportFormat format, byte[] bytes) {
         if (!commands.allows(actor, scope, workspace(scope), ARTICLE_CREATE)) {
             throw new ArticleFailure(ACCESS_DENIED);
         }
-        return parse(format, bytes).preview();
+        return parseImport(codec, format, bytes).preview();
     }
 
     public CommandReceipt<SaveReceipt> commit(TrustedActor actor, Scope scope, CommandMeta meta, ExportFormat format,
                                               byte[] bytes, String digest, String title, String folder,
                                               String sharingConfirmation) {
-        if (bytes.length == 0 || bytes.length > MAX_BYTES) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
-        }
-        if (!ArticleAnchors.digest(bytes).equals(digest)) {
-            throw new ArticleFailure(VERSION_CONFLICT);
-        }
-        Parsed input = parse(format, bytes);
+        Parsed input = parseImportCommit(codec, format, bytes, digest);
         List<AccessRequest> checks = new ArrayList<>(List.of(request(scope, workspace(scope), ARTICLE_CREATE)));
         if (!input.files().isEmpty()) {
             checks.add(request(scope, workspace(scope), ARTICLE_ATTACHMENT_CREATE));
@@ -190,8 +184,7 @@ public final class ArticleFileExchangeService {
                         CommandMeta fileMeta = derived(operation, entry.id(), meta);
                         mapping.put(entry.id(), attachments.storePackaged(actor, scope, fileMeta, entry.name(), entry.mediaType(), file.payload()));
                     }
-                    DocumentInput inputDocument = new DocumentInput(SCHEMA_VERSION, input.preview().canonicalJson());
-                    DocumentInput document = ArticlePortableDocument.remap(inputDocument, mapping::get);
+                    DocumentInput document = remapImport(input.preview().canonicalJson(), mapping);
                     SaveReceipt saved = writing.create(actor, new Create(derived(operation, "create", meta), scope, folder,
                             title, document, sharingConfirmation)).value();
                     return new Result<>(saved, saved.articleVersion());
@@ -476,7 +469,15 @@ public final class ArticleFileExchangeService {
         return buffer.toByteArray();
     }
 
-    private Parsed parse(ExportFormat format, byte[] bytes) {
+    /** 校验导入预览摘要并读取待保存的文件。 */
+    public static Parsed parseImportCommit(ArticleDocumentCodec codec, ExportFormat format, byte[] bytes, String digest) {
+        if (bytes.length == 0 || bytes.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        if (!ArticleAnchors.digest(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
+        return parseImport(codec, format, bytes);
+    }
+
+    /** 解析导入文件并执行既有正文、清单和字节限制。 */
+    public static Parsed parseImport(ArticleDocumentCodec codec, ExportFormat format, byte[] bytes) {
         if (bytes.length == 0 || bytes.length > MAX_BYTES) {
             throw new ArticleFailure(LIMIT_EXCEEDED);
         }
@@ -624,7 +625,13 @@ public final class ArticleFileExchangeService {
         return actor.principal().subjectId();
     }
 
-    private static CommandMeta derived(String operation, String part, CommandMeta original) {
+    /** 使用本次导入生成的附件标识替换原包引用。 */
+    public static DocumentInput remapImport(String canonical, Map<String, String> attachments) {
+        return ArticlePortableDocument.remap(new DocumentInput(SCHEMA_VERSION, canonical), attachments::get);
+    }
+
+    /** 使用父操作和导入条目生成原有的幂等键。 */
+    public static CommandMeta derived(String operation, String part, CommandMeta original) {
         return new CommandMeta(ArticleAnchors.digest((operation + "/" + part).getBytes(StandardCharsets.UTF_8)), original.traceId());
     }
 }

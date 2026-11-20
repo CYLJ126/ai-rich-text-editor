@@ -358,22 +358,23 @@ public class ArticleCollaborationController {
 
     /** 预览导入内容及格式提示。 */
     @PostMapping(path = "/imports/preview", consumes = "application/octet-stream")
-    public ResultContext<?> importPreview(@RequestParam String tenantId, @RequestParam String workspaceId,
-                                          @RequestParam ExportFormat format, HttpServletRequest request) {
-        return ResultContext.success(files.preview(actors.currentActor(), new Scope(tenantId, workspaceId),
-                format, read(request, ArticleFileExchangeService.MAX_BYTES)));
+    public Mono<ResultContext<?>> importPreview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
+                                                @RequestParam ExportFormat format, HttpServletRequest request) {
+        return revisions.previewImport(authentication, new Scope(tenantId, workspaceId), format,
+                read(request, ArticleFileExchangeService.MAX_BYTES)).map(ResultContext::success);
     }
 
     /** 核对预览摘要并将导入内容保存为文章。 */
     @PostMapping(path = "/imports/commit", consumes = "application/octet-stream")
-    public ResultContext<?> importCommit(@RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
+    public Mono<ResultContext<?>> importCommit(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                         @RequestParam String tenantId,
                                          @RequestParam String workspaceId, @RequestParam ExportFormat format, @RequestParam String digest,
                                          @RequestHeader("Article-Title") String encodedTitle, @RequestParam(required = false) String folderId,
                                          @RequestParam(required = false) String sharingConfirmation, HttpServletRequest request) {
         byte[] bytes = read(request, ArticleFileExchangeService.MAX_BYTES);
         String title = java.net.URLDecoder.decode(encodedTitle, java.nio.charset.StandardCharsets.UTF_8);
-        return mutate(actor -> files.commit(actor, new Scope(tenantId, workspaceId), meta(key), format, bytes,
-                digest, title, folderId, sharingConfirmation));
+        return revisions.importArticle(authentication, meta(key), new Scope(tenantId, workspaceId), format, bytes,
+                digest, title, folderId, sharingConfirmation).map(ResultContext::success);
     }
 
     @PostMapping(path = "/imports/markdown-archive/preview", consumes = "application/octet-stream")

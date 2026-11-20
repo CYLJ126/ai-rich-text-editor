@@ -23,6 +23,7 @@ import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.ItemSelection;
+import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
 import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
@@ -70,6 +71,11 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<ImportPreview> previewImport(Authentication authentication, Scope scope, ExportFormat format, byte[] bytes);
+
+    Mono<CommandReceipt<SaveReceipt>> importArticle(Authentication authentication, CommandMeta meta, Scope scope, ExportFormat format,
+                                                     byte[] bytes, String digest, String title, String folder, String sharingConfirmation);
+
     Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
                                 Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy);
 
