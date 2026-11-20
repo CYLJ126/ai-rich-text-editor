@@ -10,6 +10,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
+import com.arte.article.contract.ArticleGovernance.MarkRead;
 import com.arte.article.contract.ArticleGovernance.Profile;
 import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
 import com.arte.article.contract.ArticleGovernance.WritingSettings;
@@ -51,7 +52,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_W
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 
 /**
- * 读取和保存个人文章写作偏好及空间术语，沿用既有存储标识、结构化设置和命令回执。
+ * 读写文章治理的写作设置及通知状态，沿用既有存储标识和命令回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 16:22 ✾
@@ -79,6 +80,32 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         this.ids = ids;
         this.clock = clock;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+    }
+
+    @Override
+    public Mono<Void> markNoticeRead(Authentication authentication, MarkRead input) {
+        if (input.id() == null || !input.id().matches("[a-f0-9]{64}")) {
+            return Mono.error(new IllegalArgumentException("Invalid notice"));
+        }
+        var scope = input.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
+                var reason = DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot);
+                if (reason != AccessReasonEnum.ALLOWED) {
+                    var code = reason == AccessReasonEnum.LIFECYCLE_DENIED
+                            ? PlatformErrorCodeEnum.SPACE_READ_ONLY : PlatformErrorCodeEnum.ACCESS_DENIED;
+                    return Mono.error(new PlatformException(code, "authorization-check"));
+                }
+                return database.sql("""
+                        UPDATE arte_article_inbox SET read_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND recipient = :recipient
+                          AND id = :id AND read_at IS NULL
+                        """).bind("now", PlatformTimes.businessNow(clock)).bind("tenant", scope.tenantId())
+                        .bind("workspace", scope.workspaceId()).bind("recipient", principal.subjectId())
+                        .bind("id", input.id()).fetch().rowsUpdated().then();
+            });
+        }));
     }
 
     @Override

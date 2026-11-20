@@ -1205,6 +1205,8 @@ class R2dbcMySqlIT {
                 true, true, true, false, false, false, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false);
+        var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, receipts, json,
+                () -> UUID.randomUUID().toString(), clock);
         var auth = authentication(actorCreatedAt, "user:list");
         var otherAuth = authenticationFor(TARGET);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -1309,6 +1311,25 @@ class R2dbcMySqlIT {
             assertEquals(1L, db.sql("""
                     SELECT COUNT(*) FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'MENTION'
                     """).bind("article", article).bind("recipient", other).mapValue(Long.class).one().block(DEADLINE));
+            String noticeId = db.sql("""
+                    SELECT id FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'MENTION'
+                    """).bind("article", article).bind("recipient", other).mapValue(String.class).one().block(DEADLINE);
+            var markRead = new com.arte.article.contract.ArticleGovernance.MarkRead(scope, noticeId);
+            var readTime = db.sql("SELECT read_at FROM arte_article_inbox WHERE id = :id AND read_at IS NOT NULL")
+                    .bind("id", noticeId).mapValue(Instant.class).one();
+            assertThrows(IllegalArgumentException.class, () -> settings.markNoticeRead(otherAuth,
+                    new com.arte.article.contract.ArticleGovernance.MarkRead(scope, "invalid")).block(DEADLINE));
+            settings.markNoticeRead(auth, markRead).block(DEADLINE);
+            assertNull(readTime.block(DEADLINE));
+            assertEquals("read rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.markNoticeRead(otherAuth, markRead).then(Mono.error(new IllegalStateException("read rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertNull(readTime.block(DEADLINE));
+            settings.markNoticeRead(otherAuth, markRead).block(DEADLINE);
+            var firstReadAt = readTime.block(DEADLINE);
+            assertNotNull(firstReadAt);
+            settings.markNoticeRead(otherAuth, markRead).block(DEADLINE);
+            assertEquals(firstReadAt, readTime.block(DEADLINE));
 
             var reply = new CommandMeta(RUN + "-discussion-reply", RUN);
             var posted = service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE);

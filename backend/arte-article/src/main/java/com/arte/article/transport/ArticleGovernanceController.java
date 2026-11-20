@@ -135,11 +135,8 @@ public class ArticleGovernanceController {
 
     /** 将指定通知标记为已读。 */
     @PostMapping("/inbox/read")
-    public ResultContext<?> readNotice(@RequestBody MarkRead input) {
-        return write(actor -> {
-            governance.readNotice(actor, input);
-            return true;
-        });
+    public Mono<ResultContext<Boolean>> readNotice(Authentication authentication, @RequestBody MarkRead input) {
+        return settings.markNoticeRead(authentication, input).thenReturn(ResultContext.success(true));
     }
 
     /** 提交对文章的访问申请。 */

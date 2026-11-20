@@ -8,12 +8,14 @@ import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 /**
- * 在响应式事务中复核范围权限、读取文章写作设置或保存设置与回执。
+ * 在响应式事务中复核空间权限，处理写作设置及个人治理通知。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 16:21 ✾
  */
 public interface ArticleWritingSettingsCommands {
+
+    Mono<Void> markNoticeRead(Authentication authentication, ArticleGovernance.MarkRead input);
 
     Mono<ArticleGovernance.WritingSettings> settings(Authentication authentication, Scope scope);
 
