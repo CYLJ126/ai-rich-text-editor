@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
+import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.Collection;
@@ -41,8 +42,9 @@ public interface UserService extends IService<UserDto> {
     /**
      * 更改密码
      *
-     * @param userParam 用户
+     * @param verified 通过旧密码验证的账户
+     * @param newPassword 新密码
      * @return 更新成功与否
      */
-    Boolean changePassword(UserParam userParam);
+    Mono<Boolean> changePassword(Authentication verified, String newPassword);
 }

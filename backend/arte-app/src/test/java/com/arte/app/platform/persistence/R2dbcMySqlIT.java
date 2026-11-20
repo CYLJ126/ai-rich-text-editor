@@ -617,6 +617,54 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactivePasswordWriteRequiresTheCurrentVerifiedAccountAndCommitsInvalidation() {
+        var users = new UserServiceImpl();
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, null, null, true, false));
+        ReflectionTestUtils.setField(users, "bCryptPasswordEncoder", encoder);
+        String name = RUN + "-pwd";
+        try {
+            insert(name, "9").block(DEADLINE);
+            var original = users.getDisplayByName(name).block(DEADLINE);
+            String oldPassword = "fixture-old-password";
+            String oldHash = encoder.encode(oldPassword);
+            db.sql("UPDATE arte_rbac_user SET password = :hash WHERE id = :id")
+                    .bind("hash", oldHash).bind("id", original.getId()).then().block(DEADLINE);
+            var storedHash = db.sql("SELECT password FROM arte_rbac_user WHERE id = :id")
+                    .bind("id", original.getId()).mapValue(String.class).one();
+            var online = new UserOnlineInfo().setId(original.getId()).setUserName(name)
+                    .setAccountCreatedAt(original.getCreateTime()).setPassword(oldHash).setStatus(StatusEnum.DOING);
+            var provider = new org.springframework.security.authentication.dao.DaoAuthenticationProvider(
+                    username -> new JwtUserDto(online));
+            provider.setPasswordEncoder(encoder);
+            var manager = new org.springframework.security.authentication.ProviderManager(provider);
+            var verified = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(name, oldPassword));
+            assertNull(verified.getCredentials());
+            assertFalse(users.changePassword(UsernamePasswordAuthenticationToken.unauthenticated(name, oldPassword),
+                    "fixture-new-password").block(DEADLINE));
+            var stale = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(new UserOnlineInfo()
+                    .setId(original.getId()).setUserName(name).setPassword(oldHash)
+                    .setAccountCreatedAt(original.getCreateTime().minusSeconds(1))), null, List.of());
+            assertFalse(users.changePassword(stale, "fixture-new-password").block(DEADLINE));
+            assertEquals("password rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    users.changePassword(verified, "fixture-new-password")
+                            .then(Mono.error(new IllegalStateException("password rollback")))).block(DEADLINE)).getMessage());
+            assertTrue(encoder.matches(oldPassword, storedHash.block(DEADLINE)));
+            assertTrue(users.changePassword(verified, "fixture-new-password").block(DEADLINE));
+            assertFalse(users.changePassword(verified, "fixture-overwrite").block(DEADLINE));
+            assertTrue(encoder.matches("fixture-new-password", storedHash.block(DEADLINE)));
+            assertEquals(name, users.getDisplayByName(name).block(DEADLINE).getUpdateBy());
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveRoleWritesUseTrustedAuditAndTransactionalCacheInvalidation() {
         var roles = new RoleServiceImpl();
         ReflectionTestUtils.setField(roles, "databaseClient", db);

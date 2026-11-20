@@ -19,6 +19,7 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -109,27 +110,35 @@ public class AuthorizationController {
 
     @PostMapping("/changePassword")
     @AnonymousAccess
-    public ResultContext<Boolean> changePassword(HttpServletRequest request, @RequestBody UserParam param) {
+    public Mono<ResultContext<Boolean>> changePassword(HttpServletRequest request, @RequestBody UserParam param) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         Assert.notBlank(param.getOldPassword(), MessageUtils.get("error.field.oldPasswordRequired"));
         Assert.notBlank(param.getNewPassword(), MessageUtils.get("error.field.newPasswordRequired"));
+        Authentication verified;
+        String newPassword;
         try {
             UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(param.getUserName(), tokenService.decrypt(param.getOldPassword()));
-            Authentication authentication = authenticationManager.authenticate(authenticationToken);
-            if (!authentication.isAuthenticated()) {
-                return ResultContext.fail("error.auth.wrongOldPassword");
+            verified = authenticationManager.authenticate(authenticationToken);
+            if (!verified.isAuthenticated()) {
+                return Mono.just(ResultContext.fail("error.auth.wrongOldPassword"));
             }
             // 让当前用户登录信息失效
             boolean delete = redissonClient.getBucket(webSecurityProperties.getOnlineKey() + tokenService.getToken(request)).delete();
             if (!delete) {
-                return ResultContext.fail("error.auth.logout");
+                return Mono.just(ResultContext.fail("error.auth.logout"));
             }
-            param.setNewPassword(tokenService.decrypt(param.getNewPassword()));
+            newPassword = tokenService.decrypt(param.getNewPassword());
         } catch (Exception e) {
             log.error("验证旧密码异常", e);
-            return ResultContext.fail("error.auth.verifyOldPassword");
+            return Mono.just(ResultContext.fail("error.auth.verifyOldPassword"));
         }
-        return ResultContext.wrap(param, userService::changePassword);
+        var locale = LocaleContextHolder.getLocale();
+        return userService.changePassword(verified, newPassword)
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(error -> {
+                    log.error("更新密码失败", error);
+                    return Mono.just(ResultContext.exception(error, locale));
+                });
     }
 
     @PostMapping("/getPubKey")

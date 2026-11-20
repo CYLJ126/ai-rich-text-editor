@@ -25,13 +25,13 @@ import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -345,13 +346,31 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         return Collections.emptyList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean changePassword(UserParam userParam) {
-        UpdateWrapper<UserDto> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.set(UserPo.COL_PASSWORD, bCryptPasswordEncoder.encode(userParam.getNewPassword()))
-                .eq(UserPo.COL_USER_NAME, userParam.getUserName());
-        return update(updateWrapper);
+    public Mono<Boolean> changePassword(Authentication verified, String newPassword) {
+        if (verified == null || !verified.isAuthenticated() || !(verified.getPrincipal() instanceof JwtUserDto principal)) {
+            return Mono.just(false);
+        }
+        var account = principal.userOnlineInfo();
+        Long id = account.getId();
+        String name = account.getUserName();
+        LocalDateTime createdAt = account.getAccountCreatedAt();
+        String oldHash = principal.getPassword();
+        if (id == null || id <= 0 || CharSequenceUtil.isBlank(name) || createdAt == null || CharSequenceUtil.isBlank(oldHash)) {
+            return Mono.just(false);
+        }
+        return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(newPassword))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(newHash -> publicTransactionRunner.required(() -> databaseClient.sql("""
+                                UPDATE arte_rbac_user
+                                SET password = :newHash, update_by = :name, update_time = CURRENT_TIMESTAMP
+                                WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt
+                                  AND status = :active AND BINARY password = BINARY :oldHash
+                                """)
+                        .bind("newHash", newHash).bind("id", id).bind("name", name).bind("createdAt", createdAt)
+                        .bind("active", StatusEnum.DOING.getValue().toString()).bind("oldHash", oldHash)
+                        .fetch().rowsUpdated().flatMap(updated -> updated != 1 ? Mono.just(false)
+                                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true))));
     }
 
     private static QueryWrapper<UserDto> getQueryWrapper(UserParam param) {
