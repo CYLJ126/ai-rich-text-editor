@@ -30,6 +30,8 @@ import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -53,6 +55,8 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<Restriction>> restrict(Authentication authentication, CommandMeta meta, Target target, RestrictionMode mode,
                                                 List<String> subjects, long expected, long expectedAcl);
+
+    Mono<CommandReceipt<GrantResult>> grantShare(Authentication authentication, GrantResource command);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 

@@ -5,6 +5,7 @@ import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
 import com.arte.app.web.platform.ResourceAccessPayload;
 import com.arte.app.web.platform.ResourceAccessPayload.*;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.enums.ResultCodeEnum;
@@ -22,6 +23,8 @@ import com.arte.core.pojo.platform.PageResult;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -31,6 +34,11 @@ import reactor.core.publisher.Mono;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
  * 公共资源 ACL 查询、授权及展示检查；复用公共应用服务，不实现另一套权限算法。
@@ -48,12 +56,21 @@ public class ResourceAccessController {
     private final PlatformAuthenticatedExecutor executor;
     private final ResourceAccessService resources;
     private final AuthorizationService authorization;
+    private final ObjectProvider<ArticleRevisionCommands> articles;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
+        this(executor, resources, authorization, null);
+    }
+
+    @Autowired
+    public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
+                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                    ObjectProvider<ArticleRevisionCommands> articles) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
+        this.articles = articles;
     }
 
     /**
@@ -83,7 +100,10 @@ public class ResourceAccessController {
                                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.GrantResource command = new ResourceAccessCommands.GrantResource(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), request.recipient().recipient(request.target().scope()), ResourceAccessPayload.actionSet(request.actions()), request.expiresAt());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(resources.grant(actor, command), GrantResult::from))
+        var reactive = articles != null && Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(command.resource().type())
+                ? articles.getIfAvailable() : null;
+        var receipt = reactive == null ? executor.call(auth, actor -> resources.grant(actor, command)) : reactive.grantShare(auth, command);
+        return receipt.map(value -> PlatformHttpViews.receipt(value, GrantResult::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

@@ -340,13 +340,8 @@ public final class DefaultResourceAccessService implements ResourceAccessService
      */
     @Override
     public CommandReceipt<ResourceAccessViews.GrantResult> grant(TrustedActor actor, ResourceAccessCommands.GrantResource command) {
-        // 整合业务字段，用于计算摘要
-        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
-        fields.addAll(recipientFields(command.recipient()));
-        addActions(fields, command.actions());
-        fields.add(string(command.expiresAt()));
         return commands.execute(actor, command.meta(), commandScope(command.scope()), "resource:grant", "resource:grant:v1",
-                ResourceAccessViews.GrantResult.class, fields, () -> lock(actor, command.scope(), command.recipient()),
+                ResourceAccessViews.GrantResult.class, grantFields(command), () -> lock(actor, command.scope(), command.recipient()),
                 value -> {
                     requireManagerOrShare(actor, command.scope(), command.resource(), command.actions());
                     // 确认重放结果中的全部授权仍属于本次请求的资源，拒绝错配回执。
@@ -386,6 +381,14 @@ public final class DefaultResourceAccessService implements ResourceAccessService
                     // 将逐项授权结果及新的 ACL 版本写入命令回执。
                     return new DefaultCommandExecutor.Result<>(new ResourceAccessViews.GrantResult(result, next.aclVersion()), next.aclVersion());
                 });
+    }
+
+    public static List<String> grantFields(ResourceAccessCommands.GrantResource command) {
+        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
+        fields.addAll(recipientFields(command.recipient()));
+        addActions(fields, command.actions());
+        fields.add(string(command.expiresAt()));
+        return fields;
     }
 
     /**

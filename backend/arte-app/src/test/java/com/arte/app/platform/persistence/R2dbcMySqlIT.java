@@ -1296,6 +1296,29 @@ class R2dbcMySqlIT {
                     .bind("payload", json.write(issued)).then().block(DEADLINE);
             assertEquals(List.of(issued.id()), queries.shareGrants(auth, sharingTarget, new PageQuery(1, 10), true).block(DEADLINE).records().stream()
                     .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::id).toList());
+            var directGrantMeta = new CommandMeta(RUN + "-direct-share", RUN);
+            var recipient = new com.arte.core.pojo.access.GrantRecipient.Subject(other);
+            var directGrant = new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(directGrantMeta, scope, ref, 0,
+                    recipient, Set.of(PlatformActions.ARTICLE_EXPORT), null);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    service.grantShare(otherAuth, directGrant).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    service.grantShare(auth, new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(directGrantMeta, scope, ref, 0,
+                            recipient, Set.of(PlatformActions.ARTICLE_EXPORT), Instant.EPOCH)).block(DEADLINE)).getCode());
+            assertEquals("grant rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.grantShare(auth, directGrant).then(Mono.error(new IllegalStateException("grant rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, queries.shareAccess(auth, sharingTarget).block(DEADLINE).aclVersion());
+            var granted = service.grantShare(auth, directGrant).block(DEADLINE);
+            assertEquals(1L, granted.value().aclVersion());
+            assertEquals(GrantSourceEnum.MANAGEMENT, granted.value().grants().getFirst().source());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.grantShare(auth, directGrant).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", granted.operationId()));
+            var afterGrant = queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE);
+            assertTrue(afterGrant.grants().stream().anyMatch(grant -> grant.id().equals(granted.value().grants().getFirst().id())));
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> service.grantShare(auth,
+                    new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(new CommandMeta(RUN + "-stale-share", RUN), scope, ref, 0,
+                            recipient, Set.of(PlatformActions.ARTICLE_EXPORT), null)).block(DEADLINE)).getCode());
             settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
             assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);

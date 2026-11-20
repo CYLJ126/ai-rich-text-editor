@@ -313,11 +313,12 @@ public class ArticleOrganizationController {
 
     /** 给选定接收对象授予文章权限。 */
     @PostMapping("/sharing/grant")
-    public ResultContext<?> grant(@RequestHeader("Idempotency-Key") String key, @RequestBody DirectGrant body) {
+    public Mono<ResultContext<?>> grant(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                         @RequestBody DirectGrant body) {
         Container target = checked(body.target());
-        return mutate(actor -> acl.grant(actor, new ResourceAccessCommands.GrantResource(meta(key), target.scope(),
-                target.resource(), required(body.expectedAclVersion()), recipient(target.scope(), body.recipient()), body.actions(),
-                body.expiresAt())));
+        var command = new ResourceAccessCommands.GrantResource(meta(key), target.scope(), target.resource(),
+                required(body.expectedAclVersion()), recipient(target.scope(), body.recipient()), body.actions(), body.expiresAt());
+        return revisions.grantShare(authentication, command).map(ResultContext::success);
     }
 
     /** 撤销指定文章授权。 */

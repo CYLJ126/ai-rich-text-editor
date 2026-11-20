@@ -369,11 +369,17 @@ final class R2dbcArticleWriteAccess {
         return workspaces.currentSnapshot(principal, scope);
     }
 
-    private static Action shareAction(ResourceType type) {
+    static Action shareAction(ResourceType type) {
         if (ARTICLE.equals(type)) return ARTICLE_SHARE;
         if (ARTICLE_FOLDER.equals(type)) return ARTICLE_FOLDER_SHARE;
         if (COLLECTION.equals(type)) return COLLECTION_SHARE;
         throw rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+    }
+
+    Mono<Void> requireResourceAction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action) {
+        var scope = snapshot.workspace().scope();
+        if (ARTICLE_FOLDER.equals(resource.type())) return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(action));
+        return require(principal, snapshot, new AccessRequest(scope, resource, action, "resource-acl"));
     }
 
     private Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action) {
