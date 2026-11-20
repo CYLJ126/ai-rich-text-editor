@@ -88,8 +88,7 @@ final class ConversationMetadataPersistence {
     StoreOutcome<ConversationList.Receipt> change(ExecutionOwner owner, ConversationList.Command c) {
         var ownerKey = ownerKey(owner);
         var commandKey = key(c.idempotencyKey());
-        var digest = CanonicalJson.digest(List.of(c.conversationId(), c.expectedMetadataVersion(),
-                c.title() == null ? "setPinned" : "rename", c.title() == null ? c.pinned().toString() : c.title()));
+        var digest = c.digest();
         lock.accept(key("conversation-metadata-command", ownerKey, commandKey));
         var previous = metadata.command(ownerKey, commandKey);
         if (previous != null) {

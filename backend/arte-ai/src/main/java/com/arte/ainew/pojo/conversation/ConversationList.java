@@ -1,6 +1,7 @@
 package com.arte.ainew.pojo.conversation;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.serialization.CanonicalJson;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
@@ -95,6 +96,11 @@ public final class ConversationList {
                 title = title.strip();
                 ContractChecks.text(title, "title", 256);
             }
+        }
+
+        public String digest() {
+            return CanonicalJson.digest(List.of(conversationId, expectedMetadataVersion,
+                    title == null ? "setPinned" : "rename", title == null ? pinned.toString() : title));
         }
     }
 

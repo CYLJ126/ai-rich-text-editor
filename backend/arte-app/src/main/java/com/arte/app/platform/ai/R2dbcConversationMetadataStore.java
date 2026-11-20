@@ -1,9 +1,11 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationList.Cursor;
 import com.arte.ainew.pojo.conversation.ConversationList.Item;
+import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -14,9 +16,15 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 
 import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.APPLIED;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.PIN_LIMIT_REACHED;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 以 R2DBC 读取会话列表元数据、置顶分区和修改命令回执。
+ * 会话列表元数据、置顶配额及修改命令回执的 R2DBC 存储。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 05:25 ✾
@@ -32,20 +40,26 @@ final class R2dbcConversationMetadataStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
+    private final R2dbcExecutionOutboxStore locks;
+    private final R2dbcBudgetSettlementService execution;
 
-    R2dbcConversationMetadataStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec) {
+    R2dbcConversationMetadataStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                    R2dbcExecutionOutboxStore locks, R2dbcBudgetSettlementService execution) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
+        this.locks = locks;
+        this.execution = execution;
     }
 
     Mono<Item> find(ExecutionOwner owner, String conversation) {
         ContractChecks.id(conversation, "conversationId");
-        return find(ownerKey(owner), conversation);
+        return find(ownerKey(owner), conversation, false);
     }
 
-    private Mono<Item> find(String owner, String conversation) {
-        return database.sql(COLUMNS + ACTIVE + " AND id_key = :id").bind("owner", owner).bind("id", key(conversation))
+    private Mono<Item> find(String owner, String conversation, boolean current) {
+        return database.sql(COLUMNS + ACTIVE + " AND id_key = :id" + (current ? " FOR UPDATE" : ""))
+                .bind("owner", owner).bind("id", key(conversation))
                 .map((row, metadata) -> item(row)).one();
     }
 
@@ -61,7 +75,7 @@ final class R2dbcConversationMetadataStore {
         String qualifier = ownerKey(owner);
         return transactions.readOnly(() -> page(qualifier, true, 7, null, false, true).flatMap(pinned -> {
             String requested = query.anchorConversationId();
-            var anchor = requested == null ? Mono.<Item>empty() : find(qualifier, requested).filter(item -> !item.pinned());
+            var anchor = requested == null ? Mono.<Item>empty() : find(qualifier, requested, false).filter(item -> !item.pinned());
             return anchor.singleOptional().flatMap(position -> {
                 var cursor = position.map(item -> cursor(qualifier, item)).orElse(null);
                 return page(qualifier, false, Math.min(query.normalSize(), 100 - pinned.records().size()), cursor, true, true)
@@ -90,11 +104,107 @@ final class R2dbcConversationMetadataStore {
 
     Mono<ConversationList.CommandResult> receipt(ExecutionOwner owner, String command) {
         ContractChecks.id(command, "commandId");
+        return storedReceipt(ownerKey(owner), key(command), false).map(StoredReceipt::result);
+    }
+
+    Mono<StoreOutcome<ConversationList.Receipt>> change(ExecutionOwner owner, ConversationList.Command command) {
+        String qualifier = ownerKey(owner);
+        String id = key(command.idempotencyKey());
+        String digest = command.digest();
+        return transactions.required(() -> locks.lockKey(key("conversation-metadata-command", qualifier, id))
+                .then(locks.lockKey(key("conversation-pins", qualifier)))
+                .then(storedReceipt(qualifier, id, true)).map(stored -> {
+                    if (!stored.digest().equals(digest)) return StoreOutcome.<ConversationList.Receipt>rejected(IDEMPOTENCY_CONFLICT);
+                    var previous = stored.result();
+                    return previous.receipt() == null ? StoreOutcome.<ConversationList.Receipt>rejected(previous.outcome()) : StoreOutcome.replayed(previous.receipt());
+                }).switchIfEmpty(Mono.defer(() -> currentConversation(owner, qualifier, command.conversationId())
+                        .flatMap(conversation -> find(qualifier, conversation.conversationId(), true)
+                                .flatMap(current -> apply(qualifier, id, digest, conversation, command, current)))
+                        .switchIfEmpty(Mono.defer(() -> reject(qualifier, id, digest, command, NOT_FOUND))))));
+    }
+
+    private Mono<StoreOutcome<ConversationList.Receipt>> apply(String owner, String id, String digest, Conversation conversation,
+                                                             ConversationList.Command command, Item current) {
+        if (current.metadataVersion() != command.expectedMetadataVersion()) {
+            return reject(owner, id, digest, command, VERSION_CONFLICT);
+        }
+        return database.sql("SELECT id_key" + SECTION + " FOR UPDATE").bind("owner", owner).bind("pinned", true)
+                .mapValue(String.class).all().count().flatMap(pinCount -> {
+                    if (Boolean.TRUE.equals(command.pinned()) && !current.pinned() && pinCount >= 7) {
+                        return reject(owner, id, digest, command, PIN_LIMIT_REACHED);
+                    }
+                    String title = command.title() == null ? current.title() : command.title();
+                    boolean pinned = command.pinned() == null ? current.pinned() : command.pinned();
+                    boolean changed = !title.equals(current.title()) || pinned != current.pinned();
+                    var updated = changed ? new Item(current.conversationId(), title, Math.incrementExact(current.metadataVersion()), pinned,
+                            command.title() != null || current.titleManuallyEdited(), current.autoTitleResolved(), current.previewText(),
+                            current.userMessageCount(), current.lastMessageGeneratedAt(), current.sortActivityAt(), current.createdAt(), current.statisticsReady())
+                            : current;
+                    long count = !changed || command.pinned() == null ? pinCount : pinCount + (pinned ? 1 : -1);
+                    var receipt = new ConversationList.Receipt(command.conversationId(), command.idempotencyKey(), updated, count, changed);
+                    var saved = changed ? saveMetadata(owner, current, updated) : Mono.<Void>empty();
+                    return saved.then(Mono.defer(() -> changed && command.title() != null ? saveTitle(owner, conversation, title) : Mono.empty()))
+                            .then(Mono.defer(() -> saveReceipt(owner, id, digest, new ConversationList.CommandResult(command.idempotencyKey(), APPLIED, receipt))))
+                            .thenReturn(StoreOutcome.applied(receipt));
+                });
+    }
+
+    private Mono<Conversation> currentConversation(ExecutionOwner owner, String qualifier, String conversation) {
         return database.sql("""
-                SELECT workspace_snapshot FROM arte_ai_conversation_metadata_command
+                SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner FOR UPDATE
+                """).bind("id", key(conversation)).bind("owner", qualifier).mapValue(String.class).one()
+                .map(payload -> codec.decode(payload, Conversation.class)).filter(record -> owner.equals(record.owner())
+                        && conversation.equals(record.conversationId()) && record.state() == Conversation.State.ACTIVE);
+    }
+
+    private Mono<Void> saveMetadata(String owner, Item current, Item updated) {
+        return writeOne(database.sql("""
+                UPDATE arte_ai_conversation_metadata SET title = :title, metadata_version = :next, pinned = :pinned,
+                    title_manually_edited = :manual
+                WHERE id_key = :id AND owner_key = :owner AND active = TRUE AND metadata_version = :previous
+                """).bind("id", key(current.conversationId())).bind("owner", owner).bind("previous", current.metadataVersion())
+                .bind("title", updated.title()).bind("next", updated.metadataVersion()).bind("pinned", updated.pinned()).bind("manual", updated.titleManuallyEdited()));
+    }
+
+    private Mono<Void> saveTitle(String owner, Conversation conversation, String title) {
+        return execution.databaseTime().flatMap(now -> {
+            Instant at = now.isBefore(conversation.updatedAt()) ? conversation.updatedAt() : now;
+            var renamed = new Conversation(conversation.conversationId(), conversation.owner(), title, conversation.version(), conversation.chatProfile(),
+                    conversation.resources(), conversation.state(), conversation.createdAt(), at);
+            return writeOne(database.sql("""
+                    UPDATE arte_ai_conversation SET workspace_snapshot = :payload WHERE id_key = :id AND owner_key = :owner AND version_no = :version
+                    """).bind("id", key(conversation.conversationId())).bind("owner", owner).bind("version", conversation.version())
+                    .bind("payload", codec.encode(renamed)));
+        });
+    }
+
+    private Mono<StoredReceipt> storedReceipt(String owner, String id, boolean current) {
+        return database.sql("""
+                SELECT request_digest, workspace_snapshot FROM arte_ai_conversation_metadata_command
                 WHERE owner_key = :owner AND command_key = :id
-                """).bind("owner", ownerKey(owner)).bind("id", key(command)).mapValue(String.class).one()
-                .map(payload -> codec.decode(payload, ConversationList.CommandResult.class));
+                """ + (current ? " FOR UPDATE" : "")).bind("owner", owner).bind("id", id).map((row, metadata) ->
+                new StoredReceipt(row.get("request_digest", String.class), codec.decode(row.get("workspace_snapshot", String.class), ConversationList.CommandResult.class))).one();
+    }
+
+    private Mono<StoreOutcome<ConversationList.Receipt>> reject(String owner, String id, String digest, ConversationList.Command command,
+                                                               StoreOutcome.Code code) {
+        return saveReceipt(owner, id, digest, new ConversationList.CommandResult(command.idempotencyKey(), code, null)).thenReturn(StoreOutcome.rejected(code));
+    }
+
+    private Mono<Void> saveReceipt(String owner, String id, String digest, ConversationList.CommandResult result) {
+        return writeOne(database.sql("""
+                INSERT INTO arte_ai_conversation_metadata_command (owner_key, command_key, request_digest, workspace_snapshot)
+                VALUES (:owner, :id, :digest, :payload)
+                """).bind("owner", owner).bind("id", id).bind("digest", digest).bind("payload", codec.encode(result)));
+    }
+
+    /**
+     * 已存命令的请求摘要和原始结果，包含成功或拒绝。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 05:37 ✾
+     */
+    private record StoredReceipt(String digest, ConversationList.CommandResult result) {
     }
 
     private static Cursor cursor(String owner, Item item) {

@@ -198,7 +198,7 @@ public final class DefaultConversationService implements ConversationService {
     public Mono<ConversationList.Receipt> changeMetadata(ConversationList.Command command, ExecutionContext context) {
         ContractChecks.require(command.idempotencyKey().equals(context.idempotencyKey()), "Command key must match context");
         return authorization.requireWrite(context, AdmissionAuthorization.CONVERSATION)
-                .flatMap(current -> admissionCatalogStore.changeConversationMetadata(ExecutionOwners.from(current), command))
+                .flatMap(current -> states.changeConversationMetadata(ExecutionOwners.from(current), command))
                 .map(outcome -> {
                     if (!outcome.successful()) {
                         if (outcome.code() == com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND)

@@ -4998,6 +4998,72 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void nativeConversationMetadataKeepsTitleGateAndPinQuotaAtomic() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var states = new R2dbcConversationStateStore(db, transactions, codec,
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+        var owner = new ExecutionOwner(RUN + "-pin-tenant", RUN + "-pin-space", RUN + "-pin-user");
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var now = Instant.now();
+        var conversations = IntStream.range(0, 8).mapToObj(index -> new Conversation(RUN + "-pin-chat-" + index,
+                owner, "会话 " + index, 0, null, List.of(), Conversation.State.ACTIVE, now, now)).toList();
+        var ids = conversations.stream().map(conversation -> CanonicalJson.key(conversation.conversationId())).toList();
+        String originalId = conversations.getFirst().conversationId();
+        var rename = new ConversationList.Command(originalId, 0, "改名后的会话", null, RUN + "-metadata-rename");
+        var noChange = new ConversationList.Command(originalId, 1, rename.title(), null, RUN + "-metadata-unchanged");
+        var left = new ConversationList.Command(conversations.get(6).conversationId(), 0, null, true, RUN + "-metadata-left-pin");
+        var right = new ConversationList.Command(conversations.get(7).conversationId(), 0, null, true, RUN + "-metadata-right-pin");
+        var unpin = new ConversationList.Command(originalId, 1, null, false, RUN + "-metadata-unpin");
+        var locks = new ArrayList<>(ids.stream().map(id -> CanonicalJson.key("conversation-creation", ownerKey, id)).toList());
+        locks.add(CanonicalJson.key("conversation-pins", ownerKey));
+        List.of(rename, noChange, left, right, unpin).forEach(command -> locks.add(CanonicalJson.key("conversation-metadata-command", ownerKey,
+                CanonicalJson.key(command.idempotencyKey()))));
+        String active = CanonicalJson.key(RUN + "-metadata-active-execution");
+        var rollback = new IllegalStateException("conversation metadata rollback");
+        try {
+            transactions.required(() -> Flux.fromIterable(conversations).concatMap(conversation -> states.createConversationOnce(conversation,
+                    conversation.conversationId(), CanonicalJson.sha256(conversation.title()))).then()).block(FIXTURE_DEADLINE);
+            db.sql("UPDATE arte_ai_conversation_metadata SET pinned = TRUE WHERE id_key IN (:ids)").bind("ids", ids.subList(0, 6)).then()
+                    .then(db.sql("UPDATE arte_ai_conversation SET active_invocation = :active, active_kind = 'INVOCATION' WHERE id_key = :id")
+                            .bind("id", ids.getFirst()).bind("active", active).then()).block(DEADLINE);
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    states.changeConversationMetadata(owner, rename).then(Mono.error(rollback))).block(DEADLINE)));
+            assertEquals(conversations.getFirst().title(), states.findConversation(owner, originalId).block(DEADLINE).title());
+            assertEquals(0L, states.conversationMetadata(owner, originalId).block(DEADLINE).metadataVersion());
+            assertNull(states.conversationMetadataReceipt(owner, rename.idempotencyKey()).block(DEADLINE));
+
+            var renamed = states.changeConversationMetadata(owner, rename).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, renamed.code());
+            assertEquals(1L, renamed.value().conversation().metadataVersion());
+            assertEquals(6L, renamed.value().pinnedCount());
+            var authoritative = states.findConversation(owner, originalId).block(DEADLINE);
+            assertEquals(rename.title(), authoritative.title());
+            assertEquals(0L, authoritative.version());
+            assertEquals(active, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
+                    .bind("id", ids.getFirst()).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(StoreOutcome.Code.REPLAYED, states.changeConversationMetadata(owner, rename).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, states.changeConversationMetadata(owner,
+                    new ConversationList.Command(originalId, 1, "不同标题", null, rename.idempotencyKey())).block(DEADLINE).code());
+            assertFalse(states.changeConversationMetadata(owner, noChange).block(DEADLINE).value().changed());
+
+            var concurrent = Mono.zip(states.changeConversationMetadata(owner, left), states.changeConversationMetadata(owner, right)).block(FIXTURE_DEADLINE);
+            assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.PIN_LIMIT_REACHED), Set.of(concurrent.getT1().code(), concurrent.getT2().code()));
+            var rejected = concurrent.getT1().code() == StoreOutcome.Code.PIN_LIMIT_REACHED ? left : right;
+            assertEquals(StoreOutcome.Code.PIN_LIMIT_REACHED, states.conversationMetadataReceipt(owner, rejected.idempotencyKey()).block(DEADLINE).outcome());
+            assertEquals(7L, states.conversationList(owner, new ConversationList.Query(true, 7, null, true)).block(DEADLINE).total());
+            assertEquals(6L, states.changeConversationMetadata(owner, unpin).block(DEADLINE).value().pinnedCount());
+            assertEquals(StoreOutcome.Code.PIN_LIMIT_REACHED, states.changeConversationMetadata(owner, rejected).block(DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_conversation_metadata_command WHERE owner_key = :owner").bind("owner", ownerKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:ids)").bind("ids", locks).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
                                                     ArticleContracts.DocumentInput source, String editor, String text) {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();

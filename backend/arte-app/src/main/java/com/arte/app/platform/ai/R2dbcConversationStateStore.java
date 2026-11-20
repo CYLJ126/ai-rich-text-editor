@@ -86,7 +86,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         this.codec = codec;
         this.locks = locks;
         this.execution = execution;
-        this.metadata = new R2dbcConversationMetadataStore(database, transactions, codec);
+        this.metadata = new R2dbcConversationMetadataStore(database, transactions, codec, locks, execution);
     }
 
     @Override
@@ -513,6 +513,11 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     @Override
     public Mono<ConversationList.CommandResult> conversationMetadataReceipt(ExecutionOwner owner, String command) {
         return metadata.receipt(owner, command);
+    }
+
+    @Override
+    public Mono<StoreOutcome<ConversationList.Receipt>> changeConversationMetadata(ExecutionOwner owner, ConversationList.Command command) {
+        return metadata.change(owner, command);
     }
 
     private Mono<Conversation> findConversation(ExecutionOwner owner, String id, boolean lock) {

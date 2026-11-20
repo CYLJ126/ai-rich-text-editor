@@ -67,6 +67,8 @@ public interface ConversationStateStore {
 
     Mono<ConversationList.CommandResult> conversationMetadataReceipt(ExecutionOwner owner, String command);
 
+    Mono<StoreOutcome<ConversationList.Receipt>> changeConversationMetadata(ExecutionOwner owner, ConversationList.Command command);
+
     /**
      * 同一事务快照读取会话业务版本、活动引用并校验 owner；不存在或不匹配返回空，损坏记录明确失败。
      */
