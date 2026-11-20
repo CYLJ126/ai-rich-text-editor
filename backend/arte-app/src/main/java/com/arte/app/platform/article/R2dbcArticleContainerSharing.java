@@ -1,6 +1,7 @@
 package com.arte.app.platform.article;
 
 import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Recipient;
 import com.arte.article.contract.ArticleOrganization.RecipientKind;
@@ -40,24 +41,35 @@ final class R2dbcArticleContainerSharing {
 
     Mono<List<Rule>> confirm(Scope scope, ResourceType kind, String container, String subject, String confirmation) {
         if (!enabled || container == null) return Mono.just(List.of());
+        return automaticRules(scope, kind, container, true).flatMap(rules ->
+                rules.isEmpty() || confirmation(scope, kind, container, subject, rules).equals(confirmation)
+                        ? Mono.just(rules) : Mono.error(new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)));
+    }
+
+    Mono<JoinPreview> joinPreview(Scope scope, ResourceType kind, String container, String subject) {
+        return automaticRules(scope, kind, container, false).map(rules ->
+                new JoinPreview(rules.stream().map(Rule::recipient).distinct().toList(), confirmation(scope, kind, container, subject, rules)));
+    }
+
+    private Mono<List<Rule>> automaticRules(Scope scope, ResourceType kind, String container, boolean lock) {
         return database.sql("""
                 SELECT id, version, expires_at, recipient_kind, recipient_value FROM arte_article_share_rule
                 WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :container
-                  AND mode = 'AUTOMATIC' ORDER BY id FOR UPDATE
-                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("kind", kind.value())
-                .bind("container", container).map((row, metadata) -> {
-                    new Recipient(RecipientKind.valueOf(row.get("recipient_kind", String.class)), row.get("recipient_value", String.class));
-                    return new Rule(row.get("id", String.class), row.get("version", Long.class), row.get("expires_at", Instant.class));
-                }).all().filter(rule -> rule.expiresAt() == null || rule.expiresAt().isAfter(clock.instant())).collectList().flatMap(rules -> {
-                    if (rules.isEmpty()) return Mono.just(rules);
-                    var fields = new ArrayList<>(List.of(subject, scope.tenantId(), scope.workspaceId(), kind.value(), container));
-                    for (Rule rule : rules) {
-                        fields.add(rule.id());
-                        fields.add(Long.toString(rule.version()));
-                    }
-                    return DefaultCommandExecutor.digest(fields).equals(confirmation) ? Mono.just(rules)
-                            : Mono.error(new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT));
-                });
+                  AND mode = 'AUTOMATIC' ORDER BY id
+                """ + (lock ? " FOR UPDATE" : "")).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                .bind("kind", kind.value()).bind("container", container).map((row, metadata) -> new Rule(row.get("id", String.class),
+                        row.get("version", Long.class), row.get("expires_at", Instant.class),
+                        new Recipient(RecipientKind.valueOf(row.get("recipient_kind", String.class)), row.get("recipient_value", String.class))))
+                .all().filter(rule -> rule.expiresAt() == null || rule.expiresAt().isAfter(clock.instant())).collectList();
+    }
+
+    private static String confirmation(Scope scope, ResourceType kind, String container, String subject, List<Rule> rules) {
+        var fields = new ArrayList<>(List.of(subject, scope.tenantId(), scope.workspaceId(), kind.value(), container));
+        for (Rule rule : rules) {
+            fields.add(rule.id());
+            fields.add(Long.toString(rule.version()));
+        }
+        return DefaultCommandExecutor.digest(fields);
     }
 
     Mono<Void> addedToFolder(Target target, String folder, String subject, List<Rule> rules) {
@@ -105,6 +117,6 @@ final class R2dbcArticleContainerSharing {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 18:02 ✾
      */
-    record Rule(String id, long version, Instant expiresAt) {
+    record Rule(String id, long version, Instant expiresAt, Recipient recipient) {
     }
 }

@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
@@ -50,6 +51,8 @@ public interface ArticleWritingQueries {
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 
     Mono<Restriction> restriction(Authentication authentication, Target target);
+
+    Mono<JoinPreview> joinPreview(Authentication authentication, Container container);
 
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 

@@ -50,6 +50,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDI
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
@@ -312,26 +313,38 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {
+        return require(principal, snapshot, request, true);
+    }
+
+    Mono<Void> requireContainerEditInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource) {
+        var scope = snapshot.workspace().scope();
+        if (ARTICLE_FOLDER.equals(resource.type())) {
+            return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(ARTICLE_FOLDER_EDIT), false);
+        }
+        return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_EDIT, "article-collection"), false);
+    }
+
+    private Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request, boolean lock) {
         var scope = request.scope().requireWorkspace();
         var ref = request.resource();
         var target = new Target(scope, ref.resourceId());
         if (!scope.equals(snapshot.workspace().scope())) return Mono.error(rejected(PlatformErrorCodeEnum.ACCESS_DENIED));
         Mono<Head> resource;
         if (ARTICLE.equals(ref.type())) {
-            resource = head(target, ref);
+            resource = head(target, ref, lock);
         } else if (COLLECTION.equals(ref.type()) && organizationEnabled) {
             var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
             resource = scope(target, """
                     SELECT state, version, created_by FROM arte_article_collection
-                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                    """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                    """ + locking(lock)).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
                     row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
                     .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
         } else {
             return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
         }
-        return resource.flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref)
-                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, request.action()))));
+        return resource.flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(ref, lock)
+                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, request.action(), lock))));
     }
 
     Mono<Void> requireAttachment(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceDescriptor attachment) {

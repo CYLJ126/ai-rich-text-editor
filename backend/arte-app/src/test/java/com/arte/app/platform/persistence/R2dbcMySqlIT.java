@@ -1881,6 +1881,12 @@ class R2dbcMySqlIT {
                             VALUES (:rule, :tenant, :workspace, :kind, :folder, 'SPACE', '', 'AUTOMATIC', 3, :subject)
                             """).bind("rule", rule).bind("kind", folderType.value()).bind("folder", folder).bind("subject", subject).then())
                     .block(FIXTURE_DEADLINE);
+            var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
+                    json, false);
+            var join = queries.joinPreview(auth, new com.arte.article.contract.ArticleOrganization.Container(scope, ref)).block(DEADLINE);
+            assertEquals(confirmation, join.confirmation());
+            assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.Recipient(
+                    com.arte.article.contract.ArticleOrganization.RecipientKind.SPACE, "")), join.recipients());
             var missingConfirmation = assertThrows(com.arte.article.contract.ArticleFailure.class, () ->
                     service.create(auth, new ArticleContracts.Create(meta, scope, folder, "新文章", document)).block(DEADLINE));
             assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, missingConfirmation.code());
@@ -1913,8 +1919,6 @@ class R2dbcMySqlIT {
                             .bind("key", key).mapValue(Integer.class).one().block(DEADLINE));
             assertTrue(service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-creation-confirm-read", RUN), scope, article, 1,
                     ArticleContracts.SaveReason.AUTO_SAVE, "新文章", document)).block(DEADLINE).value().noChange());
-            var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
-                    json, false);
             var target = new ArticleWriting.Target(scope, article);
             scopeSql(scope, """
                     UPDATE arte_article_location SET sort_rank = 9, version = 3

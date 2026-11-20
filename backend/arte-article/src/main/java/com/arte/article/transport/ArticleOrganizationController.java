@@ -381,8 +381,8 @@ public class ArticleOrganizationController {
 
     /** 预览加入共享容器后新增的阅读权限。 */
     @PostMapping("/sharing/rules/joinPreview")
-    public ResultContext<?> joinPreview(@RequestBody Container container) {
-        return ResultContext.success(sharing.joinPreview(actors.currentActor(), container));
+    public Mono<ResultContext<?>> joinPreview(Authentication authentication, @RequestBody Container container) {
+        return queries.joinPreview(authentication, container).map(ResultContext::success);
     }
 
     /** 查询共享规则及后台处理状态。 */

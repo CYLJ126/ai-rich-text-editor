@@ -16,6 +16,7 @@ import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.application.ArticleOrganizationService.CopyArticle;
+import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
@@ -695,6 +696,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireFolderReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireFolderReadInSnapshot(principal, target, snapshot);
+    }
+
+    Mono<JoinPreview> joinPreview(Principal principal, Container container) {
+        var scope = container.scope();
+        var resource = container.resource();
+        return access.displayWorkspaces(principal, Set.of(scope)).flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .flatMap(snapshot -> access.requireContainerEditInSnapshot(principal, snapshot, resource)
+                        .then(sharing.joinPreview(scope, resource.type(), resource.resourceId(), principal.subjectId())))
+                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {

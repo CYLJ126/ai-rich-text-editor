@@ -9,6 +9,7 @@ import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
+import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.configuration.ArticleTagConfiguration;
@@ -176,18 +177,15 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     @Override
     public Mono<Feed> feed(Authentication auth, HomeQuery query, FeedView view, String tag, TagSelection selection) {
-        return transactions.required(() -> identities.requireCurrentActor(auth)).flatMap(current -> {
-            var principal = current.actor().principal();
+        return displayRead(auth, principal -> {
             var fields = new ArrayList<>(List.of(principal.subjectId(), view.name(), Objects.toString(tag, "")));
             ArticleTagAdapter.appendFilterIdentity(fields, selection);
             String cursorSubject = DefaultCommandExecutor.digest(fields);
-            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
-                    .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
-                    .then(requireFeedTag(principal, selection))
+            return requireFeedTag(principal, selection)
                     .then(Mono.defer(() -> {
                         var cursor = feedCursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
                         return feedPage(principal, query, view, tag, selection, cursorSubject, cursor, 0, new ArrayList<>());
-                    })));
+                    }));
         });
     }
 
@@ -312,12 +310,21 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<DetachedCatalogPage> detachedCatalog(Authentication auth, String cursor, int limit) {
         PlatformChecks.require(limit >= 1 && limit <= CATALOG_BATCH, "invalid catalog page size");
+        return displayRead(auth, principal -> catalogPage(principal, catalogCursors.decodeCatalog(cursor, principal.subjectId()), limit,
+                CATALOG_SCAN_BATCHES, new ArrayList<>(), new ArrayList<>()));
+    }
+
+    @Override
+    public Mono<JoinPreview> joinPreview(Authentication authentication, Container container) {
+        return displayRead(authentication, principal -> articles.joinPreview(principal, container));
+    }
+
+    private <T> Mono<T> displayRead(Authentication auth, Function<Principal, Mono<T>> read) {
         return transactions.required(() -> identities.requireCurrentActor(auth)).flatMap(current -> {
             var principal = current.actor().principal();
             return transactions.readOnly(() -> identities.displayName(principal.subjectId())
                     .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
-                    .then(Mono.defer(() -> catalogPage(principal, catalogCursors.decodeCatalog(cursor, principal.subjectId()), limit,
-                            CATALOG_SCAN_BATCHES, new ArrayList<>(), new ArrayList<>()))));
+                    .then(Mono.defer(() -> read.apply(principal))));
         });
     }
 
