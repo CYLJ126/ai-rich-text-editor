@@ -8,6 +8,7 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelConnectionValidator;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
+import com.arte.app.platform.ai.R2dbcModelValidationService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelDraftPayload.*;
 import com.arte.app.web.platform.ModelResourcePayload;
@@ -59,22 +60,24 @@ public class ModelDraftController {
     private final R2dbcModelAclOperations reactiveModels;
     private final ModelCredentialCipher credentialCipher;
     private final ObjectProvider<ModelGateway> gateways;
+    private final R2dbcModelValidationService reactiveValidation;
     private final boolean publicationEnabled;
 
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator, ModelResourceService models) {
-        this(executor, service, validator, models, null, null, null, false);
+        this(executor, service, validator, models, null, null, null, null, false);
     }
 
     @Autowired
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
                                 R2dbcModelAclOperations reactiveModels, ModelCredentialCipher credentialCipher, ObjectProvider<ModelGateway> gateways,
+                                R2dbcModelValidationService reactiveValidation,
                                 @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
-        this(executor, service, validator, null, reactiveModels, credentialCipher, gateways, publicationEnabled);
+        this(executor, service, validator, null, reactiveModels, credentialCipher, gateways, reactiveValidation, publicationEnabled);
     }
 
     private ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
                                  ModelResourceService models, R2dbcModelAclOperations reactiveModels, ModelCredentialCipher credentialCipher,
-                                 ObjectProvider<ModelGateway> gateways, boolean publicationEnabled) {
+                                 ObjectProvider<ModelGateway> gateways, R2dbcModelValidationService reactiveValidation, boolean publicationEnabled) {
         this.executor = executor;
         this.service = service;
         this.models = models;
@@ -82,6 +85,7 @@ public class ModelDraftController {
         this.reactiveModels = reactiveModels;
         this.credentialCipher = credentialCipher;
         this.gateways = gateways;
+        this.reactiveValidation = reactiveValidation;
         this.publicationEnabled = publicationEnabled;
     }
 
@@ -185,8 +189,13 @@ public class ModelDraftController {
     @PostMapping("/validateModelDraft")
     public Mono<ResultContext<ValidationResponse>> validate(Authentication auth, @Valid @RequestBody ValidateRequest request,
                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return executor.call(auth, actor -> service.requestValidation(actor, meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
-                request.draftVersion(), request.credentialVersion())).flatMap(receipt ->
+        var scope = request.scope();
+        var ref = ModelResourcePayload.ref(scope, request.resourceId());
+        var command = meta(key, http);
+        Mono<CommandReceipt<Validation>> accepted = reactiveValidation == null
+                ? executor.call(auth, actor -> service.requestValidation(actor, command, scope, ref, request.draftVersion(), request.credentialVersion()))
+                : reactiveValidation.request(auth, command, scope, ref, request.draftVersion(), request.credentialVersion(), gateways.getIfAvailable());
+        return accepted.flatMap(receipt ->
                 executor.call(auth, actor -> service.claimValidation(actor, request.scope(), receipt.value().id())).flatMap(probe -> {
                     // 领取事务已经提交；网络探测期间不持有数据库锁。
                     Mono<Validation> result = probe.map(value -> validator.validate(value).switchIfEmpty(Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE")))

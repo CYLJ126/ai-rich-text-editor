@@ -5559,7 +5559,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
-        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, null, null, false);
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, null, null, null, false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-templates-tenant", RUN + "-templates-space");
@@ -5580,6 +5580,8 @@ class R2dbcMySqlIT {
         String modelKey = PlatformJson.resourceKey(ref);
         var edit = new ResourceGrant(RUN + "-plan-edit", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
                 PlatformActions.MODEL_EDIT, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var validate = new ResourceGrant(RUN + "-model-validate", ref, edit.target(), PlatformActions.MODEL_VALIDATE,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var rate = new DefinitionRef("rate", RUN + "-reviewed-plan-rate", "1");
         var plans = IntStream.range(0, 3).mapToObj(index -> new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-" + index, "1"),
                 "Plan " + index, index == 0 ? disabledRef : templateRef, "fixture-model",
@@ -5597,12 +5599,16 @@ class R2dbcMySqlIT {
         var credentialCipher = new com.arte.app.platform.ai.Sm4ModelCredentialCipher(
                 new com.arte.app.platform.ai.ModelManagementProperties(true, "fixture", "fixture",
                         Map.of("fixture", java.util.Base64.getEncoder().encodeToString(new byte[16]))));
-        var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, credentialCipher, gateways, false);
+        var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, credentialCipher, gateways, null, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
         var saveRequest = new com.arte.app.web.platform.ModelDraftPayload.SaveRequest(scope, ref.resourceId(), 0L, "Reviewed draft", draftSettings);
         var save = writer.save(auth, saveRequest, RUN + "-reviewed-draft", new org.springframework.mock.web.MockHttpServletRequest(), java.util.Locale.CHINA)
                 .map(com.arte.core.pojo.ResultContext::getData)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing model draft receipt")));
+        var validations = new com.arte.app.platform.ai.R2dbcModelValidationService(db, transactions, identities, models,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), json, clock);
+        var acceptProbe = validations.request(auth, new CommandMeta(RUN + "-validate-model", RUN), scope, ref, 1L, 2L, gateway)
+                .switchIfEmpty(Mono.error(new AssertionError("Missing validation acceptance receipt")));
         var firstPlans = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), null, 1);
         var locale = java.util.Locale.CHINA;
         var servlet = new org.springframework.mock.web.MockHttpServletRequest();
@@ -5645,6 +5651,11 @@ class R2dbcMySqlIT {
                                     VALUES (:id, :key, :source, :payload, 0)
                                     """).bind("id", edit.id()).bind("key", modelKey).bind("source", PlatformJson.resourceGrantSourceKey(edit))
                                     .bind("payload", json.write(edit)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", validate.id()).bind("key", modelKey)
+                                    .bind("source", PlatformJson.resourceGrantSourceKey(validate)).bind("payload", json.write(validate)).then())
                             .then(view.doOnNext(options -> {
                                 assertEquals(List.of(new ModelDrafts.TemplateView(templateRef, "deepseek", protocol)), options);
                                 assertFalse(json.write(options).contains(secret.id()));
@@ -5687,6 +5698,23 @@ class R2dbcMySqlIT {
                                             }));
                                 });
                             }))
+                            .then(acceptProbe.flatMap(applied -> {
+                                var request = applied.value();
+                                assertEquals(ModelDrafts.ValidationState.PENDING, request.state());
+                                assertEquals(subject, request.requestedBy());
+                                assertEquals(plans.get(1).planRef(), request.planRef());
+                                assertEquals(ReviewedModelPlanChecks.digest(plans.get(1)), request.planDigest());
+                                assertEquals(1L, request.draftVersion());
+                                assertEquals(2L, request.credentialVersion());
+                                return db.sql("SELECT payload FROM arte_ai_model_validation WHERE id = :id").bind("id", request.id())
+                                        .mapValue(String.class).one().switchIfEmpty(Mono.error(new AssertionError("Missing persisted validation")))
+                                        .doOnNext(payload -> assertEquals(request, json.read(payload, ModelDrafts.Validation.class)))
+                                        .then(acceptProbe.doOnNext(replayed -> {
+                                            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                            assertEquals(applied.operationId(), replayed.operationId());
+                                            assertEquals(request, replayed.value());
+                                        }));
+                            }))
                             .then(plansHttp.options(auth, firstPlans, locale)
                                     .switchIfEmpty(Mono.error(new AssertionError("Missing first reviewed-plan page"))))
                             .flatMap(firstPage -> {
@@ -5716,6 +5744,7 @@ class R2dbcMySqlIT {
             assertEquals("catalog fixture rollback", rollback.getMessage());
             assertEquals(0L, countOrganizationRows("arte_ai_model_draft", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_ai_model_credential", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_validation", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
@@ -5730,7 +5759,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
-        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, null, null, false);
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, null, null, null, false);
         var auth = authentication(actorCreatedAt, "user:list");
         var outsider = authenticationFor(TARGET);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -5800,7 +5829,7 @@ class R2dbcMySqlIT {
         var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
         org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString())).thenAnswer(call ->
                 ContentDigests.sha256("list-cursor-fixture-" + call.<String>getArgument(0)));
-        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, cipher, null, false);
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, cipher, null, null, false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-list-model-tenant", RUN + "-list-model-workspace");
@@ -5864,7 +5893,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
-        var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, queries, null, null, true);
+        var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, queries, null, null, null, true);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-draft-tenant", RUN + "-draft-workspace");

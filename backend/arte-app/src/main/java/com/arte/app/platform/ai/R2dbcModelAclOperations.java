@@ -63,6 +63,7 @@ import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.AuthorizationVersions;
@@ -263,7 +264,7 @@ public final class R2dbcModelAclOperations {
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
-    private Mono<ReviewedModelPlan> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings, ModelGateway gateway) {
+    Mono<Tuple2<ReviewedModelPlan, ConnectionDefinition>> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings, ModelGateway gateway) {
         return reviewedCatalog().flatMap(current -> {
             var catalog = current.getT2();
             var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(settings.planRef())).findFirst()
@@ -277,7 +278,7 @@ public final class R2dbcModelAclOperations {
                 if (!DefaultModelDraftService.supportsPlan(gateway, plan, connection)) {
                     throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
                 }
-                return plan;
+                return Tuples.of(plan, connection);
             });
         });
     }
@@ -297,7 +298,7 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
-    private Mono<ModelDrafts.Draft> currentDraft(Scope scope, ResourceRef ref) {
+    Mono<ModelDrafts.Draft> currentDraft(Scope scope, ResourceRef ref) {
         return database.sql("SELECT payload, version FROM arte_ai_model_draft WHERE resource_key = :key FOR UPDATE")
                 .bind("key", resourceKey(ref)).map((row, metadata) -> {
                     var draft = json.read(row.get("payload", String.class), ModelDrafts.Draft.class);
@@ -328,7 +329,7 @@ public final class R2dbcModelAclOperations {
                                         if (old.map(ModelDrafts.Draft::version).orElse(0L) != expected) {
                                             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                                         }
-                                        return writeDraft(identity, digest, ref, scope, expected, displayName, settings, plan);
+                                        return writeDraft(identity, digest, ref, scope, expected, displayName, settings, plan.getT1());
                                     })))));
         }));
     }
@@ -623,7 +624,7 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
-    private Mono<ModelDrafts.Credential> responsibleCredential(Scope scope, ResourceRef ref, String subject) {
+    Mono<ModelDrafts.Credential> responsibleCredential(Scope scope, ResourceRef ref, String subject) {
         return currentCredential(scope, ref).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
                 .filter(credential -> subject.equals(credential.responsibleSubjectId()))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)));
@@ -922,6 +923,11 @@ public final class R2dbcModelAclOperations {
     private Mono<LockedModel> lockManagementModel(Authentication authentication, Scope scope, ResourceRef ref) {
         return identities.requireCurrentActor(authentication).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
                 .flatMap(snapshot -> lockModel(scope, ref, snapshot)));
+    }
+
+    Mono<WorkspaceSnapshot> requireValidationAccess(Principal principal, Scope scope, ResourceRef ref) {
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> lockModel(scope, ref, snapshot)
+                .flatMap(locked -> requireModelAction(locked, MODEL_VALIDATE).thenReturn(snapshot)));
     }
 
     private Mono<LockedModel> lockModel(Scope scope, ResourceRef ref, WorkspaceSnapshot snapshot) {
