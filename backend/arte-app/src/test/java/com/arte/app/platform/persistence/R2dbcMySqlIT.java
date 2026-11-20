@@ -7,7 +7,7 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.application.support.AdmissionException;
@@ -5691,7 +5691,7 @@ class R2dbcMySqlIT {
                                                 assertFalse(payload.contains(secondToken));
                                                 var encrypted = json.read(payload, ModelDrafts.Credential.class);
                                                 assertEquals(2L, encrypted.version());
-                                                assertEquals(secondToken, credentialCipher.decrypt(encrypted, DefaultModelDraftService.associatedData(encrypted)));
+                                                assertEquals(secondToken, credentialCipher.decrypt(encrypted, ModelDraftChecks.associatedData(encrypted)));
                                             })
                                             .then(createCredential.doOnNext(replayed -> {
                                                 assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());

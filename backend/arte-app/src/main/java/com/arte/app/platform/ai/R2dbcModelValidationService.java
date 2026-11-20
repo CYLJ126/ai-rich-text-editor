@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.model.ModelDrafts.Credential;
@@ -175,7 +175,7 @@ public final class R2dbcModelValidationService {
                 if (!state.requestedBy().equals(credential.responsibleSubjectId())) {
                     return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
                 }
-                String token = cipher.decrypt(credential, DefaultModelDraftService.associatedData(credential));
+                String token = cipher.decrypt(credential, ModelDraftChecks.associatedData(credential));
                 var probe = new Probe(input.getT3(), input.getT1().plan().remoteModel(), token);
                 return change(state, ValidationState.RUNNING, "RUNNING").thenReturn(probe);
             }).switchIfEmpty(Mono.defer(() -> change(state, ValidationState.STALE, "STALE").then(Mono.empty())));

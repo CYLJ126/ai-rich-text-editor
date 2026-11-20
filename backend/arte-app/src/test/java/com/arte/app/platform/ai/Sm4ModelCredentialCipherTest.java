@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.pojo.model.ModelDrafts.Credential;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
@@ -30,14 +30,14 @@ class Sm4ModelCredentialCipherTest {
         var cipher = cipher("old", Map.of("old", key(1)));
         var ref = new ResourceRef("tenant", MODEL, "model");
         var scope = new Scope("tenant", "workspace");
-        String aad = DefaultModelDraftService.associatedData(ref, scope, "provider", 1);
+        String aad = ModelDraftChecks.associatedData(ref, scope, "provider", 1);
         String encrypted = cipher.encrypt("private-api-key", aad);
         assertTrue(encrypted.startsWith("sm4-gcm:v1:"));
         assertNotEquals(encrypted, cipher.encrypt("private-api-key", aad));
         var credential = new Credential(ref, scope, new DefinitionRef("secret", "s", "v1"), "provider", "old", encrypted, false, 1, Instant.now());
         assertEquals("private-api-key", cipher.decrypt(credential, aad));
-        assertThrows(RuntimeException.class, () -> cipher.decrypt(credential, DefaultModelDraftService.associatedData(ref, scope, "other", 1)));
-        assertThrows(RuntimeException.class, () -> cipher.decrypt(credential, DefaultModelDraftService.associatedData(ref, scope, "provider", 2)));
+        assertThrows(RuntimeException.class, () -> cipher.decrypt(credential, ModelDraftChecks.associatedData(ref, scope, "other", 1)));
+        assertThrows(RuntimeException.class, () -> cipher.decrypt(credential, ModelDraftChecks.associatedData(ref, scope, "provider", 2)));
         byte[] bytes = Base64.getDecoder().decode(encrypted.substring("sm4-gcm:v1:".length()));
         bytes[bytes.length - 1] ^= 1;
         var tampered = new Credential(ref, scope, credential.secret(), "provider", "old", "sm4-gcm:v1:" + Base64.getEncoder().encodeToString(bytes), false, 1, credential.updatedAt());

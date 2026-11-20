@@ -32,6 +32,13 @@ import java.time.Clock;
 import java.util.*;
 import java.util.function.Supplier;
 
+import static com.arte.ainew.application.model.ModelDraftChecks.associatedData;
+import static com.arte.ainew.application.model.ModelDraftChecks.cursorKey;
+import static com.arte.ainew.application.model.ModelDraftChecks.listCursorNamespace;
+import static com.arte.ainew.application.model.ModelDraftChecks.reviewedPlanPage;
+import static com.arte.ainew.application.model.ModelDraftChecks.signedCursor;
+import static com.arte.ainew.application.model.ModelDraftChecks.supportsPlan;
+
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
@@ -163,29 +170,6 @@ public final class DefaultModelDraftService implements ModelDraftService {
         });
     }
 
-    public static String listCursorNamespace(ModelListFilter filter, int size) {
-        // Keep issued, unfiltered cursors valid. Filtered cursors bind the complete query.
-        return filter.unfiltered() ? "model-list" : DefaultCommandExecutor.digest(List.of(
-                "model-list-filter-v1", filter.search(), Objects.toString(filter.modelKind(), ""),
-                Objects.toString(filter.state(), ""), Integer.toString(size)));
-    }
-
-    public static String signedCursor(ModelCredentialCipher cipher, String subject, Scope scope, String key, String namespace) {
-        return key + "." + cipher.fingerprint(DefaultCommandExecutor.digest(List.of(namespace, subject, scope.tenantId(), scope.workspaceId(), key)));
-    }
-
-    public static String cursorKey(ModelCredentialCipher cipher, String subject, Scope scope, String value, String namespace) {
-        if (value == null) {
-            return "";
-        }
-        if (!value.matches("[a-f0-9]{64}\\.[a-f0-9]{64}") || !java.security.MessageDigest.isEqual(
-                signedCursor(cipher, subject, scope, value.substring(0, 64), namespace).getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                value.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
-            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
-        }
-        return value.substring(0, 64);
-    }
-
     public static String resourceKey(ResourceRef r) {
         return DefaultCommandExecutor.digest(List.of(r.tenantId(), r.type().value(), r.resourceId()));
     }
@@ -268,12 +252,6 @@ public final class DefaultModelDraftService implements ModelDraftService {
         }
     }
 
-    public static boolean supportsPlan(ModelGateway gateway, ReviewedModelPlan plan, ConnectionDefinition connection) {
-        var metadata = ReviewedModelPlanChecks.metadata(plan);
-        return gateway != null && gateway.supportsTextChat(metadata, connection)
-                && (!plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS) || gateway.supportsToolChat(metadata, connection));
-    }
-
     @Override
     public ReviewedPlanList plans(TrustedActor actor, Scope scope, ResourceRef resource, String cursor, int size) {
         if (size < 1 || size > 100) {
@@ -297,48 +275,10 @@ public final class DefaultModelDraftService implements ModelDraftService {
         });
     }
 
-    public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,
-                                                    String subject, Scope scope, ResourceRef ref, String cursor, int size,
-                                                    java.util.function.Predicate<ReviewedModelPlan> allowed) {
-        String namespace = "reviewed-plans:" + ref.resourceId() + ":" + revision;
-        String after = cursorKey(cipher, subject, scope, cursor, namespace);
-        List<ReviewedModelPlan> candidates = plans.stream().sorted(Comparator.comparing(DefaultModelDraftService::planKey))
-                .filter(plan -> planKey(plan).compareTo(after) > 0).toList();
-        List<ReviewedModelPlan> result = new ArrayList<>();
-        for (int index = 0; index < candidates.size(); index++) {
-            var plan = candidates.get(index);
-            if (allowed.test(plan)) {
-                result.add(plan);
-            }
-            if (result.size() == size) {
-                String next = index + 1 < candidates.size() ? signedCursor(cipher, subject, scope, planKey(plan), namespace) : null;
-                return new ReviewedPlanList(result, revision, next);
-            }
-        }
-        return new ReviewedPlanList(result, revision, null);
-    }
-
-    private static String planKey(ReviewedModelPlan plan) {
-        return DefaultCommandExecutor.digest(List.of(plan.planRef().type(), plan.planRef().id(), plan.planRef().version()));
-    }
-
     private void owner(TrustedActor actor, Scope scope, Credential c) {
         if (!c.scope().equals(scope) || !c.responsibleSubjectId().equals(actor.principal().subjectId())) {
             throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
         }
-    }
-
-    public static String associatedData(ResourceRef ref, Scope scope, String responsible, long version) {
-        return DefaultCommandExecutor.digest(List.of("model-credential-v1", ref.tenantId(), scope.workspaceId(), ref.resourceId(), responsible, Long.toString(version)));
-    }
-
-    public static String associatedData(Credential credential) {
-        return associatedData(credential.resource(), credential.scope(), credential.responsibleSubjectId(), credential.version(), credential.kind());
-    }
-
-    public static String associatedData(ResourceRef ref, Scope scope, String responsible, long version, CredentialKind kind) {
-        String base = associatedData(ref, scope, responsible, version);
-        return kind == CredentialKind.PERSONAL ? base : DefaultCommandExecutor.digest(List.of("tenant-credential-v1", base));
     }
 
     @Override

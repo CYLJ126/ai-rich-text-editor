@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.model.ModelAclScope;
@@ -189,8 +189,8 @@ public final class R2dbcModelAclOperations {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
             return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
-                String namespace = DefaultModelDraftService.listCursorNamespace(filter, size);
-                String after = DefaultModelDraftService.cursorKey(cipher, principal.subjectId(), scope, cursor, namespace);
+                String namespace = ModelDraftChecks.listCursorNamespace(filter, size);
+                String after = ModelDraftChecks.cursorKey(cipher, principal.subjectId(), scope, cursor, namespace);
                 return candidateModels(scope, after).collectList().flatMap(candidates ->
                         Flux.fromIterable(candidates).index().concatMap(indexed -> {
                             var candidate = indexed.getT2();
@@ -198,7 +198,7 @@ public final class R2dbcModelAclOperations {
                         }, 1).take(size).collectList().map(matched -> {
                             int scanned = matched.size() < size ? candidates.size() : Math.toIntExact(matched.getLast().getT1() + 1);
                             String next = scanned < candidates.size() || candidates.size() == 100
-                                    ? DefaultModelDraftService.signedCursor(cipher, principal.subjectId(), scope,
+                                    ? ModelDraftChecks.signedCursor(cipher, principal.subjectId(), scope,
                                             resourceKey(candidates.get(scanned - 1).resource()), namespace)
                                     : null;
                             return new ManagedModelList(matched.stream().map(view -> view.getT2()).toList(), next);
@@ -245,10 +245,10 @@ public final class R2dbcModelAclOperations {
         return transactions.required(() -> lockManagementModel(auth, scope, ref).flatMap(locked ->
                 requireModelAction(locked, MODEL_EDIT).then(reviewedCatalog())
                         .flatMap(current -> availableTemplates(locked.snapshot(), current.getT2()).map(templates ->
-                                DefaultModelDraftService.reviewedPlanPage(current.getT2().reviewedPlans(), current.getT1(), cipher,
+                                ModelDraftChecks.reviewedPlanPage(current.getT2().reviewedPlans(), current.getT1(), cipher,
                                         locked.snapshot().tenant().principal().subjectId(), scope, ref, cursor, size, plan ->
                                                 templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
-                                                        .filter(template -> DefaultModelDraftService.supportsPlan(gateway, plan, template)).isPresent())))));
+                                                        .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())))));
     }
 
     private Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
@@ -275,7 +275,7 @@ public final class R2dbcModelAclOperations {
             return availableTemplates(workspace, catalog).map(templates -> {
                 var connection = templates.stream().filter(candidate -> candidate.definition().equals(plan.connection())).findFirst()
                         .orElseThrow(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED));
-                if (!DefaultModelDraftService.supportsPlan(gateway, plan, connection)) {
+                if (!ModelDraftChecks.supportsPlan(gateway, plan, connection)) {
                     throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
                 }
                 return Tuples.of(plan, connection);
@@ -593,7 +593,7 @@ public final class R2dbcModelAclOperations {
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
         long version = Math.incrementExact(expected);
-        String ciphertext = cipher.encrypt(token, DefaultModelDraftService.associatedData(ref, scope, subject, version, kind));
+        String ciphertext = cipher.encrypt(token, ModelDraftChecks.associatedData(ref, scope, subject, version, kind));
         var secret = old == null ? new DefinitionRef("secret", "model-resource-" + ids.nextId(), "v1") : old.secret();
         var credential = new ModelDrafts.Credential(ref, scope, secret, subject, cipher.activeKeyId(), ciphertext,
                 false, version, PlatformTimes.businessNow(clock), kind);

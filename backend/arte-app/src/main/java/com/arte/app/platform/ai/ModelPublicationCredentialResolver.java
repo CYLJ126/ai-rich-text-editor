@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
@@ -147,6 +147,6 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
     }
 
     private BearerCredential decrypt(ModelDrafts.Credential credential) {
-        return new BearerCredential(cipher.decrypt(credential, DefaultModelDraftService.associatedData(credential)));
+        return new BearerCredential(cipher.decrypt(credential, ModelDraftChecks.associatedData(credential)));
     }
 }

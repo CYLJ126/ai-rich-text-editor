@@ -1,19 +1,20 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.application.model.DefaultModelDraftService;
 import com.arte.ainew.config.NewAiHttpProperties;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.infrastructure.http.HttpModelConnectionValidator;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
-import com.arte.ainew.spi.model.*;
+import com.arte.ainew.spi.model.ModelConnectionTemplates;
+import com.arte.ainew.spi.model.ModelConnectionValidator;
+import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ainew.spi.model.ModelDraftStore;
+import com.arte.ainew.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.spi.platform.*;
-import com.arte.core.spi.workspace.*;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.workspace.PolicyStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -22,7 +23,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import java.time.Clock;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
@@ -58,15 +58,5 @@ public class PlatformModelDraftConfiguration {
     @Bean
     ReviewedModelPlanSource reviewedModelPlans(ObjectProvider<DatabaseAiControlService> control) {
         return () -> control.getObject().reviewedModelCatalog();
-    }
-
-    @Bean
-    ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
-                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<com.arte.ainew.spi.gateway.ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                        IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
-                                        WorkspaceMembershipStore members, PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                        CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
-        return new DefaultModelDraftService(models, store, publications::getIfAvailable, templates, cipher, plans, gateway::getIfAvailable, tx, identity, tenants, workspaces, tenantMembers,
-                members, preferences, authorization, receipts, outbox, audit, ids, clock);
     }
 }

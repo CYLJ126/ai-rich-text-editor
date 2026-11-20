@@ -1,9 +1,17 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ainew.api.model.ModelAclMigrationService;
+import com.arte.ainew.api.model.ModelDraftService;
 import com.arte.ainew.api.model.ModelResourceService;
+import com.arte.ainew.application.model.DefaultModelDraftService;
 import com.arte.ainew.application.model.DefaultModelResourceService;
+import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclScopeStore;
+import com.arte.ainew.spi.model.ModelConnectionTemplates;
+import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ainew.spi.model.ModelDraftStore;
+import com.arte.ainew.spi.model.ModelPublicationStore;
+import com.arte.ainew.spi.model.ReviewedModelPlanSource;
 import com.arte.ainew.spi.model.ModelPublicationSource;
 import com.arte.ainew.spi.model.ModelResourceStore;
 import com.arte.ainew.spi.model.ModelSharingStore;
@@ -27,6 +35,7 @@ import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
@@ -84,5 +93,16 @@ class JdbcModelManagementFixture {
                                                       WorkspaceMembershipStore members, PreferenceStore preferences) {
         return new PlatformModelAclMigrationService(scopes, identities, new RbacToolPermissionReader(source),
                 tx, authorization, tenants, workspaces, tenantMembers, members, preferences);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-model-management", name = "enabled", havingValue = "true")
+    ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
+                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                        IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+                                        WorkspaceMembershipStore members, PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                        CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
+        return new DefaultModelDraftService(models, store, publications::getIfAvailable, templates, cipher, plans, gateway::getIfAvailable, tx, identity, tenants, workspaces, tenantMembers,
+                members, preferences, authorization, receipts, outbox, audit, ids, clock);
     }
 }
