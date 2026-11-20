@@ -338,12 +338,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
             throw new IllegalArgumentException("mode required");
         }
         Scope scope = source.scope();
-        List<String> fields = new ArrayList<>(fields(source, kind, mode, null, "", selection));
-        fields.addAll(Arrays.asList(id, Long.toString(expected), operationKind, itemId));
-        if (operationKind.equals("setCopy")) {
-            requireSinglePublication(source, kind);
-            fields.add(Objects.requireNonNull(allowCopy, "copy permission required").toString());
-        }
+        List<String> fields = changeFields(source, kind, id, expected, operationKind, mode, selection, itemId, allowCopy);
         AtomicReference<String> issued = new AtomicReference<>();
         boolean reducing = operationKind.equals("revoke") || operationKind.equals("revokeItem");
         AccessRequest gate = reducing ? request(scope, workspace(scope), WORKSPACE_READ)
@@ -885,6 +880,18 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 || !single && selection.stream().anyMatch(item -> item.relationGeneration() == null)) {
             throw new IllegalArgumentException("invalid fixed delivery selection");
         }
+    }
+
+    /** 交付修改命令原有的幂等摘要字段顺序。 */
+    public static List<String> changeFields(Container source, DeliveryKind kind, String id, long expected, String operation,
+                                             DeliveryMode mode, List<ItemSelection> selection, String itemId, Boolean allowCopy) {
+        List<String> fields = new ArrayList<>(fields(source, kind, mode, null, "", selection));
+        fields.addAll(Arrays.asList(id, Long.toString(expected), operation, itemId));
+        if ("setCopy".equals(operation)) {
+            requireSinglePublication(source, kind);
+            fields.add(Objects.requireNonNull(allowCopy, "copy permission required").toString());
+        }
+        return fields;
     }
 
     private static List<String> fields(Container source, DeliveryKind kind, DeliveryMode mode, Instant expires,

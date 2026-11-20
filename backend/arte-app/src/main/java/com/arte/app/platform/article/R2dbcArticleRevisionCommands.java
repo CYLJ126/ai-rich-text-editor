@@ -11,6 +11,7 @@ import com.arte.article.application.ArticleAttachmentService.ClipboardAttachment
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
+import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleFileExchangeService;
@@ -214,6 +215,7 @@ import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
@@ -1501,6 +1503,110 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT));
+    }
+
+    @Override
+    public Mono<Issued> revokeDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
+                                       long expected, boolean singleItem, DeliveryMode mode, List<ItemSelection> selection, String itemId) {
+        ArticleContracts.resourceId(id);
+        ArticleContracts.version(expected);
+        if (itemId != null) ArticleContracts.resourceId(itemId);
+        String operation = singleItem ? "revokeItem" : "revoke";
+        String type = singleItem ? "article:delivery:revoke-item" : "article:delivery:revoke";
+        String digest = DefaultCommandExecutor.digest(
+                ArticleDeliveryService.changeFields(source, kind, id, expected, operation, mode, selection, itemId, null));
+        var scope = source.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    type, meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, WORKSPACE_READ)
+                    .flatMap(snapshot -> requireDeliveryRevoke(principal, snapshot, source, kind, singleItem ? itemId : null))
+                    .then(receipts.findCurrent(identity))
+                    .flatMap(stored -> replayDeliveryRevoke(stored, source, kind, id, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> applyDeliveryRevoke(source, kind, id, expected, singleItem, itemId, identity, meta, digest)))
+                    .map(receipt -> new Issued(receipt, null));
+        }));
+    }
+
+    private Mono<Void> requireDeliveryRevoke(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind,
+                                               String item) {
+        var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_REVOKE : ARTICLE_WITHDRAW;
+        var ref = source.resource();
+        if (item != null) {
+            return access.requireResourceAction(principal, snapshot, new ResourceRef(source.scope().tenantId(), ARTICLE, item), action);
+        }
+        if (ARTICLE.equals(ref.type())) return access.requireResourceAction(principal, snapshot, ref, action);
+        return access.requireShareReduction(principal, source.scope(), ref).then();
+    }
+
+    private Mono<CommandReceipt<Delivery>> replayDeliveryRevoke(StoredCommandReceipt stored, Container source, DeliveryKind kind, String id,
+                                                                   String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!DELIVERY_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Delivery value) || !id.equals(value.id()) || !source.equals(value.source())
+                || kind != value.kind() || value.version() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, value);
+    }
+
+    private Mono<CommandReceipt<Delivery>> applyDeliveryRevoke(Container source, DeliveryKind kind, String id, long expected,
+                                                                   boolean singleItem, String itemId, CommandIdentity identity,
+                                                                   CommandMeta meta, String digest) {
+        return lockedDelivery(source, kind, id).flatMap(previous -> {
+            if (previous.version() != expected || !"ACTIVE".equals(previous.state())
+                    || singleItem && (itemId == null || ARTICLE.equals(source.resource().type()))) {
+                return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            }
+            long version = Math.incrementExact(expected);
+            ArticleContracts.version(version);
+            var scope = source.scope();
+            String operation = ids.nextId();
+            Instant now = PlatformTimes.businessNow(clock);
+            String state = singleItem ? "ACTIVE" : "REVOKED";
+            var next = new Delivery(id, source, kind, previous.mode(), state, version, previous.contentGeneration(),
+                    previous.expiresAt(), previous.label(), now, null, List.of(), false, previous.allowCopy());
+            var revokeItem = !singleItem ? Mono.<Void>empty() : changedOne(database.sql("""
+                        UPDATE arte_article_delivery_item SET revoked = TRUE
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND delivery_id = :id AND content_generation = :generation
+                          AND article_id = :item AND revoked = FALSE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", id)
+                    .bind("generation", previous.contentGeneration()).bind("item", itemId));
+            return revokeItem.then(changedOne(deliveryKey(source, kind, id, """
+                            UPDATE arte_article_delivery SET state = :state, version = :version, mode_epoch = mode_epoch + 1,
+                                credential_generation = credential_generation + :rotate, updated_at = :now
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                              AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
+                            """).bind("state", state).bind("version", version).bind("rotate", singleItem ? 0 : 1)
+                            .bind("now", now).bind("expected", expected)))
+                    .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, id, version, now) : Mono.empty())
+                    .then(audit(scope, identity.actorSubjectId(), identity.commandType(), operation, id, now, meta))
+                    .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), identity.commandType(), 1,
+                            version, now, Map.of("resourceId", id)))))
+                    .then(Mono.defer(() -> save(identity, digest, meta, operation, now, DELIVERY_RESULT, next, version)));
+        });
+    }
+
+    private Mono<Delivery> lockedDelivery(Container source, DeliveryKind kind, String id) {
+        return deliveryKey(source, kind, id, """
+                        SELECT mode, state, version, content_generation, expires_at, label, updated_at, allow_copy FROM arte_article_delivery
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                          AND kind = :kind AND id = :id FOR UPDATE
+                        """).map((row, metadata) -> new Delivery(id, source, kind, DeliveryMode.valueOf(row.get("mode", String.class)),
+                        row.get("state", String.class), row.get("version", Long.class), row.get("content_generation", Long.class),
+                        row.get("expires_at", Instant.class), row.get("label", String.class), row.get("updated_at", Instant.class),
+                        null, List.of(), false, Boolean.TRUE.equals(row.get("allow_copy", Boolean.class)))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private DatabaseClient.GenericExecuteSpec deliveryKey(Container source, DeliveryKind kind, String id, String sql) {
+        return database.sql(sql).bind("tenant", source.scope().tenantId()).bind("space", source.scope().workspaceId())
+                .bind("sourceKind", source.resource().type().value()).bind("source", source.resource().resourceId())
+                .bind("kind", kind.name()).bind("id", id);
     }
 
     Mono<Preview> deliveryPreview(Principal principal, Container source, DeliveryKind kind, DeliveryMode mode,

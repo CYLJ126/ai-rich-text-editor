@@ -20,6 +20,10 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
+import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
+import com.arte.article.contract.ArticleCollaboration.ItemSelection;
+import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -66,6 +70,9 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<Issued> revokeDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
+                                long expected, boolean singleItem, DeliveryMode mode, List<ItemSelection> selection, String itemId);
+
     Mono<CommandReceipt<Export>> createExport(Authentication authentication, CommandMeta meta, Target target,
                                                long revision, ExportFormat format);
 

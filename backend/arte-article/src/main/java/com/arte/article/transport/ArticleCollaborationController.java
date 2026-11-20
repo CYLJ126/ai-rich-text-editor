@@ -462,13 +462,23 @@ public class ArticleCollaborationController {
     }
 
     /** 更新交付内容、凭据或状态。 */
-    @PostMapping({"/{channel:publication}/{operation:update|setMode|setCopy|withdraw|revokeItem}",
-            "/sharing/{channel:links}/{operation:update|setMode|rotate|revoke|revokeItem}"})
+    @PostMapping({"/{channel:publication}/{operation:update|setMode|setCopy}",
+            "/sharing/{channel:links}/{operation:update|setMode|rotate}"})
     public ResponseEntity<ResultContext<?>> changeDelivery(@PathVariable String channel, @PathVariable String operation,
                                                            @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
         ResultContext<?> result = mutate(actor -> deliveries.change(actor, meta(key), body.source(), kind(channel), body.id(),
-                body.expectedVersion(), operation.equals("withdraw") ? "revoke" : operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy()));
+                body.expectedVersion(), operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy()));
         return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
+    }
+
+    /** 撤回交付或撤销交付中的一篇文章。 */
+    @PostMapping({"/{channel:publication}/{operation:withdraw|revokeItem}",
+            "/sharing/{channel:links}/{operation:revoke|revokeItem}"})
+    public Mono<ResponseEntity<ResultContext<?>>> revokeDelivery(Authentication authentication, @PathVariable String channel,
+            @PathVariable String operation, @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
+        return revisions.revokeDelivery(authentication, meta(key), body.source(), kind(channel), body.id(),
+                        body.expectedVersion(), "revokeItem".equals(operation), body.mode(), list(body.items()), body.itemId())
+                .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 
     /** 查询当前租户及空间交付规则。 */

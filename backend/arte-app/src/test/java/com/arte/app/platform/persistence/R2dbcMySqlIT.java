@@ -3180,7 +3180,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveDeliveryReadsKeepPinnedVersionsReviewRulesAndCurrentAuthorization() {
+    void reactiveDeliveryReadsAndRevocationsKeepVersionsPermissionsAndProjection() {
         Instant now = Instant.parse("2026-11-20T00:00:00Z");
         var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
@@ -3190,7 +3190,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
-                true, true, false, false, false, false, true,
+                true, true, true, false, false, false, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -3321,6 +3321,42 @@ class R2dbcMySqlIT {
             assertNull(queries.deliveries(auth, source, publication).block(DEADLINE).getFirst().updateState());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.deliveries(authenticationFor(TARGET), source, publication).block(DEADLINE)).code());
+            var revoke = new CommandMeta(RUN + "-withdraw", RUN);
+            var revokeItem = new CommandMeta(RUN + "-revoke-item", RUN);
+            assertEquals("withdraw rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.revokeDelivery(auth, revoke, source, publication, follow, 5, false, null, List.of(), null)
+                            .then(Mono.error(new IllegalStateException("withdraw rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(5L, queries.deliveries(auth, source, publication).block(DEADLINE).getFirst().version());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", follow).mapValue(Long.class).one().block(DEADLINE));
+            var withdrawn = service.revokeDelivery(auth, revoke, source, publication, follow, 5, false, null, List.of(), null)
+                    .block(DEADLINE);
+            assertNull(withdrawn.secret());
+            assertEquals("REVOKED", withdrawn.receipt().value().state());
+            assertEquals(6L, withdrawn.receipt().resultVersion());
+            assertTrue(queries.deliveries(auth, source, publication).block(DEADLINE).isEmpty());
+            assertEquals(6L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", follow).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT credential_generation FROM arte_article_delivery WHERE id = :id")
+                    .bind("id", follow).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.revokeDelivery(auth, revoke, source, publication, follow, 5, false,
+                    null, List.of(), null).block(DEADLINE).receipt().delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.revokeDelivery(auth, revoke, source, publication, follow, 6, false, null, List.of(), null)
+                            .block(DEADLINE)).getCode());
+            var removed = service.revokeDelivery(auth, revokeItem, folderSource, link, shared, 1, true, null, List.of(), article)
+                    .block(DEADLINE).receipt();
+            assertEquals("ACTIVE", removed.value().state());
+            assertEquals(2L, removed.resultVersion());
+            assertEquals(1L, removed.value().contentGeneration());
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_article_delivery_item WHERE delivery_id = :id AND revoked = TRUE")
+                    .bind("id", shared).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.revokeDelivery(auth, revokeItem, folderSource, link, shared, 1, true,
+                    null, List.of(), article).block(DEADLINE).receipt().delivery());
+            assertEquals(2L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('article:delivery:revoke', 'article:delivery:revoke-item')
+                              AND id IN (:events)
+                            """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key")
                     .bind("key", PlatformJson.resourceKey(source.resource())).then()
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key")
@@ -3331,6 +3367,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery",
                             "arte_article_review", "arte_article_writing_profile", "arte_article_delivery_policy",
                             "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
                                     .bind("tenant", scope.tenantId()).then()))

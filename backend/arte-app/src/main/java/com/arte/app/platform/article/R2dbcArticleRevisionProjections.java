@@ -150,6 +150,10 @@ final class R2dbcArticleRevisionProjections {
         });
     }
 
+    Mono<Void> publicDelivery(Scope scope, String id, long version, Instant now) {
+        return enqueue("PUBLIC", scope, id, version, now);
+    }
+
     Mono<Void> revokeArticleDelivery(Target target, Instant now) {
         var items = scoped(target, """
                 UPDATE arte_article_delivery_item SET revoked = TRUE
@@ -166,7 +170,7 @@ final class R2dbcArticleRevisionProjections {
                     credential_generation = credential_generation + 1, updated_at = :now
                 WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = 'article' AND source_id = :article AND state = 'ACTIVE'
                 """).bind("now", now).then().thenMany(Flux.fromIterable(active)).concatMap(row ->
-                enqueue("PUBLIC", target.scope(), row.getKey(), Math.incrementExact(row.getValue()), now), 1).then());
+                publicDelivery(target.scope(), row.getKey(), Math.incrementExact(row.getValue()), now), 1).then());
     }
 
     private Mono<Void> semantic(Target target, long version, Instant now) {
