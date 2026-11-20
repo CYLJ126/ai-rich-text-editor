@@ -10,6 +10,7 @@ import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleCatalogOrder;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleCanvas;
@@ -22,6 +23,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
+import com.arte.article.contract.ArticleOrganization.Positions;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
@@ -105,6 +107,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
 import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
 import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
@@ -572,23 +575,76 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.version(rank);
         var scope = target.scope();
         if (placement != null) PlatformChecks.require(scope.equals(placement.scope()), "cannot move entries across workspaces");
-        List<String> fields = new ArrayList<>(Arrays.asList(target.articleId(), Long.toString(articleVersion), Long.toString(positionVersion),
-                folder, Long.toString(rank), confirmation));
-        if (placement != null) {
-            fields.add(placement.side().name());
-            fields.add(placement.anchorId());
-        }
         var request = new PositionChange(articleVersion, positionVersion, folder, rank, reorder, confirmation, placement);
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> changePosition(current.actor().principal(), meta, target, request)));
+    }
+
+    private Mono<CommandReceipt<Position>> changePosition(Principal principal, CommandMeta meta, Target target, PositionChange request) {
+        var scope = target.scope();
+        List<String> fields = new ArrayList<>(Arrays.asList(target.articleId(), Long.toString(request.articleVersion()),
+                Long.toString(request.positionVersion()), request.folder(), Long.toString(request.rank()), request.confirmation()));
+        if (request.placement() != null) {
+            fields.add(request.placement().side().name());
+            fields.add(request.placement().anchorId());
+        }
+        String digest = DefaultCommandExecutor.digest(fields);
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        var identity = new CommandIdentity(principal.subjectId(), range, request.reorder() ? "article:reorder" : "article:move", meta.operationKey());
+        return access.requireReadAndEdit(principal, target).flatMap(snapshot -> positionGuards(principal, snapshot, scope, request)
+                .then(receipts.findCurrent(identity)).flatMap(stored -> replayPosition(principal, snapshot, target, stored, meta, digest))
+                .switchIfEmpty(Mono.defer(() -> applyPosition(target, principal, snapshot, identity, meta, digest, request))));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Positions>> moveArticles(Authentication auth, CommandMeta meta, Scope scope, List<MoveItem> items,
+                                                        String folder, String confirmation) {
+        var requested = List.copyOf(items);
+        var idsInOrder = requested.stream().map(MoveItem::articleId).toList();
+        if (requested.isEmpty() || requested.size() > 48 || Set.copyOf(idsInOrder).size() != requested.size()) {
+            return Mono.error(new IllegalArgumentException("invalid batch move"));
+        }
+        List<String> fields = new ArrayList<>(Arrays.asList(folder, confirmation));
+        for (MoveItem item : requested) {
+            fields.addAll(List.of(item.articleId(), Long.toString(item.articleVersion()), Long.toString(item.positionVersion())));
+        }
         String digest = DefaultCommandExecutor.digest(fields);
         var actor = identities.requireCurrentActor(auth);
         var range = new CommandScope(scope.tenantId(), scope.workspaceId());
         return transactions.required(() -> actor.flatMap(current -> {
             var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), range, reorder ? "article:reorder" : "article:move", meta.operationKey());
-            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> positionGuards(principal, snapshot, scope, request)
-                    .then(receipts.findCurrent(identity)).flatMap(stored -> replayPosition(principal, snapshot, target, stored, meta, digest))
-                    .switchIfEmpty(Mono.defer(() -> applyPosition(target, principal, snapshot, identity, meta, digest, request))));
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:batch-move", meta.operationKey());
+            return access.folderOptionsWorkspace(principal, scope, false).flatMap(snapshot -> {
+                var destination = folder == null ? Mono.<Void>empty() : access.requireEditableFolder(principal, new Target(scope, folder), snapshot);
+                return destination.thenMany(Flux.fromIterable(requested).concatMap(item ->
+                                access.requireReadAndEdit(principal, new Target(scope, item.articleId()), snapshot), 1))
+                        .then(receipts.findCurrent(identity)).flatMap(stored -> replayBatchMove(stored, meta, digest, idsInOrder))
+                        .switchIfEmpty(Mono.defer(() -> applyBatchMove(principal, scope, requested, folder, confirmation, meta, identity, digest)));
+            });
         }));
+    }
+
+    private static Mono<CommandReceipt<Positions>> replayBatchMove(StoredCommandReceipt stored, CommandMeta meta, String digest, List<String> ids) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!POSITIONS_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.resultVersion() != 0
+                || !(receipt.value() instanceof Positions positions) || !ids.equals(positions.items().stream().map(Position::articleId).toList())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, positions);
+    }
+
+    private Mono<CommandReceipt<Positions>> applyBatchMove(Principal principal, Scope scope, List<MoveItem> items, String folder,
+                                                           String confirmation, CommandMeta meta, CommandIdentity identity, String digest) {
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        return Flux.fromIterable(items).concatMap(item -> {
+                    String key = DefaultCommandExecutor.digest(List.of(operation, item.articleId()));
+                    var entry = new CommandMeta(key, meta.traceId());
+                    var change = new PositionChange(item.articleVersion(), item.positionVersion(), folder, 0, false, confirmation, null);
+                    return changePosition(principal, entry, new Target(scope, item.articleId()), change).map(CommandReceipt::value);
+                }, 1).collectList().flatMap(positions -> save(identity, digest, meta, operation, accepted, POSITIONS_RESULT,
+                        new Positions(List.copyOf(positions)), 0));
     }
 
     private Mono<Void> positionGuards(Principal principal, WorkspaceSnapshot snapshot, Scope scope, PositionChange request) {

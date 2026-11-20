@@ -1032,8 +1032,31 @@ class R2dbcMySqlIT {
                     null, 10, true, null, null).block(DEADLINE);
             assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, folder, 10, 6), reordered.value());
             assertEquals(4L, db.sql("SELECT version FROM arte_article_document WHERE id = :id").bind("id", article).mapValue(Long.class).one().block(DEADLINE));
+            var batchMeta = new CommandMeta(RUN + "-batch-move", RUN);
+            var firstMove = new com.arte.article.application.ArticleOrganizationService.MoveItem(article, 4, 6);
+            var staleMove = new com.arte.article.application.ArticleOrganizationService.MoveItem(another, 1, 1);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.moveArticles(auth, batchMeta, scope, List.of(firstMove, staleMove), folder, confirmation).block(DEADLINE)).code());
+            assertEquals(reordered.value(), queries.position(auth, target).block(DEADLINE));
+            var anotherTarget = new ArticleWriting.Target(scope, another);
+            assertNull(queries.position(auth, anotherTarget).block(DEADLINE).folderId());
+            var secondMove = new com.arte.article.application.ArticleOrganizationService.MoveItem(another, 1, 0);
+            var movedBatch = service.moveArticles(auth, batchMeta, scope, List.of(firstMove, secondMove), folder, confirmation).block(DEADLINE);
+            assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.Position(article, folder, 0, 7),
+                    new com.arte.article.contract.ArticleOrganization.Position(another, folder, 0, 1)), movedBatch.value().items());
+            assertEquals(0L, movedBatch.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.moveArticles(auth, batchMeta, scope, List.of(firstMove, secondMove), folder,
+                    confirmation).block(DEADLINE).delivery());
+            var childKeys = List.of(article, another).stream().map(id -> com.arte.core.application.platform.DefaultCommandExecutor.digest(
+                    List.of(movedBatch.operationId(), id))).toList();
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_command WHERE tenant_id = :tenant AND command_type = 'article:move'
+                      AND operation_key IN (:keys)
+                    """).bind("tenant", scope.tenantId()).bind("keys", childKeys).mapValue(Long.class).one().block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", folderKey).then().block(DEADLINE);
-            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 6), queries.position(auth, target).block(DEADLINE));
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, null, 0, 7), queries.position(auth, target).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.moveArticles(auth, batchMeta, scope, List.of(firstMove, secondMove), folder, confirmation).block(DEADLINE)).getCode());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.position(auth, target).block(DEADLINE)).code());

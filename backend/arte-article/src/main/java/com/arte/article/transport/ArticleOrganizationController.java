@@ -206,9 +206,9 @@ public class ArticleOrganizationController {
 
     /** 批量调整文章的目录位置。 */
     @PostMapping("/articles/batchMove")
-    public ResultContext<?> moveBatch(@RequestHeader("Idempotency-Key") String key, @RequestBody BatchMove body) {
-        return mutate(actor -> organization.moveBatch(actor, body.scope(), meta(key), list(body.items()),
-                body.folderId(), body.sharingConfirmation()));
+    public Mono<ResultContext<?>> moveBatch(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody BatchMove body) {
+        return revisions.moveArticles(authentication, meta(key), body.scope(), list(body.items()), body.folderId(), body.sharingConfirmation())
+                .map(ResultContext::success);
     }
 
     /** 读取指定集合。 */

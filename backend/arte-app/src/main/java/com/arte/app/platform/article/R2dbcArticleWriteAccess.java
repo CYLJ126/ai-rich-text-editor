@@ -80,12 +80,16 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireReadAndEdit(Principal principal, Target target) {
+        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireReadAndEdit(principal, target, snapshot).thenReturn(snapshot))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Void> requireReadAndEdit(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> head(target, resource).flatMap(head ->
+        return head(target, resource).flatMap(head ->
                 access(head.descriptor()).flatMap(acl -> grants(resource).flatMap(records ->
                         requireAction(principal, target, snapshot, head, acl, records, ARTICLE_READ)
-                                .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT)))
-                                .thenReturn(snapshot)))))
+                                .then(Mono.defer(() -> requireAction(principal, target, snapshot, head, acl, records, ARTICLE_EDIT))))))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 

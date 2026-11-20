@@ -1,5 +1,6 @@
 package com.arte.article.spi;
 
+import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -8,6 +9,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
+import com.arte.article.contract.ArticleOrganization.Positions;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
@@ -42,6 +44,9 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<Position>> changePosition(Authentication authentication, CommandMeta meta, Target target, long articleVersion,
                                                   long positionVersion, String folder, long rank, boolean reorder, String confirmation, DropPlacement placement);
+
+    Mono<CommandReceipt<Positions>> moveArticles(Authentication authentication, CommandMeta meta, Scope scope,
+                                                List<MoveItem> items, String folder, String confirmation);
 
     Mono<CommandReceipt<CollectionView>> createCollection(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String description, String cover);
