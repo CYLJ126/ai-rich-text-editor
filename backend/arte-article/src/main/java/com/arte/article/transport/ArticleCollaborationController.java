@@ -434,9 +434,9 @@ public class ArticleCollaborationController {
 
     /** 预览发布或链接分享的实际内容。 */
     @PostMapping({"/{channel:publication}/preview", "/sharing/{channel:links}/preview"})
-    public ResultContext<?> preview(@PathVariable String channel, @RequestBody DeliveryRequest body) {
-        return ResultContext.success(deliveries.preview(actors.currentActor(), body.source(), kind(channel), body.mode(),
-                body.expiresAt(), list(body.items())));
+    public Mono<ResultContext<?>> preview(Authentication authentication, @PathVariable String channel, @RequestBody DeliveryRequest body) {
+        return queries.deliveryPreview(authentication, body.source(), kind(channel), body.mode(), body.expiresAt(), list(body.items()))
+                .map(ResultContext::success);
     }
 
     /** 列出容器已有的公开发布或分享链接。 */
@@ -447,8 +447,9 @@ public class ArticleCollaborationController {
 
     /** 列出可用于交付的固定文章修订。 */
     @PostMapping({"/{channel:publication}/options", "/sharing/{channel:links}/options"})
-    public ResultContext<?> deliveryOptions(@PathVariable String channel, @RequestBody Container source) {
-        return ResultContext.success(deliveries.options(actors.currentActor(), source, kind(channel)));
+    public Mono<ResultContext<?>> deliveryOptions(Authentication authentication, @PathVariable String channel,
+                                                   @RequestBody Container source) {
+        return queries.deliveryOptions(authentication, source, kind(channel)).map(ResultContext::success);
     }
 
     /** 创建公开发布或免登录分享。 */

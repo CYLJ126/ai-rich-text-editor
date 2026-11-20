@@ -75,23 +75,27 @@ final class R2dbcArticleContainerSharing {
     }
 
     Mono<List<Relation>> relations(Container container, boolean lock) {
+        return relations(container, lock, 10001)
+                .filter(relations -> relations.size() <= 10000)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.LIMIT_EXCEEDED)));
+    }
+
+    Mono<List<Relation>> relations(Container container, boolean lock, int limit) {
         String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
                 SELECT l.article_id, COALESCE(g.generation, 0) AS generation, l.sort_rank
                 FROM arte_article_location l
                 JOIN arte_article_document d ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
                 LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
                 WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND d.state = 'ACTIVE'
-                ORDER BY l.sort_rank, l.article_id LIMIT 10001
+                ORDER BY l.sort_rank, l.article_id LIMIT :limit
                 """ : """
                 SELECT article_id, relation_generation AS generation, sort_rank FROM arte_article_collection_item
                 WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :id AND active_slot = 1
-                ORDER BY sort_rank, article_id LIMIT 10001
+                ORDER BY sort_rank, article_id LIMIT :limit
                 """;
-        return scoped(container.scope(), sql + (lock ? " FOR UPDATE" : "")).bind("id", container.resource().resourceId())
+        return scoped(container.scope(), sql + (lock ? " FOR UPDATE" : "")).bind("id", container.resource().resourceId()).bind("limit", limit)
                 .map((row, metadata) -> new Relation(row.get("article_id", String.class), row.get("generation", Long.class),
-                        row.get("sort_rank", Long.class))).all().collectList()
-                .filter(relations -> relations.size() <= 10000)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.LIMIT_EXCEEDED)));
+                        row.get("sort_rank", Long.class))).all().collectList();
     }
 
     Mono<Long> relationGeneration(Container container, String article) {

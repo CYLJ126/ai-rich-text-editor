@@ -9,7 +9,10 @@ import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachment;
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
+import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
+import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleFileExchangeService;
 import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
@@ -34,12 +37,14 @@ import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.DeliveredArticle;
 import com.arte.article.contract.ArticleCollaboration.DeliveredItemStatus;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
+import com.arte.article.contract.ArticleCollaboration.ItemSelection;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -52,6 +57,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.Profile;
+import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
@@ -203,6 +209,7 @@ import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.REVIEW_REQUIRED;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
@@ -1494,6 +1501,115 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT));
+    }
+
+    Mono<Preview> deliveryPreview(Principal principal, Container source, DeliveryKind kind, DeliveryMode mode,
+                                   Instant expiresAt, List<ItemSelection> selection) {
+        ArticleDeliveryService.validateSelection(source, mode, selection);
+        return deliveryWorkspace(principal, source).flatMap(snapshot -> {
+            if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
+            return deliveryPolicies.read(source.scope(), false).flatMap(policy -> {
+                var effective = policy.effective();
+                ArticleDeliveryService.requireDeliveryRules(effective, kind, mode, expiresAt, PlatformTimes.businessNow(clock), true);
+                return requireDeliverySource(principal, snapshot, source, kind)
+                        .thenMany(Flux.fromIterable(selection).concatMap(item ->
+                                previewDeliveryItem(principal, snapshot, source, kind, item), 1))
+                        .collectList().map(items -> new Preview(items, effective.tenantVersion(), effective.workspaceVersion()));
+            });
+        }).onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::deliveryReadFailure);
+    }
+
+    Mono<List<DeliveryOption>> deliveryOptions(Principal principal, Container source, DeliveryKind kind) {
+        return deliveryWorkspace(principal, source).flatMap(snapshot ->
+                requireDeliverySource(principal, snapshot, source, kind).then(Mono.defer(() -> {
+                    if (ARTICLE.equals(source.resource().type())) return Mono.just(List.<DeliveryOption>of());
+                    return sharing.relations(source, false, 1000).flatMapMany(Flux::fromIterable)
+                            .concatMap(relation -> deliveryOption(principal, snapshot, source, kind, relation.articleId(), relation.generation()), 1)
+                            .take(100).collectList();
+                }))).onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::deliveryReadFailure);
+    }
+
+    private Mono<WorkspaceSnapshot> deliveryWorkspace(Principal principal, Container source) {
+        return access.displayWorkspaces(principal, Set.of(source.scope()))
+                .flatMap(snapshots -> snapshots.getOrDefault(source.scope(), Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Void> requireDeliverySource(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind) {
+        var ref = source.resource();
+        if (!ARTICLE.equals(ref.type())) return access.requireDeliveryContainerInSnapshot(principal, snapshot, ref);
+        var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
+        return access.requireActionsInSnapshot(principal, new Target(source.scope(), ref.resourceId()), snapshot, List.of(action));
+    }
+
+    private Mono<DeliveryOption> deliveryOption(Principal principal, WorkspaceSnapshot snapshot, Container source,
+                                                 DeliveryKind kind, String articleId, long generation) {
+        var target = new Target(source.scope(), articleId);
+        return access.requireReadInSnapshot(principal, target, snapshot).thenReturn(true)
+                .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? Mono.empty() : Mono.error(failure))
+                .flatMap(allowed -> headForDelivery(target))
+                .flatMap(head -> previewDeliveryItem(principal, snapshot, source, kind,
+                                new ItemSelection(articleId, head.revision(), generation)).hasElement()
+                        .onErrorReturn(ArticleFailure.class, false).onErrorReturn(PlatformException.class, false)
+                        .map(eligible -> new DeliveryOption(articleId, head.revision(), generation, head.title(), eligible)));
+    }
+
+    private Mono<DeliveredArticle> previewDeliveryItem(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind,
+                                                       ItemSelection item) {
+        var target = new Target(source.scope(), item.articleId());
+        var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT, action))
+                .then(headForDelivery(target)).flatMap(head -> {
+                    if (!head.available()) return Mono.error(new ArticleFailure(ACCESS_DENIED));
+                    var relation = ARTICLE.equals(source.resource().type()) ? Mono.<Void>empty()
+                            : sharing.relationGeneration(source, item.articleId(), false).filter(generation -> generation.equals(item.relationGeneration()))
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
+                    return relation.then(revision(target, item.revisionNo(), false))
+                            .flatMap(fixed -> requireDeliveryReview(target, kind, item.revisionNo()).thenReturn(fixed))
+                            .publishOn(Schedulers.boundedElastic()).map(fixed -> {
+                                String canonical = fixed.content().json();
+                                ArticleDeliveryService.validatePublicContent(canonical);
+                                return new DeliveredArticle(item.articleId(), item.revisionNo(), fixed.snapshot().title(), head.author(),
+                                        canonical, List.copyOf(ArticleFileExchangeService.attachmentIds(canonical)));
+                            });
+                });
+    }
+
+    private Mono<Void> requireDeliveryReview(Target target, DeliveryKind kind, long revision) {
+        if (!governanceEnabled || kind != DeliveryKind.PUBLICATION) return Mono.empty();
+        return database.sql("SELECT profile_json FROM arte_article_writing_profile WHERE id = :id")
+                .bind("id", ArticleGovernanceStore.profileId(target.scope(), null)).mapValue(String.class).one()
+                .filter(saved -> ArticleGovernanceStore.readProfile(saved, WorkspaceTerms.class).requireApprovedPublicRevision())
+                .flatMap(ignored -> scoped(target, """
+                                SELECT id FROM arte_article_review WHERE tenant_id = :tenant AND workspace_id = :space
+                                  AND article_id = :article AND revision_no = :revision AND state = 'APPROVED' LIMIT 1
+                                """).bind("revision", revision).mapValue(String.class).one()
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(REVIEW_REQUIRED))))
+                .then();
+    }
+
+    private Mono<DeliveryHead> headForDelivery(Target target) {
+        return scoped(target, """
+                        SELECT current_revision, title, author_display, state, access_restriction_mode
+                        FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                        """).map((row, metadata) -> new DeliveryHead(row.get("current_revision", Long.class), row.get("title", String.class),
+                        row.get("author_display", String.class), "ACTIVE".equals(row.get("state", String.class))
+                        && "UNRESTRICTED".equals(row.get("access_restriction_mode", String.class)))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private static RuntimeException deliveryReadFailure(PlatformException failure) {
+        return ArticleSharingService.isItemDenial(failure) ? new ArticleFailure(NOT_FOUND) : failure;
+    }
+
+    /**
+     * 当前标题、作者和发布资格。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 18:43 ✾
+     */
+    private record DeliveryHead(long revision, String title, String author, boolean available) {
     }
 
     Mono<List<Delivery>> deliveries(Principal principal, Container source, DeliveryKind kind) {

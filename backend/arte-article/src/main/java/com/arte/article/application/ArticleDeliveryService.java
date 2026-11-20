@@ -731,7 +731,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         if (governance != null && kind == DeliveryKind.PUBLICATION) {
             governance.requirePublicReview(target, item.revisionNo(), current);
         }
-        validatePublicContent(JSON.readTree(revision.view().document().canonicalJson()));
+        validatePublicContent(revision.view().document().canonicalJson());
         return new Item(item.articleId(), item.revisionNo(), item.relationGeneration(), false);
     }
 
@@ -782,6 +782,11 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 articles.head(scope.tenantId(), item.articleId(), false).orElseThrow().view().author(), canonical, manifest);
     }
 
+    /** 检查固定修订能否进入公开发布或匿名分享。 */
+    public static void validatePublicContent(String canonical) {
+        validatePublicContent(JSON.readTree(canonical));
+    }
+
     private static void validatePublicContent(JsonNode node) {
         String type = node.path("type").asString("");
         if ("canvasBlock".equals(type)) throw new ArticleFailure(CANVAS_PUBLIC_UNAVAILABLE);
@@ -802,7 +807,13 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
             throw new ArticleFailure(NOT_FOUND);
         }
         EffectiveRules rules = policies(scope, current).effective();
-        Instant now = commands.now();
+        requireDeliveryRules(rules, kind, mode, expiresAt, commands.now(), starting);
+        return rules;
+    }
+
+    /** 在已复核的两级交付政策下检查通道、模式和到期时间。 */
+    public static void requireDeliveryRules(EffectiveRules rules, DeliveryKind kind, DeliveryMode mode, Instant expiresAt,
+                                            Instant now, boolean starting) {
         if (kind == DeliveryKind.PUBLICATION) {
             if (expiresAt != null || !rules.publicPublication() || mode == DeliveryMode.FOLLOW && !rules.publicFollowLatest()) {
                 throw new ArticleFailure(ACCESS_DENIED);
@@ -815,7 +826,6 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 throw new ArticleFailure(NOT_FOUND);
             }
         }
-        return rules;
     }
 
     private PolicyView policies(Scope scope, boolean current) {
@@ -863,7 +873,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         return new ResourceRef(scope.tenantId(), WORKSPACE, scope.workspaceId());
     }
 
-    private static void validateSelection(Container source, DeliveryMode mode, List<ItemSelection> selection) {
+    /** 校验单篇、目录或集合的固定修订选择。 */
+    public static void validateSelection(Container source, DeliveryMode mode, List<ItemSelection> selection) {
         sourceRead(source);
         boolean single = source.resource().type().equals(ARTICLE);
         if (mode == null || selection.isEmpty() || selection.size() > 30

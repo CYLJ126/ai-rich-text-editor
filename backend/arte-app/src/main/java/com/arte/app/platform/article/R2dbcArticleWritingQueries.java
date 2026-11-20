@@ -6,7 +6,9 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
+import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleFileExchangeService;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
@@ -24,6 +26,8 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
+import com.arte.article.contract.ArticleCollaboration.ItemSelection;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -1072,6 +1076,17 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         .flatMap(snapshot -> articles.requireExportInSnapshot(principal, job.target(), snapshot))
                         .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
                                 ? new ArticleFailure(ACCESS_DENIED) : failure).thenReturn(job));
+    }
+
+    @Override
+    public Mono<Preview> deliveryPreview(Authentication authentication, Container source, DeliveryKind kind, DeliveryMode mode,
+                                         Instant expiresAt, List<ItemSelection> selection) {
+        return displayRead(authentication, principal -> articles.deliveryPreview(principal, source, kind, mode, expiresAt, selection));
+    }
+
+    @Override
+    public Mono<List<DeliveryOption>> deliveryOptions(Authentication authentication, Container source, DeliveryKind kind) {
+        return displayRead(authentication, principal -> articles.deliveryOptions(principal, source, kind));
     }
 
     @Override

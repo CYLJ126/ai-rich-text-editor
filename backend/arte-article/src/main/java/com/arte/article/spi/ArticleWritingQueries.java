@@ -1,7 +1,9 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
+import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.contract.ArticleCollaboration.Binary;
@@ -9,6 +11,8 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
+import com.arte.article.contract.ArticleCollaboration.ItemSelection;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.FeedView;
@@ -112,6 +116,9 @@ public interface ArticleWritingQueries {
                                                 Long revision, String draftId);
     Mono<Export> exportStatus(Authentication authentication, Scope scope, String id);
     Mono<Binary> exportDownload(Authentication authentication, Scope scope, String id);
+    Mono<Preview> deliveryPreview(Authentication authentication, Container source, DeliveryKind kind, DeliveryMode mode,
+                                  Instant expiresAt, List<ItemSelection> selection);
+    Mono<List<DeliveryOption>> deliveryOptions(Authentication authentication, Container source, DeliveryKind kind);
     Mono<List<Delivery>> deliveries(Authentication authentication, Container source, DeliveryKind kind);
     Mono<PolicyView> deliveryPolicy(Authentication authentication, Scope scope);
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
