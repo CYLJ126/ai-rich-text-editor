@@ -5552,6 +5552,72 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiCatalogAdministrationReadsCurrentRevisionAndRedactsCredentials() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), json, clock);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var catalog = http.catalog(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var connections = http.connections(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var plans = http.modelPlans(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var templateRef = new DefinitionRef("connection", RUN + "-catalog-template", "1");
+        var secret = new DefinitionRef("secret", RUN + "-catalog-credential", "1");
+        var connection = new ConnectionDefinition(templateRef, "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
+                java.net.URI.create("https://example.com/v1"), secret, ConnectionDefinition.State.ENABLED,
+                Duration.ofSeconds(2), Duration.ofSeconds(20), 4096);
+        var rate = new DefinitionRef("rate", RUN + "-catalog-rate", "1");
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-catalog-plan", "1"), "Reviewed",
+                templateRef, "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rate, Instant.parse("2026-01-01T00:00:00Z"), subject, 1);
+        var published = new AiControlData.Catalog(List.of(), List.of(), List.of(connection),
+                List.of(new ControlConfiguration.Rate(rate, new Money(BigDecimal.ONE, Currency.getInstance("CNY")),
+                        new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null)), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(templateRef.id()), List.of(plan));
+        try {
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> catalog.block(DEADLINE)).getCode());
+            grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
+            var initial = catalog.block(DEADLINE);
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("UPDATE arte_ai_control_head SET version = 0 WHERE id = 1").then()
+                            .then(catalog.doOnNext(empty -> {
+                                assertEquals(0L, empty.version());
+                                assertNull(empty.catalog());
+                            }))
+                            .then(seedDispatchCatalog(published, subject, json))
+                            .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                                    .bind("payload", json.write(List.of("https://example.com"))).then())
+                            .then(catalog.flatMap(current -> {
+                                assertTrue(current.version() > 0);
+                                assertEquals(plan.planRef(), current.catalog().reviewedPlans().getFirst().planRef());
+                                return connections.doOnNext(connectionView -> {
+                                    assertEquals(current.version(), connectionView.version());
+                                    assertEquals(List.of("https://example.com"), connectionView.allowedOrigins());
+                                    assertEquals(templateRef, connectionView.connections().getFirst().reference());
+                                    assertEquals("DISABLED", connectionView.connections().getFirst().state());
+                                    assertFalse(json.write(connectionView).contains(secret.id()));
+                                }).then(plans.doOnNext(planView -> {
+                                    assertEquals(current.version(), planView.version());
+                                    assertEquals(rate, planView.plans().getFirst().rate());
+                                    assertEquals("1", planView.plans().getFirst().inputPerMillion());
+                                }));
+                            }))
+                            .then(Mono.error(new IllegalStateException("catalog read fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("catalog read fixture rollback", rollback.getMessage());
+            assertEquals(initial, catalog.block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

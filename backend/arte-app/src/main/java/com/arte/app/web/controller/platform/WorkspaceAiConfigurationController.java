@@ -211,7 +211,9 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/getCatalog")
     @PreAuthorize("@pcs.check('aiConfiguration:manage')")
     public Mono<ResultContext<AiCatalogPayload.View>> catalog(Authentication auth, Locale locale) {
-        return call(auth, locale, actor -> AiCatalogPayload.View.from(service.catalog()));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiCatalogPayload.View.from(service.catalog()))
+                : reactiveConfig.catalog(auth).map(AiCatalogPayload.View::from)
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/initializeCatalog")
@@ -247,8 +249,9 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/getConnections")
     @PreAuthorize("@pcs.check('aiConfiguration:manage')")
     public Mono<ResultContext<AiConnectionPayload.View>> connections(Authentication auth, Locale locale) {
-        return call(auth, locale, actor -> AiConnectionPayload.View.from(service.connectionCatalog(actor),
-                service.allowedConnectionOrigins()));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.from(service.connectionCatalog(actor),
+                service.allowedConnectionOrigins())) : reactiveConfig.connections(auth).map(value -> AiConnectionPayload.View.from(value.getT1(), value.getT2()))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/publishConnection")
@@ -322,7 +325,9 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/getModelPlans")
     @PreAuthorize("@pcs.check('aiConfiguration:manage')")
     public Mono<ResultContext<AiModelPlanPayload.View>> modelPlans(Authentication auth, Locale locale) {
-        return call(auth, locale, actor -> AiModelPlanPayload.View.from(service.connectionCatalog(actor)));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiModelPlanPayload.View.from(service.connectionCatalog(actor)))
+                : reactiveConfig.catalog(auth).map(AiModelPlanPayload.View::from)
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/publishModelPlan")

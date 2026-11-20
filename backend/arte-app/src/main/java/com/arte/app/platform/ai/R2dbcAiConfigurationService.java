@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.app.platform.ai.AiControlData.CatalogView;
 import com.arte.app.platform.ai.AiControlData.EgressPolicyView;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConfigurationCapabilities;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -28,6 +29,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 
 import java.net.URI;
 import java.time.Clock;
@@ -81,6 +84,28 @@ public final class R2dbcAiConfigurationService {
                 operations.permitted(actor.accountName(), CATALOG_OPERATIONS).flatMap(catalog ->
                         operations.permitted(actor.accountName(), MANAGE_EGRESS)
                                 .map(egress -> new ConfigurationCapabilities(true, catalog, catalog, catalog, egress)))));
+    }
+
+    public Mono<CatalogView> catalog(Authentication auth) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireCatalog(actor.accountName()).then(currentCatalog())));
+    }
+
+    public Mono<Tuple2<CatalogView, List<String>>> connections(Authentication auth) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireCatalog(actor.accountName()).then(currentCatalog()).flatMap(catalog ->
+                        R2dbcModelDispatchEligibility.storedEgress(database, json, false)
+                                .map(policy -> Tuples.of(catalog, policy.origins())))));
+    }
+
+    private Mono<CatalogView> currentCatalog() {
+        return R2dbcModelDispatchControl.currentCatalog(database, json).map(current ->
+                new CatalogView(current.getT1(), current.getT1() == 0 ? null : current.getT2()));
+    }
+
+    private Mono<Void> requireCatalog(String account) {
+        return operations.permitted(account, CATALOG_OPERATIONS).filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "connection"))).then();
     }
 
     public Mono<EgressPolicyView> egress(Authentication auth) {
