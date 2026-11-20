@@ -14,6 +14,7 @@ import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.application.workspace.WorkspaceViewMapper;
+import com.arte.core.enums.MyEnum;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
@@ -82,6 +83,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
@@ -104,6 +106,8 @@ public final class R2dbcWorkspaceWriteService {
     private static final String REVOKE_WORKSPACE = "workspace:invitation:revoke";
     private static final String ISSUE_TENANT = "tenant:invitation:issue";
     private static final String ISSUE_WORKSPACE = "workspace:invitation:issue";
+    private static final List<String> RECEIPT_TYPES = List.of(CREATE, RENAME, LEAVE, DECLINE_TENANT, DECLINE_WORKSPACE,
+            REVOKE_TENANT, REVOKE_WORKSPACE, ISSUE_TENANT, ISSUE_WORKSPACE);
     private static final String SCHEMA = "workspace:view:v1";
     private static final String INVITATION_SELECT = """
             SELECT id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, version
@@ -151,18 +155,85 @@ public final class R2dbcWorkspaceWriteService {
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
         PlatformChecks.id(operationId, "operationId");
         var actor = identities.requireCurrentActor(authentication);
-        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, List.of(CREATE, RENAME)).flatMap(located -> {
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, RECEIPT_TYPES).flatMap(located -> {
             var principal = current.actor().principal();
             var identity = located.identity();
             if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(receiptError(PlatformErrorCodeEnum.NOT_FOUND));
-            var scope = DefaultCommandReceiptQueryService.validateAndTargets(located).iterator().next();
-            return currentSnapshot(principal, scope).onErrorMap(PlatformException.class, DefaultCommandReceiptQueryService::workspaceVisibilityError)
-                    .then(receipts.lockUnchanged(located))
-                    .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+            if (CREATE.equals(identity.commandType()) || RENAME.equals(identity.commandType())) {
+                var scope = DefaultCommandReceiptQueryService.validateAndTargets(located).iterator().next();
+                return currentSnapshot(principal, scope).onErrorMap(PlatformException.class, DefaultCommandReceiptQueryService::workspaceVisibilityError)
+                        .then(receipts.lockUnchanged(located))
+                        .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+            }
+            return memberReceipt(principal, located);
         }))).onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
             var unavailable = receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             unavailable.initCause(failure);
             return unavailable;
+        });
+    }
+
+    private Mono<CommandReceipt<?>> memberReceipt(Principal principal, StoredCommandReceipt located) {
+        var range = located.identity().scope();
+        String type = located.identity().commandType();
+        boolean tenantOnly = range.workspaceId() == null;
+        boolean leave = LEAVE.equals(type);
+        String schema = leave ? DefaultMembershipGovernanceService.VOID : tenantOnly
+                ? DefaultMembershipGovernanceService.TENANT_INVITATION : DefaultMembershipGovernanceService.SPACE_INVITATION;
+        if (range.tenantId() == null || tenantOnly != type.startsWith("tenant:") || !schema.equals(located.resultSchema())
+                || located.receipt().status() != CommandStatusEnum.APPLIED) {
+            return Mono.error(receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        boolean decline = DECLINE_TENANT.equals(type) || DECLINE_WORKSPACE.equals(type);
+        if (tenantOnly) {
+            return access.lockTenant(range.tenantId()).flatMap(tenant ->
+                    access.lockTenantMember(range.tenantId(), principal.subjectId()).singleOptional().flatMap(member ->
+                            receipts.lockUnchanged(located)
+                                    .flatMap(stored -> (decline ? Mono.empty() : tenantManagerVersion(principal, tenant, member))
+                                            .then(Mono.defer(() -> verifyInvitationReceipt(principal, stored, decline))))));
+        }
+        var scope = new Scope(range.tenantId(), range.workspaceId());
+        return access.lock(principal, scope).flatMap(locked -> receipts.lockUnchanged(located).flatMap(stored -> {
+            if (leave) return verifyLeaveReceipt(principal, scope, locked, stored);
+            var permitted = decline ? Mono.empty() : workspaceManagerVersion(principal, scope, locked,
+                    ISSUE_WORKSPACE.equals(type) ? WORKSPACE_INVITE : WORKSPACE_MEMBER_MANAGE);
+            return permitted.then(Mono.defer(() -> verifyInvitationReceipt(principal, stored, decline)));
+        }));
+    }
+
+    private Mono<CommandReceipt<?>> verifyLeaveReceipt(Principal principal, Scope scope,
+                                                       R2dbcWorkspaceAccessStore.LockedWorkspace locked, StoredCommandReceipt stored) {
+        var receipt = stored.receipt();
+        if (receipt.value() != null) return Mono.error(receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        return access.tenantSnapshot(principal, scope.tenantId(), locked.tenant(), locked.tenantMember()).map(snapshot -> {
+            if (DefaultRolePermissions.tenant(TENANT_READ, snapshot) != AccessReasonEnum.ALLOWED) throw membershipDenied();
+            var member = locked.member().orElseThrow(() -> receiptError(PlatformErrorCodeEnum.NOT_FOUND));
+            if (member.state() != MembershipStateEnum.REVOKED || member.version() != receipt.resultVersion()) throw membershipDenied();
+            return DefaultCommandReceiptQueryService.replay(receipt);
+        });
+    }
+
+    private Mono<CommandReceipt<?>> verifyInvitationReceipt(Principal principal, StoredCommandReceipt stored, boolean decline) {
+        var range = stored.identity().scope();
+        var receipt = stored.receipt();
+        Object saved = receipt.value();
+        String id;
+        if (range.workspaceId() == null && saved instanceof TenantInvitationView value && range.tenantId().equals(value.tenantId())) {
+            id = value.invitationId();
+        } else if (saved instanceof InvitationView value && range.equals(new CommandScope(value.scope().tenantId(), value.scope().workspaceId()))) {
+            id = value.invitationId();
+        } else {
+            return Mono.error(receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return lockedInvitation(id, range).switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::membershipDenied)).map(row -> {
+            var state = MyEnum.fromValue(InvitationStateEnum.class, row.state());
+            if (state == InvitationStateEnum.PENDING && !row.expiresAt().isAfter(clock.instant())) state = InvitationStateEnum.EXPIRED;
+            var current = range.workspaceId() == null ? row.tenantView(state) : row.workspaceView(state);
+            if (row.version() != receipt.resultVersion() || !current.equals(saved)
+                    || (decline && (state != InvitationStateEnum.DECLINED || !principal.subjectId().equals(row.subject())))) {
+                throw membershipDenied();
+            }
+            return DefaultCommandReceiptQueryService.replay(receipt);
         });
     }
 

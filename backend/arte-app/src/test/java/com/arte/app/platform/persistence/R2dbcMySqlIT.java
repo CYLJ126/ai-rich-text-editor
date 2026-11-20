@@ -5550,6 +5550,7 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(result.getT1().delivery(), result.getT2().delivery()));
             assertEquals(result.getT1().operationId(), result.getT2().operationId());
             assertEquals(InvitationStateEnum.DECLINED, result.getT1().value().state());
+            assertEquals(result.getT1().value(), writes.receipt(auth, result.getT1().operationId()).block(DEADLINE).value());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> writes.declineInvitation(auth,
                     new DeclineInvitation(workspace.meta(), tenantId, 0)).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () -> writes.declineInvitation(auth,
@@ -5560,8 +5561,12 @@ class R2dbcMySqlIT {
                     .mapValue(Integer.class).one().block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
-            assertEquals(CommandDeliveryEnum.APPLIED, writes.declineInvitation(auth, workspace).block(DEADLINE).delivery());
+            var declined = writes.declineInvitation(auth, workspace).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.APPLIED, declined.delivery());
             assertEquals(CommandDeliveryEnum.REPLAYED, writes.declineInvitation(auth, workspace).block(DEADLINE).delivery());
+            var declinedReceipt = writes.receipt(auth, declined.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, declinedReceipt.delivery());
+            assertEquals(declined.value(), declinedReceipt.value());
             assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(2L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type IN ('tenant:invitation:decline', 'workspace:invitation:decline')
@@ -5962,6 +5967,10 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, writes.inviteMember(auth, workspace).block(DEADLINE).delivery());
             var defaultExpiry = writes.inviteTenantMember(auth, tenant).block(DEADLINE);
             assertEquals(now.plus(7, ChronoUnit.DAYS), defaultExpiry.value().expiresAt());
+            assertEquals(defaultExpiry.value(), writes.receipt(auth, defaultExpiry.operationId()).block(DEADLINE).value());
+            assertEquals(issued.getT1().value(), writes.receipt(auth, issued.getT1().operationId()).block(DEADLINE).value());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> writes.receipt(targetAuth, issued.getT1().operationId()).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () -> writes.inviteMember(auth,
                     new InviteMember(workspaceMeta, scope, 0, target, WorkspaceRoleEnum.MEMBER, suppliedExpiry)).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.INVITATION_PENDING, assertThrows(PlatformException.class, () -> writes.inviteTenantMember(auth,
@@ -5975,6 +5984,8 @@ class R2dbcMySqlIT {
                     () -> UUID.randomUUID().toString(), Clock.fixed(suppliedExpiry, java.time.ZoneOffset.UTC), defaults, List.of());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> afterExpiry.inviteMember(auth, workspace).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> afterExpiry.receipt(auth, issued.getT1().operationId()).block(DEADLINE)).getCode());
             scopeSql(scope, "UPDATE arte_platform_workspace SET state = 1 WHERE tenant_id = :tenant AND id = :workspace").then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.SPACE_READ_ONLY, assertThrows(PlatformException.class,
                     () -> writes.inviteMember(auth, workspace).block(DEADLINE)).getCode());
@@ -6041,6 +6052,8 @@ class R2dbcMySqlIT {
             var revoked = writes.revokeInvitation(auth, workspace).block(DEADLINE);
             assertEquals(CommandDeliveryEnum.APPLIED, revoked.delivery());
             assertEquals(InvitationStateEnum.REVOKED, revoked.value().state());
+            assertEquals(result.getT1().value(), writes.receipt(auth, result.getT1().operationId()).block(DEADLINE).value());
+            assertEquals(revoked.value(), writes.receipt(auth, revoked.operationId()).block(DEADLINE).value());
             assertEquals(1L, scopeSql(scope, "SELECT version FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
                     .mapValue(Long.class).one().block(DEADLINE));
             assertEquals(0L, db.sql("SELECT version FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId())
@@ -6064,6 +6077,10 @@ class R2dbcMySqlIT {
                     assertThrows(PlatformException.class, () -> writes.revokeTenantInvitation(auth, tenant).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> writes.revokeInvitation(auth, workspace).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> writes.receipt(auth, result.getT1().operationId()).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> writes.receipt(auth, revoked.operationId()).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject)
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
@@ -6109,6 +6126,10 @@ class R2dbcMySqlIT {
             assertEquals(first.operationId(), concurrent.getT2().operationId());
             assertEquals(1L, first.resultVersion());
             assertEquals(2, invitationState.block(DEADLINE));
+            var leaveReceipt = service.receipt(auth, first.operationId()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, leaveReceipt.delivery());
+            assertEquals(first.resultVersion(), leaveReceipt.resultVersion());
+            assertNull(leaveReceipt.value());
             var persisted = scopeSql(scope, """
                     SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
                     FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
@@ -6126,6 +6147,8 @@ class R2dbcMySqlIT {
                     """).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.leave(auth, command).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, first.operationId()).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
         }
