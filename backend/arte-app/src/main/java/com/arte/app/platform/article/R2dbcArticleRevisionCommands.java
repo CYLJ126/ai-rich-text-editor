@@ -15,6 +15,8 @@ import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleFileExchangeService;
+import com.arte.article.application.ArticleFileExchangeService.BatchImportPreview;
+import com.arte.article.application.ArticleMarkdownArchive;
 import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
@@ -46,6 +48,8 @@ import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.ItemSelection;
+import com.arte.article.contract.ArticleCollaboration.ImportBatch;
+import com.arte.article.contract.ArticleCollaboration.ImportedArticle;
 import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
@@ -219,6 +223,7 @@ import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
@@ -261,6 +266,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_DELETE;
@@ -309,6 +315,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean canvasEnabled;
     private final boolean handwritingEnabled;
     private final boolean attachmentsEnabled;
+    private final boolean organizationEnabled;
     private final ObjectProvider<ArticlePrivateObjectStore> attachmentObjects;
     private final R2dbcArticleAttachmentDownload attachmentDownload;
     private final R2dbcArticleDeliveryPolicies deliveryPolicies;
@@ -345,6 +352,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.canvasEnabled = canvasEnabled;
         this.handwritingEnabled = canvasEnabled && handwritingEnabled && collaborationEnabled;
         this.attachmentsEnabled = collaborationEnabled;
+        this.organizationEnabled = organizationEnabled;
         this.attachmentObjects = objects;
         this.attachmentDownload = new R2dbcArticleAttachmentDownload(database, transactions, objects);
         this.deliveryPolicies = new R2dbcArticleDeliveryPolicies(database);
@@ -1338,17 +1346,108 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<ImportPreview> previewImport(Authentication authentication, Scope scope, ExportFormat format, byte[] bytes) {
+        return previewImportScope(authentication, scope).then(Mono.fromCallable(() ->
+                ArticleFileExchangeService.parseImport(codec, format, bytes).preview()).subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    private Mono<WorkspaceSnapshot> previewImportScope(Authentication authentication, Scope scope) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
             var principal = current.actor().principal();
             return transactions.readOnly(() -> access.displayWorkspaces(principal, Set.of(scope))
-                            .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
-                            .filter(snapshot -> DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED)
-                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
-                            .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
-                                    ? new ArticleFailure(ACCESS_DENIED) : failure))
-                    .then(Mono.fromCallable(() -> ArticleFileExchangeService.parseImport(codec, format, bytes).preview())
-                            .subscribeOn(Schedulers.boundedElastic()));
+                    .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                    .filter(snapshot -> DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED)
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                    .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                            ? new ArticleFailure(ACCESS_DENIED) : failure));
         });
+    }
+
+    @Override
+    public Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, byte[] bytes) {
+        return previewImportScope(authentication, scope).flatMap(snapshot -> Mono.fromCallable(() -> {
+            var archive = ArticleFileExchangeService.parseMarkdownArchive(codec, organizationEnabled, bytes);
+            if (archiveAdditionalActions(archive).stream().anyMatch(action ->
+                    DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED)) {
+                throw new ArticleFailure(ACCESS_DENIED);
+            }
+            return ArticleFileExchangeService.archivePreview(bytes, archive);
+        }).subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    @Override
+    public Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
+                                                                    byte[] bytes, String digest) {
+        return Mono.fromCallable(() -> {
+            if (!ContentDigests.sha256(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
+            return ArticleFileExchangeService.parseMarkdownArchive(codec, organizationEnabled, bytes);
+        }).subscribeOn(Schedulers.boundedElastic()).flatMap(archive -> {
+            String request = DefaultCommandExecutor.digest(List.of(digest));
+            return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+                var principal = current.actor().principal();
+                var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                        "article:import-markdown-archive", meta.operationKey());
+                return access.requireWorkspaceAction(principal, scope, ARTICLE_CREATE).flatMap(snapshot ->
+                        Flux.fromIterable(archiveAdditionalActions(archive))
+                                .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
+                                .then(receipts.findCurrent(identity))
+                                .flatMap(stored -> replayArchiveImport(principal, snapshot, scope, stored, request, meta))
+                                .switchIfEmpty(Mono.defer(() -> applyArchiveImport(authentication, meta, scope, archive, identity, request))));
+            }));
+        });
+    }
+
+    private List<Action> archiveAdditionalActions(ArticleMarkdownArchive.Parsed archive) {
+        List<Action> actions = new ArrayList<>();
+        if (archive.documents().stream().anyMatch(document -> !document.folders().isEmpty())) actions.add(ARTICLE_FOLDER_CREATE);
+        if (!archive.assets().isEmpty()) actions.add(ARTICLE_ATTACHMENT_CREATE);
+        return actions;
+    }
+
+    private Mono<CommandReceipt<ImportBatch>> replayArchiveImport(Principal principal, WorkspaceSnapshot snapshot, Scope scope,
+            StoredCommandReceipt stored, String request, CommandMeta meta) {
+        if (!stored.requestDigest().equals(request)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!IMPORT_BATCH_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ImportBatch result) || receipt.resultVersion() != 0) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return Flux.fromIterable(result.articles()).concatMap(article ->
+                        access.requireRead(principal, new Target(scope, article.articleId()), snapshot), 1)
+                .then(replayed(stored, result));
+    }
+
+    private Mono<CommandReceipt<ImportBatch>> applyArchiveImport(Authentication authentication, CommandMeta meta, Scope scope,
+            ArticleMarkdownArchive.Parsed archive, CommandIdentity identity, String digest) {
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        Map<String, String> folders = new HashMap<>();
+        return Flux.fromIterable(archive.assets()).concatMap(asset -> storePackagedAttachment(authentication, scope,
+                        ArticleFileExchangeService.derived(operation, "asset/" + asset.id(), meta), asset.name(),
+                        asset.mediaType(), asset.payload()).map(id -> Map.entry(asset.id(), id)), 1)
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                .flatMapMany(attachments -> Flux.fromIterable(archive.documents()).concatMap(document ->
+                        archiveFolder(authentication, scope, operation, meta, folders, document.folders(), 0, null)
+                                .singleOptional().publishOn(Schedulers.boundedElastic())
+                                .flatMap(folder -> create(authentication, new Create(
+                                        ArticleFileExchangeService.derived(operation, "document/" + document.path(), meta),
+                                        scope, folder.orElse(null), document.title(),
+                                        ArticleFileExchangeService.remapImport(document.input().canonicalJson(), attachments))))
+                                .map(created -> new ImportedArticle(document.path(), created.value().articleId())), 1))
+                .collectList().flatMap(imported -> save(identity, digest, meta, operation, accepted, IMPORT_BATCH_RESULT,
+                        new ImportBatch(List.copyOf(imported)), 0));
+    }
+
+    private Mono<String> archiveFolder(Authentication authentication, Scope scope, String operation, CommandMeta meta,
+            Map<String, String> folders, List<String> parts, int depth, String parent) {
+        if (depth == parts.size()) return Mono.justOrEmpty(parent);
+        String path = String.join("/", parts.subList(0, depth + 1));
+        String existing = folders.get(path);
+        var current = existing == null ? createFolder(authentication,
+                ArticleFileExchangeService.derived(operation, "folder/" + path, meta), scope, parts.get(depth), parent, 0)
+                .map(saved -> saved.value().id()).doOnNext(id -> folders.put(path, id)) : Mono.just(existing);
+        return current.flatMap(id -> archiveFolder(authentication, scope, operation, meta, folders, parts, depth + 1, id));
     }
 
     @Override

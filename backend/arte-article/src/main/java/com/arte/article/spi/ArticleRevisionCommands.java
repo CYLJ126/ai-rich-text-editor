@@ -24,6 +24,8 @@ import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleCollaboration.ItemSelection;
 import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
+import com.arte.article.application.ArticleFileExchangeService.BatchImportPreview;
+import com.arte.article.contract.ArticleCollaboration.ImportBatch;
 import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
@@ -71,6 +73,11 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, byte[] bytes);
+
+    Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
+                                                             byte[] bytes, String digest);
+
     Mono<ImportPreview> previewImport(Authentication authentication, Scope scope, ExportFormat format, byte[] bytes);
 
     Mono<CommandReceipt<SaveReceipt>> importArticle(Authentication authentication, CommandMeta meta, Scope scope, ExportFormat format,

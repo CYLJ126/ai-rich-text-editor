@@ -27,7 +27,7 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/16 20:38 ✾
  */
-final class ArticleMarkdownArchive {
+public final class ArticleMarkdownArchive {
 
     private static final Parser MARKDOWN = Parser.builder().build();
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -36,13 +36,16 @@ final class ArticleMarkdownArchive {
     private static final int MAX_FOLDERS = 50;
     private static final int MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
 
-    record Document(String path, List<String> folders, String title, DocumentInput input) {
+    /** 包内正文及其目录路径。 */
+    public record Document(String path, List<String> folders, String title, DocumentInput input) {
     }
 
-    record Asset(String id, String name, String mediaType, byte[] payload) {
+    /** 待导入的私有附件。 */
+    public record Asset(String id, String name, String mediaType, byte[] payload) {
     }
 
-    record Parsed(List<Document> documents, List<Asset> assets, List<String> warnings) {
+    /** 校验后的压缩包条目与提示。 */
+    public record Parsed(List<Document> documents, List<Asset> assets, List<String> warnings) {
     }
 
     static Parsed parse(byte[] bytes) {

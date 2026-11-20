@@ -378,18 +378,19 @@ public class ArticleCollaborationController {
     }
 
     @PostMapping(path = "/imports/markdown-archive/preview", consumes = "application/octet-stream")
-    public ResultContext<?> previewMarkdownArchive(@RequestParam String tenantId, @RequestParam String workspaceId,
-                                                   HttpServletRequest request) {
-        return ResultContext.success(files.previewMarkdownArchive(actors.currentActor(), new Scope(tenantId, workspaceId),
-                read(request, ArticleFileExchangeService.MAX_BYTES)));
+    public Mono<ResultContext<?>> previewMarkdownArchive(Authentication authentication, @RequestParam String tenantId,
+                                                          @RequestParam String workspaceId, HttpServletRequest request) {
+        return revisions.previewMarkdownArchive(authentication, new Scope(tenantId, workspaceId),
+                read(request, ArticleFileExchangeService.MAX_BYTES)).map(ResultContext::success);
     }
 
     @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/octet-stream")
-    public ResultContext<?> importMarkdownArchive(@RequestHeader("Idempotency-Key") String key,
-                                                  @RequestParam String tenantId, @RequestParam String workspaceId,
-                                                  @RequestParam String digest, HttpServletRequest request) {
+    public Mono<ResultContext<?>> importMarkdownArchive(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                         @RequestParam String tenantId, @RequestParam String workspaceId,
+                                                         @RequestParam String digest, HttpServletRequest request) {
         byte[] bytes = read(request, ArticleFileExchangeService.MAX_BYTES);
-        return mutate(actor -> files.importMarkdownArchive(actor, new Scope(tenantId, workspaceId), meta(key), bytes, digest));
+        return revisions.importMarkdownArchive(authentication, meta(key), new Scope(tenantId, workspaceId), bytes, digest)
+                .map(ResultContext::success);
     }
 
     public record PublicationCopy(Scope scope, String publicationId, long generation, String articleId) {

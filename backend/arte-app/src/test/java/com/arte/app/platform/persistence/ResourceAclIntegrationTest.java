@@ -1308,7 +1308,7 @@ class ResourceAclIntegrationTest {
                 archive(Map.of("../outside.md", "越界".getBytes(StandardCharsets.UTF_8)))));
     }
 
-    private static byte[] archive(Map<String, byte[]> files) throws Exception {
+    static byte[] archive(Map<String, byte[]> files) throws Exception {
         var data = new java.io.ByteArrayOutputStream();
         try (var zip = new java.util.zip.ZipOutputStream(data)) {
             for (var file : files.entrySet()) {

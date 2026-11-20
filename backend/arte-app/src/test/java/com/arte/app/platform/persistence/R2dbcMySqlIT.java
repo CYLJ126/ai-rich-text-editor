@@ -4066,6 +4066,90 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveMarkdownArchiveImportsFoldersAndPrivateAttachmentsAtomically() throws Exception {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-archive-import-tenant", RUN + "-archive-import-workspace");
+        byte[] attachment = "原始文件正文".getBytes(StandardCharsets.UTF_8);
+        var entries = Map.of(
+                "project/a.md", "# 标题\n\n[附件](../files/notes.txt)".getBytes(StandardCharsets.UTF_8),
+                "project/sub/b.markdown", "- 第二篇".getBytes(StandardCharsets.UTF_8),
+                "files/notes.txt", attachment);
+        byte[] archive = ResourceAclIntegrationTest.archive(entries);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
+                    service.previewMarkdownArchive(auth, scope, archive).block(DEADLINE)).code());
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var allowed = new HashSet<>(rules.allowedCreationTypes());
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER);
+            String policy = json.write(new PolicyRules(allowed, rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).bind("rules", policy).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then()).block(FIXTURE_DEADLINE);
+            var preview = service.previewMarkdownArchive(auth, scope, archive).block(DEADLINE);
+            assertEquals(List.of("project/a.md", "project/sub/b.markdown"), preview.paths());
+            assertEquals(1, preview.attachmentCount());
+            var meta = new CommandMeta(RUN + "-archive-import", RUN);
+            assertEquals("archive rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.importMarkdownArchive(auth, meta, scope, archive, preview.digest())
+                            .then(Mono.error(new IllegalStateException("archive rollback")))).block(DEADLINE)).getMessage());
+            for (String table : List.of("arte_article_folder", "arte_article_document", "arte_article_attachment")) {
+                assertEquals(0L, countOrganizationRows(table, "tenant_id", scope.tenantId()));
+            }
+            var imported = service.importMarkdownArchive(auth, meta, scope, archive, preview.digest()).block(DEADLINE);
+            assertEquals(preview.paths(), imported.value().articles().stream().map(item -> item.path()).toList());
+            assertEquals(2L, countOrganizationRows("arte_article_folder", "tenant_id", scope.tenantId()));
+            assertEquals(2L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_article_attachment", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_article_attachment_link", "tenant_id", scope.tenantId()));
+            var first = imported.value().articles().getFirst();
+            var second = imported.value().articles().getLast();
+            var firstFolder = queries.position(auth, new ArticleWriting.Target(scope, first.articleId())).block(DEADLINE);
+            var secondFolder = queries.position(auth, new ArticleWriting.Target(scope, second.articleId())).block(DEADLINE);
+            assertEquals(firstFolder.folderId(), queries.folder(auth, scope, secondFolder.folderId()).block(DEADLINE).parentId());
+            var file = scopeSql(scope, """
+                            SELECT attachment_id FROM arte_article_attachment_link WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND article_id = :article
+                            """).bind("article", first.articleId()).mapValue(String.class).one().block(DEADLINE);
+            var download = queries.attachmentDownload(auth, scope, file, first.articleId(), 1L, null).block(DEADLINE);
+            assertArrayEquals(attachment, Flux.from(download.bytes().apply(0L, (long) attachment.length)).blockLast(DEADLINE));
+            var replay = service.importMarkdownArchive(auth, meta, scope, archive, preview.digest()).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(imported.value(), replay.value());
+            assertEquals(imported.operationId(), replay.operationId());
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision",
+                            "arte_article_document", "arte_article_attachment"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant AND parent_id IS NOT NULL").bind("tenant", tenant).then())
+                    .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

@@ -211,9 +211,7 @@ public final class ArticleFileExchangeService {
                 throw new ArticleFailure(ACCESS_DENIED);
             }
         }
-        return new BatchImportPreview(ArticleAnchors.digest(bytes),
-                archive.documents().stream().map(ArticleMarkdownArchive.Document::path).toList(),
-                archive.warnings(), archive.assets().size());
+        return archivePreview(bytes, archive);
     }
 
     public CommandReceipt<ImportBatch> importMarkdownArchive(TrustedActor actor, Scope scope, CommandMeta meta,
@@ -309,14 +307,26 @@ public final class ArticleFileExchangeService {
     }
 
     private ArticleMarkdownArchive.Parsed markdownArchive(byte[] bytes) {
+        return parseMarkdownArchive(codec, organization != null, bytes);
+    }
+
+    /** 解析 Markdown 压缩包并验证文章、附件引用和目录。 */
+    public static ArticleMarkdownArchive.Parsed parseMarkdownArchive(ArticleDocumentCodec codec, boolean foldersEnabled, byte[] bytes) {
         var archive = ArticleMarkdownArchive.parse(bytes);
         for (var document : archive.documents()) {
-            if (!document.folders().isEmpty() && organization == null) throw new ArticleFailure(CAPABILITY_NOT_READY);
+            if (!document.folders().isEmpty() && !foldersEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
             if (document.title().length() > 500) throw new ArticleFailure(INVALID_DOCUMENT);
             document.folders().forEach(PlatformChecks::name);
             ArticleAttachmentService.references(codec.validate(document.input()).json());
         }
         return archive;
+    }
+
+    /** 保留压缩包预览的原摘要和条目顺序。 */
+    public static BatchImportPreview archivePreview(byte[] bytes, ArticleMarkdownArchive.Parsed archive) {
+        return new BatchImportPreview(ArticleAnchors.digest(bytes),
+                archive.documents().stream().map(ArticleMarkdownArchive.Document::path).toList(),
+                archive.warnings(), archive.assets().size());
     }
 
     private static List<AccessRequest> importGates(Scope scope, ArticleMarkdownArchive.Parsed archive) {
