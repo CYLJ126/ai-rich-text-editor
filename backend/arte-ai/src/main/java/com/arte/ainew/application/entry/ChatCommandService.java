@@ -89,26 +89,31 @@ public final class ChatCommandService {
     private final Clock clock;
     private final NewAiProperties.Limits limits;
     private final boolean newSends;
-    private ReactiveLinkedDefaults reactiveLinkedDefaults;
+    private ReactiveDefaults reactiveDefaults;
 
     /**
-     * 使用会话创建的 R2DBC 事务保存初始聊天设置。
+     * 响应式会话默认设置及其版本回执。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 04:16 ✾
      */
-    @FunctionalInterface
-    public interface ReactiveLinkedDefaults {
+    public interface ReactiveDefaults {
         Mono<Void> initialize(Conversation conversation, Settings settings);
+
+        Mono<Defaults> defaults(Conversation conversation);
+
+        Mono<Defaults> appliedDefaults(Conversation conversation, String operation, ApplyDefaults request);
+
+        Mono<Defaults> applyDefaults(Conversation conversation, String operation, ApplyDefaults request, Supplier<Mono<Void>> requireCurrent);
     }
 
-    public ChatCommandService reactiveLinkedDefaults(ReactiveLinkedDefaults initializer) {
-        this.reactiveLinkedDefaults = initializer;
+    public ChatCommandService reactiveDefaults(ReactiveDefaults store) {
+        this.reactiveDefaults = store;
         return this;
     }
 
     public boolean supportsReactiveLinkedCreation() {
-        return reactiveLinkedDefaults != null;
+        return reactiveDefaults != null;
     }
 
     public ChatCommandService(JdbcChatCommandStore store, ConversationService conversations, DefaultChatService chat,
@@ -139,11 +144,11 @@ public final class ChatCommandService {
     }
 
     public Mono<Defaults> defaults(String conversationId, ExecutionContext current) {
-        return conversations.find(conversationId, current).flatMap(store::defaults);
+        return conversations.find(conversationId, current).flatMap(this::defaults);
     }
 
     public Mono<Defaults> appliedDefaults(String conversationId, String key, ApplyDefaults request, ExecutionContext current) {
-        return conversations.find(conversationId, current).flatMap(c -> store.appliedDefaults(c, key, request));
+        return conversations.find(conversationId, current).flatMap(c -> appliedDefaults(c, key, request));
     }
 
     public Mono<Defaults> applyDefaults(String conversationId, String key, ApplyDefaults request,
@@ -151,9 +156,21 @@ public final class ChatCommandService {
         require(newSends, AI_DISPATCH_NOT_ENABLED);
         return authorization.requireWrite(current, AdmissionAuthorization.CONVERSATION).flatMap(trusted ->
                 conversations.find(conversationId, trusted).flatMap(c ->
-                        store.appliedDefaults(c, key, request).switchIfEmpty(Mono.defer(() ->
-                                validateSettings(request.settings(), session, trusted).then(store.applyDefaults(c, key, request,
-                                        () -> authorization.requireInCurrentTransaction(trusted, AdmissionAuthorization.CONVERSATION)))))));
+                        appliedDefaults(c, key, request).switchIfEmpty(Mono.defer(() -> {
+                            var write = reactiveDefaults == null ? store.applyDefaults(c, key, request,
+                                    () -> authorization.requireInCurrentTransaction(trusted, AdmissionAuthorization.CONVERSATION))
+                                    : reactiveDefaults.applyDefaults(c, key, request,
+                                    () -> authorization.requireInReactiveTransaction(trusted, AdmissionAuthorization.CONVERSATION));
+                            return validateSettings(request.settings(), session, trusted).then(write);
+                        }))));
+    }
+
+    private Mono<Defaults> defaults(Conversation conversation) {
+        return reactiveDefaults == null ? store.defaults(conversation) : reactiveDefaults.defaults(conversation);
+    }
+
+    private Mono<Defaults> appliedDefaults(Conversation conversation, String key, ApplyDefaults request) {
+        return reactiveDefaults == null ? store.appliedDefaults(conversation, key, request) : reactiveDefaults.appliedDefaults(conversation, key, request);
     }
 
     public boolean sendsEnabled() {
@@ -173,10 +190,10 @@ public final class ChatCommandService {
     public Mono<Conversation> createLinkedReactive(String title, String requestDigest, Settings settings,
                                                    ToolManagementAccess.Session session, ExecutionContext context,
                                                    Function<Conversation, Mono<Void>> associate) {
-        if (reactiveLinkedDefaults == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+        if (reactiveDefaults == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
         return createLinked(requestDigest, settings, session, context, () ->
                 conversations.createLinkedReactive(title, requestDigest, context, conversation ->
-                        reactiveLinkedDefaults.initialize(conversation, settings).then(Mono.defer(() -> associate.apply(conversation)))));
+                        reactiveDefaults.initialize(conversation, settings).then(Mono.defer(() -> associate.apply(conversation)))));
     }
 
     private Mono<Conversation> createLinked(String requestDigest, Settings settings, ToolManagementAccess.Session session,
@@ -208,7 +225,7 @@ public final class ChatCommandService {
         require(newSends, AI_DISPATCH_NOT_ENABLED);
         require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
         return authorization.prepare(current, SEND_SCOPES, true, trusted -> conversations.find(intent.conversationId(), trusted)
-                .flatMap(c -> store.defaults(c).flatMap(d -> {
+                .flatMap(c -> defaults(c).flatMap(d -> {
                     require(c.state() == Conversation.State.ACTIVE, AI_CONVERSATION_NOT_ACTIVE);
                     require(c.version() == intent.conversationVersion() && d.version() == intent.defaultsVersion(), AI_VERSION_CONFLICT);
                     String confirmation = UUID.randomUUID().toString();

@@ -1,6 +1,8 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.entry.ChatCommandService.ReactiveLinkedDefaults;
+import com.arte.ainew.application.entry.ChatCommandService.ReactiveDefaults;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.pojo.entry.ChatCommands.ApplyDefaults;
 import com.arte.ainew.pojo.entry.ChatCommands.Defaults;
 import com.arte.ainew.pojo.entry.ChatCommands.Settings;
 import com.arte.ainew.common.execution.ExecutionOwners;
@@ -13,6 +15,7 @@ import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -33,6 +36,10 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_ACTIVE;
+import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_FOUND;
+import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
+import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
 
 /**
  * 响应式会话创建、执行状态和轮次快照读取。
@@ -43,7 +50,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveLinkedDefaults {
+public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveDefaults {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -87,9 +94,65 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<Void> initialize(Conversation conversation, Settings settings) {
-        return transactions.requireWritable().then(Mono.defer(() -> writeOne(database.sql("""
-                INSERT INTO arte_ai_chat_defaults (conversation_key, payload) VALUES (:conversation, :payload)
-                """).bind("conversation", key(conversation.conversationId())).bind("payload", codec.encode(new Defaults(1, settings))))));
+        return transactions.requireWritable().then(Mono.defer(() -> writeDefaults(conversation.conversationId(), new Defaults(1, settings), true)));
+    }
+
+    @Override
+    public Mono<Defaults> defaults(Conversation conversation) {
+        return read(() -> defaults(conversation, false));
+    }
+
+    private Mono<Defaults> defaults(Conversation conversation, boolean lock) {
+        return database.sql("SELECT payload FROM arte_ai_chat_defaults WHERE conversation_key = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("id", key(conversation.conversationId())).mapValue(String.class).one().map(payload -> codec.decode(payload, Defaults.class))
+                .switchIfEmpty(Mono.fromSupplier(() -> new Defaults(0, new Settings(conversation.chatProfile(), List.of()))));
+    }
+
+    @Override
+    public Mono<Defaults> appliedDefaults(Conversation conversation, String operation, ApplyDefaults request) {
+        String id = defaultsCommandKey(conversation, operation);
+        String digest = CanonicalJson.digest(request);
+        return read(() -> defaultsReceipt(id, digest, false));
+    }
+
+    private Mono<Defaults> defaultsReceipt(String id, String digest, boolean lock) {
+        return database.sql("SELECT request_digest, payload FROM arte_ai_chat_defaults_receipt WHERE command_key = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("id", id).map((row, metadata) -> {
+                    if (!digest.equals(row.get("request_digest", String.class))) throw new AdmissionException(AI_IDEMPOTENCY_CONFLICT);
+                    return codec.decode(row.get("payload", String.class), Defaults.class);
+                }).one();
+    }
+
+    @Override
+    public Mono<Defaults> applyDefaults(Conversation conversation, String operation, ApplyDefaults request, Supplier<Mono<Void>> requireCurrent) {
+        String id = defaultsCommandKey(conversation, operation);
+        String digest = CanonicalJson.digest(request);
+        return transactions.required(() -> Mono.defer(requireCurrent)
+                .then(findConversation(conversation.owner(), conversation.conversationId(), true))
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONVERSATION_NOT_FOUND)))
+                .flatMap(current -> defaultsReceipt(id, digest, true).switchIfEmpty(Mono.defer(() -> {
+                    if (current.state() != Conversation.State.ACTIVE) return Mono.error(new AdmissionException(AI_CONVERSATION_NOT_ACTIVE));
+                    return defaults(current, true).flatMap(previous -> {
+                        if (previous.version() != request.expectedVersion()) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+                        var next = new Defaults(previous.version() + 1, request.settings());
+                        return writeDefaults(current.conversationId(), next, previous.version() == 0)
+                                .then(writeOne(database.sql("""
+                                        INSERT INTO arte_ai_chat_defaults_receipt (command_key, request_digest, payload)
+                                        VALUES (:id, :digest, :payload)
+                                        """).bind("id", id).bind("digest", digest).bind("payload", codec.encode(next))))
+                                .thenReturn(next);
+                    });
+                }))));
+    }
+
+    private Mono<Void> writeDefaults(String conversation, Defaults defaults, boolean insert) {
+        String sql = insert ? "INSERT INTO arte_ai_chat_defaults (conversation_key, payload) VALUES (:id, :payload)"
+                : "UPDATE arte_ai_chat_defaults SET payload = :payload WHERE conversation_key = :id";
+        return writeOne(database.sql(sql).bind("id", key(conversation)).bind("payload", codec.encode(defaults)));
+    }
+
+    private static String defaultsCommandKey(Conversation conversation, String operation) {
+        return key("public-chat-v1", "defaults", ownerKey(conversation.owner()), conversation.conversationId(), ContractChecks.id(operation, "operationKey"));
     }
 
     private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {
@@ -139,8 +202,12 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<Conversation> findConversation(ExecutionOwner owner, String id) {
+        return findConversation(owner, id, false);
+    }
+
+    private Mono<Conversation> findConversation(ExecutionOwner owner, String id, boolean lock) {
         ContractChecks.id(id, "conversationId");
-        return database.sql("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner")
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner" + (lock ? " FOR UPDATE" : ""))
                 .bind("id", key(id)).bind("owner", ownerKey(owner)).mapValue(String.class).one()
                 .map(payload -> ownedConversation(owner, payload)).doOnNext(conversation -> {
                     if (!id.equals(conversation.conversationId())) throw new IllegalStateException("Conversation identity mismatch");

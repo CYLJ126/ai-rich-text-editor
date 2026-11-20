@@ -4728,6 +4728,55 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void conversationDefaultsKeepVersionAndReceiptAtomic() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
+        var owner = new ExecutionOwner(RUN + "-defaults-tenant", RUN + "-defaults-space", RUN + "-defaults-subject");
+        var now = Instant.now();
+        var conversation = new Conversation(RUN + "-defaults-chat", owner, "会话默认设置", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        String creation = RUN + "-defaults-create";
+        String id = CanonicalJson.key(conversation.conversationId());
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String lock = CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(creation));
+        String operation = RUN + "-apply-defaults";
+        String second = RUN + "-apply-second-defaults";
+        var receipts = List.of(operation, second).stream()
+                .map(key -> CanonicalJson.key("public-chat-v1", "defaults", ownerKey, conversation.conversationId(), key)).toList();
+        var empty = new ChatCommands.Settings(null, List.of());
+        var tools = new ChatCommands.Settings(null, List.of(new DefinitionRef("binding", "defaults-tool", "1")));
+        var first = new ChatCommands.ApplyDefaults(0, tools);
+        var next = new ChatCommands.ApplyDefaults(1, empty);
+        try {
+            states.createConversationOnce(conversation, creation, CanonicalJson.sha256("defaults fixture")).block(DEADLINE);
+            assertEquals(new ChatCommands.Defaults(0, empty), states.defaults(conversation).block(DEADLINE));
+            assertNull(states.appliedDefaults(conversation, operation, first).block(DEADLINE));
+            var changed = states.applyDefaults(conversation, operation, first, transactions::requireWritable).block(DEADLINE);
+            assertEquals(new ChatCommands.Defaults(1, tools), changed);
+            assertEquals(changed, states.applyDefaults(conversation, operation, first, transactions::requireWritable).block(DEADLINE));
+            assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    states.appliedDefaults(conversation, operation, next).block(DEADLINE)).getResultCode());
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    states.applyDefaults(conversation, second, first, transactions::requireWritable).block(DEADLINE)).getResultCode());
+
+            var rollback = new IllegalStateException("chat defaults rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    states.applyDefaults(conversation, second, next, transactions::requireWritable).then(Mono.error(rollback))).block(DEADLINE)));
+            assertEquals(changed, states.defaults(conversation).block(DEADLINE));
+            assertNull(states.appliedDefaults(conversation, second, next).block(DEADLINE));
+            assertEquals(new ChatCommands.Defaults(2, empty), states.applyDefaults(conversation, second, next, transactions::requireWritable).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_chat_defaults_receipt WHERE command_key IN (:ids)").bind("ids", receipts).then()
+                    .then(db.sql("DELETE FROM arte_ai_chat_defaults WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
                                                     ArticleContracts.DocumentInput source, String editor, String text) {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
