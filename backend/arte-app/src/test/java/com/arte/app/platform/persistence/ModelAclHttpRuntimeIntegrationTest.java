@@ -58,6 +58,13 @@ class ModelAclHttpRuntimeIntegrationTest {
             org.mockito.Mockito.when(queries.managedModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> executor.call(call.getArgument(0), actor -> new R2dbcModelAclOperations.ManagedModel(
                             models.get(actor, call.getArgument(1), call.getArgument(2)), models.actions(actor, call.getArgument(1), call.getArgument(2)))));
+            org.mockito.Mockito.when(queries.associateLegacyModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> models.associate(actor, call.getArgument(1))));
+            org.mockito.Mockito.when(queries.rejectLegacyAclUpdate(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> {
+                        throw new com.arte.core.exception.platform.PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED,
+                                "model-acl-migration");
+                    }));
             return queries;
         }
     }

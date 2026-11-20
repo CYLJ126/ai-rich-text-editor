@@ -5456,6 +5456,18 @@ class R2dbcMySqlIT {
             assertEquals("DRAFT", personalReceipt.value().state());
             assertTrue(personalReceipt.value().allowedActions().contains("model:read"));
             assertFalse(personalReceipt.value().allowedActions().contains("model:use"));
+            var legacyBinding = new DefinitionRef("binding", RUN + "-bare-model", "1");
+            var association = new com.arte.app.web.platform.ModelResourcePayload.AssociateRequest(scope,
+                    personalReceipt.value().resourceId(), 0L, legacyBinding, "FIXED", null);
+            var migration = new com.arte.app.web.platform.ModelResourcePayload.UpdateScopeRequest(scope, 0L, "FIXED", List.of(legacyBinding));
+            assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
+                    http.associateModelResourceVersion(auth, association, RUN + "-bare-associate", servlet, locale).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
+                    http.updateModelAclScope(auth, migration, RUN + "-bare-acl-update", servlet, locale).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, assertThrows(PlatformException.class, () ->
+                    http.updateModelAclScope(null, migration, RUN + "-anonymous-acl-update", servlet, locale).block(DEADLINE)).getCode());
+            assertEquals(0L, countOrganizationRows("arte_ai_model_acl_scope", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_version", "tenant_id", scope.tenantId()));
             db.sql("""
                     INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
                     VALUES (:account, 'user_to_operation', 'tenantModel:create', NOW())

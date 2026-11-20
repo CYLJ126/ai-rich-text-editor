@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.ModelResourceCommands.Associate;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Create;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
@@ -70,6 +71,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -298,6 +300,60 @@ public final class R2dbcModelAclOperations {
                     if (policy != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(policy));
                     return operations.permitted(current.accountName(), List.of("aiConfiguration:manage", "admin"));
                 }).flatMap(allowed -> allowed ? aclScope(scope) : Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED)))));
+    }
+
+    public Mono<CommandReceipt<ModelAclScope>> rejectLegacyAclUpdate(Authentication authentication) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication))
+                .then(Mono.error(new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, "model-acl-migration")));
+    }
+
+    public Mono<CommandReceipt<ModelResourceVersion>> associateLegacyModel(Authentication authentication, Associate command) {
+        var ref = command.resource();
+        var scope = command.scope();
+        var fields = new ArrayList<>(List.of(ref.type().value(), ref.resourceId(), Long.toString(command.expectedVersion()),
+                command.binding().id(), command.binding().version(), command.source().name()));
+        fields.add(command.catalogRevision() == null ? null : command.catalogRevision().toString());
+        String digest = DefaultCommandExecutor.digest(fields);
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked -> {
+            var identity = new CommandIdentity(locked.snapshot().tenant().principal().subjectId(),
+                    new CommandScope(scope.tenantId(), scope.workspaceId()), "model:associate", command.meta().operationKey());
+            return receipts.findCurrent(identity).flatMap(saved -> replayLegacyAssociation(locked, command, saved, digest))
+                    .switchIfEmpty(Mono.defer(() -> requireModelAction(locked, MODEL_PUBLISH).then(Mono.defer(() -> {
+                        var model = locked.model();
+                        if (model.ownership().workspaceId() == null) return Mono.error(modelManagementError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+                        if (model.version() != command.expectedVersion()) return Mono.error(modelManagementError(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                        if (model.bindingId() != null && !model.bindingId().equals(command.binding().id())) {
+                            return Mono.error(modelManagementError(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+                        }
+                        return Mono.error(new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, "model-source"));
+                    }))));
+        }));
+    }
+
+    private Mono<CommandReceipt<ModelResourceVersion>> replayLegacyAssociation(LockedModel locked, Associate command,
+                                                                                 StoredCommandReceipt saved, String digest) {
+        var meta = command.meta();
+        if (!digest.equals(saved.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = saved.receipt();
+        if (!"model:version:v1".equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ModelResourceVersion result) || !command.resource().equals(result.resource())
+                || !command.binding().equals(result.publication().binding().definition())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        var ref = command.resource();
+        var binding = command.binding();
+        var key = DefaultCommandExecutor.digest(List.of(ref.tenantId(), binding.type(), binding.id(), binding.version()));
+        return requireModelAction(locked, MODEL_PUBLISH).then(Mono.defer(() -> database.sql("""
+                        SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
+                        FROM arte_ai_model_version WHERE binding_key = :key FOR UPDATE
+                        """).bind("key", key).map((row, metadata) -> version(ref, resourceKey(ref), row)).one()))
+                .filter(result::equals).switchIfEmpty(Mono.error(() -> modelManagementError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
+                .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, result,
+                        receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private static PlatformException modelManagementError(PlatformErrorCodeEnum code) {
+        return new PlatformException(code, "model-management");
     }
 
     private Mono<ModelAclScope> aclScope(Scope scope) {

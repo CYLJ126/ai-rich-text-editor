@@ -54,6 +54,10 @@ public class ModelResourceController {
     }
 
     @Autowired
+    public ModelResourceController(R2dbcModelAclOperations queries) {
+        this(null, null, null, queries);
+    }
+
     public ModelResourceController(PlatformAuthenticatedExecutor executor, ModelResourceService models, ModelAclMigrationService migration,
                                   R2dbcModelAclOperations queries) {
         this.executor = executor;
@@ -116,8 +120,8 @@ public class ModelResourceController {
                                                                                       @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ModelResourceCommands.Associate command = new ModelResourceCommands.Associate(meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
                 request.expectedVersion(), request.binding(), ModelPublication.Source.valueOf(request.source()), request.catalogRevision());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(models.associate(actor, command), Version::from))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> models.associate(actor, command)) : queries.associateLegacyModel(auth, command);
+        return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, Version::from), ResultCodeEnum.SUCCESS, locale));
     }
 
     /**
@@ -148,8 +152,8 @@ public class ModelResourceController {
     public Mono<ResultContext<CommandReceipt<AclScope>>> updateModelAclScope(Authentication auth, @Valid @RequestBody UpdateScopeRequest request,
                                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ModelAclMigrationService.Migrate command = new ModelAclMigrationService.Migrate(meta(key, http), request.scope(), AiEntitlement.Source.valueOf(request.source()), request.bindingSet(), request.expectedVersion());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(migration.migrate(actor, command), AclScope::from))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null ? executor.call(auth, actor -> migration.migrate(actor, command)) : queries.rejectLegacyAclUpdate(auth);
+        return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, AclScope::from), ResultCodeEnum.SUCCESS, locale));
     }
 
     private static CommandMeta meta(String key, HttpServletRequest request) {
