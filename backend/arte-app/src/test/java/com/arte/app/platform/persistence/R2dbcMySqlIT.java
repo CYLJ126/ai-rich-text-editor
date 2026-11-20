@@ -3301,7 +3301,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveArticleExportRechecksScopeOwnerReadPermissionAndReadyState() {
+    void reactiveArticleExportCreatesAtomicJobAndRechecksAccessBeforeReading() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null,
@@ -3318,7 +3318,6 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         String other = transactions.required(() -> identity.requireCurrentActor(otherAuth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-export-tenant", RUN + "-export-workspace");
-        String job = RUN + "-export-job";
         byte[] bytes = "固定修订".getBytes(StandardCharsets.UTF_8);
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
@@ -3333,11 +3332,35 @@ class R2dbcMySqlIT {
             var create = new ArticleContracts.Create(new CommandMeta(RUN + "-export-create", RUN), scope, null, "固定修订",
                     ResourceAclIntegrationTest.articleDocument("固定正文"));
             String article = service.create(auth, create).block(DEADLINE).value().articleId();
-            scopeSql(scope, """
-                            INSERT INTO arte_article_export (id, tenant_id, workspace_id, article_id, revision_no, subject_id,
-                                format, state, created_at)
-                            VALUES (:id, :tenant, :workspace, :article, 1, :owner, 'MARKDOWN', 'PENDING', UTC_TIMESTAMP(6))
-                            """).bind("id", job).bind("article", article).bind("owner", subject).then().block(DEADLINE);
+            var target = new ArticleWriting.Target(scope, article);
+            var meta = new CommandMeta(RUN + "-export-request", RUN);
+            var markdown = com.arte.article.contract.ArticleCollaboration.ExportFormat.MARKDOWN;
+            var text = com.arte.article.contract.ArticleCollaboration.ExportFormat.TEXT;
+            long auditCount = countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId());
+            long receiptCount = countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId());
+            assertEquals("export rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createExport(auth, meta, target, 1, markdown).then(Mono.error(new IllegalStateException("export rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_export", "tenant_id", scope.tenantId()));
+            assertEquals(auditCount, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(receiptCount, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            var created = service.createExport(auth, meta, target, 1, markdown).block(DEADLINE);
+            String job = created.value().id();
+            var replay = service.createExport(auth, meta, target, 1, markdown).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(created.operationId(), replay.operationId());
+            assertEquals(created.value(), replay.value());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.createExport(auth, meta, target, 1, text).block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    service.createExport(auth, new CommandMeta(RUN + "-missing-revision", RUN), target, 99, markdown)
+                            .block(DEADLINE)).code());
+            assertEquals(1L, countOrganizationRows("arte_article_export", "tenant_id", scope.tenantId()));
+            assertEquals(auditCount + 1, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(receiptCount + 1, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:export:queued' AND id IN (:events)
+                            """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
             var pending = queries.exportStatus(auth, scope, job).block(DEADLINE);
             assertEquals(article, pending.target().articleId());
             assertEquals(1L, pending.revisionNo());
@@ -3364,6 +3387,8 @@ class R2dbcMySqlIT {
                     () -> queries.exportDownload(auth, scope, job).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class,
                     () -> queries.exportStatus(auth, scope, job).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class,
+                    () -> service.createExport(auth, meta, target, 1, markdown).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN

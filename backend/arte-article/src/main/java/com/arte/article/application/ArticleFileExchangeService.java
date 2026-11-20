@@ -342,15 +342,20 @@ public final class ArticleFileExchangeService {
                 List.of(target.articleId(), Long.toString(revision), format.name()), exportGates(target),
                 value -> own(actor, target.scope(), value.id(), true), operation -> {
                     var source = revision(target, revision);
-                    if ((format == ExportFormat.ZIP || format == ExportFormat.JSON)
-                            && ArticleCanvasDocument.hasFixedCanvas(ArticleCanvasDocument.parse(source.view().document()))) {
-                        throw new ArticleFailure(CANVAS_PACKAGE_UNAVAILABLE);
-                    }
+                    requireExportFormat(source.view().document(), format);
                     Export job = new Export(commands.id(), target, revision, format, "PENDING");
                     exports.create(job, subject(actor), commands.now());
                     commands.changed(actor, target.scope(), "article:export:queued", operation, target.articleId(), revision);
                     return new Result<>(job, revision);
                 });
+    }
+
+    /** 画布固定源使用既有的导出格式限制。 */
+    public static void requireExportFormat(DocumentInput source, ExportFormat format) {
+        if ((format == ExportFormat.ZIP || format == ExportFormat.JSON)
+                && ArticleCanvasDocument.hasFixedCanvas(ArticleCanvasDocument.parse(source))) {
+            throw new ArticleFailure(CANVAS_PACKAGE_UNAVAILABLE);
+        }
     }
 
     public Export status(TrustedActor actor, Scope scope, String id) {

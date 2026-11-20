@@ -18,6 +18,8 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
+import com.arte.article.contract.ArticleCollaboration.Export;
+import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -64,6 +66,9 @@ import java.util.Set;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<CommandReceipt<Export>> createExport(Authentication authentication, CommandMeta meta, Target target,
+                                               long revision, ExportFormat format);
+
     Mono<CommandReceipt<Rule>> changeDeliveryPolicy(Authentication authentication, CommandMeta meta, Scope scope, boolean tenant,
                                                    long expectedVersion, boolean publication, boolean follow, LinkRules links, Set<String> hosts);
 

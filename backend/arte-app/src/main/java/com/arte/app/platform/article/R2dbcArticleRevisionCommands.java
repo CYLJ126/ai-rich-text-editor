@@ -10,6 +10,7 @@ import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachment;
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
+import com.arte.article.application.ArticleFileExchangeService;
 import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
@@ -37,6 +38,8 @@ import com.arte.article.contract.ArticleCollaboration.DeliveredItemStatus;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
+import com.arte.article.contract.ArticleCollaboration.Export;
+import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -201,6 +204,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
@@ -1314,6 +1318,63 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireReadInSnapshot(principal, target, snapshot);
+    }
+
+    @Override
+    public Mono<CommandReceipt<Export>> createExport(Authentication authentication, CommandMeta meta, Target target,
+                                                      long revision, ExportFormat format) {
+        Objects.requireNonNull(format);
+        var scope = target.scope();
+        String digest = DefaultCommandExecutor.digest(List.of(target.articleId(), Long.toString(revision), format.name()));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:export", meta.operationKey());
+            return access.requireActions(principal, target, List.of(ARTICLE_READ, ARTICLE_EXPORT))
+                    .then(receipts.findCurrent(identity))
+                    .flatMap(stored -> replayExport(stored, target, revision, format, principal.subjectId(), digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> revision(target, revision).flatMap(fixed -> {
+                        ArticleFileExchangeService.requireExportFormat(new DocumentInput(fixed.content().schemaVersion(), fixed.content().json()),
+                                format);
+                        return insertExport(identity, meta, digest, target, revision, format);
+                    })));
+        }));
+    }
+
+    private Mono<CommandReceipt<Export>> replayExport(StoredCommandReceipt stored, Target target, long revision, ExportFormat format,
+                                                       String subject, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!EXPORT_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Export value) || !target.equals(value.target()) || value.format() != format
+                || value.revisionNo() != revision || receipt.resultVersion() != revision) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return scoped(target, """
+                        SELECT id FROM arte_article_export WHERE tenant_id = :tenant AND workspace_id = :space
+                            AND article_id = :article AND id = :id AND subject_id = :subject FOR UPDATE
+                        """).bind("id", value.id()).bind("subject", subject).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then(replayed(stored, value));
+    }
+
+    private Mono<CommandReceipt<Export>> insertExport(CommandIdentity identity, CommandMeta meta, String digest, Target target,
+                                                        long revision, ExportFormat format) {
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var job = new Export(ids.nextId(), target, revision, format, "PENDING");
+        String event = "article:export:queued";
+        return written(scoped(target, """
+                        INSERT INTO arte_article_export (id, tenant_id, workspace_id, article_id, revision_no, subject_id,
+                            format, state, created_at)
+                        VALUES (:id, :tenant, :space, :article, :revision, :subject, :format, 'PENDING', :now)
+                        """).bind("id", job.id()).bind("revision", revision).bind("subject", identity.actorSubjectId())
+                .bind("format", format.name()).bind("now", accepted), meta)
+                .then(audit(target, identity.actorSubjectId(), event, operation, target.articleId(), accepted, meta))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, revision, accepted,
+                        Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, EXPORT_RESULT, job, revision)));
     }
 
     Mono<Void> requireExportInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {

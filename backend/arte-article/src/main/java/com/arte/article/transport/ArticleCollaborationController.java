@@ -412,8 +412,10 @@ public class ArticleCollaborationController {
 
     /** 为固定修订登记导出任务。 */
     @PostMapping("/exports/create")
-    public ResultContext<?> export(@RequestHeader("Idempotency-Key") String key, @RequestBody ExportCommand body) {
-        return mutate(actor -> files.create(actor, body.target(), meta(key), body.revisionNo(), body.format()));
+    public Mono<ResultContext<?>> export(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                         @RequestBody ExportCommand body) {
+        return revisions.createExport(authentication, meta(key), body.target(), body.revisionNo(), body.format())
+                .map(ResultContext::success);
     }
 
     /** 查询导出任务的生成状态。 */
