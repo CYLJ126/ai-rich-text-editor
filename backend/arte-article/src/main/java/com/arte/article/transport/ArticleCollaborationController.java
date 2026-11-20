@@ -298,8 +298,9 @@ public class ArticleCollaborationController {
 
     /** 申请私有附件上传凭据。 */
     @PostMapping("/attachments/createUpload")
-    public ResultContext<?> uploadTicket(@RequestHeader("Idempotency-Key") String key, @RequestBody UploadTicket body) {
-        return mutate(actor -> attachments.ticket(actor, body.scope(), meta(key), body.name(), body.mediaType(), body.size(), body.digest()));
+    public Mono<ResultContext<?>> uploadTicket(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody UploadTicket body) {
+        return revisions.createAttachmentTicket(authentication, meta(key), body.scope(), body.name(), body.mediaType(), body.size(), body.digest())
+                .map(ResultContext::success);
     }
 
     /** 上传字节并确认附件元数据。 */

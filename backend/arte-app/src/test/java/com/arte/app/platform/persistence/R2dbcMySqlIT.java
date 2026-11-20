@@ -2506,6 +2506,75 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void attachmentTicketCommitsPrivateAclReceiptAndManifestTogether() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-attachment-ticket-tenant", RUN + "-attachment-ticket-space");
+        var type = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
+        var meta = new CommandMeta(RUN + "-attachment-ticket", RUN);
+        String digest = ContentDigests.sha256("abc");
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class, () -> service.createAttachmentTicket(
+                    auth, meta, scope, "image.png", "image/png", 3, digest).block(DEADLINE)).getCode());
+            var existingRules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var creationTypes = new java.util.HashSet<>(existingRules.allowedCreationTypes());
+            creationTypes.add(type);
+            String attachmentRules = json.write(new PolicyRules(creationTypes, existingRules.extraCreationRoles(), existingRules.guestAiAllowed(),
+                    existingRules.personalCredentialsAllowed(), existingRules.allowedProtocols(), existingRules.allowedProviders(),
+                    existingRules.allowedDestinations(), existingRules.exportTypes(), existingRules.egressTypes(), existingRules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("rules", attachmentRules).bind("tenant", scope.tenantId()).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", attachmentRules).then()).block(DEADLINE);
+            assertThrows(IllegalArgumentException.class, () -> service.createAttachmentTicket(auth, meta, scope, "../x",
+                    "image/png", 3, digest));
+            assertEquals("ticket rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createAttachmentTicket(auth, meta, scope, " image.png ", "image/png", 3, digest)
+                            .then(Mono.error(new IllegalStateException("ticket rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_attachment", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_resource_access", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            var ticket = service.createAttachmentTicket(auth, meta, scope, " image.png ", "image/png", 3, digest).block(DEADLINE);
+            assertEquals("image.png", ticket.value().name());
+            assertEquals("UPLOADING", ticket.value().state());
+            assertEquals(ticket.acceptedAt().plusSeconds(900), ticket.value().expiresAt());
+            var key = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), type, ticket.value().id()));
+            assertEquals(com.arte.core.application.access.DefaultResourceAccessService.initialActions(type).size(),
+                    db.sql("SELECT COUNT(*) FROM arte_platform_resource_grant WHERE resource_key = :key")
+                            .bind("key", key).mapValue(Integer.class).one().block(DEADLINE));
+            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+            assertEquals("UPLOADING", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, ticket.value().id()));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.createAttachmentTicket(auth, meta, scope, "image.png", "image/png", 3, digest)
+                    .block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () -> service.createAttachmentTicket(
+                    auth, meta, scope, "different.png", "image/png", 3, digest).block(DEADLINE)).getCode());
+            var large = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-large-attachment-ticket", RUN), scope, "large.png", "image/png",
+                    com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1, digest).block(DEADLINE);
+            assertEquals(large.acceptedAt().plusSeconds(3600), large.value().expiresAt());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                        (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleFolderCreationAndDetailRecheckPolicyAndParentVisibility() {
         var rules = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

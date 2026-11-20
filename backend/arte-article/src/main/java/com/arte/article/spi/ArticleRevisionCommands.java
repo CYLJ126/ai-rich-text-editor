@@ -16,6 +16,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
@@ -57,6 +58,9 @@ import java.util.List;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
+                                                           String name, String mediaType, long size, String digest);
+
     Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
 
     Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long revision,

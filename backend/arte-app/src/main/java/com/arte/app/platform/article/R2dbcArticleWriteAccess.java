@@ -200,8 +200,10 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireWorkspaceAction(Principal principal, Scope scope, Action action) {
-        return workspaces.currentSnapshot(principal, scope).filter(snapshot -> DefaultRolePermissions.workspace(action, snapshot) == AccessReasonEnum.ALLOWED)
-                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)));
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
+            var decision = DefaultRolePermissions.workspace(action, snapshot);
+            return decision == AccessReasonEnum.ALLOWED ? Mono.just(snapshot) : Mono.error(permissionFailure(decision));
+        });
     }
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> folderIds) {

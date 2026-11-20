@@ -25,6 +25,7 @@ import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
+import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
@@ -142,6 +143,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -167,6 +169,7 @@ import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
@@ -191,6 +194,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
@@ -205,6 +209,7 @@ import static com.arte.core.constant.platform.PlatformActions.COLLECTION_RESTORE
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
@@ -411,6 +416,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> registerCreated(Target target, ResourceType type, long resourceVersion, Principal actor,
                                        WorkspaceSnapshot snapshot, CommandMeta meta) {
+        return registerCreated(target, type, resourceVersion, "ACTIVE", actor, snapshot, meta);
+    }
+
+    private Mono<Void> registerCreated(Target target, ResourceType type, long resourceVersion, String state, Principal actor,
+                                       WorkspaceSnapshot snapshot, CommandMeta meta) {
         var scope = target.scope();
         var range = new CommandScope(scope.tenantId(), scope.workspaceId());
         var resource = new ResourceRef(scope.tenantId(), type, target.articleId());
@@ -418,7 +428,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var acl = new ResourceAccess(resource, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
         var identity = new CommandIdentity(actor.subjectId(), range, "resource:register", meta.operationKey());
         String digest = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId(), type.value(), target.articleId(),
-                Long.toString(resourceVersion), actor.subjectId(), "ACTIVE"));
+                Long.toString(resourceVersion), actor.subjectId(), state));
         String operation = ids.nextId();
         Instant accepted = PlatformTimes.businessNow(clock);
         String key = PlatformJson.resourceKey(resource);
@@ -444,6 +454,69 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
                                     new AccessView(resource, ownership, acl.visibility(), 0), 0))).then();
                 }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
+                                                                 String name, String media, long size, String digest) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        String label = ArticleAttachmentService.validateManifest(name, media, size, digest);
+        String request = DefaultCommandExecutor.digest(List.of(label, media, Long.toString(size), digest));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:attachment:ticket", meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE).flatMap(snapshot ->
+                    receipts.findCurrent(identity).flatMap(stored -> replayAttachment(stored, request, meta, scope, principal))
+                            .switchIfEmpty(Mono.defer(() -> insertAttachmentTicket(principal, snapshot, scope, identity, meta,
+                                    request, label, media, size, digest))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Attachment>> insertAttachmentTicket(Principal principal, WorkspaceSnapshot snapshot, Scope scope,
+                                                                  CommandIdentity identity, CommandMeta meta, String request, String label,
+                                                                  String media, long size, String digest) {
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var target = new Target(scope, ids.nextId());
+        var expiresAt = accepted.plus(size > ArticleAttachmentService.INLINE_BYTES ? 60 : 15, ChronoUnit.MINUTES);
+        var ticket = new Attachment(scope, target.articleId(), label, media, size, digest, "UPLOADING", 0, expiresAt);
+        return written(scoped(target, """
+                        INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
+                            digest, state, version, expires_at, created_at)
+                        VALUES (:article, :tenant, :space, :owner, :name, :media, :size, :digest, 'UPLOADING', 0, :expires, :accepted)
+                        """).bind("owner", principal.subjectId()).bind("name", label).bind("media", media).bind("size", size)
+                        .bind("digest", digest).bind("expires", expiresAt).bind("accepted", accepted), meta)
+                .then(Mono.defer(() -> registerCreated(target, ARTICLE_ATTACHMENT, 0, ticket.state(), principal, snapshot,
+                        new CommandMeta(operation, meta.traceId()))))
+                .then(Mono.defer(() -> audit(target, principal.subjectId(), identity.commandType(), operation, ticket.id(), accepted, meta)))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), identity.commandType(), 1, 0, accepted,
+                        Map.of("resourceId", ticket.id())))))
+                .then(Mono.defer(() -> save(identity, request, meta, operation, accepted, ATTACHMENT_RESULT, ticket, 0)));
+    }
+
+    private Mono<CommandReceipt<Attachment>> replayAttachment(StoredCommandReceipt stored, String request, CommandMeta meta, Scope scope,
+                                                               Principal principal) {
+        if (!stored.requestDigest().equals(request)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!ATTACHMENT_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Attachment attachment) || !scope.equals(attachment.scope())
+                || receipt.resultVersion() != attachment.version()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return ownedAttachment(principal, new Target(scope, attachment.id())).then(replayed(stored, attachment));
+    }
+
+    private Mono<Attachment> ownedAttachment(Principal principal, Target target) {
+        return scoped(target, """
+                        SELECT id, file_name, media_type, byte_size, digest, state, version, expires_at FROM arte_article_attachment
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND owner_id = :owner FOR UPDATE
+                        """).bind("owner", principal.subjectId()).map((row, metadata) -> new Attachment(target.scope(), row.get("id", String.class),
+                        row.get("file_name", String.class), row.get("media_type", String.class), row.get("byte_size", Long.class),
+                        row.get("digest", String.class), row.get("state", String.class), row.get("version", Long.class),
+                        row.get("expires_at", Instant.class))).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     private Mono<Void> bumpWorkspaceAccess(WorkspaceSnapshot snapshot, CommandMeta meta) {

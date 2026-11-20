@@ -151,7 +151,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
                 });
     }
 
-    static String validateManifest(String name, String media, long size, String digest) {
+    public static String validateManifest(String name, String media, long size, String digest) {
         return validateManifest(name, media, size, digest, MAX_BYTES);
     }
 
