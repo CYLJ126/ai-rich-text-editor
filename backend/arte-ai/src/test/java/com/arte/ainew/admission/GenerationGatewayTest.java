@@ -21,6 +21,7 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.sun.net.httpserver.HttpServer;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
@@ -94,6 +95,19 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    public void gatewayRechecksLiveEgressAfterBorrowingBeforeSending() throws Exception {
+        try (var rig = new Rig(65536, 65536, false, false, 65536, true)) {
+            var failure = failed(rig.run(), "EGRESS_ORIGIN_DENIED");
+            assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
+            assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
+            assertEquals(2, rig.originChecks.get());
+            assertEquals(1, rig.credentialReads.get());
+            assertEquals(0, rig.requests.get());
+            awaitReleases(rig, 1);
+        }
+    }
+
+    @Test
     public void resourceWarmupDoesNotSendAndDoneWithAnOpenHttpTailHasBoundedDrain() throws Exception {
         try (var rig = new Rig()) {
             rig.runtime.warmupResources();
@@ -135,6 +149,7 @@ public class GenerationGatewayTest {
         final AtomicReference<String> requestPath = new AtomicReference<>();
         final AtomicReference<String> token = new AtomicReference<>("test-token-one");
         final AtomicInteger requests = new AtomicInteger(), credentialReads = new AtomicInteger(), releases = new AtomicInteger();
+        final AtomicInteger originChecks = new AtomicInteger();
         final List<Integer> remotePorts = new java.util.concurrent.CopyOnWriteArrayList<>();
         final TestAiConfiguration properties;
         final com.arte.ainew.config.ChatCompletionsSseOptions generation;
@@ -161,6 +176,10 @@ public class GenerationGatewayTest {
         }
 
         Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit) throws Exception {
+            this(responseLimit, frameLimit, toolSupport, tightenAtSend, bufferLimit, false);
+        }
+
+        Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit, boolean revokeEgressAtSend) throws Exception {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(workers);
             server.createContext("/", exchange -> {
@@ -240,7 +259,11 @@ public class GenerationGatewayTest {
                     return catalog.resolveCurrentConnection(ref, call);
                 }
             } : catalog::resolveConnection;
-            runtime = new HttpConnectionRuntime(connections, authorization, credentials, new com.arte.ainew.config.HttpRuntimeOptions(2, 1, 1, Duration.ofSeconds(2), bufferLimit), clock, new com.arte.ainew.infrastructure.http.HttpEgressPolicy(() -> List.of(origin)));
+            var egress = revokeEgressAtSend ? new HttpEgressPolicy(() -> {
+                throw new AssertionError("Runtime must use the live egress source");
+            }, () -> 0, () -> Mono.fromSupplier(() -> originChecks.getAndIncrement() == 0 ? List.of(origin) : List.of()))
+                    : new HttpEgressPolicy(() -> List.of(origin));
+            runtime = new HttpConnectionRuntime(connections, authorization, credentials, new com.arte.ainew.config.HttpRuntimeOptions(2, 1, 1, Duration.ofSeconds(2), bufferLimit), clock, egress);
             ConnectionRuntime<HttpConnectionRuntime.Handle> tracking = new ConnectionRuntime<>() {
                 public Mono<Lease<HttpConnectionRuntime.Handle>> acquire(ConnectionDefinition definition, ExecutionRuntimeContext context) {
                     return runtime.acquire(definition, context);

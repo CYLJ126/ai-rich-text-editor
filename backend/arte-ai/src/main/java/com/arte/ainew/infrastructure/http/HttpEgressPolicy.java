@@ -6,6 +6,8 @@ import io.netty.resolver.AddressResolver;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Promise;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -30,14 +32,20 @@ public final class HttpEgressPolicy {
 
     private final Supplier<List<URI>> origins;
     private final LongSupplier revision;
+    private final Supplier<Mono<List<URI>>> currentOrigins;
 
     public HttpEgressPolicy(Supplier<List<URI>> origins) {
         this(origins, () -> 0L);
     }
 
     public HttpEgressPolicy(Supplier<List<URI>> origins, LongSupplier revision) {
+        this(origins, revision, null);
+    }
+
+    public HttpEgressPolicy(Supplier<List<URI>> origins, LongSupplier revision, Supplier<Mono<List<URI>>> currentOrigins) {
         this.origins = Objects.requireNonNull(origins);
         this.revision = Objects.requireNonNull(revision);
+        this.currentOrigins = currentOrigins;
     }
 
     public long revision() {
@@ -90,6 +98,17 @@ public final class HttpEgressPolicy {
     public List<InetAddress> resolveAddresses(URI endpoint) throws UnknownHostException {
         validateOrigin(endpoint);
         return validateResolvedAddresses(endpoint, InetAddress.getAllByName(endpoint.getHost()));
+    }
+
+    public Mono<List<InetAddress>> resolveAddresses(URI endpoint, Scheduler dnsScheduler) {
+        return requireOrigin(endpoint, dnsScheduler).then(Mono.fromCallable(() ->
+                validateResolvedAddresses(endpoint, InetAddress.getAllByName(endpoint.getHost()))).subscribeOn(dnsScheduler));
+    }
+
+    public Mono<Void> requireOrigin(URI endpoint, Scheduler blockingScheduler) {
+        var allowed = currentOrigins == null ? Mono.fromCallable(this::allowedOrigins).subscribeOn(blockingScheduler) : Mono.defer(currentOrigins);
+        return allowed.filter(origins -> allows(origins, endpoint)).switchIfEmpty(Mono.error(() ->
+                GenerationException.beforeSend("EGRESS_ORIGIN_DENIED"))).then();
     }
 
     public List<InetAddress> validateAddresses(URI endpoint, InetAddress[] addresses) {

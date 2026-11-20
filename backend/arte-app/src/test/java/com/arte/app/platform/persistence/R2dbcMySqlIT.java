@@ -5931,6 +5931,37 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelTransportUsesLiveR2dbcEgressOnDnsAndSendBoundaries() {
+        var json = new PlatformJson();
+        var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
+        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db));
+        com.arte.ainew.infrastructure.http.HttpEgressPolicy policy = ReflectionTestUtils.invokeMethod(
+                new com.arte.app.platform.ai.WorkspaceAiGovernanceConfiguration(), "modelEgressPolicy",
+                legacy, beans.getBeanProvider(DatabaseClient.class), json);
+        assertNotNull(policy);
+        var origin = "http://127.0.0.1:39281";
+        var endpoint = java.net.URI.create(origin + "/v1");
+        var scheduler = reactor.core.scheduler.Schedulers.boundedElastic();
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                        .bind("payload", json.write(List.of(origin))).then()
+                        .then(policy.resolveAddresses(endpoint, scheduler).doOnNext(addresses -> {
+                            assertEquals(1, addresses.size());
+                            assertTrue(addresses.getFirst().isLoopbackAddress());
+                        }))
+                        .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[]' WHERE id = 1").then())
+                        .then(policy.requireOrigin(endpoint, scheduler)
+                                .then(Mono.error(new AssertionError("Expected current R2DBC egress policy to block send")))
+                                .onErrorResume(com.arte.ainew.infrastructure.http.GenerationException.class, failure -> {
+                                    assertEquals("EGRESS_ORIGIN_DENIED", failure.error(RUN).code());
+                                    return Mono.empty();
+                                }))
+                        .then(Mono.error(new IllegalStateException("model transport egress fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("model transport egress fixture rollback", rollback.getMessage());
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+    }
+
+    @Test
     void aiCatalogCommandsPublishImmutableRevisionsAndReplay() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

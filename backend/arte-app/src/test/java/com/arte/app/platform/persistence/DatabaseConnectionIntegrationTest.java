@@ -45,8 +45,6 @@ class DatabaseConnectionIntegrationTest {
     void setup() throws Exception {
         f.setup();
         scope = f.f.initialize().value().workspace().scope();
-        f.f.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
-        f.f.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
         f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
     }
 
@@ -273,7 +271,7 @@ class DatabaseConnectionIntegrationTest {
 
     @Test
     void httpPublishesSafeDtoRejectsSecretsAndRequiresCurrentPlatformPermission() {
-        context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class, WorkspaceAiConfigurationController.class)
+        context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
                 .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     var mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();

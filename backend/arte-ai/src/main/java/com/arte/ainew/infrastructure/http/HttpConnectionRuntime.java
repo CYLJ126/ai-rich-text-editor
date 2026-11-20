@@ -250,8 +250,7 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                         if (!current.equals(definition) || current.state() != ConnectionDefinition.State.ENABLED) {
                             return Mono.error(GenerationException.beforeSend("CONNECTION_CONFIGURATION_CHANGED"));
                         }
-                        return Mono.fromCallable(() -> egress.resolveAddresses(definition.endpoint()))
-                                .subscribeOn(dns).timeout(options.acquireTimeout())
+                        return egress.resolveAddresses(definition.endpoint(), dns).timeout(options.acquireTimeout())
                                 .map(addresses -> borrow(definition, runtime, addresses, mode));
                     });
                 }).doOnError(error -> log.warn("AI HTTP connection acquisition failed, invocationId={}, traceId={}, connectionId={}, code={}, type={}",
@@ -335,8 +334,7 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                                     .switchIfEmpty(Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE")))
                                     .flatMap(credential -> {
                                         Mono<Void> egressCheck = mode == Mode.MODEL
-                                                ? Mono.<Void>fromRunnable(() -> egress.validateOrigin(request.url()))
-                                                .subscribeOn(Schedulers.boundedElastic())
+                                                ? egress.requireOrigin(request.url(), Schedulers.boundedElastic())
                                                 : Mono.empty();
                                         Mono<Void> sources = call == null ? Mono.empty() : Mono.defer(() -> connections.requireSourceEgress(call))
                                                 .onErrorMap(error -> GenerationException.beforeSend("SOURCE_UNAVAILABLE"));
