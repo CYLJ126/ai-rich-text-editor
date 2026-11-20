@@ -41,11 +41,13 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 /**
  * 文章修订、私有草稿及操作回执的响应式读取。
@@ -102,12 +104,22 @@ public interface ArticleWritingQueries {
     Mono<List<DraftSummary>> drafts(Authentication authentication, Target target);
     Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey);
     Mono<Personal> personal(Authentication authentication, Target target);
+    Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
+                                                Long revision, String draftId);
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
     Mono<ArticleCanvas.Preview> canvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId,
                                                String versionId, int page, String size);
     Mono<Binary> canvasSource(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId, boolean nativeFormat);
     Mono<Binary> canvasAsset(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId, String fileId);
     Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey);
+
+    /**
+     * 授权后的附件元数据和按起始字节、长度读取的数据流。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 16:24 ✾
+     */
+    record AttachmentDownload(String name, String mediaType, long size, BiFunction<Long, Long, Flux<byte[]>> bytes) {}
 
     /**
      * 修订元数据和当前可展示的作者名称。

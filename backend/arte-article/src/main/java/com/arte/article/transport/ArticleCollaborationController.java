@@ -335,12 +335,23 @@ public class ArticleCollaborationController {
 
     /** 按正文引用读取授权附件。 */
     @GetMapping("/attachments/read")
-    public void attachment(@RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
+    public void attachment(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
                            @RequestParam(required = false) String articleId, @RequestParam(required = false) Long revision,
                            @RequestParam(required = false) String draftId, @RequestHeader(name = "Range", required = false) String range,
                            HttpServletResponse response) throws IOException {
         Scope scope = new Scope(tenantId, workspaceId);
-        var file = attachments.download(actors.currentActor(), scope, id, articleId, revision, draftId);
+        var authorized = java.util.Objects.requireNonNull(
+                queries.attachmentDownload(authentication, scope, id, articleId, revision, draftId).block());
+        // 现有 Servlet 写出由连接线程消费数据库数据流，关闭流会取消未读分片。
+        var file = new ArticleAttachmentService.Download(authorized.name(), authorized.mediaType(), authorized.size(), (offset, length, output) -> {
+            try (var chunks = authorized.bytes().apply(offset, length).toStream(1)) {
+                var iterator = chunks.iterator();
+                while (iterator.hasNext()) {
+                    output.write(iterator.next());
+                    output.flush();
+                }
+            }
+        });
         ArticleBinaryResponse.write(file, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(file.mediaType()), response);
     }
 

@@ -74,6 +74,7 @@ import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.article.infrastructure.ArticleSharingStore.Job;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.access.DefaultResourceAccessService;
@@ -204,6 +205,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_DELETE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
@@ -256,6 +258,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean handwritingEnabled;
     private final boolean attachmentsEnabled;
     private final ObjectProvider<ArticlePrivateObjectStore> attachmentObjects;
+    private final R2dbcArticleAttachmentDownload attachmentDownload;
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcWhiteboardAssets whiteboardAssets;
@@ -290,6 +293,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.handwritingEnabled = canvasEnabled && handwritingEnabled && collaborationEnabled;
         this.attachmentsEnabled = collaborationEnabled;
         this.attachmentObjects = objects;
+        this.attachmentDownload = new R2dbcArticleAttachmentDownload(database, transactions, objects);
         this.governanceEnabled = governanceEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
@@ -612,6 +616,49 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         update = payload == null ? update.bindNull("payload", ByteBuffer.class) : update.bind("payload", ByteBuffer.wrap(payload));
         return update.fetch().rowsUpdated().filter(updated -> updated == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
+    }
+
+    Mono<AttachmentDownload> readAttachment(Principal principal, Scope scope, String id, String articleId,
+                                             Long revision, String draftId) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var target = new Target(scope, id);
+        if (articleId == null && revision == null && draftId == null) {
+            var resource = new ResourceRef(scope.tenantId(), ARTICLE_ATTACHMENT, id);
+            return access.currentWorkspace(principal, scope)
+                    .flatMap(snapshot -> access.requireResourceAction(principal, snapshot, resource, ARTICLE_ATTACHMENT_READ))
+                    .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                    .then(Mono.defer(() -> attachmentDownload.read(target)));
+        }
+        if (articleId == null || revision == null) {
+            return Mono.error(new IllegalArgumentException("attachment reference required"));
+        }
+        ArticleContracts.version(revision);
+        var article = new Target(scope, articleId);
+        return requireRead(principal, article).then(Mono.defer(() -> requireAttachmentReference(article, principal.subjectId(), id, revision, draftId)))
+                .then(Mono.defer(() -> attachmentDownload.read(target)));
+    }
+
+    private Mono<Void> requireAttachmentReference(Target article, String subject, String attachment, long revision, String draftId) {
+        Mono<Void> draft = Mono.empty();
+        if (draftId != null) {
+            ArticleContracts.resourceId(draftId);
+            draft = scoped(article, """
+                            SELECT id FROM arte_article_draft
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                              AND id = :draft AND subject_id = :subject AND state = 'EDITING' AND draft_revision = :revision
+                            """).bind("draft", draftId).bind("subject", subject).bind("revision", revision)
+                    .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+        }
+        String kinds = draftId == null ? "('COVER', 'REVISION')" : "('DRAFT')";
+        return draft.then(scoped(article, """
+                        SELECT attachment_id FROM arte_article_attachment_link
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND reference_id = :reference AND reference_version = :revision
+                          AND attachment_id = :attachment AND reference_kind IN
+                        """ + kinds + " LIMIT 1")
+                .bind("reference", draftId == null ? article.articleId() : draftId).bind("revision", revision)
+                .bind("attachment", attachment).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then());
     }
 
     @Override

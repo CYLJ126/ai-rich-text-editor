@@ -2825,6 +2825,7 @@ class R2dbcMySqlIT {
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
                 true, true, false, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-attachment-ticket-tenant", RUN + "-attachment-ticket-space");
@@ -2925,6 +2926,19 @@ class R2dbcMySqlIT {
                     countOrganizationRows("arte_article_attachment_part", "attachment_id", chunkTicket.id()));
             assertEquals(chunked.length, db.sql("SELECT SUM(OCTET_LENGTH(payload)) FROM arte_article_attachment_part WHERE attachment_id = :id")
                     .bind("id", chunkTicket.id()).mapValue(Long.class).one().block(DEADLINE));
+            var file = queries.attachmentDownload(auth, scope, chunkTicket.id(), null, null, null).block(DEADLINE);
+            assertEquals("chunked.bin", file.name());
+            assertEquals(chunked.length, file.size());
+            var range = file.bytes().apply(chunked.length - 2L, 2L).collectList().block(DEADLINE);
+            assertEquals(2, range.size());
+            assertArrayEquals(new byte[]{0}, range.getFirst());
+            assertArrayEquals(new byte[]{4}, range.getLast());
+            assertArrayEquals(new byte[]{0}, file.bytes().apply(chunked.length - 2L, 2L).take(1).blockLast(DEADLINE));
+            var small = queries.attachmentDownload(auth, scope, uploadTicket.id(), null, null, null).block(DEADLINE);
+            assertArrayEquals(new byte[]{'b'}, small.bytes().apply(1L, 1L).blockLast(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.attachmentDownload(authenticationFor(TARGET), scope, uploadTicket.id(), null, null, null)
+                            .block(DEADLINE)).code());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -3958,6 +3972,9 @@ class R2dbcMySqlIT {
             assertEquals(oldTitle, history.getFirst().revision().title());
             assertTrue(queries.history(auth, target, 1L).block(DEADLINE).isEmpty());
             assertEquals(original.digest(), codec.validate(queries.revision(auth, target, 1).block(DEADLINE).document()).digest());
+            assertEquals("image.png", queries.attachmentDownload(auth, scope, attachment, article, 1L, null).block(DEADLINE).name());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.attachmentDownload(auth, scope, replacement, article, 1L, null).block(DEADLINE)).code());
             assertEquals(saved.value(), queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE).value());
             assertEquals(subject, queries.session(auth).block(DEADLINE).subjectId());
             assertEquals(ACTOR, queries.session(auth).block(DEADLINE).loginName());
@@ -4019,6 +4036,10 @@ class R2dbcMySqlIT {
             var draftMeta = new CommandMeta(RUN + "-create-private-draft", RUN);
             var draft = revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited).block(DEADLINE).value();
             assertEquals(0L, draft.draftRevision());
+            assertEquals("new.png", queries.attachmentDownload(auth, scope, replacement, article, 0L, draft.draftId())
+                    .block(DEADLINE).name());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.attachmentDownload(auth, scope, replacement, article, 1L, draft.draftId()).block(DEADLINE)).code());
             assertEquals(draft, queries.draft(auth, target, draft.draftId()).block(DEADLINE).draft());
             assertEquals(draft, queries.drafts(auth, target).block(DEADLINE).getFirst().draft());
             assertEquals(draft, queries.receipt(auth, scope, "article:draft:create", draftMeta.operationKey()).block(DEADLINE).value());

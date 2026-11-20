@@ -1,5 +1,6 @@
 package com.arte.core.spi.platform;
 
+import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
 
 import java.util.function.Supplier;
@@ -22,6 +23,9 @@ public interface PublicTransactionRunner {
      * 必须建立独立事务边界，不加入已有事务；实现不能退化为普通写事务。
      */
     <T> Mono<T> readOnly(Supplier<? extends Mono<T>> work);
+
+    /** 在独立只读一致快照中读取流，订阅取消时释放数据库连接。 */
+    <T> Publisher<T> readOnlyStream(Supplier<? extends Publisher<T>> work);
 
     /**
      * 当前订阅是否处于本数据源管理的只读事务中；事务外返回 false。

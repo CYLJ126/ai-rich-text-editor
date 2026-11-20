@@ -1027,6 +1027,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     @Override
+    public Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
+                                                       Long revision, String draftId) {
+        return authenticated(authentication, principal -> articles.readAttachment(principal, scope, id, articleId, revision, draftId));
+    }
+
+    @Override
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey) {
         ArticleWritingService.requireReceiptType(type);
         return authenticated(authentication, principal -> findReceipt(principal, scope, type, operationKey)

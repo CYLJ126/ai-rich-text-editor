@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.ConnectionFactory;
+import org.reactivestreams.Publisher;
 import org.springframework.r2dbc.connection.ConnectionHolder;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -11,6 +12,7 @@ import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.Map;
@@ -63,6 +65,14 @@ public final class R2dbcPublicTransactionRunner implements PublicTransactionRunn
                 .flatMap(active -> active
                         ? Mono.error(new IllegalStateException("Read snapshot requires its own transaction boundary"))
                         : guarded(readOnly, work));
+    }
+
+    @Override
+    public <T> Flux<T> readOnlyStream(Supplier<? extends Publisher<T>> work) {
+        return actualTransaction().hasElement().flatMapMany(active -> active
+                ? Flux.error(new IllegalStateException("Read stream requires its own transaction boundary"))
+                : readOnly.transactional(TransactionSynchronizationManager.forCurrentTransaction()
+                        .doOnNext(this::state).thenMany(Flux.defer(work))));
     }
 
     @Override
