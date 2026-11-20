@@ -273,31 +273,49 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                         .setUserName(row.get("user_name", String.class)).setAccountCreatedAt(row.get("create_time", LocalDateTime.class))
                         .setPassword(row.get("password", String.class)).setMobile(row.get("mobile", String.class))
                         .setEmail(row.get("email", String.class))
+                        .setDepartments(List.of()).setGroups(List.of())
                         .setStatus("1".equals(row.get("status", String.class)) ? StatusEnum.DOING : null))
                 .all().collectList().filter(matches -> matches.size() == 1).map(List::getFirst)
                 .filter(account -> account.getId() != null && account.getId() > 0 && account.getAccountCreatedAt() != null
                         && account.getStatus() == StatusEnum.DOING && CharSequenceUtil.isNotBlank(account.getUserName())
                         && CharSequenceUtil.isNotBlank(account.getPassword()))
                 .switchIfEmpty(Mono.error(() -> new UsernameNotFoundException("Account unavailable")))
-                .flatMap(this::loadLoginPermissions));
+                .flatMap(account -> loadSessionPermissions(account, false)).map(JwtUserDto::new));
     }
 
-    private Mono<UserDetails> loadLoginPermissions(UserOnlineInfo account) {
+    @Override
+    public Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session) {
+        Long id = session.getId();
+        String name = session.getUserName();
+        LocalDateTime createdAt = session.getAccountCreatedAt();
+        if (id == null || id <= 0 || CharSequenceUtil.isBlank(name) || createdAt == null) return Mono.empty();
+        return publicTransactionRunner.readOnly(() -> databaseClient.sql("""
+                        SELECT id FROM arte_rbac_user
+                        WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt AND status = :active
+                        """).bind("id", id).bind("name", name).bind("createdAt", createdAt)
+                .bind("active", StatusEnum.DOING.getValue().toString()).mapValue(Long.class).one()
+                .flatMap(ignored -> loadSessionPermissions(session.setStatus(StatusEnum.DOING), true)));
+    }
+
+    private Mono<UserOnlineInfo> loadSessionPermissions(UserOnlineInfo account, boolean includeInheritedMenus) {
         return readUserRelations(account.getUserName()).flatMap(relations -> databaseClient.sql("""
-                        SELECT DISTINCT grants.target
+                        SELECT DISTINCT grants.binding_type, grants.target
                         FROM arte_rbac_relation membership
                         JOIN arte_rbac_role active_role ON active_role.role_code = membership.target AND active_role.status = '1'
                         JOIN arte_rbac_relation grants
-                          ON grants.source = active_role.role_code AND grants.binding_type = 'role_to_operation'
+                          ON grants.source = active_role.role_code
+                          AND (grants.binding_type = 'role_to_operation'
+                              OR (:includeMenus = 1 AND grants.binding_type = 'role_to_menu'))
                         WHERE membership.source = :name AND membership.binding_type = 'user_to_role'
-                        """).bind("name", account.getUserName()).mapValue(String.class).all().collectList().map(inherited -> {
+                        """).bind("name", account.getUserName()).bind("includeMenus", includeInheritedMenus ? 1 : 0)
+                .map((row, metadata) -> Map.entry(row.get("binding_type", String.class), row.get("target", String.class)))
+                .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue).map(inherited -> {
             var permissions = new HashSet<>(relations.getOrDefault(RbacRelationEnum.USER_TO_OPERATION.getValue(), List.of()));
-            permissions.addAll(inherited);
-            account.setMenuOperations(permissions)
-                    .setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of())))
-                    .setRoles(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())))
-                    .setDepartments(List.of()).setGroups(List.of());
-            return new JwtUserDto(account);
+            permissions.addAll(inherited.getOrDefault(RbacRelationEnum.ROLE_TO_OPERATION.getValue(), List.of()));
+            var menus = new LinkedHashSet<>(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of()));
+            menus.addAll(inherited.getOrDefault(RbacRelationEnum.ROLE_TO_MENU.getValue(), List.of()));
+            return account.setMenuOperations(permissions).setMenus(List.copyOf(menus))
+                    .setRoles(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())));
         }));
     }
 

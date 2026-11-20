@@ -4,7 +4,6 @@ import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.service.rbac.OnlineServiceImpl;
 import com.arte.app.service.rbac.TokenServiceImpl;
 import com.arte.core.enums.StatusEnum;
@@ -14,10 +13,10 @@ import org.junit.jupiter.api.Test;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -28,7 +27,6 @@ class RbacSessionIdentityTest {
     }
 
     private OnlineServiceImpl online;
-    private RbacAccountReader reader;
     private UserService users;
     private UserOnlineInfo session;
 
@@ -36,7 +34,6 @@ class RbacSessionIdentityTest {
     @SuppressWarnings("unchecked")
     void setup() {
         online = new OnlineServiceImpl();
-        reader = subclassMock(RbacAccountReader.class);
         users = subclassMock(UserService.class);
         var redis = subclassMock(RedissonClient.class);
         RBucket<Object> bucket = subclassMock(RBucket.class);
@@ -46,85 +43,17 @@ class RbacSessionIdentityTest {
         when(bucket.get()).thenAnswer(ignored -> session);
         var properties = new WebSecurityProperties();
         properties.setOnlineKey("online:");
-        ReflectionTestUtils.setField(online, "accountReader", reader);
         ReflectionTestUtils.setField(online, "userService", users);
         ReflectionTestUtils.setField(online, "redissonClient", redis);
         ReflectionTestUtils.setField(online, "webSecurityProperties", properties);
     }
 
-    private RbacAccountReader.Account account(String name, StatusEnum status) {
-        return new RbacAccountReader.Account(1, name, status, LocalDateTime.of(2026, 10, 10, 10, 0));
-    }
-
     @Test
-    void enabledAccountPreservesLegacyMenuPermissionsAndRefreshesStatus() {
-        session.setStatus(StatusEnum.CLOSED);
-        when(reader.findById(1L)).thenReturn(Optional.of(account("alice", StatusEnum.DOING)));
-        var user = new UserDto();
-        user.setId(1L);
-        user.setMenus(List.of("HomePage"));
-        user.setMenuOperations(List.of("tag:list"));
-        user.setRoles(List.of());
-        when(users.getByName("alice")).thenReturn(user);
-        var result = online.getOnlineInfo("token");
-        assertEquals(1L, result.getId());
-        assertEquals(StatusEnum.DOING, result.getStatus());
-        assertEquals(List.of("tag:list"), result.getMenuOperations());
-    }
-
-    @Test
-    void disabledAccountRejectsOldActiveSessionBeforeReadingPermissions() {
-        when(reader.findById(1L)).thenReturn(Optional.of(account("alice", StatusEnum.CLOSED)));
+    void servletOnlineLookupReturnsOnlyTheVerifiedSession() {
+        when(users.refreshSessionPermissions(session)).thenReturn(Mono.just(session));
+        assertSame(session, online.getOnlineInfo("token"));
+        when(users.refreshSessionPermissions(session)).thenReturn(Mono.empty());
         assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
-    }
-
-    @Test
-    void deletedAccountRejectsOldSession() {
-        when(reader.findById(1L)).thenReturn(Optional.empty());
-        assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
-    }
-
-    @Test
-    void renamedAccountRequiresReloginRatherThanLookingUpAnotherUserByOldName() {
-        when(reader.findById(1L)).thenReturn(Optional.of(account("renamed", StatusEnum.DOING)));
-        assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
-    }
-
-    @Test
-    void staleUserCacheCannotTransferAnotherAccountsPermissions() {
-        when(reader.findById(1L)).thenReturn(Optional.of(account("alice", StatusEnum.DOING)));
-        var other = new UserDto();
-        other.setId(2L);
-        other.setMenuOperations(List.of("admin"));
-        when(users.getByName("alice")).thenReturn(other);
-        assertNull(online.getOnlineInfo("token"));
-    }
-
-    @Test
-    void oldSessionsWithoutPrimaryKeyAreRejected() {
-        session.setId(null);
-        when(reader.findById(null)).thenReturn(Optional.empty());
-        assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
-    }
-
-    @Test
-    void reusedAccountPrimaryKeyCannotReviveOldSession() {
-        when(reader.findById(1L)).thenReturn(Optional.of(account("alice", StatusEnum.DOING)));
-        session.setAccountCreatedAt(LocalDateTime.of(2026, 10, 9, 10, 0));
-        assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
-    }
-
-    @Test
-    void preupgradeSessionRequiresReloginToEstablishAccountFingerprint() {
-        when(reader.findById(1L)).thenReturn(Optional.of(account("alice", StatusEnum.DOING)));
-        session.setAccountCreatedAt(null);
-        assertNull(online.getOnlineInfo("token"));
-        verifyNoInteractions(users);
     }
 
     @Test
@@ -157,12 +86,7 @@ class RbacSessionIdentityTest {
     void longAccountIdSurvivesSessionAuthorizationAndTokenCreation() {
         long id = Long.MAX_VALUE;
         session.setId(id);
-        var account = new RbacAccountReader.Account(id, "alice", StatusEnum.DOING, session.getAccountCreatedAt());
-        when(reader.findById(id)).thenReturn(Optional.of(account));
-        var cached = new UserDto();
-        cached.setId(id);
-        cached.setRoles(List.of());
-        when(users.getByName("alice")).thenReturn(cached);
+        when(users.refreshSessionPermissions(session)).thenReturn(Mono.just(session));
         assertEquals(id, online.getOnlineInfo("token").getId());
         var tokens = new TokenServiceImpl();
         ReflectionTestUtils.setField(tokens, "key", new byte[32]);

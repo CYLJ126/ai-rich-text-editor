@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
+import com.arte.core.pojo.UserOnlineInfo;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
@@ -25,6 +26,8 @@ public interface UserService extends IService<UserDto> {
     Mono<UserDto> getDisplayByName(String userName);
 
     UserDto getByName(String name);
+
+    Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session);
 
     Mono<PageView<UserDto>> selectUsers(UserParam userParam, boolean includeAssignment, Locale locale);
 

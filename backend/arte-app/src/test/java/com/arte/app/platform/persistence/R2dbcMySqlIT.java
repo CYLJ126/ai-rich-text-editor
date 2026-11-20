@@ -747,6 +747,45 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveSessionPermissionsRequireTheOriginalActiveAccount() {
+        var users = new UserServiceImpl();
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        var session = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(actorCreatedAt)
+                .setStatus(StatusEnum.CLOSED).setMenuOperations(List.of("obsolete-grant"));
+        try {
+            db.sql("""
+                            INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
+                            VALUES (:role, :role, '1', :actor, :actor)
+                            """).bind("role", ROLE).bind("actor", ACTOR).then()
+                    .then(grant(ACTOR, "user_to_role", ROLE))
+                    .then(grant(ROLE, "role_to_menu", "inherited-menu"))
+                    .then(grant(ROLE, "role_to_operation", "tag:list"))
+                    .block(DEADLINE);
+            var current = users.refreshSessionPermissions(session).block(DEADLINE);
+            assertEquals(StatusEnum.DOING, current.getStatus());
+            assertEquals(List.of("inherited-menu"), current.getMenus());
+            assertEquals(List.of(ROLE), current.getRoles());
+            assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(current.getMenuOperations()));
+
+            assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(actorCreatedAt.minusSeconds(1))).block(DEADLINE));
+            assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(null)).block(DEADLINE));
+            assertNull(users.refreshSessionPermissions(session.setId(null).setAccountCreatedAt(actorCreatedAt)).block(DEADLINE));
+            assertNull(users.refreshSessionPermissions(session.setId(Long.MAX_VALUE)).block(DEADLINE));
+            session.setId(actorId);
+            db.sql("UPDATE arte_rbac_user SET user_name = :name WHERE id = :id")
+                    .bind("name", RUN + "-renamed").bind("id", actorId).then().block(DEADLINE);
+            assertNull(users.refreshSessionPermissions(session).block(DEADLINE));
+            db.sql("UPDATE arte_rbac_user SET user_name = :name, status = '3' WHERE id = :id")
+                    .bind("name", ACTOR).bind("id", actorId).then().block(DEADLINE);
+            assertNull(users.refreshSessionPermissions(session).block(DEADLINE));
+        } finally {
+            db.sql("UPDATE arte_rbac_user SET user_name = :name, status = '1' WHERE id = :id")
+                    .bind("name", ACTOR).bind("id", actorId).then().then(clearGrants()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactivePasswordWriteRequiresTheCurrentVerifiedAccountAndCommitsInvalidation() {
         var users = new UserServiceImpl();
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
