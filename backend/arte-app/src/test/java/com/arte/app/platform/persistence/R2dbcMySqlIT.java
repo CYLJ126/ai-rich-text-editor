@@ -8128,6 +8128,25 @@ class R2dbcMySqlIT {
                     db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
                             .then(authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor))).block(DEADLINE));
             transactions.required(() -> authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor)).block(DEADLINE);
+            var codec = new JacksonExecutionRecordCodec();
+            var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+            var state = new R2dbcConversationStateStore(db, transactions, codec,
+                    new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+            var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+            var asOf = Instant.now();
+            var conversation = new Conversation(RUN + "-source-bound-chat", owner, "资料会话", 0, null,
+                    List.of(fixed), Conversation.State.ACTIVE, asOf, asOf);
+            java.util.function.Supplier<Mono<Void>> requireSources = () -> authorization.requireInReactiveTransaction(List.of(fixed), Purpose.CONVERSATION, actor);
+            String conversationOperation = RUN + "-source-chat-create";
+            String conversationDigest = CanonicalJson.sha256(conversationOperation);
+            assertThrows(AccessDeniedException.class, () -> transactions.required(() ->
+                    state.createConfiguredConversation(conversation, conversationOperation, conversationDigest, requireSources)
+                            .doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
+                            .then(state.createConfiguredConversation(conversation, conversationOperation, conversationDigest, requireSources))
+                            .doOnNext(value -> assertEquals(StoreOutcome.Code.REPLAYED, value.code()))
+                            .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then())
+                            .then(state.createConfiguredConversation(conversation, conversationOperation, conversationDigest, requireSources))).block(FIXTURE_DEADLINE));
+            assertNull(state.linkedCreation(owner, conversationOperation, conversationDigest).block(DEADLINE));
             var replayAllowed = new AtomicBoolean();
             assertThrows(AccessDeniedException.class, () -> transactions.required(() ->
                     db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
@@ -9730,6 +9749,12 @@ class R2dbcMySqlIT {
                 .bind("subject", trialId.equals(ownOtherTrial) ? owner.subjectId() : RUN + "-different-actor")
                 .bind("key", CanonicalJson.key(trialId)).bind("digest", digest).bind("content", source.contentDigest()).then()).then();
         Mono<?> prepare = ReflectionTestUtils.invokeMethod(store, "prepare", context, assistant, 1L, key, digest);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var conversations = new R2dbcConversationStateStore(db, transactions, codec,
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+        var configured = new Conversation(RUN + "-assistant-bound-chat", owner, "助手会话", 0, profile, List.of(), Conversation.State.ACTIVE, now, now);
+        String conversationOperation = RUN + "-assistant-bound-operation";
+        String conversationDigest = CanonicalJson.sha256(conversationOperation);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, principal.subjectId(), json)
                         .then(scopeSql(scope, """
@@ -9796,6 +9821,30 @@ class R2dbcMySqlIT {
                                         assertTrue(prompt.instruction().contains(content.systemInstruction()));
                                         assertTrue(prompt.instruction().contains(content.expectedOutput()));
                                     }).switchIfEmpty(Mono.error(new AssertionError("The fixed assistant prompt was not resolved")))
+                                    .then(conversations.createConfiguredConversation(configured, conversationOperation, conversationDigest,
+                                            () -> executionAccess.requireNewConversationReactive(context, profile)))
+                                    .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                                    .then(db.sql("UPDATE arte_ai_assistant_trial SET draft_revision = 2 WHERE trial_id = :id")
+                                            .bind("id", ownOtherTrial).then())
+                                    .then(db.sql("""
+                                            INSERT INTO arte_ai_assistant_release (assistant_id, release_version, source_draft_revision, trial_id,
+                                                schema_version, content_digest, published_by, published_at, display_name, description, system_instruction,
+                                                expected_output, example_prompts)
+                                            SELECT assistant_id, 2, 2, :trial, schema_version, content_digest, published_by,
+                                                published_at, display_name, description, system_instruction, expected_output, example_prompts
+                                            FROM arte_ai_assistant_release WHERE assistant_id = :id AND release_version = 1
+                                            """).bind("id", assistant).bind("trial", ownOtherTrial).then())
+                                    .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 2 WHERE assistant_id = :id")
+                                            .bind("id", assistant).then())
+                                    .then(executionAccess.requireNewConversationReactive(context, profile)
+                                            .then(Mono.<Void>error(new AssertionError("New conversation accepted a superseded assistant")))
+                                            .onErrorResume(AdmissionException.class, denied -> {
+                                                assertEquals(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, denied.getResultCode());
+                                                return Mono.empty();
+                                            }))
+                                    .then(executionAccess.resolve(context, profile).doOnNext(historical -> assertEquals(profile, historical.source().profile())))
+                                    .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 1 WHERE assistant_id = :id")
+                                            .bind("id", assistant).then())
                                     .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", useGrantId).then())
                                     .then(store.conversationAssistant(context, profile)).doOnNext(revoked -> {
                                         assertFalse(revoked.available());
@@ -9817,6 +9866,7 @@ class R2dbcMySqlIT {
         assertEquals("rollback trial fixture", rollback.getMessage());
         assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
         assertEquals(0L, countOrganizationRows("arte_ai_assistant_trial", "trial_id", trial));
+        assertNull(conversations.linkedCreation(owner, conversationOperation, conversationDigest).block(DEADLINE));
     }
 
     @Test

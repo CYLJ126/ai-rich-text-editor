@@ -27,11 +27,11 @@ public interface ConversationService {
     /**
      * 创建会话，由服务端分配会话 ID，并从可信执行上下文确定归属。
      * 同一归属下相同幂等键与请求摘要重放首次创建的会话，摘要不一致时拒绝；资料关联不授予后续读取权限。
-     * 当前实现仅支持无聊天配置、无关联资料的会话。
+     * 绑定助手时校验当前发布版本，关联资料时校验固定来源及当前权限。
      *
      * @param title       会话标题，不能为空或空白，最多 256 个 UTF-16 单元
-     * @param chatProfile 可选聊天配置引用，类型为 chat-profile；当前实现要求为 null，否则返回配置不支持错误
-     * @param resources   关联资料引用列表，不能为 null；当前实现要求为空列表，否则返回配置不支持错误
+     * @param chatProfile 可选聊天配置引用，类型为 chat-profile，指定助手时使用其当前发布版本
+     * @param resources   关联的固定资料引用列表，不能为 null
      * @param context     可信执行上下文，不能为 null；须包含 ai:conversation 权限、有效截止时间及创建操作幂等键，
      *                    写入前重新校验当前授权
      * @return 新建会话或幂等重放会话的当前快照；授权失败、期限超时或幂等冲突时通过错误信号失败

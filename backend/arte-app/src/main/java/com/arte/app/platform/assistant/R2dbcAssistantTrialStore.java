@@ -149,14 +149,23 @@ public final class R2dbcAssistantTrialStore {
     }
 
     public Mono<Prompt> resolvePublished(ExecutionContext context, DefinitionRef profile) {
+        return transactions.required(() -> eligibleRelease(context, profile, false).map(published -> {
+            var assistant = published.resource().resource().resourceId();
+            var source = new AssistantSource(assistant, profile, null, published.draftRevision(), published.digest(),
+                    published.content().displayName(), null);
+            return new Prompt(source, PlatformAssistantExecutionAccess.instruction(published.content()));
+        }));
+    }
+
+    public Mono<Void> requireNewConversation(ExecutionContext context, DefinitionRef profile) {
+        return transactions.requireWritable().then(Mono.defer(() -> eligibleRelease(context, profile, true))).then();
+    }
+
+    private Mono<PublishedRelease> eligibleRelease(ExecutionContext context, DefinitionRef profile, boolean latest) {
         if (profile == null || !"chat-profile".equals(profile.type())) return Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
-        return transactions.required(() -> workspace(context).flatMap(workspace -> fixedRelease(workspace.workspace().scope(), profile, true)
-                .flatMap(published -> canUseRelease(published.resource(), workspace).filter(Boolean::booleanValue).map(ignored -> {
-                    var assistant = published.resource().resource().resourceId();
-                    var source = new AssistantSource(assistant, profile, null, published.draftRevision(), published.digest(),
-                            published.content().displayName(), null);
-                    return new Prompt(source, PlatformAssistantExecutionAccess.instruction(published.content()));
-                }))).switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))));
+        return workspace(context).flatMap(workspace -> fixedRelease(workspace.workspace().scope(), profile, latest)
+                        .filterWhen(published -> canUseRelease(published.resource(), workspace)))
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
     }
 
     private Mono<Boolean> canUseRelease(ResourceDescriptor resource, WorkspaceSnapshot workspace) {
@@ -165,14 +174,15 @@ public final class R2dbcAssistantTrialStore {
                 : Mono.just(false);
     }
 
-    private Mono<PublishedRelease> fixedRelease(Scope scope, DefinitionRef profile, boolean current) {
+    private Mono<PublishedRelease> fixedRelease(Scope scope, DefinitionRef profile, boolean latest) {
         return database.sql("""
                         SELECT r.assistant_id, r.state, r.version, r.created_by, p.schema_version, p.content_digest, p.display_name,
                                p.description, p.system_instruction, p.expected_output, p.example_prompts, p.source_draft_revision
                         FROM arte_ai_assistant_resource r JOIN arte_ai_assistant_release p ON p.assistant_id = r.assistant_id
                         WHERE r.tenant_id = :tenant AND r.workspace_id = :workspace AND r.chat_profile_id = :profile
                           AND p.release_version = :version
-                        """ + (current ? " FOR SHARE" : "")).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                        """ + (latest ? " AND r.current_release_version = p.release_version" : "") + " FOR SHARE")
+                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
                 .bind("profile", profile.id()).bind("version", DefaultAssistantManager.parseVersion(profile.version())).map((row, metadata) -> {
                     var content = content(row);
                     String digest = row.get("content_digest", String.class);

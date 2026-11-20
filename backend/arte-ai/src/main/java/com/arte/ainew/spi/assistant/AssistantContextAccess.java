@@ -43,6 +43,14 @@ public interface AssistantContextAccess {
      */
     void requireNewConversation(ExecutionContext context, DefinitionRef profile);
 
+    default boolean supportsReactiveNewConversation() {
+        return false;
+    }
+
+    default Mono<Void> requireNewConversationReactive(ExecutionContext context, DefinitionRef profile) {
+        return Mono.error(new UnsupportedOperationException("Reactive assistant authorization is required"));
+    }
+
     /**
      * 在调用方的当前写事务中复核助手资格与输入快照的一致性。
      * <p>

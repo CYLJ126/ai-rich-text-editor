@@ -36,6 +36,15 @@ public interface ConversationStateStore {
         return Mono.error(new UnsupportedOperationException("Reactive transactional conversation initialization is required"));
     }
 
+    default boolean supportsConfiguredCreation() {
+        return false;
+    }
+
+    default Mono<StoreOutcome<Conversation>> createConfiguredConversation(Conversation conversation, String idempotencyKey, String requestDigest,
+                                                                          Supplier<Mono<Void>> requireCurrent) {
+        return Mono.error(new UnsupportedOperationException("Reactive configured conversation creation is required"));
+    }
+
     default Mono<StoreOutcome<Conversation>> linkedCreation(ExecutionOwner owner, String idempotencyKey, String digest) {
         return Mono.error(new UnsupportedOperationException("Conversation creation receipts are required"));
     }

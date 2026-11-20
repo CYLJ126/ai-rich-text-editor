@@ -126,12 +126,7 @@ public final class DefaultConversationService implements ConversationService {
                     authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION), initialize)
                     : profile == null && selections.isEmpty()
                     ? states.createConversationOnce(conversation, current.idempotencyKey(), digest)
-                    : admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
-                if (profile != null) {
-                    assistants.requireNewConversation(current, profile);
-                }
-                authorization.resourceContexts().requireInCurrentTransaction(selections, Purpose.CONVERSATION, current);
-            });
+                    : createConfigured(conversation, current, digest);
             return authorization.resourceContexts().authorizeReferences(selections, Purpose.CONVERSATION, current)
                     .then(creation).map(outcome -> {
                 if (!outcome.successful()) {
@@ -142,6 +137,21 @@ public final class DefaultConversationService implements ConversationService {
                         current.executionId(), current.traceId(), outcome.value().conversationId(), outcome.code());
                 return outcome.value();
             });
+        });
+    }
+
+    private Mono<StoreOutcome<Conversation>> createConfigured(Conversation conversation, ExecutionContext current, String digest) {
+        var profile = conversation.chatProfile();
+        var resources = conversation.resources();
+        if (states.supportsConfiguredCreation() && (profile == null || assistants.supportsReactiveNewConversation())) {
+            return states.createConfiguredConversation(conversation, current.idempotencyKey(), digest, () ->
+                    authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION)
+                            .then(profile == null ? Mono.empty() : Mono.defer(() -> assistants.requireNewConversationReactive(current, profile)))
+                            .then(authorization.resourceContexts().requireInReactiveTransaction(resources, Purpose.CONVERSATION, current)));
+        }
+        return admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
+            if (profile != null) assistants.requireNewConversation(current, profile);
+            authorization.resourceContexts().requireInCurrentTransaction(resources, Purpose.CONVERSATION, current);
         });
     }
 

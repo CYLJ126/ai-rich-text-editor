@@ -93,6 +93,17 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         published(context, profile, true);
     }
 
+    @Override
+    public boolean supportsReactiveNewConversation() {
+        return reactive.getIfAvailable() != null;
+    }
+
+    @Override
+    public Mono<Void> requireNewConversationReactive(ExecutionContext context, DefinitionRef profile) {
+        var queries = reactive.getIfAvailable();
+        return queries == null ? Mono.error(PlatformAssistantExecutionAccess::unavailable) : queries.requireNewConversation(context, profile);
+    }
+
     /**
      * 在当前写事务中锁定工作空间授权范围，校验助手使用权限并读取指定发布版本的指令。
      *

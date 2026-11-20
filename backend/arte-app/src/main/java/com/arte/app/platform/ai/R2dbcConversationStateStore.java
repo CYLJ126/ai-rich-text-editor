@@ -95,6 +95,23 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     public Mono<StoreOutcome<Conversation>> createLinkedConversation(Conversation conversation, String idempotency, String digest,
                                                                      Supplier<Mono<Void>> requireCurrent,
                                                                      Function<Conversation, Mono<Void>> initialize) {
+        return createConversation(conversation, idempotency, digest, requireCurrent, initialize, false);
+    }
+
+    @Override
+    public boolean supportsConfiguredCreation() {
+        return true;
+    }
+
+    @Override
+    public Mono<StoreOutcome<Conversation>> createConfiguredConversation(Conversation conversation, String idempotency, String digest,
+                                                                         Supplier<Mono<Void>> requireCurrent) {
+        return createConversation(conversation, idempotency, digest, requireCurrent, ignored -> Mono.empty(), !conversation.resources().isEmpty());
+    }
+
+    private Mono<StoreOutcome<Conversation>> createConversation(Conversation conversation, String idempotency, String digest,
+                                                                 Supplier<Mono<Void>> requireCurrent,
+                                                                 Function<Conversation, Mono<Void>> initialize, boolean checkOnReplay) {
         Objects.requireNonNull(requireCurrent);
         Objects.requireNonNull(initialize);
         ContractChecks.id(idempotency, "idempotencyKey");
@@ -104,9 +121,11 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         String ownerKey = ownerKey(owner);
         String command = key(idempotency);
         String id = key(conversation.conversationId());
-        return transactions.required(() -> locks.lockKey(key("conversation-creation", ownerKey, command))
+        return transactions.required(() -> (checkOnReplay ? Mono.defer(requireCurrent) : Mono.<Void>empty())
+                        .then(locks.lockKey(key("conversation-creation", ownerKey, command)))
                         .then(created(owner, command, digest, true))
-                        .switchIfEmpty(Mono.defer(() -> requireCurrent.get().then(insertConversation(conversation, id, ownerKey, command, digest))
+                        .switchIfEmpty(Mono.defer(() -> (checkOnReplay ? Mono.<Void>empty() : requireCurrent.get())
+                                .then(insertConversation(conversation, id, ownerKey, command, digest))
                                 .then(Mono.defer(() -> initialize.apply(conversation)))
                                 .thenReturn(StoreOutcome.applied(conversation)))))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
