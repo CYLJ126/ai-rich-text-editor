@@ -105,8 +105,8 @@ class WorkspaceDirectoryBaselineTest {
                         Clock.systemUTC(), new DefaultWorkspacePolicies(factory.templates()), factory.facts());
                 var executor = new PlatformPersistenceExecutor(scheduler, tx);
                 // 保留旧基线的单工作线程采样口径；生产目录入口独立组合 Redis 发布者。
-                var browser = new com.arte.app.platform.workspace.WorkspaceDirectoryBrowser(services.workspaces(), cursors,
-                        new PlatformPersistenceExecutor(Schedulers.immediate(), tx));
+                var browser = new com.arte.app.platform.workspace.WorkspaceDirectoryBrowser(PlatformServiceTestFactory.workspaceDirectoryFixture(
+                        services.workspaces(), new PlatformPersistenceExecutor(Schedulers.immediate(), tx)), cursors);
                 String mode = System.getProperty("platform.workspace.baseline.mode", "legacy");
                 assertTrue(Set.of("legacy", "browse").contains(mode));
                 var output = new ArrayList<Map<String, Object>>();

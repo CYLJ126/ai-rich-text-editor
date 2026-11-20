@@ -15,15 +15,18 @@ import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.workspace.TenantCandidatePage;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Tenant;
+import com.arte.core.pojo.workspace.TenantCandidatePage;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
+import com.arte.core.pojo.workspace.WorkspaceCandidatePage;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
@@ -32,12 +35,13 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
- * 在调用方写事务内按既有治理顺序锁定工作区授权事实。
+ * 按既有治理顺序锁定范围授权事实，并为目录提供只读的批量授权事实。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 15:51 ✾
@@ -139,10 +143,10 @@ public final class R2dbcWorkspaceAccessStore {
                         LEFT JOIN arte_platform_tenant_policy p ON p.tenant_id = t.id
                         WHERE t.id IN (:candidates)
                         """).bind("subject", principal.subjectId()).bind("candidates", candidates)
-                .map((row, metadata) -> directoryTenant(principal, row)).all().handle((tenant, sink) -> tenant.ifPresent(sink::next));
+                .map((row, metadata) -> directoryTenant(principal, row, true)).all().handle((tenant, sink) -> tenant.ifPresent(sink::next));
     }
 
-    private Optional<TenantSnapshot> directoryTenant(Principal principal, Row row) {
+    private Optional<TenantSnapshot> directoryTenant(Principal principal, Row row, boolean formalOnly) {
         var tenant = readTenant(row);
         var member = new TenantMembership(row.get("member_id", String.class), tenant.id(), principal.subjectId(),
                 value(TenantRoleEnum.values(), TenantRoleEnum::getValue, row.get("role", Integer.class)),
@@ -150,7 +154,7 @@ public final class R2dbcWorkspaceAccessStore {
                 row.get("generation", Long.class), row.get("member_version", Long.class));
         try {
             return Optional.of(WorkspaceAccessSupport.validateTenantSnapshot(principal, tenant.id(), tenant, member,
-                    () -> readTenantPolicy(row, "policy_tenant_id", "policy_version").get(), true));
+                    () -> readTenantPolicy(row, "policy_tenant_id", "policy_version").get(), formalOnly));
         } catch (PlatformException failure) {
             if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.TENANT_INACTIVE) {
                 return Optional.empty();
@@ -167,6 +171,81 @@ public final class R2dbcWorkspaceAccessStore {
                 row.get("created_by", String.class), row.get("version", Long.class), row.get("auth_epoch", Long.class),
                 PlatformUtcTimes.decode(row.get("created_at", LocalDateTime.class)),
                 PlatformUtcTimes.decode(row.get("updated_at", LocalDateTime.class)));
+    }
+
+    Mono<WorkspaceCandidatePage> workspaceCandidates(Principal principal, String tenant, WorkspaceCandidateKey after, int limit) {
+        String tenantFilter = tenant == null ? "" : " AND tenant_id = :tenant";
+        String keyFilter = after == null ? "" : """
+                 AND (workspace_created_at < :date OR (workspace_created_at = :date AND
+                     (tenant_id > :afterTenant OR (tenant_id = :afterTenant AND workspace_id > :afterWorkspace))))
+                """;
+        var query = database.sql("""
+                        SELECT tenant_id, workspace_id, workspace_created_at FROM arte_platform_workspace_member
+                        WHERE subject_digest = :digest AND subject_id = :subject
+                        """ + tenantFilter + keyFilter + " ORDER BY workspace_created_at DESC, tenant_id, workspace_id LIMIT :limit")
+                .bind("subject", principal.subjectId()).bind("digest", ContentDigests.sha256(principal.subjectId())).bind("limit", limit + 1);
+        if (tenant != null) query = query.bind("tenant", tenant);
+        if (after != null) query = query.bind("date", PlatformUtcTimes.encode(after.createdAt()))
+                .bind("afterTenant", after.scope().tenantId()).bind("afterWorkspace", after.scope().workspaceId());
+        return query.map((row, metadata) -> new WorkspaceCandidateKey(
+                        PlatformUtcTimes.decode(row.get("workspace_created_at", LocalDateTime.class)), scope(row)))
+                .all().collectList()
+                .map(rows -> new WorkspaceCandidatePage(rows.subList(0, Math.min(limit, rows.size())), rows.size() <= limit));
+    }
+
+    Mono<Map<Scope, WorkspaceSnapshot>> directoryWorkspaces(Principal principal, List<WorkspaceCandidateKey> candidates) {
+        var scopes = candidates.stream().map(key -> new Object[]{key.scope().tenantId(), key.scope().workspaceId()}).toList();
+        return database.sql("""
+                        SELECT t.id, t.name, t.type, t.personal_subject_id, t.state, t.created_by, t.version, t.auth_epoch,
+                               t.created_at, t.updated_at, m.id AS member_id, m.role, m.state AS member_state, m.generation,
+                               m.version AS member_version, p.tenant_id AS policy_tenant_id, p.rules, p.members_may_create_workspace,
+                               p.policy_schema_version, p.role_preset_version, p.version AS policy_version, p.personal_template_version,
+                               w.tenant_id, w.id AS workspace_id, w.name AS workspace_name, w.description, w.state AS workspace_state,
+                               w.created_by AS workspace_creator, w.version AS workspace_version, w.auth_epoch AS workspace_epoch,
+                               w.created_at AS workspace_created_at, w.updated_at AS workspace_updated_at,
+                               wm.id AS ws_member_id, wm.role AS ws_role, wm.state AS ws_member_state,
+                               wm.generation AS ws_generation, wm.version AS ws_member_version,
+                               wp.workspace_id AS ws_policy_id, wp.rules AS ws_rules, wp.policy_schema_version AS ws_policy_schema,
+                               wp.role_preset_version AS ws_role_preset, wp.version AS ws_policy_version
+                        FROM arte_platform_workspace w
+                        JOIN arte_platform_workspace_member wm ON wm.tenant_id = w.tenant_id AND wm.workspace_id = w.id AND wm.subject_id = :subject
+                        JOIN arte_platform_tenant t ON t.id = w.tenant_id
+                        JOIN arte_platform_tenant_member m ON m.tenant_id = t.id AND m.subject_id = :subject
+                        LEFT JOIN arte_platform_tenant_policy p ON p.tenant_id = t.id
+                        LEFT JOIN arte_platform_workspace_policy wp ON wp.tenant_id = w.tenant_id AND wp.workspace_id = w.id
+                        WHERE (w.tenant_id, w.id) IN (:scopes)
+                        """).bind("subject", principal.subjectId()).bind("scopes", scopes)
+                .map((row, metadata) -> directoryWorkspace(principal, row)).all()
+                .<WorkspaceSnapshot>handle((workspace, sink) -> workspace.ifPresent(sink::next))
+                .collectMap(snapshot -> snapshot.workspace().scope());
+    }
+
+    private Optional<WorkspaceSnapshot> directoryWorkspace(Principal principal, Row row) {
+        var tenant = directoryTenant(principal, row, false);
+        if (tenant.isEmpty()) return Optional.empty();
+        Scope scope = scope(row);
+        var workspace = new Workspace(scope, row.get("workspace_name", String.class), row.get("description", String.class),
+                value(WorkspaceStateEnum.values(), WorkspaceStateEnum::getValue, row.get("workspace_state", Integer.class)),
+                row.get("workspace_creator", String.class), row.get("workspace_version", Long.class), row.get("workspace_epoch", Long.class),
+                PlatformUtcTimes.decode(row.get("workspace_created_at", LocalDateTime.class)),
+                PlatformUtcTimes.decode(row.get("workspace_updated_at", LocalDateTime.class)));
+        var member = new WorkspaceMembership(row.get("ws_member_id", String.class), scope, principal.subjectId(),
+                WorkspaceRoleEnum.fromValue(row.get("ws_role", Integer.class)),
+                value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("ws_member_state", Integer.class)),
+                row.get("ws_generation", Long.class), row.get("ws_member_version", Long.class));
+        try {
+            return Optional.of(WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant.get(), scope, workspace, member, () -> {
+                if (row.get("ws_policy_id", String.class) == null) throw unavailable();
+                return new WorkspacePolicy(scope, json.read(row.get("ws_rules", String.class), PolicyRules.class),
+                        row.get("ws_policy_schema", Integer.class), row.get("ws_role_preset", Integer.class),
+                        row.get("ws_policy_version", Long.class));
+            }, false, clock));
+        } catch (PlatformException failure) {
+            if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING) {
+                return Optional.empty();
+            }
+            throw failure;
+        }
     }
 
     Mono<Workspace> lockWorkspace(Scope scope) {

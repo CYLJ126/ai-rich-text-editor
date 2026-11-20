@@ -65,7 +65,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<WorkspaceDirectoryBrowser.Page> browseAccessible(Authentication authentication, String token, WorkspaceBrowseQuery query) {
-        return call(authentication, Function.identity()).flatMap(actor -> browser.browse(actor, token, query));
+        return browser.browse(authentication, token, query);
     }
 
     public Mono<Long> countAccessible(Authentication authentication) {

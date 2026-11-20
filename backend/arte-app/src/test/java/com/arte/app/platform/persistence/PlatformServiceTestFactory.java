@@ -6,6 +6,7 @@ import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
@@ -13,6 +14,7 @@ import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.core.Authentication;
@@ -43,9 +45,17 @@ final class PlatformServiceTestFactory {
 
     static ApplicationContextRunner withReactiveWorkspaceDependencies(ApplicationContextRunner context) {
         return context.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
+                .withBean(R2dbcWorkspaceDirectoryService.class, () -> mock(R2dbcWorkspaceDirectoryService.class))
                 .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
                 .withBean(R2dbcWorkspacePolicyService.class, () -> mock(R2dbcWorkspacePolicyService.class))
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
+    }
+
+    static R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(WorkspaceService workspaces, PlatformPersistenceExecutor executor) {
+        var directory = mock(R2dbcWorkspaceDirectoryService.class);
+        when(directory.browseAccessible(any(), any(), nullable(WorkspaceCandidateKey.class))).thenAnswer(call ->
+                executor.read(() -> workspaces.browseAccessible(call.getArgument(0), call.getArgument(1), call.getArgument(2))));
+        return directory;
     }
 
     static R2dbcWorkspacePolicyService workspacePolicyFixture(PlatformAuthenticatedExecutor authenticated,

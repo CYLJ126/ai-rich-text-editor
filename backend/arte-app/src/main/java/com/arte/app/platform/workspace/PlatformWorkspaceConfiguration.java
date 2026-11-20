@@ -264,9 +264,8 @@ public class PlatformWorkspaceConfiguration {
      * @return 面向客户端的空间目录浏览适配器
      */
     @Bean
-    WorkspaceDirectoryBrowser workspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors,
-                                                         PlatformPersistenceExecutor executor) {
-        return new WorkspaceDirectoryBrowser(workspaces, cursors, executor);
+    WorkspaceDirectoryBrowser workspaceDirectoryBrowser(R2dbcWorkspaceDirectoryService workspaces, WorkspaceCursorStore cursors) {
+        return new WorkspaceDirectoryBrowser(workspaces, cursors);
     }
 
     @Bean

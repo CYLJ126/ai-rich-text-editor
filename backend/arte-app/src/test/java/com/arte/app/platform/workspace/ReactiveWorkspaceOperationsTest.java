@@ -52,8 +52,8 @@ class ReactiveWorkspaceOperationsTest {
         return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
                 workspaces, interfaceMock(AuthorizationService.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), mock(R2dbcWorkspacePolicyService.class),
-                new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class),
-                        interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class), executor),
+                new WorkspaceDirectoryBrowser(mock(R2dbcWorkspaceDirectoryService.class),
+                        interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class)),
                 mock(R2dbcWorkspaceWriteService.class), null);
     }
 

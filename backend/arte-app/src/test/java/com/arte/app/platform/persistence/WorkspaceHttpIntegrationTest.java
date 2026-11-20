@@ -74,11 +74,14 @@ class WorkspaceHttpIntegrationTest {
         var services = fixture.services;
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
         var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
+        var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor);
+        org.mockito.Mockito.when(directory.directoryActor(org.mockito.ArgumentMatchers.nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
         operations = new ReactiveWorkspaceOperations(identities, executor,
                 PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), services.workspaces(),
                 services.authorization(), services.receiptQueries(),
                 PlatformServiceTestFactory.workspacePolicyFixture(authenticated, services.policies()),
-                new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor),
+                new WorkspaceDirectoryBrowser(directory, cursors),
                 PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces(), services.scopes()), null);
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);

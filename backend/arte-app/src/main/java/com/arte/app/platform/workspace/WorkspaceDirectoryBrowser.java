@@ -1,12 +1,11 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
-import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.pojo.workspace.WorkspaceViews;
+import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -22,15 +21,16 @@ import java.util.List;
  */
 public final class WorkspaceDirectoryBrowser {
 
-    private final WorkspaceService workspaces;
+    private final R2dbcWorkspaceDirectoryService workspaces;
     private final WorkspaceCursorStore cursors;
-    private final PlatformPersistenceExecutor executor;
 
-    public WorkspaceDirectoryBrowser(WorkspaceService workspaces, WorkspaceCursorStore cursors,
-                                     PlatformPersistenceExecutor executor) {
+    public WorkspaceDirectoryBrowser(R2dbcWorkspaceDirectoryService workspaces, WorkspaceCursorStore cursors) {
         this.workspaces = java.util.Objects.requireNonNull(workspaces);
         this.cursors = java.util.Objects.requireNonNull(cursors);
-        this.executor = java.util.Objects.requireNonNull(executor);
+    }
+
+    public Mono<Page> browse(Authentication authentication, String token, WorkspaceBrowseQuery query) {
+        return workspaces.directoryActor(authentication).flatMap(actor -> browse(actor, token, query));
     }
 
     /**
@@ -75,7 +75,7 @@ public final class WorkspaceDirectoryBrowser {
     }
 
     private Mono<Page> browseFrom(TrustedActor actor, WorkspaceBrowseQuery query, WorkspaceCandidateKey after) {
-        return executor.read(() -> workspaces.browseAccessible(actor, query, after)).flatMap(result -> {
+        return workspaces.browseAccessible(actor, query, after).flatMap(result -> {
             if (result.exhausted()) return Mono.just(new Page(result.records(), null, true));
             return cursors.save(new WorkspaceCursorStore.Cursor(actor.principal().subjectId(), 3,
                             query.size(), query.search(), result.nextBoundary(), query.tenantId()))

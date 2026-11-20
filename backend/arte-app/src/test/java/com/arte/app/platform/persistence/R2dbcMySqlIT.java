@@ -200,6 +200,10 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.TenantDirectoryBrowser;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
+import com.arte.app.platform.workspace.PlatformWorkspaceProperties;
+import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
+import com.arte.app.platform.workspace.WorkspaceDirectoryProperties;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
@@ -225,6 +229,8 @@ import com.arte.core.pojo.workspace.ClosureWorkItem;
 import com.arte.core.pojo.workspace.TenantBrowseQuery;
 import com.arte.core.pojo.workspace.TenantDirectoryViews;
 import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
+import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceSummary;
 import com.arte.core.pojo.workspace.WorkspaceCommands.AcceptInvitation;
 import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeMemberRole;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RemoveMember;
@@ -4678,6 +4684,91 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:first, :second)")
                     .bind("first", firstKey).bind("second", secondKey).then().block(DEADLINE);
         }
+    }
+
+    @Test
+    void workspaceDirectoryUsesCompositeKeysAndCurrentCapabilitiesBetweenPages() {
+        String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(redisUrl != null, "Requires the isolated Redis instance");
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(redisUrl).getHost()));
+        var config = new Config();
+        config.useSingleServer().setAddress(redisUrl).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var redis = Redisson.create(config);
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var properties = new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
+        var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock, properties);
+        var cursorPrefix = RUN + ":workspace-directory:";
+        var browser = new WorkspaceDirectoryBrowser(directory, new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(2), cursorPrefix));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = directory.directoryActor(auth).block(DEADLINE).principal().subjectId();
+        var tenant = RUN + "-workspace-directory";
+        var scopes = List.of("a", "b", "c", "d").stream().map(suffix -> new Scope(tenant, RUN + "-wd-" + suffix)).toList();
+        var other = new Scope(RUN + "-workspace-other", RUN + "-wd-other");
+        var query = new WorkspaceBrowseQuery(1, " WORK ", tenant);
+        try {
+            seedWorkspaceTenant(tenant, subject, json).then(seedWorkspaceTenant(other.tenantId(), subject, json))
+                    .thenMany(Flux.concat(Flux.fromIterable(scopes), Mono.just(other)))
+                    .concatMap(scope -> seedDirectoryWorkspace(scope, subject, json,
+                            LocalDateTime.of(scope.equals(other) ? 2026 : 2025, 1, 1, 0, 0))).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
+                            VALUES (:subject, :tenant, :workspace, '{"scopes":[]}', 0)
+                            """).bind("subject", subject).bind("tenant", tenant)
+                            .bind("workspace", scopes.getFirst().workspaceId()).then()).block(FIXTURE_DEADLINE);
+            var first = browser.browse(auth, null, query).block(DEADLINE);
+            assertEquals(List.of(scopes.getFirst()), first.records().stream().map(WorkspaceSummary::scope).toList());
+            assertTrue(first.records().getFirst().defaultWorkspace());
+            assertTrue(first.records().getFirst().identity().createdByMe());
+            assertEquals("fixture tenant", first.records().getFirst().identity().tenantName());
+            assertThrows(IllegalArgumentException.class, () -> browser.browse(auth, first.nextCursor(),
+                    new WorkspaceBrowseQuery(1, "work", other.tenantId())).block(DEADLINE));
+            scopeSql(scopes.get(1), "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            scopeSql(scopes.get(2), "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
+                    .bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
+            scopeSql(scopes.get(3), "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
+                    .bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
+            var hidden = browser.browse(auth, first.nextCursor(), query).block(DEADLINE);
+            assertTrue(hidden.records().isEmpty());
+            assertFalse(hidden.exhausted());
+            var last = browser.browse(auth, hidden.nextCursor(), query).block(DEADLINE);
+            assertEquals(scopes.getLast(), last.records().getFirst().scope());
+            assertEquals(WorkspaceStateEnum.ARCHIVED, last.records().getFirst().state());
+            assertTrue(last.exhausted());
+            scopeSql(scopes.get(3), "DELETE FROM arte_platform_workspace_policy WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class,
+                    () -> browser.browse(auth, hidden.nextCursor(), query).block(DEADLINE)).getCode());
+        } finally {
+            try {
+                db.sql("DELETE FROM arte_platform_workspace_preference WHERE subject_id = :subject").bind("subject", subject).then()
+                        .then(purgeWorkspaceTenantRows(other.tenantId())).then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+            } finally {
+                redis.shutdown();
+            }
+        }
+    }
+
+    private static Mono<Void> seedDirectoryWorkspace(Scope scope, String subject, PlatformJson json, LocalDateTime createdAt) {
+        String rules = json.write(DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules());
+        return scopeSql(scope, """
+                        INSERT INTO arte_platform_workspace (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
+                        VALUES (:tenant, :workspace, 'work fixture', '', 0, :subject, 0, 4, :createdAt, :createdAt)
+                        """).bind("subject", subject).bind("createdAt", createdAt).then()
+                .then(scopeSql(scope, """
+                        INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                            workspace_created_at, role, state, generation, version)
+                        VALUES (:id, :tenant, :workspace, :subject, :digest, :createdAt, 0, 0, 0, 0)
+                        """).bind("id", scope.tenantId() + "-" + scope.workspaceId()).bind("subject", subject)
+                        .bind("digest", ContentDigests.sha256(subject)).bind("createdAt", createdAt).then())
+                .then(scopeSql(scope, """
+                        INSERT INTO arte_platform_workspace_policy (tenant_id, workspace_id, rules, policy_schema_version, role_preset_version, version)
+                        VALUES (:tenant, :workspace, :rules, 1, 1, 0)
+                        """).bind("rules", rules).then());
     }
 
     @Test

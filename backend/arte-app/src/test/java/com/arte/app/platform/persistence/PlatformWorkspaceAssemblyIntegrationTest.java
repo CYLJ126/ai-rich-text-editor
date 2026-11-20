@@ -11,6 +11,7 @@ import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
@@ -162,6 +163,16 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     authenticated.call(call.getArgument(0), actor -> members.transferOwner(actor,
                             call.<com.arte.core.pojo.workspace.WorkspaceCommands.TransferOwner>getArgument(1))));
             return management;
+        }
+
+        @Bean
+        R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                                                                 WorkspaceService workspaces) {
+            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(workspaces, executor);
+            when(directory.directoryActor(nullable(Authentication.class))).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
+            return directory;
         }
 
         @Bean

@@ -279,8 +279,8 @@ class RedisPlatformPersistenceIntegrationTest {
                 .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), properties.cursorTtl());
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.load(oldToken).block(DEADLINE)).getCode());
-        var browser = new WorkspaceDirectoryBrowser(fixture.services.workspaces(), b,
-                new PlatformPersistenceExecutor(scheduler, fixture.tx));
+        var browser = new WorkspaceDirectoryBrowser(PlatformServiceTestFactory.workspaceDirectoryFixture(fixture.services.workspaces(),
+                new PlatformPersistenceExecutor(scheduler, fixture.tx)), b);
         assertThrows(IllegalArgumentException.class, () -> browser.browse(fixture.actor, token,
                 new WorkspaceBrowseQuery(10, "")).block(DEADLINE));
         var stranger = new TrustedActor(new Principal("stranger",
